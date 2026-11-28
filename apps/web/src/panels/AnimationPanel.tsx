@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Repeat, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, Play, Repeat, Trash2 } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -19,7 +19,9 @@ import {
   type TransitionEffect,
 } from '@shiba/core';
 import { setSlideNotes, slideLayerOf, type Editor } from '@shiba/editor';
+import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
+import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
 import { IconButton, NumberField, Section } from '../ui/controls';
 import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
@@ -106,6 +108,9 @@ export function AnimationList(props: {
               dropAt?.index === index ? (dropAt.after ? ' drop-after' : ' drop-before') : ''
             }`}
             draggable
+            onContextMenu={(event) =>
+              openPanelMenu(event, editor, 'animation.item', JSON.stringify({ slideId: slide.id, id: animation.id }))
+            }
             onDragStart={(event) => {
               setDragId(animation.id);
               event.dataTransfer.effectAllowed = 'move';
@@ -222,6 +227,13 @@ export function AnimationList(props: {
                 {def?.kind === 'motion' && <p className="menu-hint anim-hint">{t('animation.pathHint')}</p>}
                 <div className="button-row anim-actions">
                   <IconButton
+                    title={t('animation.preview')}
+                    disabled={previewStep(editor, slide.id, animation.id) === null}
+                    onClick={() => openAnimationPreview(slide.id, animation.id)}
+                  >
+                    <Play size={15} />
+                  </IconButton>
+                  <IconButton
                     title={t('animation.moveUp')}
                     disabled={index === 0}
                     onClick={() =>
@@ -249,6 +261,13 @@ export function AnimationList(props: {
                       <Repeat size={15} />
                     </IconButton>
                   )}
+                  <IconButton
+                    title={t('animation.copyTo')}
+                    disabled={!editor.commands.canRun('animation.copyTo', { slideId: slide.id, id: animation.id })}
+                    onClick={() => editor.commands.run('animation.copyTo', { slideId: slide.id, id: animation.id })}
+                  >
+                    <Copy size={15} />
+                  </IconButton>
                   <IconButton
                     title={t('animation.remove')}
                     onClick={() => editor.commands.run('animation.remove', { slideId: slide.id, id: animation.id })}

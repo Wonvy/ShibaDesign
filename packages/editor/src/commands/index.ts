@@ -2,6 +2,7 @@ import type { Editor } from '../editor';
 import {
   addAnimation,
   drawAnimationPath,
+  copyAnimationTo,
   moveAnimation,
   removeAnimation,
   reverseAnimationPath,
@@ -135,6 +136,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(updateAnimation)
     .register(removeAnimation)
     .register(moveAnimation)
+    .register(copyAnimationTo)
     .register(setTransition)
     .register(reverseAnimationPath)
     .register(drawAnimationPath)

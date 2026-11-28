@@ -26,6 +26,7 @@ import { historyName } from '../history';
 import { displayName } from '../names';
 import { openFileDialog } from '../components/FileMenu';
 import { slidesForMenu } from '../components/SlideStrip';
+import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
 import type { ViewToggle } from '@shiba/editor';
 import {
   WORKSPACE_PRESETS,
@@ -576,6 +577,26 @@ export function registerBuiltinMenus(): void {
           ctx.editor.commands.run('select.same', 'instances');
         },
       },
+    ];
+  });
+
+  // 动画面板里的一条动画；subject 是 {"slideId", "id"} 的 JSON
+  registerMenu('animation.item', (ctx) => {
+    const { slideId, id } = JSON.parse(ctx.subject ?? '{}') as { slideId: NodeId; id: string };
+    const step = previewStep(ctx.editor, slideId, id);
+    return [
+      {
+        id: 'animation.preview',
+        labelKey: 'animation.preview',
+        run: () => openAnimationPreview(slideId, id),
+        enabled: () => step !== null,
+      },
+      'separator',
+      cmd('animation.move', { slideId, id, delta: -1 }, { labelKey: 'animation.moveUp' }),
+      cmd('animation.move', { slideId, id, delta: 1 }, { labelKey: 'animation.moveDown' }),
+      cmd('animation.copyTo', { slideId, id }, { labelKey: 'animation.copyTo' }),
+      'separator',
+      cmd('animation.remove', { slideId, id }, { labelKey: 'animation.remove' }),
     ];
   });
 

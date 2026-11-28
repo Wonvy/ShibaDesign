@@ -370,6 +370,29 @@ export interface ScheduleInput {
  * - 每条动画自己的延迟再往后加；
  * - 动作路径播完对象停在终点。同一个对象后面的动画（下一条路径、飞出等平移）按列表顺序从这个位置接着算。
  */
+/**
+ * 一条动画播放时属于第几步：第 0 步是进入页面时自动播的（第一条"单击时"之前的那些），之后每单击一次播一步。
+ * `playable` 判断一条动画排不排得进去（对象还在不在这一页上、看不看得见），排不进去的不占步数，
+ * 和 scheduleAnimations 跳过的一致；不认识的效果也跳过。这条动画本身排不进去时返回 null
+ */
+export function animationStep(
+  animations: readonly SlideAnimation[],
+  id: string,
+  playable: (animation: SlideAnimation) => boolean,
+): number | null {
+  let step = 0;
+  for (const animation of animations) {
+    const ok = getEffect(animation.effect) !== undefined && playable(animation);
+    if (!ok) {
+      if (animation.id === id) return null;
+      continue;
+    }
+    if (animation.start === 'onClick') step += 1;
+    if (animation.id === id) return step;
+  }
+  return null;
+}
+
 export function scheduleAnimations(animations: readonly SlideAnimation[], input: ScheduleInput): SlideSchedule {
   const steps: ScheduledAnimation[][] = [[]];
   const hiddenAtStart: NodeId[] = [];

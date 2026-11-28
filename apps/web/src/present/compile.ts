@@ -37,6 +37,8 @@ export interface CompileOptions {
   layers?: 'svg' | 'png';
   /** 渲染成图片时的倍率，默认 2 */
   scale?: number;
+  /** 只编译这几页（预览一条动画时只要它那一页），隐藏的幻灯片也算；省略时是演示时会播的所有页 */
+  slides?: readonly NodeId[];
 }
 
 /** 退回成图片时的倍率：两倍图，在普通和高分屏上放大播放都够清晰 */
@@ -102,7 +104,12 @@ export async function compilePresentation(
   };
 
   // 看不见的画板、隐藏的幻灯片都不放
-  const visibleSlides = playableSlides(editor);
+  const visibleSlides = options.slides
+    ? options.slides.flatMap((id) => {
+        const node = store.get(id);
+        return node?.type === 'artboard' && node.deck ? [node] : [];
+      })
+    : playableSlides(editor);
   const svg =
     options.layers === 'png'
       ? null

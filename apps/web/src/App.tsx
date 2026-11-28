@@ -16,6 +16,7 @@ import { ShortcutSheet } from './menus/ShortcutSheet';
 import { createApp } from './editor/bootstrap';
 import { EditorProvider, useEditor, useEditorState } from './editor/context';
 import { Presenter } from './present/Presenter';
+import { AnimationPreviewHost } from './present/AnimationPreview';
 import { Toasts } from './ui/toast';
 
 function Workspace(): ReactNode {
@@ -67,6 +68,7 @@ function Workspace(): ReactNode {
       <GuideDialog />
       {overlay === 'palette' && <CommandPalette />}
       {overlay === 'shortcuts' && <ShortcutSheet />}
+      <AnimationPreviewHost />
       {presenting !== null && <Presenter startSlide={presenting} onClose={stop} />}
     </div>
   );

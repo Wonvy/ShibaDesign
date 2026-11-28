@@ -250,3 +250,59 @@ describe('动画排序', () => {
     expect(animations(slide()).map((a) => a.id)).toEqual([ids[1], ids[2], ids[0]]);
   });
 });
+
+describe('动画的右键菜单', () => {
+  it('复制到选中的其他对象：效果和设置一样，排在最后，第一个照原来的开始方式、其余一起播；一步撤销', () => {
+    const { editor, store, slide, rect } = setup();
+    const board = slide();
+    const more = [0, 1].map(
+      (i) =>
+        store.transact('rect', (tx) =>
+          tx.create(
+            createNode('rect', {
+              parent: board.id,
+              index: store.indexOnTop(board.id),
+              seq: 10 + i,
+              transform: translation(600 + i * 150, 300),
+              size: [100, 100],
+              cornerRadius: 0,
+              fill: solid(rgba(0, 0, 1)),
+              stroke: null,
+            }),
+          ),
+        ).id,
+    );
+    store.sealHistory();
+    editor.commands.run('animation.add', { effect: 'entrance.fly' });
+    const [source] = animations(slide());
+    editor.commands.run('animation.update', {
+      slideId: board.id,
+      id: source!.id,
+      patch: { duration: 900, delay: 200, direction: 'top' },
+    });
+    // 只选着动画自己的对象时没有别的对象可复制
+    expect(editor.commands.canRun('animation.copyTo', { slideId: board.id, id: source!.id })).toBe(false);
+    editor.select([rect, ...more]);
+    expect(editor.commands.run('animation.copyTo', { slideId: board.id, id: source!.id })).toBe(true);
+    const list = animations(slide());
+    expect(list).toHaveLength(3);
+    expect(list.slice(1).map((a) => [a.target, a.effect, a.start, a.duration, a.delay, a.direction])).toEqual([
+      [more[0], 'entrance.fly', 'onClick', 900, 200, 'top'],
+      [more[1], 'entrance.fly', 'withPrevious', 900, 200, 'top'],
+    ]);
+    expect(new Set(list.map((a) => a.id)).size).toBe(3);
+    store.undo();
+    expect(animations(slide())).toHaveLength(1);
+  });
+
+  it('上移、下移到头时不能用', () => {
+    const { editor, slide } = setup();
+    editor.commands.run('animation.add', { effect: 'entrance.fade' });
+    editor.commands.run('animation.add', { effect: 'exit.fade' });
+    const [first, second] = animations(slide());
+    const slideId = slide().id;
+    expect(editor.commands.canRun('animation.move', { slideId, id: first!.id, delta: -1 })).toBe(false);
+    expect(editor.commands.canRun('animation.move', { slideId, id: first!.id, delta: 1 })).toBe(true);
+    expect(editor.commands.canRun('animation.move', { slideId, id: second!.id, delta: 1 })).toBe(false);
+  });
+});

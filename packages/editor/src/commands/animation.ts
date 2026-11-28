@@ -134,6 +134,13 @@ export const removeAnimation: Command<{ slideId: NodeId; id: string }> = {
  */
 export const moveAnimation: Command<{ slideId: NodeId; id: string; delta?: -1 | 1; to?: number }> = {
   id: 'animation.move',
+  // 已经在最上面（最下面）时上移（下移）不能用：右键菜单里显示成灰的
+  enabled: (editor, args) => {
+    const list = slideById(editor.store, args.slideId)?.deck?.animations ?? [];
+    const from = list.findIndex((a) => a.id === args.id);
+    const target = args.to ?? from + (args.delta ?? 0);
+    return from >= 0 && target >= 0 && target < list.length && target !== from;
+  },
   run(editor, { slideId, id, delta, to }) {
     const slide = slideById(editor.store, slideId);
     if (!slide) return;
@@ -145,6 +152,52 @@ export const moveAnimation: Command<{ slideId: NodeId; id: string; delta?: -1 | 
     list.splice(target, 0, moved!);
     editor.store.transact('move animation', (tx) => setAnimations(tx, slide, list));
     editor.store.sealHistory();
+  },
+};
+
+/** 选中的对象里，能接收这条动画的：各自所在幻灯片上的"图层"（直接子节点），去掉重复的和这条动画自己的对象 */
+function copyTargets(editor: Editor, animation: SlideAnimation): Map<NodeId, NodeId[]> {
+  const targets = new Map<NodeId, NodeId[]>();
+  for (const id of editor.selection) {
+    const found = slideLayerOf(editor.store, id);
+    if (!found || found.layer.id === animation.target) continue;
+    const list = targets.get(found.slide.id) ?? [];
+    if (!list.includes(found.layer.id)) list.push(found.layer.id);
+    targets.set(found.slide.id, list);
+  }
+  return targets;
+}
+
+/**
+ * 把一条动画复制给选中的其他对象（PPT 的"动画刷"）：效果、时长、延迟、方向、动作路径都一样，排在各自那一页的最后。
+ * 第一个照原来的"开始"方式，其余的和它一起播（和一次给几个对象加动画一样）
+ */
+export const copyAnimationTo: Command<{ slideId: NodeId; id: string }> = {
+  id: 'animation.copyTo',
+  enabled: (editor, args) => {
+    const animation = slideById(editor.store, args.slideId)?.deck?.animations?.find((a) => a.id === args.id);
+    return !!animation && copyTargets(editor, animation).size > 0;
+  },
+  run(editor, { slideId, id }) {
+    const { store } = editor;
+    const animation = slideById(store, slideId)?.deck?.animations?.find((a) => a.id === id);
+    if (!animation) return;
+    const targets = copyTargets(editor, animation);
+    if (targets.size === 0) return;
+    store.transact('copy animation', (tx) => {
+      for (const [targetSlide, layers] of targets) {
+        const slide = slideById(store, targetSlide);
+        if (!slide) continue;
+        const copies = layers.map((target, i): SlideAnimation => ({
+          ...animation,
+          id: createId(),
+          target,
+          start: i === 0 ? animation.start : 'withPrevious',
+        }));
+        setAnimations(tx, slide, [...(slide.deck!.animations ?? []), ...copies]);
+      }
+    });
+    store.sealHistory();
   },
 };
 

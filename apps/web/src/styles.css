@@ -1025,6 +1025,37 @@ button {
   outline: none;
 }
 
+/* 预览一条动画的框：按幻灯片的比例，最大占窗口的七成 */
+.anim-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(80vw, 960px);
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.anim-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.anim-preview-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.anim-preview-stage {
+  position: relative;
+  max-height: 70vh;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #000;
+}
+
 .presenter-stage {
   position: absolute;
   inset: 0;

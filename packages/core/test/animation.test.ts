@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DocStore,
+  animationStep,
   createNode,
   getEffect,
   listEffects,
@@ -185,5 +186,31 @@ describe('文档校验', () => {
         documentWithDeck({ ...base, animations: [{ ...anim('x', 'entrance.fade'), duration: 'slow' }] }),
       ),
     ).toThrow(/badNode/);
+  });
+});
+
+describe('一条动画属于第几步', () => {
+  it('第 0 步是进入页面时自动播的；每条"单击时"开一步；排不进去的不占步数', () => {
+    const list = [
+      anim('a', 'entrance.fade', { id: 'auto', start: 'afterPrevious' }),
+      anim('a', 'emphasis.pulse', { id: 'one' }),
+      anim('b', 'entrance.fade', { id: 'with', start: 'withPrevious' }),
+      anim('gone', 'entrance.fade', { id: 'missing' }),
+      anim('b', 'nope', { id: 'unknown' }),
+      anim('b', 'exit.fade', { id: 'two' }),
+    ];
+    const playable = (a: SlideAnimation) => boxes.has(a.target);
+    expect(animationStep(list, 'auto', playable)).toBe(0);
+    expect(animationStep(list, 'one', playable)).toBe(1);
+    expect(animationStep(list, 'with', playable)).toBe(1);
+    // 对象不在了、效果不认识的排不进去，也不让后面的多一步
+    expect(animationStep(list, 'missing', playable)).toBeNull();
+    expect(animationStep(list, 'unknown', playable)).toBeNull();
+    expect(animationStep(list, 'two', playable)).toBe(2);
+    expect(animationStep(list, 'nothing', playable)).toBeNull();
+    // 和 scheduleAnimations 排出来的步骤一致
+    const steps = schedule(list.filter(playable)).steps;
+    expect(steps).toHaveLength(3);
+    expect(steps[2]![0]!.hide).toBe(true);
   });
 });
