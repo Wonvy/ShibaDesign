@@ -1,4 +1,18 @@
-import { createNode, nextSeq, rectCenter, translation, type ImageFit, type Point, type Rect } from '@shiba/core';
+import {
+  applyImageLook,
+  createNode,
+  imageLookOf,
+  nextSeq,
+  rectCenter,
+  translation,
+  type ImageFill,
+  type ImageFit,
+  type ImageLook,
+  type NodeId,
+  type Point,
+  type Rect,
+  type SceneNode,
+} from '@shiba/core';
 import type { Editor } from '../editor';
 import { localOrigin } from '../ops';
 import type { Command } from './command';
@@ -65,6 +79,54 @@ export const setImageFill: Command<{ assetId: string; fit?: ImageFit }> = {
     editor.store.sealHistory();
   },
 };
+
+/**
+ * 复制调整、粘贴调整：把一张图片的调色、曲线、锐化模糊、滤镜搬到别的图片上，图片本身和它在形状里的缩放、
+ * 位置不动（"复制属性"会连图片一起换）。和复制属性一样只记在编辑器里，不碰系统剪贴板。
+ * `ids` 省略时是选中的对象；浮动的图片调整面板钉住了一张图时传它
+ */
+const copiedLooks = new WeakMap<Editor, ImageLook>();
+
+function imageFillOf(node: SceneNode | null | undefined): ImageFill | null {
+  return node && 'fill' in node && node.fill?.type === 'image' ? node.fill : null;
+}
+
+function targets(editor: Editor, ids: readonly NodeId[] | undefined): SceneNode[] {
+  return ids ? ids.flatMap((id) => editor.store.get(id) ?? []) : editor.selectedNodes();
+}
+
+export const copyImageAdjustments: Command<{ ids?: readonly NodeId[] } | undefined> = {
+  id: 'image.copyAdjustments',
+  enabled: (editor, args) => targets(editor, args?.ids).some((n) => imageFillOf(n) !== null),
+  run(editor, args) {
+    const fill = targets(editor, args?.ids)
+      .map(imageFillOf)
+      .find((f) => f !== null);
+    if (fill) copiedLooks.set(editor, imageLookOf(fill));
+  },
+};
+
+export const pasteImageAdjustments: Command<{ ids?: readonly NodeId[] } | undefined> = {
+  id: 'image.pasteAdjustments',
+  enabled: (editor, args) => copiedLooks.has(editor) && targets(editor, args?.ids).some((n) => imageFillOf(n) !== null),
+  run(editor, args) {
+    const look = copiedLooks.get(editor);
+    if (!look) return;
+    const nodes = targets(editor, args?.ids);
+    editor.store.transact('paste adjustments', (tx) => {
+      for (const node of nodes) {
+        const fill = imageFillOf(node);
+        if (fill) tx.update(node.id, { fill: applyImageLook(fill, look) });
+      }
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 有没有复制过调整（界面上决定"粘贴调整"能不能点） */
+export function hasCopiedImageAdjustments(editor: Editor): boolean {
+  return copiedLooks.has(editor);
+}
 
 /** 形状类节点和画框才能用图片作填充；画板和文本目前只支持纯色 */
 function canHoldImage(node: { type: string }): boolean {

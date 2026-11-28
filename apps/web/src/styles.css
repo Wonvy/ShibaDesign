@@ -1355,10 +1355,23 @@ button {
 }
 
 .image-subtitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 22px;
   margin: 6px 0 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-dim);
+}
+
+.image-subtitle .icon-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.image-actions-gap {
+  flex: 1;
 }
 
 .image-subtitle:first-child {

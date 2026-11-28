@@ -407,6 +407,7 @@
       "panX": "Horizontal position",
       "panY": "Vertical position",
       "reset": "Reset all",
+      "resetSection": "Reset {{section}}",
       "onCanvas": "Adjust on canvas"
     },
     "curves": {
@@ -851,6 +852,8 @@
       "copyAsSvg": "Copy as SVG",
       "copyProperties": "Copy properties",
       "pasteProperties": "Paste properties",
+      "copyAdjustments": "Copy adjustments",
+      "pasteAdjustments": "Paste adjustments",
       "duplicate": "Duplicate",
       "delete": "Delete",
       "rename": "Rename",
@@ -1105,6 +1108,8 @@
       "paste": "Paste",
       "paste_text": "Paste text",
       "paste_properties": "Paste properties",
+      "paste_adjustments": "Paste adjustments",
+      "reset_image_section": "Reset adjustment section",
       "eyedropper": "Eyedropper",
       "group": "Group",
       "ungroup": "Ungroup",

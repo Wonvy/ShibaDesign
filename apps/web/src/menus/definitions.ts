@@ -232,6 +232,10 @@ function imageItems(ctx: MenuContext): MenuEntry[] {
       },
       { id: 'image.replace', labelKey: 'image.replace', run: () => void pickImageFill(ctx.editor) },
       cmd('image.resetRatio'),
+      'separator',
+      cmd('image.copyAdjustments'),
+      cmd('image.pasteAdjustments'),
+      'separator',
       {
         id: 'image.exportOriginal',
         labelKey: 'image.exportOriginal',

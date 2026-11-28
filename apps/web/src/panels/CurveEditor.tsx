@@ -1,4 +1,12 @@
-import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CURVE_CHANNELS,
@@ -19,8 +27,10 @@ const SIZE = 200;
 /** 四周留出的空白，两端的控制点画在角上，不留的话会被切掉一半 */
 const PAD = 6;
 const FULL = SIZE + PAD * 2;
-/** 点中控制点的范围，SVG 用户单位 */
+/** 点中控制点的范围，屏幕像素 */
 const HIT = 10;
+/** 控制点的半径，屏幕像素 */
+const POINT_RADIUS = 4;
 /** 相邻两个控制点在 x 上至少隔多远，拖动时不会越过邻居 */
 const GAP = 0.01;
 
@@ -83,6 +93,23 @@ export function CurveEditor(props: {
   const svgRef = useRef<SVGSVGElement>(null);
   /** 正在拖的控制点；拖动过程中文档会变，所以在按下时记下整条曲线，按它来改 */
   const drag = useRef<{ index: number; points: CurvePoint[] } | null>(null);
+  /**
+   * 一个屏幕像素合多少 SVG 单位。曲线铺满面板宽度，面板（比如拉宽的浮动面板）越宽曲线越大，
+   * 控制点和点中的范围按屏幕像素算，不跟着变大变小
+   */
+  const [unit, setUnit] = useState(1);
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || typeof ResizeObserver === 'undefined') return;
+    const measure = (): void => {
+      const width = svg.getBoundingClientRect().width;
+      if (width > 0) setUnit(FULL / width);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, []);
 
   const points = normalizeCurve(curves?.[channel]) ?? [...IDENTITY_CURVE];
 
@@ -97,10 +124,10 @@ export function CurveEditor(props: {
     onChange(normalizeCurves({ ...curves, [channel]: next }), dragging);
   };
 
-  /** 这个位置附近的控制点；SVG 显示得比 SIZE 小时，按屏幕上的距离放宽 */
+  /** 这个位置附近的控制点，按屏幕上的距离算 */
   const nearest = (at: CurvePoint): number => {
     const scale = FULL / svgRef.current!.getBoundingClientRect().width;
-    return points.findIndex((p) => Math.hypot((p.x - at.x) * SIZE, (p.y - at.y) * SIZE) <= HIT * Math.max(1, scale));
+    return points.findIndex((p) => Math.hypot((p.x - at.x) * SIZE, (p.y - at.y) * SIZE) <= HIT * scale);
   };
 
   const onPointerDown = (event: PointerEvent<SVGSVGElement>): void => {
@@ -270,7 +297,15 @@ export function CurveEditor(props: {
         <path className="curve-line" d={curvePath(points)} stroke={CHANNEL_COLORS[channel]} />
         {points.map((point, i) => {
           const [x, y] = toSvg(point);
-          return <circle key={i} className={`curve-point${i === active ? ' is-active' : ''}`} cx={x} cy={y} r={4} />;
+          return (
+            <circle
+              key={i}
+              className={`curve-point${i === active ? ' is-active' : ''}`}
+              cx={x}
+              cy={y}
+              r={POINT_RADIUS * unit}
+            />
+          );
         })}
       </svg>
       <p className="menu-hint">{t('curves.hint')}</p>

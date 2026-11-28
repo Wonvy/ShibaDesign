@@ -1,7 +1,19 @@
-import { useCallback, type ReactNode } from 'react';
+import { ClipboardPaste, Copy, RotateCcw } from 'lucide-react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NO_ADJUSTMENTS, type ImageAdjustments, type ImageCurves, type ImageFill, type SceneNode } from '@shiba/core';
-import { NumberField } from '../ui/controls';
+import {
+  NO_ADJUSTMENTS,
+  cleanAdjustments,
+  imageSectionChanged,
+  resetImageSection,
+  type ImageAdjustments,
+  type ImageCurves,
+  type ImageFill,
+  type ImageSection,
+  type SceneNode,
+} from '@shiba/core';
+import { hasCopiedImageAdjustments } from '@shiba/editor';
+import { IconButton, NumberField } from '../ui/controls';
 import { useEditorState } from '../editor/context';
 import { CurveEditor } from './CurveEditor';
 import { FilterPresets } from './FilterPresets';
@@ -43,20 +55,6 @@ const FRAME: { key: FrameKey; min: number; max: number; fallback: number }[] = [
 
 function imageFillOf(node: SceneNode): ImageFill | null {
   return 'fill' in node && node.fill?.type === 'image' ? node.fill : null;
-}
-
-/**
- * 整理调整参数，存进文档之前用：可选的锐化在不锐化时去掉（连同半径），半径是默认的 1 时去掉；
- * 全都是默认值时返回 undefined，文档里不留一堆没有意义的零
- */
-function cleanAdjustments(adjust: ImageAdjustments): ImageAdjustments | undefined {
-  const { sharpen, sharpenRadius, ...base } = adjust;
-  const next: ImageAdjustments = { ...base };
-  if (sharpen) {
-    next.sharpen = sharpen;
-    if (sharpenRadius !== undefined && sharpenRadius !== 1) next.sharpenRadius = sharpenRadius;
-  }
-  return Object.values(next).every((v) => v === 0) ? undefined : next;
 }
 
 /** 一行：名称、滑块、数值。拖滑块时连续更新，松手后才算一步撤销 */
@@ -121,6 +119,8 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
   const { store } = editor;
   const seal = useCallback(() => store.sealHistory(), [store]);
   const fillEditing = useEditorState((s) => s.fillEditing);
+  // 复制调整记在编辑器里（不会让面板重画），复制以后自己刷新一下，"粘贴调整"才亮起来
+  const [, refresh] = useState(0);
   const first = nodes.map(imageFillOf).find((fill) => fill !== null);
   if (!first) return null;
   const adjust = first.adjust ?? NO_ADJUSTMENTS;
@@ -188,6 +188,25 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
     seal();
   };
 
+  /** 每一节标题右边的"重置这一节"，这一节改过时才显示（曲线自己的工具条上有重置） */
+  const title = (section: ImageSection, labelKey: string): ReactNode => (
+    <h4 className="image-subtitle">
+      <span>{t(labelKey)}</span>
+      {imageSectionChanged(first, section) && (
+        <IconButton
+          title={t('adjust.resetSection', { section: t(labelKey) })}
+          onClick={() => {
+            update('reset image section', (fill) => resetImageSection(fill, section));
+            seal();
+          }}
+        >
+          <RotateCcw size={12} />
+        </IconButton>
+      )}
+    </h4>
+  );
+  const ids = nodes.map((n) => n.id);
+
   const changed =
     first.adjust !== undefined ||
     first.curves !== undefined ||
@@ -212,7 +231,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <div className="image-panel">
-      <h4 className="image-subtitle">{t('adjust.filter')}</h4>
+      {title('filter', 'adjust.filter')}
       <FilterPresets editor={editor} fill={first} onSelect={setFilter} />
       {first.filter && (
         <div className="appearance">
@@ -228,7 +247,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
         </div>
       )}
 
-      <h4 className="image-subtitle">{t('adjust.color')}</h4>
+      {title('color', 'adjust.color')}
       <div className="appearance">{COLOR.map((spec) => slider(spec))}</div>
 
       <h4 className="image-subtitle">{t('adjust.curves')}</h4>
@@ -239,12 +258,12 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
         onCommit={seal}
       />
 
-      <h4 className="image-subtitle">{t('adjust.detail')}</h4>
+      {title('detail', 'adjust.detail')}
       <div className="appearance">
         {DETAIL.map((spec) => slider(spec, spec.key === 'sharpenRadius' && !adjust.sharpen))}
       </div>
 
-      <h4 className="image-subtitle">{t('adjust.frame')}</h4>
+      {title('frame', 'adjust.frame')}
       <div className="appearance">
         {FRAME.map(({ key, min, max, fallback }) => (
           <SliderRow
@@ -272,6 +291,23 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
         <button type="button" className="text-btn reset-btn" disabled={!changed} onClick={reset}>
           {t('adjust.reset')}
         </button>
+        <span className="image-actions-gap" />
+        <IconButton
+          title={t('menu.copyAdjustments')}
+          onClick={() => {
+            editor.commands.run('image.copyAdjustments', { ids });
+            refresh((n) => n + 1);
+          }}
+        >
+          <Copy size={14} />
+        </IconButton>
+        <IconButton
+          title={t('menu.pasteAdjustments')}
+          disabled={!hasCopiedImageAdjustments(editor)}
+          onClick={() => editor.commands.run('image.pasteAdjustments', { ids })}
+        >
+          <ClipboardPaste size={14} />
+        </IconButton>
       </div>
     </div>
   );

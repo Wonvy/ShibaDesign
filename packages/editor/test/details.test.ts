@@ -120,3 +120,50 @@ describe('多选时按各自的值改', () => {
     expect(text(b.id).spans).toEqual([{ start: 0, end: 2, style: { fontSize: 48 } }]);
   });
 });
+
+describe('复制调整、粘贴调整', () => {
+  it('从一张图复制调色、曲线、滤镜，粘到别的图上；图片和缩放不动，一步撤销；可以指定对象', () => {
+    const s = scene(ck, [
+      [0, 0, 100, 100],
+      [200, 0, 100, 100],
+      [400, 0, 100, 100],
+    ]);
+    const [a, b, c] = s.rects as [string, string, string];
+    s.store.transact('fills', (tx) => {
+      tx.update(a, {
+        fill: {
+          type: 'image',
+          assetId: 'one',
+          fit: 'cover',
+          adjust: { brightness: 30, contrast: 0, saturation: -20, temperature: 0, tint: 0, hue: 0, blur: 0 },
+          filter: { preset: 'mono', amount: 70 },
+        },
+      });
+      tx.update(b, { fill: { type: 'image', assetId: 'two', fit: 'contain', zoom: 2, curves: { rgb: [] } } });
+      tx.update(c, { fill: { type: 'image', assetId: 'three', fit: 'cover' } });
+    });
+    s.store.sealHistory();
+    const fill = (id: string) => (s.store.get(id) as unknown as { fill: Record<string, unknown> }).fill;
+
+    s.editor.select([a]);
+    expect(s.editor.commands.canRun('image.pasteAdjustments')).toBe(false);
+    s.editor.commands.run('image.copyAdjustments');
+    s.editor.select([b]);
+    s.editor.commands.run('image.pasteAdjustments');
+    expect(fill(b)).toEqual({
+      type: 'image',
+      assetId: 'two',
+      fit: 'contain',
+      zoom: 2,
+      adjust: fill(a).adjust,
+      filter: { preset: 'mono', amount: 70 },
+    });
+    // 指定对象（浮动面板钉住的那张图）：不看选区
+    s.editor.commands.run('image.pasteAdjustments', { ids: [c] });
+    expect(fill(c).filter).toEqual({ preset: 'mono', amount: 70 });
+    s.store.undo();
+    s.store.undo();
+    expect(fill(b)).toEqual({ type: 'image', assetId: 'two', fit: 'contain', zoom: 2, curves: { rgb: [] } });
+    expect(fill(c)).toEqual({ type: 'image', assetId: 'three', fit: 'cover' });
+  });
+});

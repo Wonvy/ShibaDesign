@@ -407,6 +407,7 @@
       "panX": "水平位置",
       "panY": "垂直位置",
       "reset": "全部重置",
+      "resetSection": "重置{{section}}",
       "onCanvas": "在画布上调整"
     },
     "curves": {
@@ -851,6 +852,8 @@
       "copyAsSvg": "复制为 SVG",
       "copyProperties": "复制属性",
       "pasteProperties": "粘贴属性",
+      "copyAdjustments": "复制调整",
+      "pasteAdjustments": "粘贴调整",
       "duplicate": "创建副本",
       "delete": "删除",
       "rename": "重命名",
@@ -1105,6 +1108,8 @@
       "paste": "粘贴",
       "paste_text": "粘贴文字",
       "paste_properties": "粘贴属性",
+      "paste_adjustments": "粘贴调整",
+      "reset_image_section": "重置一节调整",
       "eyedropper": "吸管",
       "group": "编组",
       "ungroup": "取消编组",

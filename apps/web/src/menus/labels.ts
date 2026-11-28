@@ -106,6 +106,8 @@ export const COMMAND_LABELS: Record<string, string> = {
   'node.unlockAll': 'menu.unlockAll',
   'node.showAll': 'menu.showAll',
   'image.resetRatio': 'menu.resetRatio',
+  'image.copyAdjustments': 'menu.copyAdjustments',
+  'image.pasteAdjustments': 'menu.pasteAdjustments',
   'artboard.toggleSkip': 'menu.hideSlide',
   'node.moveTo': 'menu.moveLayers',
   'artboard.reorder': 'menu.reorderSlides',
