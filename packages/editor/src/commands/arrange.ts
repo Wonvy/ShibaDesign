@@ -11,6 +11,7 @@ import {
   type Box,
   type Delta,
   type DistributeMode,
+  type NodeId,
   type Rect,
   type SceneNode,
 } from '@shiba/core';
@@ -36,10 +37,12 @@ function containerOf(editor: Editor, node: SceneNode): SceneNode | null {
 }
 
 /**
- * 对齐的参照物：多选时是选区整体（视图选项"对齐到画框"打开时是它们所在的画框或画板）；
+ * 对齐的参照物：设了对齐基准时是它（它自己不动）；多选时是选区整体（视图选项"对齐到画框"打开时是它们所在的画框或画板）；
  * 只选一个对象时是它所在的画框或画板，也就是幻灯片视图里的"对齐幻灯片"。
  */
 function alignReference(editor: Editor, nodes: readonly SceneNode[], boxes: readonly Box[]): Rect | null {
+  const key = editor.keyObject ? boxes.find((b) => b.id === editor.keyObject) : undefined;
+  if (key && nodes.length > 1) return key;
   if (nodes.length > 1 && !editor.view.alignToContainer) return unionRects(boxes);
   const first = nodes[0];
   if (!first || nodes.some((n) => n.type === 'artboard')) return nodes.length > 1 ? unionRects(boxes) : null;
@@ -66,6 +69,18 @@ export const alignSelection: Command<AlignMode> = {
     const boxes = boxesOf(editor, nodes);
     const reference = alignReference(editor, nodes, boxes);
     if (reference) applyDeltas(editor, 'align', align(boxes, mode, reference));
+  },
+};
+
+/**
+ * 设或取消对齐基准。参数是要设成基准的对象（得在选区里）；已经是基准时取消；给 null 取消
+ */
+export const keyObjectCommand: Command<NodeId | null> = {
+  id: 'arrange.keyObject',
+  enabled: (editor, id) => (id === null ? editor.keyObject !== null : editor.selection.length > 1),
+  run(editor, id) {
+    const target = id ?? null;
+    editor.setKeyObject(target === editor.keyObject ? null : target);
   },
 };
 

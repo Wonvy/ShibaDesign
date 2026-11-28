@@ -110,6 +110,20 @@ function layerStack(ctx: MenuContext): MenuItemDef | null {
   );
 }
 
+/** 对齐基准：右键点中多选里的某一个时设它；已经设了基准时可以取消 */
+function keyObjectItems(ctx: MenuContext): MenuEntry[] {
+  const { editor, info } = ctx;
+  const hit = info.target.kind === 'object' ? info.target.hit : undefined;
+  if (hit && editor.selection.length >= 2) {
+    const on = editor.keyObject === hit;
+    return [
+      'separator',
+      cmd('arrange.keyObject', hit, { labelKey: on ? 'align.keyObjectClear' : 'align.keyObjectSet' }),
+    ];
+  }
+  return editor.keyObject ? ['separator', cmd('arrange.keyObject', null)] : [];
+}
+
 function arrangeItems(ctx: MenuContext): MenuEntry[] {
   const multi = selected(ctx).length >= 2;
   return [
@@ -130,6 +144,7 @@ function arrangeItems(ctx: MenuContext): MenuEntry[] {
       ...(multi
         ? (['separator', cmd('arrange.distribute', 'hspacing'), cmd('arrange.distribute', 'vspacing')] as MenuEntry[])
         : []),
+      ...keyObjectItems(ctx),
     ]),
     sub('transform', 'menu.transform', () => [
       cmd('arrange.flip', 'horizontal'),

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   BLEND_MODES,
   IMAGE_FITS,
+  STROKE_ALIGNS,
   STROKE_CAPS,
   STROKE_JOINS,
   dashKind,
@@ -18,6 +19,7 @@ import {
   type Rect,
   type SceneNode,
   type Stroke,
+  type StrokeAlign,
   type StrokeCap,
   type StrokeJoin,
   ARROW_HEADS,
@@ -57,6 +59,11 @@ const CAP_LABELS: Record<StrokeCap, string> = {
   butt: 'prop.capButt',
   round: 'prop.capRound',
   square: 'prop.capSquare',
+};
+const ALIGN_LABELS: Record<StrokeAlign, string> = {
+  center: 'prop.strokeCenter',
+  inside: 'prop.strokeInside',
+  outside: 'prop.strokeOutside',
 };
 const JOIN_LABELS: Record<StrokeJoin, string> = {
   miter: 'prop.joinMiter',
@@ -155,7 +162,10 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
   };
   const kind = stroke ? dashKind(stroke) : 'solid';
   // 箭头只对开放的钢笔路径有意义
-  const hasOpenPath = nodes.some((n) => n.type === 'path' && n.subpaths.some((sub) => !sub.closed));
+  const isOpenPath = (n: SceneNode): boolean => n.type === 'path' && n.subpaths.some((sub) => !sub.closed);
+  const hasOpenPath = nodes.some(isOpenPath);
+  // 描边的位置只对闭合的形状有意义；全是开放路径时不显示
+  const hasClosedShape = nodes.some((n) => hasShapeStyle(n) && !isOpenPath(n));
   const fillEditing = useEditorState((s) => s.fillEditing);
 
   const removeFill = (
@@ -372,6 +382,34 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
                 );
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {stroke && hasClosedShape && (
+        <div className="prop-row">
+          <span className="prop-label">{t('prop.strokeAlign')}</span>
+          <div className="prop-controls">
+            <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.strokeAlign')}>
+              {STROKE_ALIGNS.map((align) => (
+                <button
+                  key={align}
+                  type="button"
+                  role="radio"
+                  aria-checked={(stroke.align ?? 'center') === align}
+                  className={(stroke.align ?? 'center') === align ? 'is-active' : ''}
+                  // 面板窄时按钮上的字会被截短，悬停时显示全名
+                  title={
+                    hasOpenPath && align !== 'center'
+                      ? `${t(ALIGN_LABELS[align])}: ${t('prop.strokeAlignOpenHint')}`
+                      : t(ALIGN_LABELS[align])
+                  }
+                  onClick={() => patchStroke({ align: align === 'center' ? undefined : align })}
+                >
+                  {t(ALIGN_LABELS[align])}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

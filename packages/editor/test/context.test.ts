@@ -33,9 +33,13 @@ describe('右键点到了什么', () => {
       [500, 100, 50, 50],
     ]);
     const hit = s.editor.contextAt(120, 120);
-    expect(hit.target).toEqual({ kind: 'object', ids: [s.rects[0]] });
+    expect(hit.target).toEqual({ kind: 'object', ids: [s.rects[0]], hit: s.rects[0] });
     s.editor.select([s.rects[0]!, s.rects[2]!]);
-    expect(s.editor.contextAt(520, 120).target).toEqual({ kind: 'object', ids: [s.rects[0], s.rects[2]] });
+    expect(s.editor.contextAt(520, 120).target).toEqual({
+      kind: 'object',
+      ids: [s.rects[0], s.rects[2]],
+      hit: s.rects[2],
+    });
     // 选区框里的空白处也算点在选区上
     expect(s.editor.contextAt(400, 120).target.kind).toBe('object');
     expect(s.editor.contextAt(800, 500).target).toEqual({ kind: 'artboard', id: s.board });

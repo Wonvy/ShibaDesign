@@ -18,7 +18,7 @@ import type { ArrowHead } from './stroke';
 
 import type { SlideAnimation, SlideTransition } from './animation';
 import type { ParagraphOverride } from './paragraphs';
-import type { StrokeCap, StrokeJoin } from './stroke';
+import type { StrokeAlign, StrokeCap, StrokeJoin } from './stroke';
 import type { ColorStyleDef, TextStyleDef } from './styles';
 
 export type NodeId = string;
@@ -192,6 +192,8 @@ export interface Stroke {
   dashOffset?: number;
   cap?: StrokeCap;
   join?: StrokeJoin;
+  /** 描边的位置：居中、内侧、外侧。省略是居中。开放路径总是居中，见 stroke.ts 的 strokeAlignOf */
+  align?: StrokeAlign;
   /** 描边颜色链接的颜色样式，和 SolidFill.colorStyle 一样 */
   colorStyle?: string;
   /** 开放路径起点、终点的箭头。省略表示没有。见 stroke.ts */

@@ -99,6 +99,11 @@
       "vcenter": "Align vertical centers",
       "bottom": "Align bottom",
       "toContainerOff": "Aligning to the selection; click to align to the containing frame or artboard",
+      "keyObjectSet": "Set as key object",
+      "keyObjectClear": "Clear key object",
+      "keyObjectClearShort": "Clear",
+      "keyObjectIs": "Key object: {{name}} (stays put; others align to it)",
+      "keyObjectHint": "⌥-click one of the selected objects to make it the key object",
       "toContainerOn": "Aligning to the containing frame or artboard; click to align to the selection"
     },
     "distribute": {
@@ -134,6 +139,11 @@
       "dashPattern": "Dashes",
       "dashOffset": "Offset",
       "cap": "Caps",
+      "strokeAlign": "Position",
+      "strokeCenter": "Center",
+      "strokeInside": "Inside",
+      "strokeOutside": "Outside",
+      "strokeAlignOpenHint": "Open paths have no inside or outside; their stroke stays centered",
       "capButt": "Butt",
       "capRound": "Round",
       "capSquare": "Square",

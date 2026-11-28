@@ -25,6 +25,11 @@ export interface EditorState {
   view: ViewOptions;
   /** 锁住的工具：画完不回到选择工具。换工具时解开 */
   lockedTool: string | null;
+  /**
+   * 对齐基准（Illustrator 叫"关键对象"）：多选时选区里的某一个，对齐时它不动，别的向它对齐。
+   * 只在选了两个以上、而且它还在选区里时有效，换了选区就自动去掉
+   */
+  keyObject: NodeId | null;
 }
 
 /** 视图选项。都是只和这台电脑、这个人有关的偏好，不进文档 */
@@ -116,8 +121,8 @@ export interface PointerInfo {
 export type ContextTarget =
   /** 正在编辑的文字 */
   | { kind: 'text'; id: NodeId }
-  /** 对象：右键之后的选区 */
-  | { kind: 'object'; ids: readonly NodeId[] }
+  /** 对象：右键之后的选区；hit 是右键点中的那一个（在选区里时） */
+  | { kind: 'object'; ids: readonly NodeId[]; hit?: NodeId }
   /** 画板的空白处或画板名 */
   | { kind: 'artboard'; id: NodeId }
   /** 画板外的空白处 */

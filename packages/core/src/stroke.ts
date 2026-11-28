@@ -1,4 +1,4 @@
-import type { Stroke } from './model';
+import type { SceneNode, Stroke } from './model';
 
 /**
  * 描边的端点、拐角和虚线。
@@ -12,6 +12,22 @@ export type StrokeCap = (typeof STROKE_CAPS)[number];
 export const STROKE_JOINS = ['miter', 'round', 'bevel'] as const;
 /** 拐角：miter 尖角、round 圆角、bevel 斜角 */
 export type StrokeJoin = (typeof STROKE_JOINS)[number];
+
+export const STROKE_ALIGNS = ['center', 'inside', 'outside'] as const;
+/** 描边的位置：center 压在轮廓线上（两边各一半）、inside 全在形状里面、outside 全在外面 */
+export type StrokeAlign = (typeof STROKE_ALIGNS)[number];
+
+/**
+ * 实际画的描边位置。内侧、外侧只对闭合的形状有意义：开放的路径（直线、箭头、没闭合的钢笔线）分不出里外，
+ * 一律居中（Figma 也是这样）
+ */
+export function strokeAlignOf(node: SceneNode): StrokeAlign {
+  if (!('stroke' in node) || !node.stroke) return 'center';
+  const align = node.stroke.align ?? 'center';
+  if (align === 'center') return align;
+  if (node.type === 'path' && node.subpaths.some((sub) => !sub.closed)) return 'center';
+  return align;
+}
 
 /** 一个虚线最多几段 */
 export const MAX_DASH_SEGMENTS = 16;

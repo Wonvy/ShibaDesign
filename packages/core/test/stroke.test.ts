@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dashKind, dashPattern, dashPreset, rgba } from '../src';
+import { createNode, dashKind, dashPattern, dashPreset, rgba, strokeAlignOf, validateDocument } from '../src';
 
 describe('描边的虚线', () => {
   it('奇数个长度重复一遍；空的、全是 0 的、有负数的当作实线', () => {
@@ -21,5 +21,39 @@ describe('描边的虚线', () => {
     expect(dashKind({ color, width: 2, ...dashPreset('dotted', 2) })).toBe('dotted');
     expect(dashKind({ color, width: 2 })).toBe('solid');
     expect(dashKind({ color, width: 2, dash: [5, 1] })).toBe('custom');
+  });
+});
+
+describe('描边的位置', () => {
+  const stroke = { color: rgba(0, 0, 0), width: 2, align: 'inside' as const };
+  const base = { parent: 'p', index: 'a0', seq: 1, fill: null, cornerRadius: 0 };
+
+  it('闭合的形状按设的位置；开放的路径一律居中；没设是居中', () => {
+    expect(strokeAlignOf(createNode('rect', { ...base, stroke }))).toBe('inside');
+    expect(strokeAlignOf(createNode('rect', { ...base, stroke: { ...stroke, align: undefined } }))).toBe('center');
+    const anchor = { x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 };
+    const path = (closed: boolean) =>
+      createNode('path', {
+        ...base,
+        fillRule: 'nonzero',
+        stroke,
+        subpaths: [{ closed, anchors: [anchor, { ...anchor, x: 10 }] }],
+      });
+    expect(strokeAlignOf(path(true))).toBe('inside');
+    expect(strokeAlignOf(path(false))).toBe('center');
+  });
+
+  it('打开文件时检查描边位置', () => {
+    const doc = (align: unknown) => ({
+      version: 1,
+      rootId: 'r',
+      nodes: {
+        r: { ...createNode('page', { parent: null, index: 'a0', seq: 1 }), id: 'r' },
+        s: { ...createNode('rect', { ...base, parent: 'r', stroke: { ...stroke, align: align as never } }), id: 's' },
+      },
+    });
+    expect(() => validateDocument(doc('outside'))).not.toThrow();
+    expect(() => validateDocument(doc(undefined))).not.toThrow();
+    expect(() => validateDocument(doc('middle'))).toThrow();
   });
 });

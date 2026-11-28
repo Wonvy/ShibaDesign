@@ -5,6 +5,7 @@ import {
   type PathNode,
   type Rect,
   type Stroke,
+  type StrokeAlign,
   type StrokeJoin,
   type Subpath,
 } from '@shiba/core';
@@ -145,10 +146,24 @@ function skJoin(ck: CanvasKit, join: StrokeJoin | undefined): SkStrokeJoin {
 
 /**
  * 描边画出来的那块区域，变成一条可以填色的路径（轮廓化描边）。端点、拐角、虚线、斜接限制都和画布上一样。
+ * 内侧、外侧的描边：按两倍宽描一圈，再和形状本身求交（内侧）或者减掉形状（外侧），和画布上"两倍宽描边再按形状裁剪"
+ * 画出来的一样。导出 PDF、SVG 时内外侧的描边也写成这样一块填色的形状。
  * 描边宽度不是正数、虚线拆得太碎、或者算不出来时返回 null。返回的路径由调用方 delete
+ * @param align 实际的描边位置（strokeAlignOf 算出来的，开放路径已经换成居中）
  */
-export function strokeOutline(ck: CanvasKit, path: Path, stroke: Stroke): Path | null {
+export function strokeOutline(ck: CanvasKit, path: Path, stroke: Stroke, align: StrokeAlign = 'center'): Path | null {
   if (!(stroke.width > 0)) return null;
+  if (align !== 'center') {
+    const band = strokeOutline(ck, path, { ...stroke, width: stroke.width * 2 });
+    if (!band) return null;
+    const side: Path | null = ck.Path.MakeFromOp(
+      band,
+      path,
+      align === 'inside' ? ck.PathOp.Intersect : ck.PathOp.Difference,
+    );
+    band.delete();
+    return side;
+  }
   const dash = dashPattern(stroke);
   const source = dash ? dashPath(ck, path, dash, stroke.dashOffset ?? 0) : path;
   if (!source) return null;
@@ -176,12 +191,13 @@ export function strokeOutline(ck: CanvasKit, path: Path, stroke: Stroke): Path |
 
 /**
  * 描边画出来的范围（路径自己的坐标），端点、拐角、斜接都算；虚线按实线算（虚线只会更小）。
- * 只要外框的时候用它，比 strokeOutline 省掉了合并轮廓那一步。描边宽度不是正数或者算不出来时返回 null
+ * 只要外框的时候用它，比 strokeOutline 省掉了合并轮廓那一步。描边宽度不是正数或者算不出来时返回 null。
+ * 内侧描边不伸出形状，返回 null；外侧描边按两倍宽算（多出来的里面那一半在形状的范围里，不影响外框）
  */
-export function strokeBounds(ck: CanvasKit, path: Path, stroke: Stroke): Rect | null {
-  if (!(stroke.width > 0)) return null;
+export function strokeBounds(ck: CanvasKit, path: Path, stroke: Stroke, align: StrokeAlign = 'center'): Rect | null {
+  if (!(stroke.width > 0) || align === 'inside') return null;
   const stroked = path.makeStroked({
-    width: stroke.width,
+    width: align === 'outside' ? stroke.width * 2 : stroke.width,
     miter_limit: MITER_LIMIT,
     cap: skCap(ck, stroke.cap),
     join: skJoin(ck, stroke.join),

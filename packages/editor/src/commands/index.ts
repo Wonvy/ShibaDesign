@@ -8,7 +8,7 @@ import {
   setTransition,
   updateAnimation,
 } from './animation';
-import { alignSelection, distributeSelection, orderSelection } from './arrange';
+import { alignSelection, distributeSelection, keyObjectCommand, orderSelection } from './arrange';
 import { addArtboard, deleteArtboard, duplicateActiveArtboard, placeFrame } from './artboard';
 import { createBoolean, releaseBoolean, setBooleanOp } from './boolean';
 import { createComponent, detachInstances, goToMainComponent, placeInstance, resetInstances } from './component';
@@ -94,6 +94,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(nudge)
     .register(setTool)
     .register(alignSelection)
+    .register(keyObjectCommand)
     .register(distributeSelection)
     .register(orderSelection)
     .register(createBoolean)

@@ -397,10 +397,12 @@ export class Overlay {
     ctx.save();
     ctx.strokeStyle = editor.theme.accent;
 
-    // 多选时先给每个对象各画一个贴合它自己方向的细框
+    // 多选时先给每个对象各画一个贴合它自己方向的细框；对齐基准画粗框（和 Illustrator 的关键对象一样）
     if (nodes.length > 1) {
-      ctx.lineWidth = 1;
-      for (const node of nodes) strokePolygon(ctx, this.nodeCorners(node));
+      for (const node of nodes) {
+        ctx.lineWidth = node.id === editor.keyObject ? 3 : 1;
+        strokePolygon(ctx, this.nodeCorners(node));
+      }
     }
 
     ctx.lineWidth = nodes.length > 1 ? 1 : 1.5;

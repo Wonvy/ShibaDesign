@@ -182,6 +182,7 @@ export class Editor {
       fillEditing: null,
       view: DEFAULT_VIEW_OPTIONS,
       lockedTool: null,
+      keyObject: null,
     };
     this.store.subscribe(() => this.onDocumentChange());
   }
@@ -228,6 +229,7 @@ export class Editor {
     if (!active || !this.store.has(active)) active = slides(this.store)[0]?.id ?? artboards(this.store)[0]?.id ?? null;
     this.setState({
       selection: selection.length === this.state.selection.length ? this.state.selection : selection,
+      keyObject: validKey(this.state.keyObject, selection),
       activeArtboardId: active,
       canUndo: this.store.canUndo,
       canRedo: this.store.canRedo,
@@ -288,6 +290,17 @@ export class Editor {
     return this.state.selection.map((id) => this.store.get(id)).filter((n): n is SceneNode => n !== undefined);
   }
 
+  /** 对齐基准，见 EditorState.keyObject */
+  get keyObject(): NodeId | null {
+    return this.state.keyObject;
+  }
+
+  /** 设对齐基准；不在选区里、或者只选了一个时等于去掉 */
+  setKeyObject(id: NodeId | null): void {
+    const next = validKey(id, this.state.selection);
+    if (next !== this.state.keyObject) this.setState({ keyObject: next });
+  }
+
   select(ids: readonly NodeId[]): void {
     const unique = [...new Set(ids)].filter((id) => this.store.has(id));
     const first = unique[0];
@@ -295,6 +308,7 @@ export class Editor {
     const editing = this.state.fillEditing;
     this.setState({
       selection: unique,
+      keyObject: validKey(this.state.keyObject, unique),
       activeArtboardId: board && this.state.viewMode === 'canvas' ? board.id : this.state.activeArtboardId,
       // 换了选区就不再调整原来那个节点的填充
       fillEditing: editing && unique.length === 1 && unique[0] === editing.id ? editing : null,
@@ -566,7 +580,8 @@ export class Editor {
       const inSelection =
         this.selection.includes(node.id) || this.selection.some((id) => isDescendantOf(this.store, id, node.id));
       if (!inSelection) this.select([node.id]);
-      return { target: { kind: 'object', ids: [...this.selection] }, world, stack };
+      const hit = this.selection.includes(node.id) ? node.id : undefined;
+      return { target: { kind: 'object', ids: [...this.selection], hit }, world, stack };
     }
     const bounds = this.selectionBounds();
     const onBoards = this.selectedNodes().every((n) => n.type !== 'artboard');
@@ -1185,4 +1200,9 @@ export class Editor {
     this.geometry.dispose();
     this.listeners.clear();
   }
+}
+
+/** 对齐基准只在选了两个以上、而且它在选区里时有效 */
+function validKey(id: NodeId | null, selection: readonly NodeId[]): NodeId | null {
+  return id !== null && selection.length > 1 && selection.includes(id) ? id : null;
 }

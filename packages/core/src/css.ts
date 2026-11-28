@@ -4,11 +4,13 @@ import { rectCornerRadii } from './corners';
 import { gradientCss } from './gradient';
 import { rotationOf } from './matrix';
 import type { Color, Fill, SceneNode } from './model';
+import { strokeAlignOf } from './stroke';
 
 /**
  * 把一个对象的外观写成 CSS（"检查"面板、复制为 CSS 用）。只是交付给开发的参考：
  * 大小、圆角、背景、边框、阴影、模糊、不透明度、混合模式、旋转，文字的字体和排版，自动布局写成 flex。
- * 描边在设计里是居中画的，CSS 的 border 画在里面，宽高按设计里的写，差半个描边宽度，这里不换算
+ * 描边：内侧描边正好是 CSS 的 border（画在盒子里面）；外侧描边写成 outline（画在盒子外面，现在的浏览器都跟着圆角走）；
+ * 居中的描边也写成 border，宽高按设计里的写，差半个描边宽度，这里不换算
  */
 
 export interface CssDeclaration {
@@ -107,7 +109,8 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
 
   if ('stroke' in node && node.stroke && node.stroke.width > 0 && node.type !== 'path') {
     const dashed = node.stroke.dash && node.stroke.dash.length > 0;
-    add('border', `${px(node.stroke.width)} ${dashed ? 'dashed' : 'solid'} ${cssColor(node.stroke.color)}`);
+    const value = `${px(node.stroke.width)} ${dashed ? 'dashed' : 'solid'} ${cssColor(node.stroke.color)}`;
+    add(strokeAlignOf(node) === 'outside' ? 'outline' : 'border', value);
   }
 
   if (node.type === 'rect' || node.type === 'frame') {

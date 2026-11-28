@@ -11,6 +11,7 @@ import {
   multiply,
   nextSeq,
   solid,
+  strokeAlignOf,
   translation,
   type Color,
   type NodeId,
@@ -128,7 +129,7 @@ export const outlineStroke: Command = {
     const nodes = strokedShapes(editor);
     const plans: { node: (typeof nodes)[number]; stroke: PathNode }[] = [];
     for (const node of nodes) {
-      const outline = strokeOutline(ck, editor.geometry.outlineOf(node), node.stroke!);
+      const outline = strokeOutline(ck, editor.geometry.outlineOf(node), node.stroke!, strokeAlignOf(node));
       if (!outline) continue;
       const stroke = pathNode(editor, outline, IDENTITY, { fill: solid(node.stroke!.color), stroke: null });
       outline.delete();

@@ -99,6 +99,11 @@
       "vcenter": "垂直居中",
       "bottom": "底对齐",
       "toContainerOff": "多选时对齐到选区；点一下改成对齐到所在的画框或画板",
+      "keyObjectSet": "设为对齐基准",
+      "keyObjectClear": "取消对齐基准",
+      "keyObjectClearShort": "取消",
+      "keyObjectIs": "对齐基准：{{name}}（它不动，别的向它对齐）",
+      "keyObjectHint": "⌥ 单击选中的某一个，设为对齐基准",
       "toContainerOn": "多选时对齐到所在的画框或画板；点一下改回对齐到选区"
     },
     "distribute": {
@@ -134,6 +139,11 @@
       "dashPattern": "间隔",
       "dashOffset": "偏移",
       "cap": "端点",
+      "strokeAlign": "位置",
+      "strokeCenter": "居中",
+      "strokeInside": "内侧",
+      "strokeOutside": "外侧",
+      "strokeAlignOpenHint": "开放的路径分不出里外，仍然居中",
       "capButt": "平头",
       "capRound": "圆头",
       "capSquare": "方头",

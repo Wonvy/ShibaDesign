@@ -16,6 +16,22 @@ import {
 const base = { parent: 'p', index: 'a0', seq: 1 };
 
 describe('写成 CSS', () => {
+  it('外侧描边写成 outline，内侧和居中写成 border', () => {
+    const rect = (align?: 'inside' | 'outside') =>
+      createNode('rect', {
+        ...base,
+        size: [10, 10],
+        cornerRadius: 0,
+        fill: null,
+        stroke: { color: rgba(0, 0, 0), width: 2, align },
+      });
+    expect(nodeCss(rect('outside'), { width: 10, height: 10 })).toContainEqual({
+      property: 'outline',
+      value: '2px solid #000000',
+    });
+    expect(nodeCss(rect('inside'), { width: 10, height: 10 }).map((d) => d.property)).toContain('border');
+  });
+
   it('矩形：宽高、背景、边框、圆角、阴影、模糊、不透明度、混合模式', () => {
     const rect = createNode('rect', {
       ...base,

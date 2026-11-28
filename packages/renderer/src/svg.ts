@@ -7,6 +7,7 @@ import {
   dashPattern,
   gradientGeometry,
   hasShapeStyle,
+  strokeAlignOf,
   hasBoxCorners,
   rectNeedsCorners,
   invert,
@@ -50,6 +51,7 @@ import { bakeImage, bakePlan } from './bake';
 import { placeImage } from './images';
 import { clipsChildren, isPlainShape, type NodeTypeDef, type ShapeParts } from './node-types';
 import { toPathData } from './path-data';
+import { strokeOutline } from './path-ops';
 import type { PdfExportContext } from './pdf';
 import type { LoadedFace } from './text/fonts';
 import { appendRunGlyphs } from './text/outline';
@@ -602,6 +604,35 @@ class SvgExporter {
           'stroke-dashoffset': dash && stroke.dashOffset ? stroke.dashOffset : null,
         }
       : {};
+
+    // 内侧、外侧的描边：SVG 的描边只能居中，填充照常，描边那一圈算成形状另画一条按描边颜色填充的路径
+    const align = stroke ? strokeAlignOf(node) : 'center';
+    if (stroke && align !== 'center') {
+      const { ck } = this.context;
+      const out: SvgElement[] = [];
+      if (fill?.type === 'image') out.push(...this.imageFill(node, fill, geometry));
+      else if (fill)
+        out.push(
+          svgEl(geometry.tag, { ...geometry.attrs, ...this.fillAttrs(fill, this.context.geometry.localBounds(node)) }),
+        );
+      const region = strokeOutline(ck, this.context.geometry.outlineOf(node), stroke, align);
+      if (region) {
+        const data = toPathData(ck, region);
+        const evenOdd = region.getFillType() === ck.FillType.EvenOdd;
+        region.delete();
+        if (data.length > 0) {
+          out.push(
+            svgEl('path', {
+              d: svgPath(data),
+              'fill-rule': evenOdd ? 'evenodd' : null,
+              fill: svgColor(stroke.color),
+              'fill-opacity': svgOpacity(stroke.color.a),
+            }),
+          );
+        }
+      }
+      return out;
+    }
 
     // 开放路径两头有箭头：填充照常，描的是缩短过的线，箭头另画一条按描边颜色填充的路径
     const arrows = stroke ? arrowPaths(this.context.ck, node) : null;

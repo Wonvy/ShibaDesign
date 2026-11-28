@@ -6,6 +6,7 @@ import {
   dashPattern,
   gradientGeometry,
   hasShapeStyle,
+  strokeAlignOf,
   normalizeStops,
   radialEllipseMatrix,
   invert,
@@ -46,6 +47,7 @@ import type { GeometryCache } from './geometry';
 import { placeImage, type ImageCache } from './images';
 import { clipsChildren, isPlainShape, type NodeTypeDef, type NodeTypeRegistry, type ShapeParts } from './node-types';
 import { toPathData } from './path-data';
+import { strokeOutline } from './path-ops';
 import type { TextAppearances } from './text/appearance';
 import type { FontManager, LoadedFace } from './text/fonts';
 import type { TextLayouts } from './text/layout';
@@ -476,11 +478,19 @@ class PdfExporter {
     const fill = parts === 'stroke' ? null : node.fill;
     const stroke = parts !== 'fill' && node.stroke && node.stroke.width > 0 ? node.stroke : null;
     const arrows = stroke ? arrowPaths(this.c.ck, node) : null;
+    const align = stroke ? strokeAlignOf(node) : 'center';
 
     // 纯色填充加不透明的描边：用一条"填充并描边"指令，读回来还是一个对象，文件也小。
     // 描边半透明时不能这样合：PDF 规定这条指令的描边不叠在填充上，而是直接盖掉它，和画布上不一样。
-    // 有箭头时描的是缩短过的线，也不能合
-    if (fill?.type === 'solid' && stroke && !arrows && stroke.color.a >= 1 && paint.opacity >= 1) {
+    // 有箭头时描的是缩短过的线，内侧、外侧的描边写成填色的形状，也不能合
+    if (
+      fill?.type === 'solid' &&
+      stroke &&
+      !arrows &&
+      align === 'center' &&
+      stroke.color.a >= 1 &&
+      paint.opacity >= 1
+    ) {
       content.save();
       const state = this.state(fill.color.a, 1, paint.blend);
       if (state) content.graphicsState(state);
@@ -494,7 +504,16 @@ class PdfExporter {
     else if (fill?.type === 'gradient') {
       this.fillGradient(content, outline, fill, this.c.geometry.localBounds(node), paint);
     } else if (fill?.type === 'image') this.drawImageFill(content, node, fill, outline, paint);
-    if (stroke) {
+    if (stroke && align !== 'center') {
+      // 内侧、外侧的描边：PDF 的描边只能居中，把描边那一圈算成形状再填色（和画布上画出来的一样）
+      const { ck } = this.c;
+      const region = strokeOutline(ck, this.c.geometry.outlineOf(node), stroke, align);
+      if (region) {
+        const evenOdd = region.getFillType() === ck.FillType.EvenOdd;
+        this.fillPath(content, { data: toPathData(ck, region), evenOdd }, stroke.color, paint);
+        region.delete();
+      }
+    } else if (stroke) {
       content.save();
       const state = this.state(1, stroke.color.a * paint.opacity, paint.blend);
       if (state) content.graphicsState(state);

@@ -59,7 +59,15 @@ const ROTATE_SNAP = Math.PI / 12;
 const MOVE_SNAP = Math.PI / 4;
 
 type Drag =
-  | { kind: 'pending'; x: number; y: number; world: Point; collapseTo: NodeId | null }
+  | {
+      kind: 'pending';
+      x: number;
+      y: number;
+      world: Point;
+      collapseTo: NodeId | null;
+      /** ⌥ 单击多选中的某一个、没有拖动：松开时把它设为对齐基准（已经是就取消） */
+      keyToggle: NodeId | null;
+    }
   // copies：按着 Alt 拖动时复制出来的副本（原件 id → 副本 id），拖动的是副本，原件留在原处
   | {
       kind: 'move';
@@ -399,8 +407,9 @@ export function createSelectTool(): Tool {
         x: e.x,
         y: e.y,
         world: e.world,
-        // 点在多选中的某一个上且没有拖动：松开时收拢成只选它
-        collapseTo: !e.shift && !keepsInner && wasSelected && editor.selection.length > 1 ? target : null,
+        // 点在多选中的某一个上且没有拖动：松开时收拢成只选它；按着 ⌥ 时改成设为对齐基准
+        collapseTo: !e.shift && !e.alt && !keepsInner && wasSelected && editor.selection.length > 1 ? target : null,
+        keyToggle: !e.shift && e.alt && !keepsInner && wasSelected && editor.selection.length > 1 ? target : null,
       };
     },
 
@@ -639,6 +648,9 @@ export function createSelectTool(): Tool {
       editor.setSnapFeedback(null);
       if (!finished) return;
       if (finished.kind === 'pending' && finished.collapseTo) editor.select([finished.collapseTo]);
+      if (finished.kind === 'pending' && finished.keyToggle) {
+        editor.setKeyObject(editor.keyObject === finished.keyToggle ? null : finished.keyToggle);
+      }
       if (finished.kind === 'corner' && !finished.moved && finished.single) {
         // Alt 单击控件：换圆角样式
         const node = editor.store.get(finished.id);

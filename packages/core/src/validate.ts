@@ -16,7 +16,7 @@ import {
   MAX_LIST_START,
   MIN_LINE_HEIGHT,
 } from './paragraphs';
-import { ARROW_HEADS, MAX_DASH_SEGMENTS, STROKE_CAPS, STROKE_JOINS } from './stroke';
+import { ARROW_HEADS, MAX_DASH_SEGMENTS, STROKE_ALIGNS, STROKE_CAPS, STROKE_JOINS } from './stroke';
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
 
 /**
@@ -191,7 +191,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if ('stroke' in node && node.stroke !== null) {
     const stroke = node.stroke;
     if (!isObject(stroke) || !isColor(stroke.color) || !isFiniteNumber(stroke.width)) fail('stroke');
-    const { dash, dashOffset, cap, join, colorStyle, arrowStart, arrowEnd } = stroke as Record<string, unknown>;
+    const { dash, dashOffset, cap, join, align, colorStyle, arrowStart, arrowEnd } = stroke as Record<string, unknown>;
     const isArrow = (v: unknown): boolean => v === undefined || (ARROW_HEADS as readonly unknown[]).includes(v);
     if (!isArrow(arrowStart) || !isArrow(arrowEnd)) fail('stroke');
     if (
@@ -204,6 +204,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       (dashOffset !== undefined && !isFiniteNumber(dashOffset)) ||
       (cap !== undefined && !(STROKE_CAPS as readonly unknown[]).includes(cap)) ||
       (join !== undefined && !(STROKE_JOINS as readonly unknown[]).includes(join)) ||
+      (align !== undefined && !(STROKE_ALIGNS as readonly unknown[]).includes(align)) ||
       (colorStyle !== undefined && typeof colorStyle !== 'string')
     ) {
       fail('stroke');

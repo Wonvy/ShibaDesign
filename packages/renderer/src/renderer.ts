@@ -6,6 +6,7 @@ import {
   dashPattern,
   effectOutset,
   hasShapeStyle,
+  strokeAlignOf,
   invert,
   maskParts,
   multiply,
@@ -356,7 +357,9 @@ export class Renderer {
     const culls = def.children === 'none' || def.children === 'consume' || clipsChildren(def, node);
     if (viewport && culls) {
       const local = this.geometry.localBounds(node);
-      const pad = hasShapeStyle(node) && node.stroke ? node.stroke.width : 0;
+      // 外侧描边全在外面，多留一倍
+      const pad =
+        hasShapeStyle(node) && node.stroke ? node.stroke.width * (strokeAlignOf(node) === 'outside' ? 2 : 1) : 0;
       const out = effectOutset(effects);
       const padded = {
         x: local.x - pad - out.left,
@@ -497,7 +500,10 @@ function drawImageFill(fill: ImageFill, image: Image, ctx: DrawContext): void {
   colorFilter?.delete();
 }
 
-/** 默认绘制：先填充，再描边（描边居中）。parts 指定只画其中一部分（画框分两次画） */
+/**
+ * 默认绘制：先填充，再描边。parts 指定只画其中一部分（画框分两次画）。
+ * 内侧、外侧的描边：按两倍宽描，再按形状裁剪（内侧留形状里面的一半，外侧留外面的一半）
+ */
 function drawShape(node: SceneNode, ctx: DrawContext, parts: ShapeParts = 'all'): void {
   if (!hasShapeStyle(node)) return;
   const { ck, canvas, outline, paint } = ctx;
@@ -525,11 +531,19 @@ function drawShape(node: SceneNode, ctx: DrawContext, parts: ShapeParts = 'all')
   if (parts !== 'fill' && node.stroke && node.stroke.width > 0) {
     // 开放路径两头有箭头：描缩短过的线，再按描边的颜色填箭头
     const arrows = arrowPaths(ck, node);
+    const align = strokeAlignOf(node);
     paint.setStyle(ck.PaintStyle.Stroke);
-    paint.setStrokeWidth(node.stroke.width);
+    paint.setStrokeWidth(align === 'center' ? node.stroke.width : node.stroke.width * 2);
     paint.setColor(toSkColor(ck, node.stroke.color, ctx.opacity));
     const dash = applyStrokeStyle(ck, paint, node.stroke);
-    canvas.drawPath(arrows?.line ?? outline, paint);
+    if (align !== 'center') {
+      canvas.save();
+      canvas.clipPath(outline, align === 'inside' ? ck.ClipOp.Intersect : ck.ClipOp.Difference, true);
+      canvas.drawPath(outline, paint);
+      canvas.restore();
+    } else {
+      canvas.drawPath(arrows?.line ?? outline, paint);
+    }
     if (arrows) {
       paint.setStyle(ck.PaintStyle.Fill);
       paint.setPathEffect(null);

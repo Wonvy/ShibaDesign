@@ -280,6 +280,31 @@ describe('导出 SVG', () => {
     });
   });
 
+  it('内侧、外侧的描边写成一块按描边颜色填充的形状，填充照常', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        size: [100, 60],
+        cornerRadius: 0,
+        fill: solid(rgba(1, 0, 0)),
+        stroke: { color: rgba(0, 0, 1, 0.5), width: 4, align: 'outside' },
+      }),
+    );
+    const svg = await exportBoard(env);
+    expect(svg).not.toContain('stroke-width');
+    const filled = elements(svg, 'rect').concat(elements(svg, 'path'));
+    expect(filled.some((e) => e.fill === '#ff0000')).toBe(true);
+    const band = elements(svg, 'path').find((e) => e.fill === '#0000ff')!;
+    expect(band['fill-opacity']).toBe('0.5');
+    // 外侧 4 宽：外圈伸到 -4 和 104
+    const xs = band
+      .d!.match(/-?[\d.]+/g)!
+      .map(Number)
+      .filter((_, i) => i % 2 === 0);
+    expect([Math.min(...xs), Math.max(...xs)]).toEqual([-4, 104]);
+  });
+
   it('编组的不透明度写在 <g> 上（先合成再整体变淡），只有一个对象时不多包一层', async () => {
     const env = setup();
     const group = env.add(createNode('group', { ...env.on(), opacity: 0.5, transform: [1, 0, 0, 1, 10, 10] }));

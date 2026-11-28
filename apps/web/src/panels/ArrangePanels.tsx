@@ -29,6 +29,7 @@ import type { OrderMode } from '@shiba/editor';
 import { IconButton } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
 import { useEditorState } from '../editor/context';
+import { displayName } from '../names';
 import type { PanelProps } from './registry';
 
 const ALIGN: { mode: AlignMode; icon: LucideIcon }[] = [
@@ -59,41 +60,55 @@ const BOOLEAN: { op: BooleanOp; icon: LucideIcon }[] = [
   { op: 'exclude', icon: SquaresExclude },
 ];
 
-export function AlignPanel({ editor }: PanelProps): ReactNode {
+export function AlignPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const toContainer = useEditorState((s) => s.view.alignToContainer);
+  const keyId = useEditorState((s) => s.keyObject);
+  const key = keyId ? editor.store.get(keyId) : undefined;
   return (
-    <div className="button-row">
-      {ALIGN.map(({ mode, icon: Icon }) => (
+    <>
+      <div className="button-row">
+        {ALIGN.map(({ mode, icon: Icon }) => (
+          <IconButton
+            key={mode}
+            title={t(`align.${mode}`)}
+            disabled={!editor.commands.canRun('arrange.align', mode)}
+            onClick={() => editor.commands.run('arrange.align', mode)}
+          >
+            <Icon size={16} />
+          </IconButton>
+        ))}
+        <span className="row-divider" />
+        {DISTRIBUTE.map(({ mode, icon: Icon }) => (
+          <IconButton
+            key={mode}
+            title={t(`distribute.${mode}`)}
+            disabled={!editor.commands.canRun('arrange.distribute', mode)}
+            onClick={() => editor.commands.run('arrange.distribute', mode)}
+          >
+            <Icon size={16} />
+          </IconButton>
+        ))}
+        <span className="row-divider" />
         <IconButton
-          key={mode}
-          title={t(`align.${mode}`)}
-          disabled={!editor.commands.canRun('arrange.align', mode)}
-          onClick={() => editor.commands.run('arrange.align', mode)}
+          title={t(toContainer ? 'align.toContainerOn' : 'align.toContainerOff')}
+          active={toContainer}
+          onClick={() => editor.commands.run('view.toggle', 'alignToContainer')}
         >
-          <Icon size={16} />
+          <Frame size={16} />
         </IconButton>
-      ))}
-      <span className="row-divider" />
-      {DISTRIBUTE.map(({ mode, icon: Icon }) => (
-        <IconButton
-          key={mode}
-          title={t(`distribute.${mode}`)}
-          disabled={!editor.commands.canRun('arrange.distribute', mode)}
-          onClick={() => editor.commands.run('arrange.distribute', mode)}
-        >
-          <Icon size={16} />
-        </IconButton>
-      ))}
-      <span className="row-divider" />
-      <IconButton
-        title={t(toContainer ? 'align.toContainerOn' : 'align.toContainerOff')}
-        active={toContainer}
-        onClick={() => editor.commands.run('view.toggle', 'alignToContainer')}
-      >
-        <Frame size={16} />
-      </IconButton>
-    </div>
+      </div>
+      {key ? (
+        <p className="menu-hint key-object-hint">
+          {t('align.keyObjectIs', { name: displayName(key, t, editor.store) })}{' '}
+          <button type="button" className="text-btn text-btn-small" onClick={() => editor.setKeyObject(null)}>
+            {t('align.keyObjectClearShort')}
+          </button>
+        </p>
+      ) : (
+        nodes.length > 1 && <p className="menu-hint key-object-hint">{t('align.keyObjectHint')}</p>
+      )}
+    </>
   );
 }
 

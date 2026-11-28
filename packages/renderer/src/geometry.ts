@@ -5,6 +5,7 @@ import {
   applyToPoint,
   effectOutset,
   hasShapeStyle,
+  strokeAlignOf,
   invert,
   maskParts,
   transformRect,
@@ -121,7 +122,7 @@ export class GeometryCache {
             .map((c) => transformRect(c.transform, this.drawnBounds(c)))
         : [];
     if (!hasShapeStyle(node) || !node.stroke) return unionRects([bounds, ...overflow])!;
-    const stroke = strokeBounds(this.ck, this.outlineOf(node), node.stroke);
+    const stroke = strokeBounds(this.ck, this.outlineOf(node), node.stroke, strokeAlignOf(node));
     const rects = stroke ? [bounds, stroke, ...overflow] : [bounds, ...overflow];
     // 箭头伸出线的端点
     const arrows = arrowPaths(this.ck, node);
@@ -252,7 +253,10 @@ export class GeometryCache {
 
     const strokeWidth = styled && node.stroke ? node.stroke.width : 0;
     if (strokeWidth > 0 || !filled) {
-      const stroked = outline.makeStroked({ width: Math.max(strokeWidth, tolerance * 2) });
+      // 内侧、外侧的描边画在轮廓的一边，宽度按两倍算，点在另一边那一半上也算点中（只多出一个描边宽，和居中的差不多）
+      const align = styled ? strokeAlignOf(node) : 'center';
+      const width = align === 'center' ? strokeWidth : strokeWidth * 2;
+      const stroked = outline.makeStroked({ width: Math.max(width, tolerance * 2) });
       if (stroked) {
         const hit = stroked.contains(x, y);
         stroked.delete();
