@@ -671,3 +671,59 @@ describe('渐变文字', () => {
 function createTextRegistry(env: ReturnType<typeof setup>) {
   return registerBuiltinNodeTypes(new NodeTypeRegistry()).register(createTextNodeType(env.layouts, env.appearances));
 }
+
+describe('按画面上的行找开头结尾', () => {
+  it('折行的文字：Home / End 到这一行的开头、结尾，结尾不含折行处的空格；最后一行到段尾', async () => {
+    const { store, fonts, layouts } = setup();
+    const text = 'alpha beta gamma delta\nnext';
+    const node = addText(store, text, { sizing: 'fixed', size: [200, 0] });
+    await fonts.ensure(FAMILIES, text, 400);
+    const layout = layouts.get(node);
+    // 第一段折成至少两行
+    const firstParagraphLines = layout.lines.filter((l) => l.startIndex < 22);
+    expect(firstParagraphLines.length).toBeGreaterThanOrEqual(2);
+    const second = firstParagraphLines[1]!;
+    const range = layouts.lineRange(node, second.startIndex + 1);
+    expect(range.start).toBe(second.startIndex);
+    // 第一行：到折行处的空格前面
+    const first = layouts.lineRange(node, 1);
+    expect(first.start).toBe(0);
+    expect(text[first.end]).toBe(' ');
+    expect(text.slice(0, first.end).endsWith(' ')).toBe(false);
+    // 段落的最后一行到段尾（换行符前面）；第二段整段是一行
+    expect(layouts.lineRange(node, 21).end).toBe(22);
+    expect(layouts.lineRange(node, 24)).toEqual({ start: 23, end: 27 });
+  });
+});
+
+describe('上标、下标', () => {
+  it('上标的字按缩小的字号占位置、画的时候抬高：后面的字照常往后排', async () => {
+    const { store, fonts, layouts } = setup();
+    const plain = addText(store, 'mc2x');
+    const raised = addText(store, 'mc2x', { spans: [{ start: 2, end: 3, style: { script: 'super' } }] });
+    await fonts.ensure(FAMILIES, 'mc2x', 400);
+    // 没有上标时没有另外画的字
+    expect(layouts.get(plain).scripts).toHaveLength(0);
+    const layout = layouts.get(raised);
+    expect(layout.scripts).toHaveLength(1);
+    const run = layout.scripts[0]!;
+    // 字号缩小到 0.65，基线抬高 0.35 个原字号
+    expect(run.font.getSize()).toBeCloseTo(40 * 0.65, 3);
+    const baseline = layout.lines[0]!.baseline;
+    expect(run.positions[1]).toBeCloseTo(baseline - 40 * 0.35, 0);
+    // "2" 变窄了，后面的 x 往左挪：比不缩小时近
+    const width = (n: typeof plain, i: number) => layouts.caretRect(n, i + 1).x - layouts.caretRect(n, i).x;
+    expect(width(raised, 2)).toBeCloseTo(width(plain, 2) * 0.65, 0);
+    expect(width(raised, 3)).toBeCloseTo(width(plain, 3), 1);
+  });
+
+  it('下标往下降，整段都是上标时也按上标排', async () => {
+    const { store, fonts, layouts } = setup();
+    const lowered = addText(store, 'H2O', { spans: [{ start: 1, end: 2, style: { script: 'sub' } }] });
+    const all = addText(store, 'TM', { style: { ...addText(store, '').style, script: 'super' } });
+    await fonts.ensure(FAMILIES, 'H2OTM', 400);
+    const layout = layouts.get(lowered);
+    expect(layout.scripts[0]!.positions[1]).toBeCloseTo(layout.lines[0]!.baseline + 40 * 0.15, 0);
+    expect(layouts.get(all).scripts).toHaveLength(1);
+  });
+});

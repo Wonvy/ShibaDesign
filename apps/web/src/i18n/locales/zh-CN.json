@@ -323,7 +323,9 @@
       "bulletCustom": "自己输入",
       "bulletCustomHint": "输入任意一到八个字当项目符号，回车确定；清空就按层级用默认的",
       "bulletMissing": "现在的字体里没有「{{bullet}}」，会显示成方框；换一个符号，或者换成有这个字的字体",
-      "bulletAuto": "按层级（{{bullets}}）"
+      "bulletAuto": "按层级（{{bullets}}）",
+      "superscript": "上标",
+      "subscript": "下标"
     },
     "file": {
       "menu": "文件",

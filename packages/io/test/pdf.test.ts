@@ -597,8 +597,16 @@ describe('PDF 导入：文字', () => {
     const result = await convert('BT /F1 10 Tf 20 80 Td (E = mc) Tj /F1 6 Tf 4 Ts (2) Tj ET');
     expect(result.on().map((n) => asText(n).text)).toEqual(['E = mc2']);
     expect(asText(result.on()[0]).style.fontSize).toBe(10);
-    // 上标的字号记成字符级样式
-    expect(asText(result.on()[0]).spans).toEqual([{ start: 6, end: 7, style: { fontSize: 6 } }]);
+    // 比正文小、抬高了一截：认成上标（字号记正文的，画的时候按上标缩小、抬高）
+    expect(asText(result.on()[0]).spans).toEqual([{ start: 6, end: 7, style: { script: 'super' } }]);
+  });
+
+  it('降低了一截的小字认成下标；只是小一点、没有抬高降低的照旧记字号', async () => {
+    const sub = await convert('BT /F1 10 Tf 20 80 Td (H) Tj /F1 6 Tf -2 Ts (2) Tj /F1 10 Tf 0 Ts (O) Tj ET');
+    expect(sub.on().map((n) => asText(n).text)).toEqual(['H2O']);
+    expect(asText(sub.on()[0]).spans).toEqual([{ start: 1, end: 2, style: { script: 'sub' } }]);
+    const small = await convert('BT /F1 10 Tf 20 80 Td (big) Tj /F1 6 Tf (small) Tj ET');
+    expect(asText(small.on()[0]).spans).toEqual([{ start: 3, end: 8, style: { fontSize: 6 } }]);
   });
 
   it('一行里加粗、换色的词变成字符级样式；原样显示时换色的字单独成组，带着自己的颜色', async () => {

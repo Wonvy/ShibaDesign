@@ -158,6 +158,8 @@ export interface PdfTextStyleRun {
   font: PdfTextFont;
   size: number;
   fill: Color | null;
+  /** 这一段的基线比这一行的基线高多少（页面单位，往上是正的）；省略是 0。上标、下标靠它认 */
+  rise?: number;
 }
 
 /**

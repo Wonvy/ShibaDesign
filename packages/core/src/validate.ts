@@ -7,7 +7,7 @@ import { isLayoutGridList } from './layout-grid';
 import { CORNER_STYLES } from './corners';
 import { CURVE_CHANNELS, MAX_CURVE_POINTS } from './curves';
 import { MAX_GRADIENT_STOPS } from './gradient';
-import { DOCUMENT_VERSION, TEXT_ALIGNS, type DocumentData } from './model';
+import { DOCUMENT_VERSION, TEXT_ALIGNS, TEXT_SCRIPTS, type DocumentData } from './model';
 import {
   LIST_KINDS,
   MAX_BULLET_LENGTH,
@@ -350,7 +350,8 @@ function isTextStyle(style: unknown): boolean {
     isFiniteNumber(style.fontWeight) &&
     isFiniteNumber(style.lineHeight) &&
     isFiniteNumber(style.letterSpacing) &&
-    ['italic', 'underline', 'strikethrough'].every((k) => style[k] === undefined || typeof style[k] === 'boolean')
+    ['italic', 'underline', 'strikethrough'].every((k) => style[k] === undefined || typeof style[k] === 'boolean') &&
+    (style.script === undefined || style.script === 'super' || style.script === 'sub')
   );
 }
 
@@ -452,6 +453,7 @@ function isSpans(value: unknown, length: number): boolean {
     for (const key of ['italic', 'underline', 'strikethrough']) {
       if (style[key] !== undefined && typeof style[key] !== 'boolean') return false;
     }
+    if (style.script !== undefined && !(TEXT_SCRIPTS as readonly unknown[]).includes(style.script)) return false;
     if (style.color !== undefined && style.color !== null && !isColor(style.color)) return false;
   }
   return true;

@@ -842,11 +842,34 @@ function textareaCommand(textarea: HTMLTextAreaElement | null, command: 'cut' | 
   document.execCommand(command);
 }
 
+/**
+ * 右键菜单里的"粘贴"：浏览器不让网页直接触发真正的粘贴，用异步剪贴板读出来。剪贴板里有 HTML 时（别的软件、
+ * 我们自己复制的都有）做一个带着 HTML 和纯文字的粘贴事件交给文字工具，按 ⌘V 的同样规矩带着样式插进来；
+ * 读不到 HTML（浏览器不支持读、或者只有纯文字）时按纯文字插
+ */
 async function pasteIntoTextarea(textarea: HTMLTextAreaElement | null): Promise<void> {
   if (!textarea) return;
   try {
-    const text = await navigator.clipboard.readText();
+    let html = '';
+    let text: string | null = null;
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        if (item.types.includes('text/html')) html ||= await (await item.getType('text/html')).text();
+        if (item.types.includes('text/plain')) text ??= await (await item.getType('text/plain')).text();
+      }
+    } catch {
+      // 不支持 read() 的浏览器：只读纯文字
+    }
+    text ??= await navigator.clipboard.readText();
     textarea.focus({ preventScroll: true });
+    if (html) {
+      const data = new DataTransfer();
+      data.setData('text/html', html);
+      data.setData('text/plain', text);
+      const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+      // 文字工具认出来就会取消默认处理；没认出来（比如读不出字）时照纯文字插
+      if (!textarea.dispatchEvent(event)) return;
+    }
     textarea.setRangeText(text, textarea.selectionStart, textarea.selectionEnd, 'end');
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   } catch {

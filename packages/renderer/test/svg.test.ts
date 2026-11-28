@@ -1042,3 +1042,16 @@ describe('导出 SVG：渐变描边和渐变文字', () => {
     expect(spans.some((s) => 'fill-opacity' in s)).toBe(false);
   });
 });
+
+describe('导出 SVG：上标', () => {
+  it('上标的字字号缩小、y 往上挪 0.35 个原字号，其余的字在原来的基线上', async () => {
+    const env = setup();
+    text(env, 'mc2', { spans: [{ start: 2, end: 3, style: { script: 'super' } }] });
+    const svg = await exportBoard(env);
+    const spans = elements(svg, 'tspan');
+    const two = spans.find((s) => svgSpanText(svg, spans.indexOf(s)) === '2')!;
+    const rest = spans.find((s) => svgSpanText(svg, spans.indexOf(s)).startsWith('m'))!;
+    expect(Number(two['font-size'])).toBeCloseTo(20 * 0.65, 3);
+    expect(Number(rest.y) - Number(two.y)).toBeCloseTo(20 * 0.35, 1);
+  });
+});

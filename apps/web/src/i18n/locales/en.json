@@ -323,7 +323,9 @@
       "bulletCustom": "Custom",
       "bulletCustomHint": "Type any one to eight characters as the bullet and press Enter; clear it to use the default for the level",
       "bulletMissing": "The current fonts have no “{{bullet}}”, so it shows as a box; pick another bullet or a font that has it",
-      "bulletAuto": "By level ({{bullets}})"
+      "bulletAuto": "By level ({{bullets}})",
+      "superscript": "Superscript",
+      "subscript": "Subscript"
     },
     "file": {
       "menu": "File",

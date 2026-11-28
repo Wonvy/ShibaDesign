@@ -413,7 +413,13 @@ export interface TextStyle {
   underline?: boolean;
   /** 删除线。省略表示没有 */
   strikethrough?: boolean;
+  /** 上标、下标。省略表示正常。见 text-spans.ts 的 scriptShift */
+  script?: 'super' | 'sub';
 }
+
+/** 上标、下标：normal 正常，super 上标，sub 下标 */
+export const TEXT_SCRIPTS = ['normal', 'super', 'sub'] as const;
+export type TextScript = (typeof TEXT_SCRIPTS)[number];
 
 /** 可以按字符单独设置的样式项。整段的默认值来自文本节点的 style 和 fill */
 export interface CharacterStyle {
@@ -426,6 +432,8 @@ export interface CharacterStyle {
   letterSpacing: number;
   /** 文字颜色；null 表示不画 */
   color: Color | null;
+  /** 上标、下标：字号缩小、基线抬高或降低，字的位置照常往后排 */
+  script: TextScript;
 }
 
 /**

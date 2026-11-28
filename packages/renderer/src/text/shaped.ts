@@ -1,5 +1,12 @@
 import type { CanvasKit, GlyphRun as SkGlyphRun, Paragraph, Typeface } from 'canvaskit-wasm';
-import { hasLiveAppearance, styleOfChar, type CharacterStyle, type Color, type TextNode } from '@shiba/core';
+import {
+  hasLiveAppearance,
+  scriptShift,
+  styleOfChar,
+  type CharacterStyle,
+  type Color,
+  type TextNode,
+} from '@shiba/core';
 import type { TextAppearances } from './appearance';
 import type { FontManager, LoadedFace } from './fonts';
 import { toText, type TextLayouts } from './layout';
@@ -144,13 +151,16 @@ export class TextShaper {
         const families = [style.fontFamily.latin, style.fontFamily.cjk];
         const names = fonts.resolve(families, chars.join(''), style.fontWeight, style.italic).names;
         const face = this.identify(run, chars.join(''), names, families, style.fontWeight, style.italic);
-        const lines = style.underline || style.strikethrough ? decorationLines(ck, run, style, dx, lineBaseline) : [];
+        // 上标、下标：字形（排版时已经按缩小的字号排了）、下划线一起抬高或降低一截，和画布上一样
+        const shift = scriptShift(style.script, style.fontSize);
+        const lines =
+          style.underline || style.strikethrough ? decorationLines(ck, run, style, dx, lineBaseline + shift) : [];
         typeface?.delete();
         if (!face) return 'raster';
         const positions = Float32Array.from(run.positions.subarray(0, count * 2));
         for (let i = 0; i < count; i++) {
           positions[i * 2] = positions[i * 2]! + dx;
-          positions[i * 2 + 1] = positions[i * 2 + 1]! + dy;
+          positions[i * 2 + 1] = positions[i * 2 + 1]! + dy + shift;
         }
         runs.push({
           face,

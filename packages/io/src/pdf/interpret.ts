@@ -1155,12 +1155,17 @@ class Interpreter {
       if (joinable) {
         const spaced = gap > size * SPACE_GAP && !previous.text.endsWith(' ') && !item.text.startsWith(' ');
         if (spaced) previous.styles[previous.styles.length - 1]!.length += 1;
-        previous.styles.push(...item.styles);
+        // 接上来的这段比这一行的基线高多少（页面坐标 y 向下，往上是正的）
+        const rise = dx * previous.dirY - dy * previous.dirX;
         if (item.size > previous.size * 1.02) {
-          // 后面接上来的字更大：这一行的字号和基线以大字为准（前面那段可能是上标或小字）
+          // 后面接上来的字更大：这一行的字号和基线以大字为准（前面那段可能是上标或小字），前面那些段的高低跟着换算
+          for (const style of previous.styles) style.rise = (style.rise ?? 0) - rise;
+          previous.styles.push(...item.styles);
           previous.size = item.size;
           previous.x = item.x - previous.dirX * along;
           previous.y = item.y - previous.dirY * along;
+        } else {
+          previous.styles.push(...item.styles.map((style) => ({ ...style, rise: (style.rise ?? 0) + rise })));
         }
         previous.text += (spaced ? ' ' : '') + item.text;
         for (const glyph of item.glyphs) previous.glyphs.push(glyph);

@@ -1,8 +1,10 @@
-import type { Canvas, CanvasKit, FontWeight, LineMetrics, Paragraph } from 'canvaskit-wasm';
+import type { Canvas, CanvasKit, Font, FontWeight, LineMetrics, Paint, Paragraph, Typeface } from 'canvaskit-wasm';
 import {
   AUTO_SPACE_EM,
+  SCRIPT_SCALE,
   autoSpaceGaps,
   baseCharacterStyle,
+  scriptShift,
   listMarkers,
   paragraphGeometry,
   paragraphRanges,
@@ -110,6 +112,20 @@ export interface TextLayout {
   lineHeights: number[];
   /** 还有字体没加载完，当前结果可能缺字；加载完会自动重排 */
   pending: boolean;
+  /**
+   * 上标、下标的字：排版时按缩小的字号、透明的颜色占好位置（后面的字照常往后排，光标、选区都对），
+   * 画的时候再按这里记的字形抬高或降低一截画出来。排版引擎没有"基线偏移"，只能这样做
+   */
+  scripts: ScriptRun[];
+}
+
+/** 一段上标或下标的字：字形、位置（本地坐标，已经挪过）、字体和颜色 */
+export interface ScriptRun {
+  font: Font;
+  typeface: Typeface | null;
+  glyphs: Uint16Array;
+  positions: Float32Array;
+  paint: Paint;
 }
 
 /** 把排好的文本画到画布上，原点是文本框的左上角 */
@@ -118,12 +134,18 @@ export function drawTextLayout(canvas: Canvas, layout: TextLayout): void {
     canvas.drawParagraph(block.paragraph, block.x, block.y);
     if (block.marker) canvas.drawParagraph(block.marker.paragraph, block.marker.x, block.marker.y);
   }
+  for (const run of layout.scripts) canvas.drawGlyphs(run.glyphs, run.positions, 0, 0, run.font, run.paint);
 }
 
 function disposeLayout(layout: TextLayout): void {
   for (const block of layout.blocks) {
     block.paragraph.delete();
     block.marker?.paragraph.delete();
+  }
+  for (const run of layout.scripts) {
+    run.font.delete();
+    run.typeface?.delete();
+    run.paint.delete();
   }
 }
 
@@ -308,6 +330,22 @@ export class TextLayouts {
     const middle = layout.lineTops[target]! + layout.lineHeights[target]! / 2;
     const pos = targetBlock.paragraph.getGlyphPositionAtCoordinate(x - targetBlock.x, middle - targetBlock.y).pos;
     return toText(targetBlock, pos);
+  }
+
+  /**
+   * 某个字符位置所在的那一行（按画面上折出来的行，不是按换行符分的段）的开头和结尾，Home / End 用。
+   * 结尾不含行尾折行处的空格（光标放在空格后面会显示到下一行的开头）；段落的最后一行到这一段的末尾
+   */
+  lineRange(node: TextNode, offset: number): { start: number; end: number } {
+    const layout = this.get(node);
+    const block = blockAt(layout.blocks, offset);
+    const line = lineAt(block.lines, toEngine(block, offset));
+    if (!line) return { start: block.start, end: block.end };
+    const last = line.lineNumber === block.lines.length - 1;
+    return {
+      start: toText(block, line.startIndex),
+      end: last ? block.end : Math.max(toText(block, line.startIndex), toText(block, line.endExcludingWhitespaces)),
+    };
   }
 
   /** 某个字符位置所在的词，双击选词用 */
@@ -522,7 +560,50 @@ export class TextLayouts {
       blocks.push(block);
       y += height;
     });
-    return { blocks, width, height: y, lines, lineTops, lineHeights, pending };
+    const scripts = runs.some((run) => run.style.script !== 'normal') ? this.scriptRuns(node, blocks) : [];
+    return { blocks, width, height: y, lines, lineTops, lineHeights, pending, scripts };
+  }
+
+  /** 排好以后找出上标、下标的字（见 TextLayout.scripts）：按排版引擎给的字形和位置，挪到抬高或降低以后的地方 */
+  private scriptRuns(node: TextNode, blocks: readonly TextBlock[]): ScriptRun[] {
+    const { ck } = this;
+    const out: ScriptRun[] = [];
+    for (const block of blocks) {
+      // 交给排版引擎的文字：占位符（首行缩进、中英文空隙）各占一个位置
+      let text = node.text.slice(block.start, block.end);
+      for (const at of [...(block.shift > 0 ? [0] : []), ...block.gaps])
+        text = `${text.slice(0, at)}\ufffc${text.slice(at)}`;
+      const toUtf16 = utf8ToUtf16(text);
+      for (const line of block.paragraph.getShapedLines()) {
+        for (const run of line.runs) {
+          const typeface = run.typeface as Typeface | null;
+          const count = run.glyphs.length;
+          const first = toUtf16.get(run.offsets[0]!);
+          const style = count > 0 && first !== undefined ? styleOfChar(node, toText(block, first)) : null;
+          if (!style || style.script === 'normal' || !style.color) {
+            typeface?.delete();
+            continue;
+          }
+          const shift = scriptShift(style.script, style.fontSize);
+          const positions = Float32Array.from(run.positions.subarray(0, count * 2));
+          for (let i = 0; i < count; i++) {
+            positions[i * 2] = positions[i * 2]! + block.x;
+            positions[i * 2 + 1] = positions[i * 2 + 1]! + block.y + shift;
+          }
+          const paint = new ck.Paint();
+          paint.setAntiAlias(true);
+          paint.setColor(toSkColor(ck, style.color));
+          out.push({
+            font: new ck.Font(typeface, run.size),
+            typeface,
+            glyphs: Uint16Array.from(run.glyphs.subarray(0, count)),
+            positions,
+            paint,
+          });
+        }
+      }
+    }
+    return out;
   }
 
   /** 列表符号：用这一段第一个字的样式（不带下划线、删除线），右边缘对齐到 right，基线和第一行对齐 */
@@ -558,11 +639,13 @@ export class TextLayouts {
     const { ck } = this;
     const decoration =
       (style.underline ? ck.UnderlineDecoration : 0) | (style.strikethrough ? ck.LineThroughDecoration : 0);
-    const color = style.color ? toSkColor(ck, style.color) : ck.TRANSPARENT;
+    // 上标、下标：按缩小的字号占位置，画成透明的，真正的字形另外抬高或降低画（见 TextLayout.scripts）
+    const script = style.script !== 'normal';
+    const color = style.color && !script ? toSkColor(ck, style.color) : ck.TRANSPARENT;
     return {
       color,
       fontFamilies: families,
-      fontSize: style.fontSize,
+      fontSize: script ? style.fontSize * SCRIPT_SCALE : style.fontSize,
       fontStyle: {
         weight: toSkWeight(ck, style.fontWeight),
         slant: style.italic ? ck.FontSlant.Italic : ck.FontSlant.Upright,
@@ -669,4 +752,19 @@ function toSkWeight(ck: CanvasKit, weight: number): FontWeight {
     if (Math.abs(entry[0] - weight) < Math.abs(best[0] - weight)) best = entry;
   }
   return best[1];
+}
+
+/** UTF-8 字节偏移 → JavaScript 字符串下标。排版引擎给的字符位置是前者 */
+function utf8ToUtf16(text: string): Map<number, number> {
+  const map = new Map<number, number>();
+  let bytes = 0;
+  let index = 0;
+  for (const char of text) {
+    map.set(bytes, index);
+    const cp = char.codePointAt(0)!;
+    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    index += char.length;
+  }
+  map.set(bytes, index);
+  return map;
 }

@@ -849,12 +849,21 @@ export class PdfDocumentBuilder {
       if (!style) {
         // 字号只差一点点的是同一个字号，免得浮点误差造出一堆区间
         const runSize = Math.abs(run.size - size) <= size * 0.02 ? size : round(run.size);
+        // 比正文小、基线抬高（降低）了一截的是上标（下标）：字号记正文的，画的时候按上标缩小、抬高
+        const rise = run.rise ?? 0;
+        const script =
+          run.size < size * 0.9 && Math.abs(rise) > size * 0.12
+            ? rise > 0
+              ? ('super' as const)
+              : ('sub' as const)
+            : null;
         style = {
           fontFamily: this.fonts[fontCategory(run.font)],
           fontWeight: fontWeight(run.font),
           italic: fontItalic(run.font),
-          fontSize: runSize,
+          fontSize: script ? size : runSize,
           color: run.fill ?? node.fill?.color ?? null,
+          ...(script ? { script } : {}),
         };
         memo.set(run, style);
       }

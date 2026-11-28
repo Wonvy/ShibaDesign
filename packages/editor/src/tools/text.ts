@@ -9,9 +9,12 @@ import {
   paragraphRanges,
   paragraphsAfterEdit,
   copyTextRange,
+  paragraphStyles,
   parseTextClipboard,
+  parseTextHtml,
   pasteTextClipboard,
   TEXT_CLIPBOARD_MIME,
+  textClipboardHtml,
   rangeParagraphStyle,
   rangeStyle,
   setCharacterStyle,
@@ -395,6 +398,19 @@ export function registerTextTool(editor: Editor): void {
     refresh();
   };
 
+  /** 光标到这一行（画面上的行）的开头或结尾；Shift 时扩展选区 */
+  const moveToLineEdge = (edge: 'start' | 'end', extend: boolean): void => {
+    const node = nodeOf();
+    if (!session || !node) return;
+    const { anchor, focus } = readSelection(session.textarea);
+    const range = editor.textLayouts.lineRange(node, focus);
+    const next = edge === 'start' ? range.start : range.end;
+    writeSelection(session.textarea, extend ? anchor : next, next);
+    session.desiredX = null;
+    sealTyping();
+    refresh();
+  };
+
   const onKeyDown = (event: KeyboardEvent): void => {
     // 输入法组字期间的按键全部留给输入法
     if (!session || event.isComposing || event.keyCode === 229) return;
@@ -414,6 +430,14 @@ export function registerTextTool(editor: Editor): void {
       if (key === 'y' || event.shiftKey) editor.store.redo();
       else editor.store.undo();
       syncFromDocument();
+      return;
+    }
+    // Home / End（Mac 上还有 ⌘← / ⌘→）：到画面上这一行的开头、结尾。隐藏的输入框不知道我们怎么折行，交给它会到整段的开头结尾
+    const toLineStart = event.key === 'Home' || (event.metaKey && event.key === 'ArrowLeft');
+    const toLineEnd = event.key === 'End' || (event.metaKey && event.key === 'ArrowRight');
+    if ((toLineStart || toLineEnd) && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      moveToLineEdge(toLineEnd ? 'end' : 'start', event.shiftKey);
       return;
     }
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !mod && !event.altKey) {
@@ -517,6 +541,8 @@ export function registerTextTool(editor: Editor): void {
       event.preventDefault();
       event.clipboardData.setData('text/plain', clip.text);
       event.clipboardData.setData(TEXT_CLIPBOARD_MIME, JSON.stringify(clip));
+      // 别的软件（文档、网页编辑器、邮件）读 HTML：字体、字号、粗细、颜色这些带过去
+      event.clipboardData.setData('text/html', textClipboardHtml(clip));
       if (cut) {
         textarea.setRangeText('', Math.min(anchor, focus), Math.max(anchor, focus), 'start');
         syncText();
@@ -528,12 +554,23 @@ export function registerTextTool(editor: Editor): void {
       'paste',
       (event) => {
         const node = nodeOf();
+        if (!session || !node) return;
+        const { anchor, focus } = readSelection(textarea);
+        // 先认自己的格式；没有时读别的软件的 HTML（只认几种样式，字体字号和段落样式按粘贴处的）；都没有交给输入框按纯文字
         const raw = event.clipboardData?.getData(TEXT_CLIPBOARD_MIME);
-        if (!session || !node || !raw) return;
-        const clip = parseTextClipboard(raw);
+        const html = raw ? '' : (event.clipboardData?.getData('text/html') ?? '');
+        const from = Math.min(anchor, focus);
+        const clip = raw
+          ? parseTextClipboard(raw)
+          : html
+            ? parseTextHtml(
+                html,
+                session.typing?.at === focus ? session.typing.style : styleAtCaret(node, from),
+                paragraphStyles(node)[paragraphIndexAt(node.text, from)]!,
+              )
+            : null;
         if (!clip) return;
         event.preventDefault();
-        const { anchor, focus } = readSelection(textarea);
         sealTyping();
         const result = pasteTextClipboard(node, anchor, focus, clip);
         editor.store.transact('paste', (tx) =>

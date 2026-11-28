@@ -6,6 +6,8 @@ import {
   ListIndentIncrease,
   ListOrdered,
   Strikethrough,
+  Subscript,
+  Superscript,
   TextAlignCenter,
   TextAlignEnd,
   TextAlignJustify,
@@ -61,6 +63,11 @@ const ALIGN: { align: TextAlign; icon: LucideIcon; labelKey: string }[] = [
 function shortcut(key: string, shift = false): string {
   return formatShortcut(`mod+${shift ? 'shift+' : ''}${key.toLowerCase()}`);
 }
+
+const SCRIPTS: { script: 'super' | 'sub'; icon: LucideIcon; labelKey: string }[] = [
+  { script: 'super', icon: Superscript, labelKey: 'text.superscript' },
+  { script: 'sub', icon: Subscript, labelKey: 'text.subscript' },
+];
 
 const TOGGLES: { key: TextToggle; icon: LucideIcon; labelKey: string; shortcut: string }[] = [
   { key: 'bold', icon: Bold, labelKey: 'text.bold', shortcut: shortcut('B') },
@@ -248,6 +255,18 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
               title={`${t(labelKey)} (${keys})`}
               active={active(key)}
               onClick={() => editor.commands.run('text.toggle', key)}
+            >
+              <Icon size={15} />
+            </IconButton>
+          ))}
+          <span className="row-divider" />
+          {/* 上标、下标：再点一次回到正常 */}
+          {SCRIPTS.map(({ script, icon: Icon, labelKey }) => (
+            <IconButton
+              key={script}
+              title={t(labelKey)}
+              active={!mixed.has('script') && style.script === script}
+              onClick={() => setChars({ script: style.script === script ? 'normal' : script }, { refocus: true })}
             >
               <Icon size={15} />
             </IconButton>

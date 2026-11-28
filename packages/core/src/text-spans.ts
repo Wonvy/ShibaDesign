@@ -1,4 +1,12 @@
-import { solid, type CharacterStyle, type Color, type NodePatch, type TextNode, type TextSpan } from './model';
+import {
+  solid,
+  type CharacterStyle,
+  type Color,
+  type NodePatch,
+  type TextNode,
+  type TextScript,
+  type TextSpan,
+} from './model';
 
 /**
  * 字符级样式。
@@ -19,7 +27,19 @@ export const CHARACTER_STYLE_KEYS = [
   'strikethrough',
   'letterSpacing',
   'color',
+  'script',
 ] as const satisfies readonly (keyof CharacterStyle)[];
+
+/** 上标、下标画多大（字号的倍数） */
+export const SCRIPT_SCALE = 0.65;
+/** 上标的基线抬高、下标的基线降低多少（原来字号的倍数） */
+export const SUPER_RISE = 0.35;
+export const SUB_DROP = 0.15;
+
+/** 上标、下标的基线往下挪多少（负的是往上），fontSize 是原来的字号 */
+export function scriptShift(script: TextScript, fontSize: number): number {
+  return script === 'super' ? -SUPER_RISE * fontSize : script === 'sub' ? SUB_DROP * fontSize : 0;
+}
 
 type Key = (typeof CHARACTER_STYLE_KEYS)[number];
 type Override = Partial<CharacterStyle>;
@@ -37,6 +57,7 @@ export function baseCharacterStyle(node: Pick<TextNode, 'style' | 'fill'>): Char
     strikethrough: style.strikethrough ?? false,
     letterSpacing: style.letterSpacing,
     color: node.fill?.color ?? null,
+    script: style.script ?? 'normal',
   };
 }
 
@@ -261,6 +282,9 @@ export function setBaseStyle(node: Source, patch: Override): NodePatch {
     else if (key === 'italic' || key === 'underline' || key === 'strikethrough') {
       if (value) style[key] = true;
       else delete style[key];
+    } else if (key === 'script') {
+      if (value === 'super' || value === 'sub') style.script = value;
+      else delete style.script;
     } else (style as Record<string, unknown>)[key] = value;
   }
   const keys = CHARACTER_STYLE_KEYS.filter((key) => patch[key] !== undefined);
