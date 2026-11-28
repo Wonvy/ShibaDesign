@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CURVE_CHANNELS,
@@ -62,7 +62,8 @@ function histogramPath(bins: ArrayLike<number>): string {
 /**
  * 曲线编辑器：上面选通道（RGB 是总曲线），下面是曲线，后面衬着这个通道的直方图（RGB 时是亮度）。
  * 在空白处按下添加一个控制点并接着拖；拖控制点改它的位置（不会越过左右的邻居）；双击控制点删掉它（两端的点删不掉）。
- * 拖动时连续调用 onChange(…, true)，松手后调用 onCommit，整个拖动是一步撤销。
+ * 点中（或者新加）的控制点是当前点：方向键挪它（一次一级，Shift 十级），⌫ 删掉，Tab / Shift+Tab 换到下一个 / 上一个点。
+ * 拖动时连续调用 onChange(…, true)，松手后调用 onCommit，整个拖动是一步撤销；按住方向键连续挪也是一步。
  * 曲线变回直线时那个通道从文档里去掉，全都是直线时整个字段去掉
  */
 export function CurveEditor(props: {
@@ -75,6 +76,10 @@ export function CurveEditor(props: {
   const { t } = useTranslation();
   const { curves, histogram, onChange, onCommit } = props;
   const [channel, setChannel] = useState<CurveChannel>('rgb');
+  /** 当前点（键盘操作的对象）；换通道时清掉 */
+  const [active, setActive] = useState<number | null>(null);
+  /** 方向键挪动中（松开时提交成一步撤销） */
+  const nudging = useRef(false);
   const svgRef = useRef<SVGSVGElement>(null);
   /** 正在拖的控制点；拖动过程中文档会变，所以在按下时记下整条曲线，按它来改 */
   const drag = useRef<{ index: number; points: CurvePoint[] } | null>(null);
@@ -114,8 +119,56 @@ export function CurveEditor(props: {
       write(next, true);
     }
     drag.current = { index, points: next };
+    setActive(index);
     event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus({ preventScroll: true });
     event.preventDefault();
+  };
+
+  const onKeyDown = (event: KeyboardEvent<SVGSVGElement>): void => {
+    // 焦点在曲线上时，方向键、删除键归曲线管：不能再传到画布的快捷键（那边会挪动、删掉选中的对象）
+    if (event.key.startsWith('Arrow') || event.key === 'Delete' || event.key === 'Backspace') {
+      event.stopPropagation();
+    }
+    const index = active !== null && active < points.length ? active : null;
+    if (index === null) return;
+    if (event.key === 'Tab') {
+      const next = index + (event.shiftKey ? -1 : 1);
+      // 到头了就让焦点照常离开
+      if (next < 0 || next >= points.length) return;
+      setActive(next);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (index <= 0 || index >= points.length - 1) return;
+      event.preventDefault();
+      setActive(index - 1);
+      remove(index);
+      return;
+    }
+    const step = (event.shiftKey ? 10 : 1) / 255;
+    const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+    const dy = event.key === 'ArrowDown' ? -step : event.key === 'ArrowUp' ? step : 0;
+    if (dx === 0 && dy === 0) return;
+    event.preventDefault();
+    const point = points[index]!;
+    const prev = points[index - 1];
+    const after = points[index + 1];
+    const x = Math.max(prev ? prev.x + GAP : 0, Math.min(after ? after.x - GAP : 1, point.x + dx));
+    const y = Math.max(0, Math.min(1, point.y + dy));
+    nudging.current = true;
+    write(
+      points.map((p, i) => (i === index ? { x, y } : p)),
+      true,
+    );
+  };
+
+  const onKeyUp = (event: KeyboardEvent<SVGSVGElement>): void => {
+    if (!nudging.current || !event.key.startsWith('Arrow')) return;
+    nudging.current = false;
+    onCommit();
   };
 
   const onPointerMove = (event: PointerEvent<SVGSVGElement>): void => {
@@ -160,7 +213,10 @@ export function CurveEditor(props: {
               role="radio"
               aria-checked={channel === c}
               className={channel === c ? 'is-active' : ''}
-              onClick={() => setChannel(c)}
+              onClick={() => {
+                setChannel(c);
+                setActive(null);
+              }}
             >
               {t(`curves.${c}`)}
             </button>
@@ -188,6 +244,9 @@ export function CurveEditor(props: {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
         onDoubleClick={(event) => remove(nearest(position(event)))}
       >
         <rect className="curve-area" x={0} y={0} width={SIZE} height={SIZE} />
@@ -211,7 +270,7 @@ export function CurveEditor(props: {
         <path className="curve-line" d={curvePath(points)} stroke={CHANNEL_COLORS[channel]} />
         {points.map((point, i) => {
           const [x, y] = toSvg(point);
-          return <circle key={i} className="curve-point" cx={x} cy={y} r={4} />;
+          return <circle key={i} className={`curve-point${i === active ? ' is-active' : ''}`} cx={x} cy={y} r={4} />;
         })}
       </svg>
       <p className="menu-hint">{t('curves.hint')}</p>

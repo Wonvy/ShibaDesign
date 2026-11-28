@@ -415,7 +415,7 @@
       "blue": "Blue",
       "reset": "Reset",
       "label": "{{channel}} curve",
-      "hint": "Press on an empty spot to add a point and drag it; drag points to adjust; double-click a point to remove it"
+      "hint": "Press on an empty spot to add a point and drag it; drag points to adjust; double-click a point to remove it. The selected point moves with the arrow keys (Shift for 10 steps); ⌫ removes it, Tab selects the next one"
     },
     "imagePreset": {
       "mono": "Mono",
@@ -1201,6 +1201,12 @@
       "none": "None",
       "edit": "Click to change; Backspace removes it",
       "reset": "Restore defaults",
+      "export": "Export…",
+      "exportHint": "Save your customized shortcuts to a file to import on another computer",
+      "import": "Import…",
+      "importHint": "Load shortcuts from an exported file (replaces your current customizations)",
+      "imported": "Imported {{count}} shortcuts",
+      "importFailed": "This file isn't an exported shortcut set; nothing was imported",
       "moved": "Took the shortcut from “{{name}}”",
       "merged": "Grouped shortcuts can’t be changed here"
     },

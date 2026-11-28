@@ -2,7 +2,8 @@ import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type React
 import { useTranslation } from 'react-i18next';
 import { bindingId, keyOf, type KeyOverride } from '@shiba/editor';
 import { useEditor } from '../editor/context';
-import { saveOverrides } from '../shortcuts';
+import { download, pickFiles } from '../files';
+import { overridesFile, parseOverridesFile, saveOverrides } from '../shortcuts';
 import { formatShortcut } from '../ui/shortcut';
 import { COMMAND_GROUPS, commandGroup, labelKeyFor } from './labels';
 import { openOverlay } from './overlays';
@@ -188,6 +189,43 @@ export function ShortcutSheet(): ReactNode {
             }}
           >
             {t('shortcuts.reset')}
+          </button>
+          <button
+            type="button"
+            className="text-btn"
+            disabled={editor.keymap.getOverrides().length === 0}
+            title={t('shortcuts.exportHint')}
+            onClick={() =>
+              download(
+                'shiba-shortcuts.json',
+                new TextEncoder().encode(overridesFile(editor.keymap.getOverrides())),
+                'application/json',
+              )
+            }
+          >
+            {t('shortcuts.export')}
+          </button>
+          <button
+            type="button"
+            className="text-btn"
+            title={t('shortcuts.importHint')}
+            onClick={() => {
+              void (async () => {
+                const [file] = await pickFiles('.json,application/json', false);
+                if (!file) return;
+                const parsed =
+                  file.size > 1_000_000 ? null : parseOverridesFile(await file.text(), (c) => editor.commands.has(c));
+                if (!parsed) {
+                  setNote(t('shortcuts.importFailed'));
+                  return;
+                }
+                saveOverrides(editor, parsed);
+                setNote(t('shortcuts.imported', { count: parsed.length }));
+                setVersion((v) => v + 1);
+              })();
+            }}
+          >
+            {t('shortcuts.import')}
           </button>
           <button type="button" className="text-btn" onClick={close}>
             {t('menu.close')}

@@ -136,7 +136,7 @@ function toBuffer(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(bytes);
 }
 
-function download(name: string, bytes: Uint8Array, mime: string): void {
+export function download(name: string, bytes: Uint8Array, mime: string): void {
   const url = URL.createObjectURL(new Blob([toBuffer(bytes)], { type: mime }));
   const link = document.createElement('a');
   link.href = url;
