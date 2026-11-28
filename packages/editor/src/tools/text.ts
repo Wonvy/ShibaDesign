@@ -8,6 +8,10 @@ import {
   paragraphIndexAt,
   paragraphRanges,
   paragraphsAfterEdit,
+  copyTextRange,
+  parseTextClipboard,
+  pasteTextClipboard,
+  TEXT_CLIPBOARD_MIME,
   rangeParagraphStyle,
   rangeStyle,
   setCharacterStyle,
@@ -496,6 +500,49 @@ export function registerTextTool(editor: Editor): void {
     textarea.addEventListener('select', refresh, options);
     textarea.addEventListener('focus', refresh, options);
     textarea.addEventListener('blur', () => editor.requestRender(), options);
+    // 复制、剪切时带上样式；粘贴时认得这份格式就带着样式插进来，否则交给输入框按纯文字处理（见 core 的 text-clipboard.ts）
+    const onCopy = (event: ClipboardEvent, cut: boolean): void => {
+      const node = nodeOf();
+      if (!session || !node || !event.clipboardData) return;
+      const { anchor, focus } = readSelection(textarea);
+      if (anchor === focus) return;
+      const clip = copyTextRange(node, anchor, focus);
+      event.preventDefault();
+      event.clipboardData.setData('text/plain', clip.text);
+      event.clipboardData.setData(TEXT_CLIPBOARD_MIME, JSON.stringify(clip));
+      if (cut) {
+        textarea.setRangeText('', Math.min(anchor, focus), Math.max(anchor, focus), 'start');
+        syncText();
+      }
+    };
+    textarea.addEventListener('copy', (event) => onCopy(event, false), options);
+    textarea.addEventListener('cut', (event) => onCopy(event, true), options);
+    textarea.addEventListener(
+      'paste',
+      (event) => {
+        const node = nodeOf();
+        const raw = event.clipboardData?.getData(TEXT_CLIPBOARD_MIME);
+        if (!session || !node || !raw) return;
+        const clip = parseTextClipboard(raw);
+        if (!clip) return;
+        event.preventDefault();
+        const { anchor, focus } = readSelection(textarea);
+        sealTyping();
+        const result = pasteTextClipboard(node, anchor, focus, clip);
+        editor.store.transact('paste', (tx) =>
+          tx.update(node.id, { text: result.text, spans: result.spans, paragraphs: result.paragraphs }),
+        );
+        editor.store.sealHistory();
+        textarea.value = result.text;
+        writeSelection(textarea, result.caret, result.caret);
+        session.typing = null;
+        session.typed = true;
+        session.changed = true;
+        session.desiredX = null;
+        refresh();
+      },
+      options,
+    );
     textarea.addEventListener(
       'compositionstart',
       () => {
