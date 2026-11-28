@@ -5,11 +5,7 @@ import {
   instanceNodes,
   keysBetween,
   nextSeq,
-  rgba,
   translation,
-  type Color,
-  type ColorRole,
-  type ColorStyleDef,
   type DocumentData,
   type Fill,
   type GradientFill,
@@ -19,9 +15,11 @@ import {
   type SolidFill,
   type TextAlign,
   type TextRole,
-  type TextStyle,
-  type TextStyleDef,
 } from '@shiba/core';
+import { colorOf, hex, textOf, theme, type, type TemplateDef, type Theme, type Translate } from './kit';
+import { CARDS, DASHBOARD, LANDING, SETTINGS } from './screens';
+
+export type { TemplateDef } from './kit';
 
 /**
  * 内置的设计模板。每个模板是一个函数，按当前语言生成一份文档：示例文字来自语言包，
@@ -32,77 +30,10 @@ import {
  * 页脚做成组件，主组件放在画板外面（导出时不会带上），每页放一个实例。
  *
  * 新增模板：在 BUILTIN_TEMPLATES 里加一项，再到两个语言包的 template 下加名字、说明和示例文字。
+ * 界面模板（设置页、卡片列表、仪表盘、落地页）在 screens.ts，配色和样式的小工具在 kit.ts。
  */
 
-type Translate = (key: string) => string;
-
-export interface TemplateDef {
-  id: string;
-  /** 演示稿：打开后进幻灯片视图 */
-  slides: boolean;
-  build(t: Translate): DocumentData;
-}
-
 const GAP = 80;
-
-interface Palette {
-  background: Color;
-  text: Color;
-  accent: Color;
-  muted: Color;
-}
-
-type TypeScale = Record<TextRole, TextStyle>;
-
-interface Theme {
-  colors: ColorStyleDef[];
-  texts: TextStyleDef[];
-}
-
-function hex(value: string, a = 1): Color {
-  const n = Number.parseInt(value.slice(1), 16);
-  return rgba(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, a);
-}
-
-function type(
-  latin: string,
-  cjk: string,
-  fontSize: number,
-  fontWeight: number,
-  lineHeight: number,
-  letterSpacing = 0,
-): TextStyle {
-  return { fontFamily: { latin, cjk }, fontSize, fontWeight, lineHeight, letterSpacing };
-}
-
-/** 一套带用途的颜色样式和文字样式。id 在一份文档里不重复就行，模板里用固定的 */
-function theme(t: Translate, palette: Palette, scale: TypeScale): Theme {
-  const colorRoles: ColorRole[] = ['background', 'text', 'accent', 'muted'];
-  const textRoles: TextRole[] = ['title', 'subtitle', 'body', 'caption'];
-  return {
-    colors: colorRoles.map((role) => ({
-      id: `color-${role}`,
-      name: t(`template.styleName.${role}`),
-      color: palette[role],
-      role,
-    })),
-    texts: textRoles.map((role) => ({
-      id: `text-${role}`,
-      name: t(`template.styleName.${role}`),
-      style: scale[role],
-      role,
-    })),
-  };
-}
-
-function colorOf(theme: Theme, role: ColorRole): SolidFill {
-  const style = theme.colors.find((c) => c.role === role)!;
-  return { type: 'solid', color: style.color, colorStyle: style.id };
-}
-
-function textOf(theme: Theme, role: TextRole): TextStyleDef {
-  return theme.texts.find((s) => s.role === role)!;
-}
 
 interface TextSpec {
   x: number;
@@ -456,6 +387,7 @@ const SOCIAL: TemplateDef = {
 const LOGIN: TemplateDef = {
   id: 'login',
   slides: false,
+  ui: true,
   build(t) {
     const look = theme(
       t,
@@ -600,4 +532,14 @@ const LOGIN: TemplateDef = {
   },
 };
 
-export const BUILTIN_TEMPLATES: readonly TemplateDef[] = [MINIMAL, DARK, POSTER, SOCIAL, LOGIN];
+export const BUILTIN_TEMPLATES: readonly TemplateDef[] = [
+  MINIMAL,
+  DARK,
+  POSTER,
+  SOCIAL,
+  LOGIN,
+  SETTINGS,
+  CARDS,
+  DASHBOARD,
+  LANDING,
+];

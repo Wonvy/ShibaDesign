@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   createNode,
+  instanceNodes,
   isAutoLayout,
   rgba,
   solid,
@@ -496,5 +497,116 @@ describe('按文字基线对齐（编辑器）', () => {
     // 关掉以后回到靠上对齐（⇧A 猜的是靠上）
     setLayout(s, frame, { baseline: undefined });
     expect(pos(s, small)[1]).toBe(0);
+  });
+});
+
+describe('字体晚到时重新排', () => {
+  const style = {
+    fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+    fontSize: 16,
+    fontWeight: 400,
+    lineHeight: 1.4,
+    letterSpacing: 0,
+  };
+  const textNode = (s: Scene, parent: NodeId, text: string, fill: boolean) =>
+    createNode('text', {
+      parent,
+      index: s.store.indexOnTop(parent),
+      seq: 1,
+      size: [fill ? 100 : 0, 0],
+      text,
+      style,
+      align: 'left',
+      sizing: fill ? 'fixed' : 'auto',
+      fill: solid(rgba(0, 0, 0)),
+      ...(fill ? { layoutSizing: { h: 'fill', v: 'fixed' } as const } : {}),
+    });
+
+  it('文字变宽以后重新排：填满的子对象还是填满（不会被当成用户改了大小变成固定），平分剩下的宽度', async () => {
+    const s = scene(ck, []);
+    const row = createNode('frame', {
+      parent: s.board,
+      index: 'b0',
+      seq: 1,
+      size: [300, 40],
+      fill: null,
+      stroke: null,
+      cornerRadius: 0,
+      clip: false,
+      layout: {
+        direction: 'horizontal',
+        gap: 8,
+        padding: [0, 16, 0, 16],
+        justify: 'start',
+        align: 'center',
+        // 宽高都固定：画框自己的大小不变，只有里面的东西跟着字体变
+        sizing: { h: 'fixed', v: 'fixed' },
+      },
+    });
+    s.store.transact('row', (tx) => tx.create(row));
+    const label = textNode(s, row.id, 'Language', true);
+    s.store.transact('label', (tx) => tx.create(label));
+    const value = textNode(s, row.id, 'English (United States)', false);
+    s.store.transact('value', (tx) => tx.create(value));
+    const before = s.editor.geometry.localBounds(s.store.get(value.id)!).w;
+    // 字体到了：自动宽度的那段字变宽，编辑器不进历史地重新排一次
+    addInterFont(s.editor);
+    await s.editor.fontsReady(s.board);
+    const after = s.editor.geometry.localBounds(s.store.get(value.id)!).w;
+    expect(after).not.toBeCloseTo(before, 0);
+    const placed = s.store.get(label.id)!;
+    expect(placed.layoutSizing).toEqual({ h: 'fill', v: 'fixed' });
+    expect(placed.size[0]).toBeCloseTo(300 - 32 - 8 - after, 3);
+  });
+
+  it('组件实例里的东西被重新排时不记成覆盖', async () => {
+    const s = scene(ck, []);
+    const main = createNode('group', {
+      parent: s.store.root.id,
+      index: s.store.indexOnTop(s.store.root.id),
+      seq: 1,
+      name: 'Tag',
+      component: true,
+    });
+    s.store.transact('main', (tx) => tx.create(main));
+    const pill = createNode('frame', {
+      parent: main.id,
+      index: 'a0',
+      seq: 1,
+      size: [60, 24],
+      fill: solid(rgba(0.9, 0.9, 1)),
+      stroke: null,
+      cornerRadius: 12,
+      clip: false,
+      layout: {
+        direction: 'horizontal',
+        gap: 0,
+        padding: [4, 10, 4, 10],
+        justify: 'start',
+        align: 'start',
+        sizing: { h: 'hug', v: 'hug' },
+      },
+    });
+    s.store.transact('pill', (tx) => tx.create(pill));
+    const label = textNode(s, pill.id, 'Hi', false);
+    s.store.transact('label', (tx) => tx.create(label));
+    const copies = instanceNodes(s.store, main.id, {
+      parent: s.board,
+      index: s.store.indexOnTop(s.board),
+      transform: translation(0, 200),
+      seq: 2,
+    });
+    s.store.transact('instance', (tx) => copies.forEach((n) => tx.create(n)));
+    // 实例里改文字（覆盖），画框跟着变宽
+    const copyText = copies.find((n) => n.source === label.id)!;
+    s.store.transact('edit', (tx) => tx.update(copyText.id, { text: 'Hello world' }));
+    addInterFont(s.editor);
+    await s.editor.fontsReady(s.board);
+    const copyPill = s.store.get(copies.find((n) => n.source === pill.id)!.id)!;
+    expect(copyPill.overrides).toBeUndefined();
+    expect(s.store.get(copyText.id)!.overrides).toEqual(['text']);
+    // 画框照旧包住改过的文字
+    const textW = s.editor.geometry.localBounds(s.store.get(copyText.id)!).w;
+    expect(copyPill.size[0]).toBeCloseTo(textW + 20, 3);
   });
 });

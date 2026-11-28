@@ -1886,6 +1886,11 @@ button {
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
 }
 
+/* 界面一组：空白尺寸下面接着放界面模板 */
+.template-grid.ui-templates {
+  margin-top: 12px;
+}
+
 .template-card {
   display: flex;
   flex-direction: column;

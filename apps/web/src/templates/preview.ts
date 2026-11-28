@@ -1,6 +1,6 @@
 import type { CanvasKit } from 'canvaskit-wasm';
 import { AssetStore, DocStore, artboards, slides, type Asset, type DocumentData, type NodeId } from '@shiba/core';
-import { createEditor } from '@shiba/editor';
+import { createEditor, relayoutAll } from '@shiba/editor';
 import type { Bitmap } from '@shiba/renderer';
 import { DEFAULT_FONTS, registerFonts } from '../fonts';
 import { currentTheme } from '../theme';
@@ -44,6 +44,8 @@ export async function documentThumbnail(
     const cover = coverOf(store);
     if (!cover) return null;
     await editor.fontsReady(cover);
+    // 模板里自动布局的位置是估的，按加载好的字体排一次再画
+    relayoutAll(editor);
     const bitmap = editor.renderThumbnail(cover, maxSize, maxSize);
     return bitmap ? await bitmapToPng(bitmap) : null;
   } finally {

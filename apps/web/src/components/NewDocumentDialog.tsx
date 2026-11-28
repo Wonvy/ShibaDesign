@@ -248,10 +248,19 @@ export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
             <PresetCard key={preset.id} preset={preset} onPick={() => finish(newBlankDocument(editor, preset))} />
           ))}
         </div>
+        <div className="template-grid ui-templates">
+          {BUILTIN_TEMPLATES.filter((template) => template.ui).map((template) => (
+            <BuiltinCard
+              key={template.id}
+              template={template}
+              onPick={() => finish(newFromBuiltin(editor, template))}
+            />
+          ))}
+        </div>
 
         <h3 className="gallery-heading">{t('template.builtinTitle')}</h3>
         <div className="template-grid">
-          {BUILTIN_TEMPLATES.map((template) => (
+          {BUILTIN_TEMPLATES.filter((template) => !template.ui).map((template) => (
             <BuiltinCard
               key={template.id}
               template={template}

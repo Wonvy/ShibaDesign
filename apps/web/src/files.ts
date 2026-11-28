@@ -14,7 +14,7 @@ import {
   type NodeId,
   type Point,
 } from '@shiba/core';
-import { playableSlides, type Editor } from '@shiba/editor';
+import { playableSlides, relayoutAll, type Editor } from '@shiba/editor';
 import {
   PdfImportError,
   SHIBA_EXTENSION,
@@ -183,6 +183,9 @@ function startFrom(editor: Editor, document: DocumentData, assets: readonly Asse
   editor.setTool('select');
   editor.assets.replaceAll([...assets]);
   editor.store.load(document);
+  // 内置模板是在编辑器外面生成的，自动布局的位置只是估的：按已经加载的字体排一次（不进历史）。
+  // 字体还没到的话，到了以后编辑器会再排一次
+  relayoutAll(editor);
   editor.setViewMode(slides(editor.store).length > 0 ? 'slides' : 'canvas');
   editor.zoomToFit();
   handle = null;

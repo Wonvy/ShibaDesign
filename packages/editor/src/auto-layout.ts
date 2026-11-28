@@ -231,11 +231,22 @@ export function autoLayoutNormalizer(editor: Editor): Normalizer {
   };
 }
 
-/** 把文档里所有自动布局画框重新排一次，不进撤销历史（字体晚到、文字变宽之后用） */
+/**
+ * 把文档里所有自动布局画框重新排一次，不进撤销历史（字体晚到、文字变宽之后用）。
+ * 这里只"碰"一下每个画框（内容不变的更新），真正的排列交给整理器，和平常改东西时一样。
+ * 不能在事务里直接排：那样排出来的大小变化会被整理器当成用户改的——填满的子对象被当成拖过大小改成固定，
+ * 组件实例里的副本被记成覆盖（字体分几批到的时候，先按没到的字体排一次，以后就再也排不回来了）
+ */
 export function relayoutAll(editor: Editor): void {
   const frames = [...editor.store.all()].filter(isLayoutFrame).map((f) => f.id);
   if (frames.length === 0) return;
-  editor.store.transact('auto layout', (tx) => layoutFrames(editor, tx, frames), { history: false });
+  editor.store.transact(
+    'auto layout',
+    (tx) => {
+      for (const id of frames) tx.update(id, {});
+    },
+    { history: false },
+  );
 }
 
 /**
