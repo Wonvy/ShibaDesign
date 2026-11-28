@@ -3383,6 +3383,17 @@ button.template-card:hover,
   width: 100%;
 }
 
+/* 类别占一行，大小和粗细并排一行 */
+.icon-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px;
+}
+
+.icon-options > :first-child {
+  grid-column: 1 / -1;
+}
+
 .icon-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(32px, 1fr));

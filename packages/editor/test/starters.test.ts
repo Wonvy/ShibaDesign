@@ -37,6 +37,23 @@ describe('插入图标', () => {
     s.store.undo();
     expect(s.store.get(path.id)).toBeUndefined();
   });
+
+  it('放之前选的大小和粗细：边长 96、粗细 1.5（按 24 的画布算）时线宽是 6', () => {
+    const s = scene(ck, []);
+    s.editor.setViewMode('slides');
+    s.editor.commands.run('icon.insert', {
+      name: 'check-circle',
+      node: ICON,
+      at: { x: 500, y: 300 },
+      size: 96,
+      strokeWidth: 1.5,
+    });
+    const path = s.store.get(s.editor.selection[0]!) as PathNode;
+    expect(path.size).toEqual([96, 96]);
+    expect(path.stroke?.width).toBe(6);
+    const line = path.subpaths[3]!.anchors;
+    expect([line[0]!.x, line[1]!.x]).toEqual([8, 88]);
+  });
 });
 
 describe('画框的预设尺寸', () => {

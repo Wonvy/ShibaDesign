@@ -33,6 +33,8 @@ export interface InsertIconArgs {
   at?: Point;
   /** 边长，默认 48（图标库原来是 24，线宽 2，一起放大一倍） */
   size?: number;
+  /** 线宽，按图标原来 24 的画布算（和图标库里的粗细一个意思），默认 2；放上去的实际线宽跟着边长按比例变 */
+  strokeWidth?: number;
 }
 
 /** 图标库的画布边长和线宽 */
@@ -127,7 +129,7 @@ export function insertIconNode(editor: Editor, args: InsertIconArgs): NodeId | n
   const origin = localOrigin(store, container, box);
   const stroke: Stroke = {
     color: DEFAULT_STROKE,
-    width: (ICON_STROKE * size) / ICON_BOX,
+    width: ((args.strokeWidth ?? ICON_STROKE) * size) / ICON_BOX,
     cap: 'round',
     join: 'round',
   };
