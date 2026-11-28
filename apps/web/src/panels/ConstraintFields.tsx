@@ -27,7 +27,7 @@ const constraintsOf = (node: SceneNode): Constraints => node.constraints ?? DEFA
 /**
  * 约束：一个小图（方框，四条边和中间的十字可以点）加两个下拉框。
  * 点左边是靠左，按住 Shift 再点右边是左右都靠；点中间的竖线是水平居中。上下同理。
- * 几个对象不一样时下拉框显示空白，小图上只亮第一个的
+ * 几个对象不一样时下拉框显示空白；小图上所有对象都是这样的那一条亮，只有一部分是的半亮（点的时候按第一个算）
  */
 export function ConstraintFields({ editor, nodes }: { editor: Editor; nodes: readonly SceneNode[] }): ReactNode {
   const { t } = useTranslation();
@@ -56,18 +56,26 @@ export function ConstraintFields({ editor, nodes }: { editor: Editor; nodes: rea
     } else set({ v: side });
   };
 
-  const on = {
-    left: first.h === 'left' || first.h === 'leftRight',
-    right: first.h === 'right' || first.h === 'leftRight',
-    hCenter: first.h === 'center',
-    top: first.v === 'top' || first.v === 'topBottom',
-    bottom: first.v === 'bottom' || first.v === 'topBottom',
-    vCenter: first.v === 'center',
+  /** 小图上每一条：亮不亮（只算一个对象） */
+  const lit = (c: Constraints) => ({
+    left: c.h === 'left' || c.h === 'leftRight',
+    right: c.h === 'right' || c.h === 'leftRight',
+    hCenter: c.h === 'center',
+    top: c.v === 'top' || c.v === 'topBottom',
+    bottom: c.v === 'bottom' || c.v === 'topBottom',
+    vCenter: c.v === 'center',
+  });
+  const on = lit(first);
+  // 多选时：全都是这样的亮，有的是有的不是的半亮
+  const each = nodes.map((n) => lit(constraintsOf(n)));
+  const state = (key: keyof typeof on): '' | ' is-on' | ' is-some' => {
+    const count = each.filter((l) => l[key]).length;
+    return count === each.length ? ' is-on' : count > 0 ? ' is-some' : '';
   };
   const bar = (key: keyof typeof on, x: number, y: number, w: number, h: number, onPick: (shift: boolean) => void) => (
     <rect
       key={key}
-      className={`constraint-bar${on[key] ? ' is-on' : ''}`}
+      className={`constraint-bar${state(key)}`}
       x={x}
       y={y}
       width={w}

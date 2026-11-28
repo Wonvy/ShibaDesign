@@ -67,3 +67,59 @@ export function constrainAxis(
     }
   }
 }
+
+/** 画在画布上的一段约束线（容器的本地坐标）：从 from 到 to；dotted 是按比例；tick 是居中时容器中线上的短竖（横）线 */
+export interface ConstraintGuide {
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  style: 'dashed' | 'dotted' | 'tick';
+}
+
+/**
+ * 选中对象时画出它的约束（Figma 的做法），一眼看出容器改大小时它会怎么跟着变：
+ * 靠左就从容器的左边到对象的左边画一段虚线（画在对象竖直方向的中间），靠右画到右边，左右都靠两边都画，
+ * 按比例两边都画成点线；居中在容器的竖中线上画一小段竖线，中线和对象中心不重合时再连一段虚线。上下同理。
+ * @param box 对象在容器本地坐标里的外接框
+ * @param size 容器的宽高
+ */
+export function constraintGuides(
+  box: { x: number; y: number; w: number; h: number },
+  size: readonly [number, number],
+  constraints: Constraints,
+): ConstraintGuide[] {
+  const out: ConstraintGuide[] = [];
+  const [w, h] = size;
+  const midY = box.y + box.h / 2;
+  const midX = box.x + box.w / 2;
+  const horizontal = (x1: number, x2: number, style: ConstraintGuide['style']): void => {
+    if (Math.abs(x2 - x1) > 1e-6) out.push({ from: { x: x1, y: midY }, to: { x: x2, y: midY }, style });
+  };
+  const vertical = (y1: number, y2: number, style: ConstraintGuide['style']): void => {
+    if (Math.abs(y2 - y1) > 1e-6) out.push({ from: { x: midX, y: y1 }, to: { x: midX, y: y2 }, style });
+  };
+  const hMode = axisMode(constraints.h);
+  if (hMode === 'start' || hMode === 'both') horizontal(0, box.x, 'dashed');
+  if (hMode === 'end' || hMode === 'both') horizontal(box.x + box.w, w, 'dashed');
+  if (hMode === 'scale') {
+    horizontal(0, box.x, 'dotted');
+    horizontal(box.x + box.w, w, 'dotted');
+  }
+  if (hMode === 'center') {
+    const tick = Math.min(box.h / 2, 8);
+    out.push({ from: { x: w / 2, y: midY - tick }, to: { x: w / 2, y: midY + tick }, style: 'tick' });
+    horizontal(w / 2, midX, 'dashed');
+  }
+  const vMode = axisMode(constraints.v);
+  if (vMode === 'start' || vMode === 'both') vertical(0, box.y, 'dashed');
+  if (vMode === 'end' || vMode === 'both') vertical(box.y + box.h, h, 'dashed');
+  if (vMode === 'scale') {
+    vertical(0, box.y, 'dotted');
+    vertical(box.y + box.h, h, 'dotted');
+  }
+  if (vMode === 'center') {
+    const tick = Math.min(box.w / 2, 8);
+    out.push({ from: { x: midX - tick, y: h / 2 }, to: { x: midX + tick, y: h / 2 }, style: 'tick' });
+    vertical(h / 2, midY, 'dashed');
+  }
+  return out;
+}

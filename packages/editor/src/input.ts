@@ -8,6 +8,11 @@ import type { PointerInfo } from './types';
 export class InputController {
   private readonly abort = new AbortController();
   private pointerDown = false;
+
+  /** 鼠标是不是按着（拖动中）。叠加层据此在拖动时不画约束线这类静态的提示 */
+  get isDown(): boolean {
+    return this.pointerDown;
+  }
   private panning: { x: number; y: number } | null = null;
   private spaceHeld = false;
   private cursor = 'default';

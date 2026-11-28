@@ -1088,6 +1088,11 @@ export class Editor {
     return this.renderer.sampleColor(this.camera, { background: this.theme.background, roots: this.roots() }, x, y);
   }
 
+  /** 鼠标是不是在画布上按着（拖动中）；没挂载时 false */
+  get pointerDown(): boolean {
+    return this.input?.isDown ?? false;
+  }
+
   get overlayLayer(): Overlay | null {
     return this.overlay;
   }

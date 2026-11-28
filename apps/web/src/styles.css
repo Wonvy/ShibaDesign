@@ -3055,6 +3055,12 @@ button.template-card:hover,
   fill: var(--accent);
 }
 
+/* 多选时只有一部分对象是这个约束 */
+.constraint-bar.is-some {
+  fill: var(--accent);
+  fill-opacity: 0.4;
+}
+
 .constraint-selects {
   display: flex;
   flex-direction: column;

@@ -1,4 +1,14 @@
-import { clickInteraction, stripeBands, toCssColor, type Rect } from '@shiba/core';
+import {
+  DEFAULT_CONSTRAINTS,
+  applyToPoint,
+  clickInteraction,
+  constraintGuides,
+  stripeBands,
+  toCssColor,
+  transformRect,
+  worldTransform,
+  type Rect,
+} from '@shiba/core';
 import { drawLinkHandle } from './prototype-handles';
 import type { Editor } from './editor';
 import { RULER_SIZE, rulerStep } from './guides';
@@ -217,6 +227,48 @@ function drawSpan(ctx: CanvasRenderingContext2D, editor: Editor, mark: SpacingMa
 }
 
 /** 拖动时的智能参考线（两头画小叉）和等间距标记 */
+/** 一次最多给几个选中的对象画约束线，再多就乱了 */
+const MAX_CONSTRAINT_NODES = 20;
+
+/**
+ * 选中对象的约束线（线怎么画见 core 的 constraintGuides）：从对象连到它靠着的容器边，一眼看出容器改大小时它怎么跟着变。
+ * 只画直接放在画框里的对象，和放在画板里、自己设过约束的对象（画板里的东西大多是默认的靠左靠上，全画出来太乱）；
+ * 自动布局管着位置的不画。拖动中、编辑文字时、在画布上调整填充时不画
+ */
+export function drawConstraints(ctx: CanvasRenderingContext2D, editor: Editor): void {
+  const state = editor.getState();
+  if (state.tool !== 'select' || state.textEditing || editor.fillEditing || editor.pointerDown) return;
+  const nodes = editor.selectedNodes();
+  if (nodes.length === 0 || nodes.length > MAX_CONSTRAINT_NODES) return;
+  const { store } = editor;
+  ctx.save();
+  ctx.strokeStyle = editor.theme.accent;
+  ctx.lineWidth = 1;
+  for (const node of nodes) {
+    const parent = node.parent ? store.get(node.parent) : undefined;
+    if (!parent || node.type === 'artboard') continue;
+    if (parent.type === 'artboard' ? !node.constraints : parent.type !== 'frame') continue;
+    if (parent.type === 'frame' && parent.layout && !node.layoutIgnore) continue;
+    const box = transformRect(node.transform, editor.geometry.localBounds(node));
+    const world = worldTransform(store, parent.id);
+    const screen = (p: { x: number; y: number }) => {
+      const [x, y] = applyToPoint(world, p.x, p.y);
+      return editor.worldToScreen(x, y);
+    };
+    for (const guide of constraintGuides(box, parent.size, node.constraints ?? DEFAULT_CONSTRAINTS)) {
+      const a = screen(guide.from);
+      const b = screen(guide.to);
+      ctx.setLineDash(guide.style === 'dashed' ? [4, 3] : guide.style === 'dotted' ? [1, 3] : []);
+      ctx.lineWidth = guide.style === 'tick' ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5);
+      ctx.lineTo(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 export function drawSnapFeedback(ctx: CanvasRenderingContext2D, editor: Editor): void {
   const feedback = editor.snapFeedback;
   if (!feedback) return;

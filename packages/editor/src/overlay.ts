@@ -20,6 +20,7 @@ import { drawLayoutHandles } from './layout-handles';
 import { drawMotionPaths } from './motion-handles';
 import {
   drawGuides,
+  drawConstraints,
   drawLayoutGrids,
   drawPrototypeLinks,
   drawMeasure,
@@ -113,6 +114,7 @@ export class Overlay {
     this.drawArtboardLabels();
     this.drawHover();
     this.drawSelection();
+    drawConstraints(ctx, editor);
     drawPrototypeLinks(ctx, editor);
     // 选中对象的动作路径画在选区框上面，见 motion-handles.ts
     drawMotionPaths(ctx, editor);
