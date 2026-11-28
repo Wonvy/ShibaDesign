@@ -294,6 +294,8 @@
       "indent": "Indent",
       "indentLeft": "Left",
       "firstLine": "First",
+      "autoSpace": "Space between CJK and Latin",
+      "autoSpaceHint": "Adds a quarter-em gap where Chinese or Japanese characters meet Latin letters or digits, without typing spaces",
       "firstLineRow": "First line",
       "firstLineTwo": "Indent first line by two characters",
       "spacing": "Spacing",

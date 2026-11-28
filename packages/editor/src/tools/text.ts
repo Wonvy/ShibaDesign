@@ -672,6 +672,8 @@ export function registerTextTool(editor: Editor): void {
       align: 'left',
       sizing: box ? 'fixed' : 'auto',
       fill: solid(DEFAULT_TEXT_COLOR),
+      // 新建的文字默认中英文之间自动加空隙；旧文件、打开 PDF 得到的文字不加，样子不变
+      autoSpace: true,
     });
     const mergeKey = editor.newMergeKey('type');
     store.sealHistory();

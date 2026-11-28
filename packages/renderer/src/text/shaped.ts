@@ -2,7 +2,7 @@ import type { CanvasKit, GlyphRun as SkGlyphRun, Paragraph, Typeface } from 'can
 import { hasLiveAppearance, styleOfChar, type CharacterStyle, type Color, type TextNode } from '@shiba/core';
 import type { TextAppearances } from './appearance';
 import type { FontManager, LoadedFace } from './fonts';
-import type { TextLayouts } from './layout';
+import { toText, type TextLayouts } from './layout';
 
 /**
  * 把排好版的文字拆成"一段一段的字"，供导出 PDF、SVG 时按字写出：
@@ -91,9 +91,11 @@ export class TextShaper {
       }
       // 空的一段里只有一个零宽空格，没有要写出去的字
       if (block.end === block.start) continue;
-      // 首行缩进的占位符在排版引擎里占一个字符（U+FFFC）
-      const text = (block.shift > 0 ? '\ufffc' : '') + node.text.slice(block.start, block.end);
-      const shaped = this.shapePiece(node, block.paragraph, text, block.x, block.y, block.start - block.shift, null);
+      // 首行缩进和中英文空隙的占位符在排版引擎里各占一个字符（U+FFFC），按它们的位置插回去，字的位置才对得上
+      let text = node.text.slice(block.start, block.end);
+      for (const at of [...(block.shift > 0 ? [0] : []), ...block.gaps])
+        text = `${text.slice(0, at)}\ufffc${text.slice(at)}`;
+      const shaped = this.shapePiece(node, block.paragraph, text, block.x, block.y, (pos) => toText(block, pos), null);
       if (shaped === 'raster') return 'raster';
       runs.push(...shaped);
     }
@@ -103,7 +105,7 @@ export class TextShaper {
   /**
    * 一个排好的段落里的字
    * @param text 交给排版引擎的文字
-   * @param base 这段文字在节点文字里从哪开始（null 表示不是节点里的字，比如列表符号）
+   * @param toNode 排版引擎里的位置换成节点文字里的位置（null 表示不是节点里的字，比如列表符号）
    * @param override 这些字的样式（列表符号用）；不给时按节点里的字取样式
    */
   private shapePiece(
@@ -112,7 +114,7 @@ export class TextShaper {
     text: string,
     dx: number,
     dy: number,
-    base: number | null,
+    toNode: ((pos: number) => number) | null,
     override: CharacterStyle | null,
   ): ShapedRun[] | 'raster' {
     const { ck, fonts } = this;
@@ -138,7 +140,7 @@ export class TextShaper {
         const first = toUtf16.get(run.offsets[0]!) ?? 0;
         const last = toUtf16.get(run.offsets[count]!) ?? text.length;
         // 这段字的样式（同一段字的样式一定相同，排版引擎在样式变化处会断开）
-        const style = override ?? styleOfChar(node, (base ?? 0) + first);
+        const style = override ?? styleOfChar(node, toNode ? toNode(first) : 0);
         const families = [style.fontFamily.latin, style.fontFamily.cjk];
         const names = fonts.resolve(families, chars.join(''), style.fontWeight, style.italic).names;
         const face = this.identify(run, chars.join(''), names, families, style.fontWeight, style.italic);
@@ -157,8 +159,8 @@ export class TextShaper {
           positions,
           end: (run.positions[count * 2] ?? run.positions[Math.max(0, count * 2 - 2)] ?? 0) + dx,
           text: chars,
-          start: base === null ? 0 : base + first,
-          stop: base === null ? 0 : base + last,
+          start: toNode ? toNode(first) : 0,
+          stop: toNode ? toNode(last) : 0,
           color: style.color,
           lines,
           // 排版结果里的 fakeItalic 在 0.42 版里没有填，按"要斜体但字体文件不是斜体"推断

@@ -294,6 +294,8 @@
       "indent": "缩进",
       "indentLeft": "左",
       "firstLine": "首行",
+      "autoSpace": "中英文之间自动加空隙",
+      "autoSpaceHint": "汉字和西文字母、数字挨着时，中间留四分之一个字宽，不用手动打空格",
       "firstLineRow": "首行缩进",
       "firstLineTwo": "首行缩进两个字",
       "spacing": "段距",

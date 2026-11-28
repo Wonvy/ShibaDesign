@@ -552,6 +552,18 @@ describe('导出 SVG', () => {
     expect(Number(spans[index]!.x!.split(' ')[0])).toBeCloseTo(240, 0);
   });
 
+  it('中英文自动间距写进每个字的位置，文字本身不加空格', async () => {
+    const env = setup();
+    text(env, '中A', { autoSpace: true });
+    const svg = await exportBoard(env);
+    expect(texts(svg)).toEqual(['中A']);
+    const spans = elements(svg, 'tspan');
+    const index = spans.findIndex((_, i) => svgSpanText(svg, i).includes('A'));
+    // 字号 20："中"在 0、宽 20，空隙 5
+    expect(spans.map((e) => e.x)).toEqual(['0', '25']);
+    expect(index).toBe(1);
+  });
+
   it('文字转轮廓：没有 <text>，每段字是一条路径，形状和字体里的字形一致', async () => {
     const env = setup();
     text(env, 'Io 中', { style: { ...text(setup(), '').style, italic: true } });

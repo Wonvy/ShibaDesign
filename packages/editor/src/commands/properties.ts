@@ -25,7 +25,7 @@ interface PropertySet {
   stroke?: Stroke | null;
   cornerRadius?: number;
   corners?: Pick<RectNode, 'cornerRadii' | 'cornerStyle' | 'cornerSmoothing'>;
-  text?: { style: TextStyle; align: TextAlign; textStyle?: string };
+  text?: { style: TextStyle; align: TextAlign; textStyle?: string; autoSpace?: boolean };
   /** 投影、模糊；来源是画板时省略 */
   effects?: readonly Effect[] | undefined;
   hasEffects?: boolean;
@@ -45,7 +45,9 @@ function propertiesOf(node: SceneNode): PropertySet {
       cornerSmoothing: node.cornerSmoothing,
     };
   }
-  if (node.type === 'text') props.text = { style: node.style, align: node.align, textStyle: node.textStyle };
+  if (node.type === 'text') {
+    props.text = { style: node.style, align: node.align, textStyle: node.textStyle, autoSpace: node.autoSpace };
+  }
   if (node.type !== 'artboard') {
     props.hasEffects = true;
     props.effects = node.effects;
@@ -81,6 +83,7 @@ function patchFor(node: SceneNode, props: PropertySet): NodePatch | null {
     patch.style = props.text.style;
     patch.align = props.text.align;
     patch.textStyle = props.text.textStyle;
+    patch.autoSpace = props.text.autoSpace;
   }
   return Object.keys(patch).length > 0 ? (patch as NodePatch) : null;
 }

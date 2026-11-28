@@ -284,6 +284,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (typeof node.align !== 'string' || typeof node.sizing !== 'string') fail('align/sizing');
       if (node.spans !== undefined && !isSpans(node.spans, (node.text as string).length)) fail('spans');
       if (node.paragraphs !== undefined && !isParagraphs(node.paragraphs, node.text as string)) fail('paragraphs');
+      if (node.autoSpace !== undefined && typeof node.autoSpace !== 'boolean') fail('autoSpace');
       if (node.appearance !== undefined && !isAppearance(node.appearance)) fail('appearance');
       break;
     }

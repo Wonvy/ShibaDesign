@@ -414,6 +414,22 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
           </div>
         </div>
       </div>
+
+      <div className="prop-row">
+        <span className="prop-label" />
+        <div className="prop-controls">
+          <label className="check-row" title={t('text.autoSpaceHint')}>
+            <input
+              type="checkbox"
+              checked={nodes.every((n) => n.type !== 'text' || n.autoSpace === true)}
+              onChange={(event) =>
+                update('text auto space', () => ({ autoSpace: event.target.checked ? true : undefined }))
+              }
+            />
+            {t('text.autoSpace')}
+          </label>
+        </div>
+      </div>
     </div>
   );
 }

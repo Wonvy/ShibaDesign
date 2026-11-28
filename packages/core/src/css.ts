@@ -120,6 +120,8 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
     const decorations = [s.underline ? 'underline' : '', s.strikethrough ? 'line-through' : ''].filter(Boolean);
     if (decorations.length > 0) add('text-decoration', decorations.join(' '));
     if (node.align !== 'left') add('text-align', node.align);
+    // CSS Text 4 的自动间距，新的浏览器才认；不认的浏览器忽略这一行
+    if (node.autoSpace) add('text-autospace', 'ideograph-alpha ideograph-numeric');
     if (node.fill?.type === 'solid') add('color', cssColor(node.fill.color));
   } else if ('fill' in node && node.fill) {
     add('background', background(node.fill, w, h));

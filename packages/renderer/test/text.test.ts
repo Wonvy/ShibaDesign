@@ -424,6 +424,64 @@ describe('保真外观', () => {
   });
 });
 
+describe('中英文自动间距', () => {
+  it('汉字和西文之间多出四分之一个字宽，光标、选区跟着挪；不开时不变', async () => {
+    const env = setup();
+    const text = '中文Inter中文';
+    const plain = addText(env.store, text);
+    const spaced = addText(env.store, text, { autoSpace: true });
+    await ensureTextFonts(env.fonts, spaced);
+    await Promise.resolve();
+    const a = env.layouts.get(env.store.require(plain.id) as TextNode);
+    const b = env.layouts.get(env.store.require(spaced.id) as TextNode);
+    // 字号 40：两处空隙，各 10
+    expect(b.width - a.width).toBeCloseTo(20, 0);
+    const caret = (node: TextNode, i: number) => env.layouts.caretRect(env.store.require(node.id) as TextNode, i).x;
+    // "I" 前面多了一个空隙，"中"（第二组）前面多了两个
+    expect(caret(spaced, 2) - caret(plain, 2)).toBeCloseTo(10, 0);
+    expect(caret(spaced, 7) - caret(plain, 7)).toBeCloseTo(20, 0);
+    // 字没变，字形也都找得到
+    expect(b.pending).toBe(false);
+    for (const block of b.blocks) expect(block.paragraph.unresolvedCodepoints()).toEqual([]);
+  });
+
+  it('空隙在两个字之间：行首的字不往右挪；正好在空隙处折行时去掉这处空隙', async () => {
+    const env = setup();
+    const node = addText(env.store, '中A', { autoSpace: true });
+    await ensureTextFonts(env.fonts, node);
+    await Promise.resolve();
+    const fresh = env.store.require(node.id) as TextNode;
+    expect(env.layouts.caretRect(fresh, 0).x).toBeCloseTo(0, 5);
+    // 字号 40："中"宽 40，空隙 10
+    expect(env.layouts.selectionRects(fresh, 1, 2)[0]!.x).toBeCloseTo(50, 0);
+    // 点在空隙上：落在两个字之间
+    expect(env.layouts.offsetAt(fresh, 45, 20)).toBe(1);
+
+    // 固定宽度 60：放得下"中"和空隙放不下"A"，在空隙处折行；第二行从"A"开始，不缩进
+    const narrow = addText(env.store, '中A', { autoSpace: true, sizing: 'fixed', size: [60, 0] });
+    await Promise.resolve();
+    const wrapped = env.store.require(narrow.id) as TextNode;
+    const layout = env.layouts.get(wrapped);
+    expect(layout.lines).toHaveLength(2);
+    expect(env.layouts.caretRect(wrapped, 1).x).toBeCloseTo(0, 0);
+    expect(layout.blocks[0]!.gaps).toEqual([]);
+  });
+
+  it('有字符级样式时也按样式分段再切开，样式不丢', async () => {
+    const env = setup();
+    const node = addText(env.store, '粗Bold', {
+      autoSpace: true,
+      spans: [{ start: 1, end: 5, style: { fontWeight: 700 } }],
+    });
+    await ensureTextFonts(env.fonts, node);
+    await Promise.resolve();
+    const plain = addText(env.store, '粗Bold', { spans: [{ start: 1, end: 5, style: { fontWeight: 700 } }] });
+    const a = env.layouts.get(env.store.require(plain.id) as TextNode);
+    const b = env.layouts.get(env.store.require(node.id) as TextNode);
+    expect(b.width - a.width).toBeCloseTo(10, 0);
+  });
+});
+
 describe('段落样式', () => {
   /** 一个三段的固定宽度文本 */
   async function three(paragraphs: TextNode['paragraphs'], text = 'alpha\nbeta\ngamma') {

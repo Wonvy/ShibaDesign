@@ -457,6 +457,8 @@ export interface TextNode extends BaseNode {
   appearance?: TextAppearance;
   /** 链接的文字样式的 id，见 styles.ts。style 始终是样式当前的值，改样式时跟着改。省略表示没有链接 */
   textStyle?: string;
+  /** 中英文之间自动加空隙（汉字和西文字母、数字之间留四分之一个字宽）。省略表示不加。见 autospace.ts */
+  autoSpace?: boolean;
 }
 
 /**
