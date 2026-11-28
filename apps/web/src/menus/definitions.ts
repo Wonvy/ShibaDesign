@@ -1,6 +1,7 @@
 import {
   DEFAULT_TRANSITION,
   TRANSITION_EFFECTS,
+  components,
   hasShapeStyle,
   isComponent,
   isInstance,
@@ -188,6 +189,20 @@ function structureItems(ctx: MenuContext): MenuEntry[] {
   ];
 }
 
+/** 换主组件 ▸：列出能换成的主组件（选中的有实例时才有） */
+function swapItems(ctx: MenuContext): MenuEntry[] {
+  const { editor } = ctx;
+  const choices = components(editor.store).filter((c) => editor.commands.canRun('component.swap', c.id));
+  if (choices.length === 0) return [];
+  return [
+    sub('component.swap', 'component.swap', () =>
+      choices.map((c) =>
+        cmd('component.swap', c.id, { labelKey: '', label: displayName(c, i18n.t.bind(i18n), editor.store) }),
+      ),
+    ),
+  ];
+}
+
 function componentItems(ctx: MenuContext): MenuEntry[] {
   const nodes = selected(ctx);
   const related = nodes.some((n) => isComponent(n) || isInstance(n) || n.source !== undefined);
@@ -196,6 +211,7 @@ function componentItems(ctx: MenuContext): MenuEntry[] {
       ? sub('component', 'panel.component', () => [
           cmd('component.create'),
           cmd('component.goToMain'),
+          ...swapItems(ctx),
           cmd('component.reset'),
           cmd('component.detach'),
         ])

@@ -428,6 +428,82 @@ export function detachInstance(tx: Transaction, store: DocStore, id: NodeId): vo
   for (const next of writes.values()) tx.replace(next as unknown as SceneNode);
 }
 
+/**
+ * 节点在兄弟里的"位置名"：起了名字的按名字；没起名字的按类型加它是同类型里没起名的第几个。
+ * 换主组件时靠它把新旧两个组件里对应的节点对上（Figma 也是按图层名对）
+ */
+function slotKey(siblings: readonly SceneNode[], node: SceneNode): string {
+  if (node.name) return `n:${node.name}`;
+  const same = siblings.filter((s) => !s.name && s.type === node.type);
+  return `t:${node.type}#${same.indexOf(node)}`;
+}
+
+/** 一棵子树里每个节点的路径（由位置名连起来），根本身不算 */
+function slotPaths(store: DocStore, rootId: NodeId): Map<NodeId, string> {
+  const out = new Map<NodeId, string>();
+  const visit = (parentId: NodeId, prefix: string): void => {
+    const kids = store.children(parentId);
+    for (const kid of kids) {
+      const path = `${prefix}/${slotKey(kids, kid)}`;
+      out.set(kid.id, path);
+      visit(kid.id, path);
+    }
+  };
+  visit(rootId, '');
+  return out;
+}
+
+/** 能不能把这个实例换成 componentId 的实例：得是最外层实例、目标是别的主组件，而且不会让主组件用到它自己 */
+export function canSwapInstance(store: DocStore, id: NodeId, componentId: NodeId): boolean {
+  const node = store.get(id);
+  if (!isInstance(node) || node.source !== undefined || node.instanceOf === componentId) return false;
+  if (!isComponent(store.get(componentId))) return false;
+  const host = componentOf(store, node.parent);
+  return !host || (host.id !== componentId && !componentsUsedBy(store, [componentId]).has(host.id));
+}
+
+/**
+ * 给实例换主组件：里面的副本全部换成新主组件的副本；原来的覆盖尽量保留：
+ * 按位置名（见 slotKey）一层层对上的、类型也一样的节点，把覆盖了的属性搬到新的副本上。对不上的覆盖丢掉。
+ * 实例自己的变换、名字、不透明度不变；新内容在新主组件坐标里的位置可能和旧的不同，要原地换的话由调用方挪实例
+ * （编辑器的 component.swap 按内容的左上角对齐）。返回是否换了
+ */
+export function swapInstance(tx: Transaction, store: DocStore, id: NodeId, componentId: NodeId): boolean {
+  if (!canSwapInstance(store, id, componentId)) return false;
+  const root = tx.get(id) as GroupNode & { instanceOf: NodeId };
+  const main = tx.get(componentId) as GroupNode;
+
+  // 记下旧副本上的覆盖
+  const saved = new Map<string, { type: string; overrides: readonly string[]; node: SceneNode }>();
+  for (const [nodeId, path] of slotPaths(store, root.id)) {
+    const node = store.get(nodeId);
+    if (node?.overrides?.length) saved.set(path, { type: node.type, overrides: node.overrides, node });
+  }
+
+  for (const child of [...store.children(root.id)]) tx.remove(child.id);
+  const paths = slotPaths(store, main.id);
+  for (const child of store.children(main.id)) {
+    for (const copy of copySubtree(store, child, root.id, root.lineageId)) {
+      const old = saved.get(paths.get(copy.source!) ?? '');
+      if (old && old.type === copy.type) {
+        const own = copy as unknown as Record<string, unknown>;
+        const from = old.node as unknown as Record<string, unknown>;
+        for (const key of expandOverrides(old.overrides)) {
+          if (from[key] !== undefined) own[key] = from[key];
+          else delete own[key];
+        }
+        own.overrides = old.overrides;
+      }
+      tx.create(copy);
+    }
+  }
+  const next = { ...root, instanceOf: componentId } as Record<string, unknown>;
+  if (main.mask) next.mask = main.mask;
+  else delete next.mask;
+  tx.replace(next as unknown as SceneNode);
+  return true;
+}
+
 /** 重置实例：去掉实例（或实例里某个副本，连同它里面的）所有的覆盖，恢复成主组件的样子 */
 export function resetOverrides(tx: Transaction, store: DocStore, id: NodeId): void {
   const node = tx.get(id);

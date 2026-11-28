@@ -2,6 +2,8 @@ import { Component, Crosshair, Diamond, RotateCcw, Unlink } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  canSwapInstance,
+  components,
   descendants,
   instancesOf,
   isComponent,
@@ -35,8 +37,38 @@ function ActionButton(props: { onClick: () => void; disabled?: boolean; children
   );
 }
 
+/** 换主组件：列出能换成的别的主组件，选一个就换（覆盖按图层名尽量保留） */
+function SwapSelect({ editor, instance }: { editor: Editor; instance: SceneNode }): ReactNode {
+  const { t } = useTranslation();
+  const choices = components(editor.store).filter((c) => canSwapInstance(editor.store, instance.id, c.id));
+  if (choices.length === 0) return null;
+  return (
+    <div className="prop-row">
+      <span className="prop-label">{t('component.swap')}</span>
+      <div className="prop-controls">
+        <select
+          className="select"
+          aria-label={t('component.swap')}
+          title={t('component.swapHint')}
+          value=""
+          onChange={(e) => {
+            if (e.target.value) editor.commands.run('component.swap', e.target.value);
+          }}
+        >
+          <option value="">{t('component.swapPick')}</option>
+          {choices.map((c) => (
+            <option key={c.id} value={c.id}>
+              {displayName(c, t)}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
 /**
- * 组件：选中主组件时显示有几个实例、放一个实例；选中实例时可以跳到主组件、重置、分离；
+ * 组件：选中主组件时显示有几个实例、放一个实例；选中实例时可以跳到主组件、换主组件、重置、分离；
  * 选中实例里的对象时说明能改什么，可以只重置它；其余能做成组件的选区显示"创建组件"
  */
 export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
@@ -72,6 +104,7 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
           {main ? t('component.instanceOf', { name: displayName(main, t) }) : t('component.missing')}
         </p>
         {changed > 0 && <p className="menu-hint">{t('component.overrides', { count: changed })}</p>}
+        <SwapSelect editor={editor} instance={only} />
         <div className="action-row">
           <ActionButton disabled={!main} onClick={() => editor.commands.run('component.goToMain')}>
             <Crosshair size={13} />

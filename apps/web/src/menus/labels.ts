@@ -57,6 +57,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'arrange.order|"forward"': 'order.forward',
   'arrange.order|"backward"': 'order.backward',
   'arrange.order|"back"': 'order.back',
+  'component.swap': 'component.swap',
   'arrange.keyObject': 'align.keyObjectSet',
   'arrange.keyObject|null': 'align.keyObjectClear',
   'arrange.align|"left"': 'align.left',

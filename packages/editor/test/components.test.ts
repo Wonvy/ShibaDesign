@@ -324,3 +324,69 @@ describe('按版式新建幻灯片', () => {
     expect(store.children(editor.activeArtboard!.id)).toHaveLength(0);
   });
 });
+
+describe('换主组件', () => {
+  /** 第二个组件：一个矩形加一段文字（文字起名"标签"），以及第一个组件的实例 */
+  function twoComponents() {
+    const env = setup();
+    const { editor, store, board } = env;
+    const { main, instance } = makeComponent(editor, store, board);
+    const rect = addRect(store, board, 400, 100, 120, 40);
+    const label = addText(store, board, 410, 108);
+    store.transact('name', (tx) => tx.update(label.id, { name: '标签' }));
+    editor.select([rect.id, label.id]);
+    editor.commands.run('component.create');
+    const other = store.get(editor.selection[0]!) as GroupNode;
+    return { ...env, main, instance, other };
+  }
+
+  it('换成另一个主组件：副本换成新组件的，内容的左上角不动；能撤销', () => {
+    const { editor, store, instance, other } = twoComponents();
+    const before = editor.geometry.worldBounds(store.get(instance.id)!);
+    editor.select([instance.id]);
+    expect(editor.commands.canRun('component.swap', other.id)).toBe(true);
+    expect(editor.commands.run('component.swap', other.id)).toBe(true);
+    const swapped = store.get(instance.id) as GroupNode;
+    expect(swapped.instanceOf).toBe(other.id);
+    const kids = store.children(instance.id);
+    expect(kids.map((k) => k.type)).toEqual(['rect', 'text']);
+    expect(kids.map((k) => k.source)).toEqual(store.children(other.id).map((m) => m.id));
+    // 两个主组件的内容在各自坐标里的位置不同（100 和 400），换完左上角还在原来的地方
+    const now = editor.geometry.worldBounds(store.get(instance.id)!);
+    expect([now.x, now.y]).toEqual([before.x, before.y]);
+    // 新主组件改了，换过来的实例照着改
+    const mainRect = store.children(other.id)[0]!;
+    store.transact('recolor', (tx) => tx.update(mainRect.id, { fill: solid(rgba(0, 0, 1)) }));
+    expect((store.children(instance.id)[0] as RectNode).fill).toEqual(solid(rgba(0, 0, 1)));
+    store.undo();
+    store.undo();
+    expect((store.get(instance.id) as GroupNode).instanceOf).not.toBe(other.id);
+    expect(store.children(instance.id)).toHaveLength(2);
+  });
+
+  it('按图层位置保留覆盖：同类型、同位置名的节点搬过去；对不上的丢掉', () => {
+    const { editor, store, instance, other } = twoComponents();
+    // 旧实例里第一个矩形改了颜色（没起名：按"第几个矩形"对）
+    const [first] = store.children(instance.id);
+    store.transact('override', (tx) => tx.update(first!.id, { fill: solid(rgba(0, 1, 0)) }));
+    expect(store.get(first!.id)!.overrides).toEqual(['fill']);
+    editor.select([instance.id]);
+    editor.commands.run('component.swap', other.id);
+    const [rect, text] = store.children(instance.id);
+    expect((rect as RectNode).fill).toEqual(solid(rgba(0, 1, 0)));
+    expect(rect!.overrides).toEqual(['fill']);
+    expect(text!.overrides).toBeUndefined();
+  });
+
+  it('不能换成自己现在的组件，也不能让主组件用到自己', () => {
+    const { editor, store, board, main, other } = twoComponents();
+    // 在 other 里放一个 main 的实例，再试着把它换成 other
+    editor.commands.run('component.place', { componentId: main.id, at: { x: 450, y: 120 } });
+    const inner = editor.selection[0]!;
+    store.transact('move in', (tx) => tx.update(inner, { parent: other.id, index: store.indexOnTop(other.id) }));
+    editor.select([inner]);
+    expect(editor.commands.canRun('component.swap', other.id)).toBe(false);
+    expect(editor.commands.canRun('component.swap', main.id)).toBe(false);
+    expect(board).toBeTruthy();
+  });
+});

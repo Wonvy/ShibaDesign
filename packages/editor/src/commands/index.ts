@@ -11,7 +11,14 @@ import {
 import { alignSelection, distributeSelection, keyObjectCommand, orderSelection } from './arrange';
 import { addArtboard, deleteArtboard, duplicateActiveArtboard, placeFrame } from './artboard';
 import { createBoolean, releaseBoolean, setBooleanOp } from './boolean';
-import { createComponent, detachInstances, goToMainComponent, placeInstance, resetInstances } from './component';
+import {
+  createComponent,
+  detachInstances,
+  goToMainComponent,
+  placeInstance,
+  resetInstances,
+  swapInstances,
+} from './component';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
 import { insertIcon } from './icon';
 import { placeImage, setImageFill } from './image';
@@ -136,6 +143,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(placeInstance)
     .register(detachInstances)
     .register(resetInstances)
+    .register(swapInstances)
     .register(goToMainComponent)
     .register(addColorStyle)
     .register(updateColorStyle)

@@ -7,12 +7,15 @@ import {
   detachInstance,
   instanceNodes,
   invert,
+  multiply,
   isComponent,
   isInstance,
   isInstanceCopy,
   nextSeq,
   rectCenter,
   resetOverrides,
+  canSwapInstance,
+  swapInstance,
   translation,
   worldTransform,
   type GroupNode,
@@ -122,6 +125,33 @@ export const detachInstances: Command = {
     const { store } = editor;
     store.transact('detach instance', (tx) => {
       for (const instance of outerInstances(editor)) detachInstance(tx, store, instance.id);
+    });
+    store.sealHistory();
+  },
+};
+
+/**
+ * 换主组件：选中的最外层实例都换成 componentId 的实例，按图层名尽量保留覆盖（见 core 的 swapInstance）
+ */
+export const swapInstances: Command<NodeId> = {
+  id: 'component.swap',
+  enabled: (editor, componentId) =>
+    outerInstances(editor).some((n) => canSwapInstance(editor.store, n.id, componentId)),
+  run(editor, componentId) {
+    const { store } = editor;
+    const targets = outerInstances(editor).filter((n) => canSwapInstance(store, n.id, componentId));
+    if (targets.length === 0) return;
+    // 换之前记下每个实例内容的左上角（实例自己的坐标）；新主组件的内容可能在它自己坐标里的别处，
+    // 换完把实例挪一下，让新内容的左上角落在原来的位置（和 Figma 一样，看起来是原地换掉）
+    const before = new Map(targets.map((n) => [n.id, editor.geometry.localBounds(n)]));
+    const after = editor.geometry.localBounds(store.require(componentId));
+    store.transact('swap instance', (tx) => {
+      for (const instance of targets) {
+        if (!swapInstance(tx, store, instance.id, componentId)) continue;
+        const old = before.get(instance.id)!;
+        const shift = translation(old.x - after.x, old.y - after.y);
+        tx.update(instance.id, { transform: multiply(instance.transform, shift) });
+      }
     });
     store.sealHistory();
   },
