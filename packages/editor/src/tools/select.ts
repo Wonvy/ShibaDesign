@@ -48,13 +48,14 @@ import {
   setHoveredLayoutHandle,
   type LayoutHandle,
 } from '../layout-handles';
+import { hitSpacingHandle, setHoveredSpacingHandle, spacingDeltas, type SelectionSpacing } from '../spacing-handles';
 import { drawPill, formatNumber } from '../overlay-guides';
 import { snapMove, snapPoint, type SnapTargets } from '../snap';
 import type { PointerInfo } from '../types';
 import type { Editor, LayoutDragPreview } from '../editor';
 import { dragGradientPoint, imageRect, panImage, zoomImage, type GradientPoint } from '../fill-handles';
 import { dragMotionPoint, hitMotionHandle, toPathPoint, type MotionPart, type MotionPathView } from '../motion-handles';
-import { reparentByPosition, translateFromOriginals } from '../ops';
+import { reparentByPosition, translateFromOriginals, translateNode } from '../ops';
 import {
   captureOriginals,
   handleCursor,
@@ -178,6 +179,8 @@ type Drag =
     }
   // 拖自动布局的间距、内边距拖柄，见 layout-handles.ts
   | { kind: 'layout'; handle: LayoutHandle; start: Point; original: AutoLayout; key: string }
+  // 拖选区的间距拖柄：applied 记着每个对象到上一帧为止已经挪了多少，见 spacing-handles.ts
+  | { kind: 'spacing'; spacing: SelectionSpacing; start: Point; applied: Map<NodeId, number>; key: string }
   // 从连线的圆点拖出原型的连线，松手处是哪一页就连到哪一页，见 prototype-handles.ts
   | { kind: 'link'; id: NodeId; from: Point; to: Point; target: ArtboardNode | null; moved: boolean }
   // 拖圆角控件：所有的角一起（选中了好几个时它们的角也一起），或者（按着 Alt）只改这一个
@@ -370,6 +373,19 @@ export function createSelectTool(): Tool {
           return;
         }
       }
+      // 选中的几个对象等间距排成一排时，空隙正中的间距拖柄
+      const row = hitSpacingHandle(editor, e.x, e.y);
+      if (row) {
+        drag = {
+          kind: 'spacing',
+          spacing: row,
+          start: e.world,
+          applied: new Map(),
+          key: editor.newMergeKey('spacing'),
+        };
+        setHoveredSpacingHandle(editor, true);
+        return;
+      }
       // 原型连线的圆点在选区外面，不会和控制柄重叠
       const linked = hitLinkHandle(editor, e.x, e.y);
       if (linked) {
@@ -476,6 +492,13 @@ export function createSelectTool(): Tool {
         setHoveredLayoutHandle(editor, spacing);
         if (spacing) {
           editor.setCursor(spacing.axis === 'x' ? 'ew-resize' : 'ns-resize');
+          editor.setHover(null);
+          return;
+        }
+        const row = hitSpacingHandle(editor, e.x, e.y);
+        setHoveredSpacingHandle(editor, row !== null);
+        if (row) {
+          editor.setCursor(row.axis === 'x' ? 'ew-resize' : 'ns-resize');
           editor.setHover(null);
           return;
         }
@@ -672,6 +695,25 @@ export function createSelectTool(): Tool {
         return;
       }
 
+      if (drag.kind === 'spacing') {
+        const { spacing, start, applied, key } = drag;
+        const delta = spacing.axis === 'x' ? e.world.x - start.x : e.world.y - start.y;
+        const wanted = spacingDeltas(spacing, spacing.gap + delta);
+        store.transact(
+          'spacing',
+          (tx) => {
+            for (const [id, d] of wanted) {
+              const step = d - (applied.get(id) ?? 0);
+              if (step === 0) continue;
+              translateNode(tx, store, id, spacing.axis === 'x' ? step : 0, spacing.axis === 'y' ? step : 0);
+              applied.set(id, d);
+            }
+          },
+          { mergeKey: key },
+        );
+        return;
+      }
+
       if (drag.kind === 'link') {
         drag.to = { x: e.x, y: e.y };
         drag.moved ||= Math.hypot(e.x - drag.from.x, e.y - drag.from.y) > LINK_DRAG_MIN;
@@ -745,6 +787,11 @@ export function createSelectTool(): Tool {
       if (finished.kind === 'layout') {
         editor.store.sealHistory();
         setHoveredLayoutHandle(editor, null);
+        return;
+      }
+      if (finished.kind === 'spacing') {
+        editor.store.sealHistory();
+        setHoveredSpacingHandle(editor, false);
         return;
       }
       if (finished.kind === 'link') {

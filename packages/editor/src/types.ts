@@ -30,6 +30,8 @@ export interface EditorState {
    * 只在选了两个以上、而且它还在选区里时有效，换了选区就自动去掉
    */
   keyObject: NodeId | null;
+  /** 直接选择工具里选中了几个锚点（别的工具里是 0）。对齐面板靠它切换成对齐锚点 */
+  pickedAnchors: number;
 }
 
 /** 视图选项。都是只和这台电脑、这个人有关的偏好，不进文档 */

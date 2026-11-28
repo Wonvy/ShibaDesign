@@ -29,5 +29,6 @@ export type { GuideHit } from './guides';
 export * from './corner-handles';
 export * from './prototype-handles';
 export * from './layout-handles';
+export * from './spacing-handles';
 export { scaleUniform, scaledParams } from './scale';
 export { fitCurve } from './curve-fit';

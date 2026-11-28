@@ -617,6 +617,16 @@ button {
   height: 28px;
 }
 
+/* 对齐面板里按固定间距分布的一行：间距输入框和两个按钮 */
+.distribute-gap {
+  margin-top: 6px;
+}
+
+.distribute-gap .field {
+  width: 112px;
+  margin-right: 4px;
+}
+
 .transform-actions {
   margin-top: 8px;
 }

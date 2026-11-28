@@ -202,6 +202,7 @@ export class Editor {
       view: DEFAULT_VIEW_OPTIONS,
       lockedTool: null,
       keyObject: null,
+      pickedAnchors: 0,
     };
     this.store.subscribe(() => this.onDocumentChange());
   }
@@ -323,6 +324,11 @@ export class Editor {
   setKeyObject(id: NodeId | null): void {
     const next = validKey(id, this.state.selection);
     if (next !== this.state.keyObject) this.setState({ keyObject: next });
+  }
+
+  /** 直接选择工具在画的时候报选中了几个锚点，见 EditorState.pickedAnchors。只通知界面，不另外请求重画 */
+  notePickedAnchors(count: number): void {
+    if (count !== this.state.pickedAnchors) this.publish({ pickedAnchors: count });
   }
 
   select(ids: readonly NodeId[]): void {

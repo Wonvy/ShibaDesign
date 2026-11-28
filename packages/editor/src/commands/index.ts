@@ -9,7 +9,13 @@ import {
   setTransition,
   updateAnimation,
 } from './animation';
-import { alignSelection, distributeSelection, keyObjectCommand, orderSelection } from './arrange';
+import {
+  alignSelection,
+  distributeGapSelection,
+  distributeSelection,
+  keyObjectCommand,
+  orderSelection,
+} from './arrange';
 import { addArtboard, deleteArtboard, duplicateActiveArtboard, placeFrame } from './artboard';
 import { createBoolean, releaseBoolean, setBooleanOp } from './boolean';
 import {
@@ -104,6 +110,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(alignSelection)
     .register(keyObjectCommand)
     .register(distributeSelection)
+    .register(distributeGapSelection)
     .register(orderSelection)
     .register(createBoolean)
     .register(releaseBoolean)
@@ -197,7 +204,7 @@ export function registerBuiltinCommands(editor: Editor): void {
 
 export type { Command } from './command';
 export { CommandRegistry } from './command';
-export type { OrderMode } from './arrange';
+export type { DistributeGapArgs, OrderMode } from './arrange';
 export type { SameKind } from './select';
 export type { MoveNodesArgs, ReorderSlidesArgs, SlideMove } from './organize';
 export { playableSlides } from './organize';

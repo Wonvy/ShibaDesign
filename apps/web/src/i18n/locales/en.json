@@ -108,11 +108,15 @@
       "keyObjectHint": "⌥-click one of the selected objects to make it the key object",
       "visualOff": "Aligning by geometric bounds; click to align by visible bounds (including stroke and shadows)",
       "visualOn": "Aligning by visible bounds (including stroke and shadows); click to use geometric bounds",
-      "toContainerOn": "Aligning to the containing frame or artboard; click to align to the selection"
+      "toContainerOn": "Aligning to the containing frame or artboard; click to align to the selection",
+      "anchors": "Aligning the {{count}} selected anchor points (to their bounds)"
     },
     "distribute": {
       "hspacing": "Distribute horizontal spacing",
-      "vspacing": "Distribute vertical spacing"
+      "vspacing": "Distribute vertical spacing",
+      "gap": "Gap",
+      "hgap": "Distribute horizontally with this gap (the key object stays put, or else the leftmost one)",
+      "vgap": "Distribute vertically with this gap (the key object stays put, or else the topmost one)"
     },
     "order": {
       "front": "Bring to front",
@@ -1396,7 +1400,8 @@
       "swap_instance": "Swap component",
       "text_auto_space": "CJK–Latin spacing",
       "text_sizing": "Text box width",
-      "layout_stacking": "Auto layout stacking"
+      "layout_stacking": "Auto layout stacking",
+      "spacing": "Spacing"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

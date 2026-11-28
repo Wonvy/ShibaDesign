@@ -108,11 +108,15 @@
       "keyObjectHint": "⌥ 单击选中的某一个，设为对齐基准",
       "visualOff": "对齐按几何外框；点一下改成按看得见的范围（连同描边、投影）",
       "visualOn": "对齐按看得见的范围（连同描边、投影）；点一下改回按几何外框",
-      "toContainerOn": "多选时对齐到所在的画框或画板；点一下改回对齐到选区"
+      "toContainerOn": "多选时对齐到所在的画框或画板；点一下改回对齐到选区",
+      "anchors": "对齐的是选中的 {{count}} 个锚点（按它们的范围）"
     },
     "distribute": {
       "hspacing": "水平等间距分布",
-      "vspacing": "垂直等间距分布"
+      "vspacing": "垂直等间距分布",
+      "gap": "间距",
+      "hgap": "按这个间距水平分布（有对齐基准时它不动，否则最左边的不动）",
+      "vgap": "按这个间距垂直分布（有对齐基准时它不动，否则最上面的不动）"
     },
     "order": {
       "front": "置于顶层",
@@ -1396,7 +1400,8 @@
       "swap_instance": "换主组件",
       "text_auto_space": "中英文自动间距",
       "text_sizing": "文本框宽度",
-      "layout_stacking": "自动布局的层叠顺序"
+      "layout_stacking": "自动布局的层叠顺序",
+      "spacing": "间距"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

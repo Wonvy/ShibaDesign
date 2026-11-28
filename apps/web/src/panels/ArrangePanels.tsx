@@ -4,9 +4,11 @@ import {
   AlignEndHorizontal,
   AlignEndVertical,
   AlignHorizontalSpaceAround,
+  AlignHorizontalSpaceBetween,
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalSpaceAround,
+  AlignVerticalSpaceBetween,
   ArrowDown,
   ArrowUp,
   BringToFront,
@@ -23,11 +25,11 @@ import {
   Ungroup,
   type LucideIcon,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MASK_MODES, type AlignMode, type BooleanOp, type DistributeMode } from '@shiba/core';
 import type { OrderMode } from '@shiba/editor';
-import { IconButton } from '../ui/controls';
+import { IconButton, NumberField } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
 import { useEditorState } from '../editor/context';
 import { displayName } from '../names';
@@ -46,6 +48,14 @@ const DISTRIBUTE: { mode: DistributeMode; icon: LucideIcon }[] = [
   { mode: 'hspacing', icon: AlignHorizontalSpaceAround },
   { mode: 'vspacing', icon: AlignVerticalSpaceAround },
 ];
+
+const DISTRIBUTE_GAP: { axis: 'x' | 'y'; icon: LucideIcon }[] = [
+  { axis: 'x', icon: AlignHorizontalSpaceBetween },
+  { axis: 'y', icon: AlignVerticalSpaceBetween },
+];
+
+/** 按固定间距分布用的间距：只在这次打开里记着（和 Illustrator 的对齐面板一样，不进文档） */
+let lastGap = 0;
 
 const ORDER: { mode: OrderMode; icon: LucideIcon }[] = [
   { mode: 'front', icon: BringToFront },
@@ -66,6 +76,9 @@ export function AlignPanel({ editor, nodes }: PanelProps): ReactNode {
   const toContainer = useEditorState((s) => s.view.alignToContainer);
   const visual = useEditorState((s) => s.view.alignVisual);
   const keyId = useEditorState((s) => s.keyObject);
+  // 直接选择工具里选中了两个以上的锚点时，对齐按钮对齐的是锚点
+  const anchors = useEditorState((s) => (s.tool === 'direct' ? s.pickedAnchors : 0));
+  const [gap, setGap] = useState(lastGap);
   const key = keyId ? editor.store.get(keyId) : undefined;
   return (
     <>
@@ -107,7 +120,31 @@ export function AlignPanel({ editor, nodes }: PanelProps): ReactNode {
           <SquareDashed size={16} />
         </IconButton>
       </div>
-      {key ? (
+      {nodes.length > 1 && (
+        <div className="button-row distribute-gap">
+          <NumberField
+            label={t('distribute.gap')}
+            value={gap}
+            onCommit={(value) => {
+              lastGap = value;
+              setGap(value);
+            }}
+          />
+          {DISTRIBUTE_GAP.map(({ axis, icon: Icon }) => (
+            <IconButton
+              key={axis}
+              title={t(axis === 'x' ? 'distribute.hgap' : 'distribute.vgap')}
+              disabled={!editor.commands.canRun('arrange.distributeGap', { axis, gap })}
+              onClick={() => editor.commands.run('arrange.distributeGap', { axis, gap })}
+            >
+              <Icon size={16} />
+            </IconButton>
+          ))}
+        </div>
+      )}
+      {anchors >= 2 ? (
+        <p className="menu-hint key-object-hint">{t('align.anchors', { count: anchors })}</p>
+      ) : key ? (
         <p className="menu-hint key-object-hint">
           {t('align.keyObjectIs', { name: displayName(key, t, editor.store) })}{' '}
           <button type="button" className="text-btn text-btn-small" onClick={() => editor.setKeyObject(null)}>

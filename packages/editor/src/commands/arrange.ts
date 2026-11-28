@@ -2,6 +2,7 @@ import {
   align,
   artboardOf,
   distribute,
+  distributeWithGap,
   isInstanceCopy,
   keyBetween,
   sortByZOrder,
@@ -10,6 +11,7 @@ import {
   unionRects,
   worldTransform,
   type AlignMode,
+  type Axis,
   type Box,
   type Delta,
   type DistributeMode,
@@ -69,13 +71,22 @@ function applyDeltas(editor: Editor, label: string, deltas: readonly Delta[]): v
   store.sealHistory();
 }
 
+/**
+ * 对齐。直接选择工具里选中了两个以上的锚点时对齐的是这几个锚点（anchor.align，见 tools/direct-select.ts），
+ * 别的时候对齐选中的对象
+ */
 export const alignSelection: Command<AlignMode> = {
   id: 'arrange.align',
-  enabled(editor) {
+  enabled(editor, mode) {
+    if (editor.commands.canRun('anchor.align', mode)) return true;
     const nodes = targets(editor);
     return alignReference(editor, nodes, boxesOf(editor, nodes)) !== null;
   },
   run(editor, mode) {
+    if (editor.commands.canRun('anchor.align', mode)) {
+      editor.commands.run('anchor.align', mode);
+      return;
+    }
     const nodes = targets(editor);
     const boxes = boxesOf(editor, nodes);
     const reference = alignReference(editor, nodes, boxes);
@@ -100,6 +111,26 @@ export const distributeSelection: Command<DistributeMode> = {
   enabled: (editor) => targets(editor).length >= 3,
   run(editor, mode) {
     applyDeltas(editor, 'distribute', distribute(boxesOf(editor, targets(editor)), mode));
+  },
+};
+
+/** 按固定间距分布的参数：方向和间距（文档单位） */
+export interface DistributeGapArgs {
+  axis: Axis;
+  gap: number;
+}
+
+/**
+ * 按固定间距分布（Illustrator 的"分布间距"）：相邻对象之间的空隙都等于给的间距。设了对齐基准时它不动，
+ * 否则最左（最上）的那个不动。两个对象也能用
+ */
+export const distributeGapSelection: Command<DistributeGapArgs> = {
+  id: 'arrange.distributeGap',
+  enabled: (editor, args) => targets(editor).length >= 2 && (!args || Number.isFinite(args.gap)),
+  run(editor, args) {
+    if (!args || !Number.isFinite(args.gap)) return;
+    const boxes = boxesOf(editor, targets(editor));
+    applyDeltas(editor, 'distribute', distributeWithGap(boxes, args.axis, args.gap, editor.keyObject));
   },
 };
 

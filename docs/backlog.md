@@ -52,10 +52,6 @@
 
 ### EDIT-6 对象操作的补充
 
-- **对齐**（`core/src/align.ts`、`apps/web/src/panels/ArrangePanels.tsx`；对齐基准、按视觉边界对齐已经有了）：
-  - `#13` 对齐锚点（直接选择工具里选中的几个锚点互相对齐）。
-  - `#14` 拖动调整间距的手柄。
-  - `#15` 以对齐基准为准按固定间距分布（Illustrator 的"分布间距"）。
 - **布尔运算**（`editor/src/commands/boolean.ts`、`renderer/src/nodes/boolean.ts`；拼合已经有了（⌘E））：
   - `#16` 分割、修边。
   - `#17` PathOps 算不出来时回退到 Clipper2。

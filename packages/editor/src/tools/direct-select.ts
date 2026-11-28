@@ -1,9 +1,12 @@
 import {
+  align,
   applyToPoint,
   hasShapeStyle,
   invert,
   rectFromPoints,
+  unionRects,
   worldTransform,
+  type AlignMode,
   type NodeId,
   type PathNode,
   type Point,
@@ -244,6 +247,39 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
       },
     },
     {
+      // 对齐选中的锚点（Illustrator 的做法）：按世界坐标对齐到这几个锚点的范围，控制柄跟着锚点一起挪。
+      // 对齐面板的按钮和 ⌥A 这类快捷键在直接选择工具里选中了两个以上的锚点时走这里（见 commands/arrange.ts）
+      id: 'anchor.align',
+      enabled: (editor) => active(editor) !== null && picked.size >= 2,
+      run(editor, mode) {
+        const id = target;
+        if (!id) return;
+        apply(editor, (subpaths) => {
+          const m = worldTransform(editor.store, id);
+          const inverse = invert(m);
+          if (!inverse) return { subpaths: [...subpaths], picked };
+          const boxes = [...picked].flatMap((key) => {
+            const [s, i] = parseKey(key);
+            const a = subpaths[s]?.anchors[i];
+            if (!a) return [];
+            const [x, y] = applyToPoint(m, a.x, a.y);
+            return [{ id: key, x, y, w: 0, h: 0 }];
+          });
+          const reference = unionRects(boxes);
+          if (!reference) return { subpaths: [...subpaths], picked };
+          // 世界坐标里的位移换回路径自己的坐标（路径可能转过角度、缩放过）
+          const [ox, oy] = applyToPoint(inverse, 0, 0);
+          let out: Subpath[] = [...subpaths];
+          for (const d of align(boxes, mode as AlignMode, reference)) {
+            if (d.dx === 0 && d.dy === 0) continue;
+            const [lx, ly] = applyToPoint(inverse, d.dx, d.dy);
+            out = moveAnchors(out, new Set([d.id]), lx - ox, ly - oy);
+          }
+          return { subpaths: out, picked };
+        });
+      },
+    },
+    {
       id: 'anchor.close',
       enabled: (editor) => {
         if (active(editor) === null) return false;
@@ -266,10 +302,11 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
       editor.requestRender();
     },
 
-    onDeactivate() {
+    onDeactivate(editor) {
       target = null;
       picked = new Set();
       drag = null;
+      editor.notePickedAnchors(0);
     },
 
     onPointerDown(e, editor) {
@@ -455,6 +492,8 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
     },
 
     drawOverlay(ctx, editor) {
+      // 选中了几个锚点告诉界面（对齐面板据此显示"对齐锚点"）；选中的锚点一变就会重画，在这里同步正好
+      editor.notePickedAnchors(active(editor) ? picked.size : 0);
       const n = node(editor);
       if (!editable(n)) return;
       const screen = toScreen(editor, n);
