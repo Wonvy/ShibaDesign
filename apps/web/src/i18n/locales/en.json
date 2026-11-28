@@ -1195,6 +1195,14 @@
       "reset": "Restore defaults",
       "moved": "Took the shortcut from “{{name}}”",
       "merged": "Grouped shortcuts can’t be changed here"
+    },
+    "anchor": {
+      "corner": "Convert to corner",
+      "smooth": "Convert to smooth",
+      "break": "Cut path here",
+      "join": "Join endpoints",
+      "close": "Close path",
+      "delete": "Delete anchor"
     }
   }
 }

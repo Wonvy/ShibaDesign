@@ -136,6 +136,128 @@ export function toggleSmooth(subpaths: readonly Subpath[], key: string): Subpath
   });
 }
 
+/** 把一些锚点都变成尖角（smooth 为 false）或都变成平滑；已经是的不动 */
+export function setSmooth(subpaths: readonly Subpath[], keys: ReadonlySet<string>, smooth: boolean): Subpath[] {
+  let out: readonly Subpath[] = subpaths;
+  for (const key of keys) {
+    const [s, i] = parseKey(key);
+    const a = out[s]?.anchors[i];
+    if (a && isSmooth(a) !== smooth) out = toggleSmooth(out, key);
+  }
+  return [...out];
+}
+
+/** 锚点是开放子路径的一头（第一个或最后一个） */
+export function isEndpoint(subpaths: readonly Subpath[], key: string): boolean {
+  const [s, i] = parseKey(key);
+  const sub = subpaths[s];
+  return !!sub && !sub.closed && sub.anchors.length > 0 && (i === 0 || i === sub.anchors.length - 1);
+}
+
+/** 尖角化一头：开放路径的起点没有进来的控制柄，终点没有出去的控制柄 */
+const noIn = (a: Anchor): Anchor => ({ ...a, inX: a.x, inY: a.y });
+const noOut = (a: Anchor): Anchor => ({ ...a, outX: a.x, outY: a.y });
+
+/** 能不能在这个锚点断开：闭合子路径的任何锚点，开放子路径中间的锚点 */
+export function canBreakAt(subpaths: readonly Subpath[], key: string): boolean {
+  const [s, i] = parseKey(key);
+  const sub = subpaths[s];
+  if (!sub || i < 0 || i >= sub.anchors.length) return false;
+  return sub.closed ? sub.anchors.length >= 2 : i > 0 && i < sub.anchors.length - 1;
+}
+
+/**
+ * 在锚点处断开（Illustrator 的"在所选锚点处剪切路径"）：闭合的子路径变成从这个锚点开始、绕一圈回到它的开放路径；
+ * 开放的子路径在这里分成两段。断开处的锚点复制一份，两头各一个，路径的样子不变。
+ * 返回新的子路径和断开后两头的键（选中它们方便接着拖开）
+ */
+export function breakAt(subpaths: readonly Subpath[], key: string): { subpaths: Subpath[]; ends: string[] } {
+  if (!canBreakAt(subpaths, key)) return { subpaths: [...subpaths], ends: [] };
+  const [s, i] = parseKey(key);
+  const sub = subpaths[s]!;
+  const n = sub.anchors.length;
+  const out = [...subpaths];
+  if (sub.closed) {
+    const rotated = [...sub.anchors.slice(i), ...sub.anchors.slice(0, i)];
+    const start = rotated[0]!;
+    out[s] = { closed: false, anchors: [noIn(start), ...rotated.slice(1), noOut(start)] };
+    return { subpaths: out, ends: [anchorKey(s, 0), anchorKey(s, n)] };
+  }
+  const at = sub.anchors[i]!;
+  out.splice(
+    s,
+    1,
+    { closed: false, anchors: [...sub.anchors.slice(0, i), noOut(at)] },
+    { closed: false, anchors: [noIn(at), ...sub.anchors.slice(i + 1)] },
+  );
+  return { subpaths: out, ends: [anchorKey(s, i), anchorKey(s + 1, 0)] };
+}
+
+/** 把一条子路径倒过来：锚点倒序，进出的控制柄对调 */
+function reverseSubpath(sub: Subpath): Subpath {
+  return {
+    closed: sub.closed,
+    anchors: [...sub.anchors].reverse().map((a) => ({ ...a, inX: a.outX, inY: a.outY, outX: a.inX, outY: a.inY })),
+  };
+}
+
+/** 两个锚点能不能连起来：都是开放子路径的一头，而且不是同一个锚点 */
+export function canJoin(subpaths: readonly Subpath[], a: string, b: string): boolean {
+  if (a === b || !isEndpoint(subpaths, a) || !isEndpoint(subpaths, b)) return false;
+  const [sa] = parseKey(a);
+  const [sb] = parseKey(b);
+  // 同一条子路径的两头：至少要有两个锚点（只有一个锚点时两头是同一个）
+  return sa !== sb || subpaths[sa]!.anchors.length >= 2;
+}
+
+/**
+ * 连接两个端点（Illustrator 的"连接"）：同一条子路径的两头就闭合它；两条子路径就接成一条，中间用直线连起来。
+ * 两个端点在同一个位置时合成一个锚点（保留两边的控制柄）
+ */
+export function joinEndpoints(subpaths: readonly Subpath[], a: string, b: string): Subpath[] {
+  if (!canJoin(subpaths, a, b)) return [...subpaths];
+  const [sa, ia] = parseKey(a);
+  const [sb, ib] = parseKey(b);
+  const same = (p: Anchor, q: Anchor): boolean => Math.hypot(p.x - q.x, p.y - q.y) < 1e-6;
+  if (sa === sb) {
+    const sub = subpaths[sa]!;
+    const anchors = [...sub.anchors];
+    const first = anchors[0]!;
+    const last = anchors[anchors.length - 1]!;
+    // 首尾重合：合成一个锚点，首点接过尾点进来的控制柄
+    if (anchors.length > 2 && same(first, last)) {
+      anchors.pop();
+      anchors[0] = { ...first, inX: last.inX, inY: last.inY };
+    }
+    const out = [...subpaths];
+    out[sa] = { closed: true, anchors };
+    return out;
+  }
+  // 让 a 成为第一条的终点、b 成为第二条的起点，再接起来
+  let first = subpaths[sa]!;
+  let second = subpaths[sb]!;
+  if (ia === 0 && first.anchors.length > 1) first = reverseSubpath(first);
+  if (ib !== 0) second = reverseSubpath(second);
+  const left = [...first.anchors];
+  const right = [...second.anchors];
+  const end = left[left.length - 1]!;
+  const start = right[0]!;
+  if (same(end, start)) {
+    left[left.length - 1] = { ...end, outX: start.outX, outY: start.outY };
+    right.shift();
+  }
+  const merged: Subpath = { closed: false, anchors: [...left, ...right] };
+  return subpaths.flatMap((sub, k) => (k === sa ? [merged] : k === sb ? [] : [sub]));
+}
+
+/** 闭合这些锚点所在的开放子路径；keys 为空时闭合全部开放的子路径。返回是否有改动和新的子路径 */
+export function closeSubpaths(subpaths: readonly Subpath[], keys: ReadonlySet<string>): Subpath[] {
+  const which = new Set([...keys].map((key) => parseKey(key)[0]));
+  return subpaths.map((sub, s) =>
+    !sub.closed && sub.anchors.length >= 2 && (keys.size === 0 || which.has(s)) ? { ...sub, closed: true } : sub,
+  );
+}
+
 /** 挪一些锚点（连同它们的控制柄） */
 export function moveAnchors(
   subpaths: readonly Subpath[],

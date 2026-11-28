@@ -1,5 +1,5 @@
 import type { Editor } from '../editor';
-import { createDirectSelectTool } from './direct-select';
+import { registerDirectSelectTool } from './direct-select';
 import { createEyedropperTool } from './eyedropper';
 import { createHandTool } from './hand';
 import { createLineTool } from './line';
@@ -16,7 +16,6 @@ import { registerTextTool } from './text';
 export function registerBuiltinTools(editor: Editor): void {
   editor.tools
     .register(createSelectTool())
-    .register(createDirectSelectTool())
     .register(createHandTool())
     .register(createShapeTool('rect'))
     .register(createShapeTool('ellipse'))
@@ -32,6 +31,7 @@ export function registerBuiltinTools(editor: Editor): void {
     .register(createPenTool())
     .register(createMotionPathTool());
   registerTextTool(editor);
+  registerDirectSelectTool(editor);
 }
 
 export type { Tool } from './tool';

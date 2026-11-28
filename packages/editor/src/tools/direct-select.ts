@@ -12,14 +12,21 @@ import {
 } from '@shiba/core';
 import { pathGeometry } from '@shiba/renderer';
 import type { Editor } from '../editor';
+import type { Command } from '../commands/command';
 import {
   anchorKey,
+  breakAt,
+  canBreakAt,
+  canJoin,
+  closeSubpaths,
   deleteAnchors,
   isSmooth,
+  joinEndpoints,
   moveAnchors,
   moveHandle,
   normalizePath,
   parseKey,
+  setSmooth,
   toggleSmooth,
 } from '../path-edit';
 import { snapPoint } from '../snap';
@@ -46,9 +53,17 @@ function editable(node: SceneNode | undefined): node is SceneNode {
 /**
  * 直接选择工具（A）：改钢笔路径的锚点。单击锚点选中（Shift 加选），框选；拖锚点挪动（选中的几个一起），
  * 拖控制柄改曲线（平滑锚点的另一根跟着转，按住 Alt 只动这一根）；双击锚点在尖角和平滑之间切换；
- * ⌫ 删除选中的锚点；方向键微移；Esc、回车回到选择工具。矩形、椭圆拖锚点时先转成路径（id 不变）
+ * ⌫ 删除选中的锚点；方向键微移；Esc、回车回到选择工具。矩形、椭圆拖锚点时先转成路径（id 不变）。
+ * 在锚点上右键弹锚点菜单（删除、转尖角 / 平滑、断开、连接两个端点、闭合），这几项也是命令（anchor.*），
+ * 由这里一起注册，和工具共用选中的锚点
  */
-export function createDirectSelectTool(): Tool {
+export function registerDirectSelectTool(editor: Editor): void {
+  const { tool, commands } = createDirectSelectTool();
+  editor.tools.register(tool);
+  for (const command of commands) editor.commands.register(command);
+}
+
+function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } {
   let target: NodeId | null = null;
   let picked = new Set<string>();
   let drag: Drag | null = null;
@@ -145,7 +160,104 @@ export function createDirectSelectTool(): Tool {
     picked = new Set();
   };
 
-  return {
+  /** 选中锚点的这几项操作只在直接选择工具里、有要改的对象时能用 */
+  const active = (editor: Editor): SceneNode | null => {
+    if (editor.tool.id !== 'direct' || !target || !editor.selection.includes(target)) return null;
+    const n = node(editor);
+    return editable(n) ? n : null;
+  };
+
+  /** 改一次锚点（结构可能变）：先转成路径，按 change 算新的子路径，写进去、对齐外框，再换选中的锚点 */
+  const apply = (
+    editor: Editor,
+    change: (subpaths: readonly Subpath[]) => { subpaths: Subpath[]; picked?: Iterable<string> },
+  ): void => {
+    const path = ensurePath(editor);
+    if (!path) return;
+    const result = change(path.subpaths);
+    picked = new Set(result.picked ?? []);
+    if (result.subpaths.length === 0) {
+      editor.commands.run('edit.delete');
+      target = null;
+      return;
+    }
+    const key = editor.newMergeKey('anchors');
+    write(editor, result.subpaths, key);
+    finish(editor, key);
+    editor.requestRender();
+  };
+
+  const currentSubpaths = (editor: Editor): readonly Subpath[] => {
+    const n = active(editor);
+    return n ? anchorsOf(editor, n) : [];
+  };
+  const pickedAnchors = (editor: Editor) =>
+    [...picked].map((key) => {
+      const [s, i] = parseKey(key);
+      return currentSubpaths(editor)[s]?.anchors[i];
+    });
+
+  const commands: Command<unknown>[] = [
+    {
+      id: 'anchor.delete',
+      enabled: (editor) => active(editor) !== null && picked.size > 0,
+      run(editor) {
+        apply(editor, (subpaths) => ({ subpaths: deleteAnchors(subpaths, picked) }));
+      },
+    },
+    {
+      id: 'anchor.corner',
+      enabled: (editor) => active(editor) !== null && pickedAnchors(editor).some((a) => a && isSmooth(a)),
+      run(editor) {
+        apply(editor, (subpaths) => ({ subpaths: setSmooth(subpaths, picked, false), picked }));
+      },
+    },
+    {
+      id: 'anchor.smooth',
+      enabled: (editor) => active(editor) !== null && pickedAnchors(editor).some((a) => a && !isSmooth(a)),
+      run(editor) {
+        apply(editor, (subpaths) => ({ subpaths: setSmooth(subpaths, picked, true), picked }));
+      },
+    },
+    {
+      id: 'anchor.break',
+      enabled: (editor) =>
+        active(editor) !== null && picked.size === 1 && canBreakAt(currentSubpaths(editor), [...picked][0]!),
+      run(editor) {
+        const key = [...picked][0]!;
+        apply(editor, (subpaths) => {
+          const result = breakAt(subpaths, key);
+          return { subpaths: result.subpaths, picked: result.ends };
+        });
+      },
+    },
+    {
+      id: 'anchor.join',
+      enabled: (editor) => {
+        if (active(editor) === null || picked.size !== 2) return false;
+        const [a, b] = [...picked];
+        return canJoin(currentSubpaths(editor), a!, b!);
+      },
+      run(editor) {
+        const [a, b] = [...picked];
+        apply(editor, (subpaths) => ({ subpaths: joinEndpoints(subpaths, a!, b!) }));
+      },
+    },
+    {
+      id: 'anchor.close',
+      enabled: (editor) => {
+        if (active(editor) === null) return false;
+        const subpaths = currentSubpaths(editor);
+        const which = picked.size > 0 ? [...picked].map((key) => parseKey(key)[0]) : subpaths.map((_, s) => s);
+        return which.some((s) => subpaths[s] && !subpaths[s]!.closed && subpaths[s]!.anchors.length >= 2);
+      },
+      run(editor) {
+        apply(editor, (subpaths) => ({ subpaths: closeSubpaths(subpaths, picked), picked }));
+      },
+    },
+  ];
+
+  const tool: Tool = {
     id: 'direct',
     cursor: 'default',
 
@@ -304,21 +416,20 @@ export function createDirectSelectTool(): Tool {
       if (!editor.pickDeep(e.world)) editor.setTool('select');
     },
 
+    contextTarget(x, y, editor) {
+      if (target && !editor.selection.includes(target)) adopt(editor);
+      const hit = hitAt(editor, x, y);
+      if (hit?.kind !== 'anchor' || !target) return null;
+      // 右键点在没选中的锚点上：先只选它（和右键点对象一样）
+      if (!picked.has(hit.key)) picked = new Set([hit.key]);
+      editor.requestRender();
+      return { kind: 'anchor', id: target, keys: [...picked] };
+    },
+
     onKeyDown(event, editor) {
       const n = node(editor);
       if ((event.key === 'Delete' || event.key === 'Backspace') && picked.size > 0 && n) {
-        const path = ensurePath(editor);
-        if (!path) return true;
-        const subpaths = deleteAnchors(path.subpaths, picked);
-        picked = new Set();
-        if (subpaths.length === 0) {
-          editor.commands.run('edit.delete');
-          target = null;
-          return true;
-        }
-        const key = editor.newMergeKey('delete anchors');
-        write(editor, subpaths, key);
-        finish(editor, key);
+        editor.commands.run('anchor.delete');
         return true;
       }
       if (event.key.startsWith('Arrow') && picked.size > 0 && n) {
@@ -412,4 +523,5 @@ export function createDirectSelectTool(): Tool {
       ctx.restore();
     },
   };
+  return { tool, commands };
 }

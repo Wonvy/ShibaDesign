@@ -121,6 +121,8 @@ export interface PointerInfo {
 export type ContextTarget =
   /** 正在编辑的文字 */
   | { kind: 'text'; id: NodeId }
+  /** 直接选择工具里的锚点：路径和选中的锚点（"子路径:锚点"） */
+  | { kind: 'anchor'; id: NodeId; keys: readonly string[] }
   /** 对象：右键之后的选区；hit 是右键点中的那一个（在选区里时） */
   | { kind: 'object'; ids: readonly NodeId[]; hit?: NodeId }
   /** 画板的空白处或画板名 */

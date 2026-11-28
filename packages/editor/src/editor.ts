@@ -564,6 +564,8 @@ export class Editor {
     const stack = this.nodesAt(world).map((n) => n.id);
     const editing = this.state.textEditing;
     if (editing) return { target: { kind: 'text', id: editing.nodeId }, world, stack };
+    const own = this.tool.contextTarget?.(x, y, this);
+    if (own) return { target: own, world, stack };
     const guide = this.guides.hit(x, y);
     if (guide?.kind === 'ruler') return { target: { kind: 'ruler' }, world, stack };
     if (guide?.kind === 'guide') {

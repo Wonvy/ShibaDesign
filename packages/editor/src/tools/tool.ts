@@ -1,5 +1,5 @@
 import type { Editor } from '../editor';
-import type { PointerInfo } from '../types';
+import type { ContextTarget, PointerInfo } from '../types';
 
 /**
  * 工具接口。每个工具是一个独立对象，内部自己维护拖动状态。
@@ -25,4 +25,9 @@ export interface Tool {
   onKeyDown?(event: KeyboardEvent, editor: Editor): boolean;
   /** 在覆盖层上画工具自己的辅助图形；ctx 的单位是 CSS 像素 */
   drawOverlay?(ctx: CanvasRenderingContext2D, editor: Editor): void;
+  /**
+   * 右键点在 (x, y)（画布的 CSS 像素）：工具自己有菜单要弹时返回目标（比如直接选择工具点在锚点上），
+   * 否则返回 null，按画布上的对象弹菜单
+   */
+  contextTarget?(x: number, y: number, editor: Editor): ContextTarget | null;
 }

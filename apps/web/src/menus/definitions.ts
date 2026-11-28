@@ -408,6 +408,18 @@ export function registerBuiltinMenus(): void {
     cmd('node.unlockAll'),
   ]);
 
+  // 直接选择工具里在锚点上右键
+  registerMenu('canvas.anchor', () => [
+    cmd('anchor.corner'),
+    cmd('anchor.smooth'),
+    'separator',
+    cmd('anchor.break'),
+    cmd('anchor.join'),
+    cmd('anchor.close'),
+    'separator',
+    cmd('anchor.delete'),
+  ]);
+
   registerMenu('canvas.guide', (ctx) => {
     const target = ctx.info.target;
     if (target.kind !== 'guide') return [];
@@ -775,9 +787,10 @@ export const MENU_BAR: readonly { id: string; labelKey: string }[] = [
 ];
 
 /** 右键点到的东西对应哪个菜单 */
-export function contextMenuId(kind: 'text' | 'object' | 'artboard' | 'canvas' | 'guide' | 'ruler'): string {
+export function contextMenuId(kind: 'text' | 'object' | 'artboard' | 'canvas' | 'guide' | 'ruler' | 'anchor'): string {
   return {
     text: 'canvas.text',
+    anchor: 'canvas.anchor',
     object: 'canvas.object',
     artboard: 'canvas.artboard',
     canvas: 'canvas.empty',

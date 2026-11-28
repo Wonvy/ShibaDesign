@@ -1,7 +1,20 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Anchor, PathNode, Subpath } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
-import { deleteAnchors, moveHandle, segmentAt, splitSegment, toggleSmooth } from '../src/path-edit';
+import {
+  breakAt,
+  canBreakAt,
+  canJoin,
+  closeSubpaths,
+  deleteAnchors,
+  isSmooth,
+  joinEndpoints,
+  moveHandle,
+  segmentAt,
+  setSmooth,
+  splitSegment,
+  toggleSmooth,
+} from '../src/path-edit';
 import { canvasKit, pointer, scene } from './helpers';
 
 let ck: CanvasKit;
@@ -101,5 +114,105 @@ describe('直接选择工具', () => {
     pen.onPointerDown!(pointer({ x: 150, y: 100 }), s.editor);
     pen.onPointerUp!(pointer({ x: 150, y: 100 }, { down: false }), s.editor);
     expect(anchors()).toBe(4);
+  });
+});
+
+describe('锚点的断开、连接、闭合', () => {
+  const square: Subpath = { closed: true, anchors: [corner(0, 0), corner(10, 0), corner(10, 10), corner(0, 10)] };
+  const line = (x0: number, y0: number, x1: number, y1: number): Subpath => ({
+    closed: false,
+    anchors: [corner(x0, y0), corner(x1, y1)],
+  });
+  const points = (sub: Subpath) => sub.anchors.map((a) => [a.x, a.y]);
+
+  it('闭合的路径在锚点处断开：从这个锚点开始绕一圈回到它，两头是同一个位置', () => {
+    const { subpaths, ends } = breakAt([square], '0:2');
+    expect(subpaths[0]!.closed).toBe(false);
+    expect(points(subpaths[0]!)).toEqual([
+      [10, 10],
+      [0, 10],
+      [0, 0],
+      [10, 0],
+      [10, 10],
+    ]);
+    expect(ends).toEqual(['0:0', '0:4']);
+  });
+
+  it('开放的路径在中间的锚点处分成两段；两头的锚点不能断开', () => {
+    const open: Subpath = { closed: false, anchors: [corner(0, 0), corner(5, 5), corner(10, 0)] };
+    expect(canBreakAt([open], '0:0')).toBe(false);
+    const { subpaths, ends } = breakAt([open], '0:1');
+    expect(subpaths.map(points)).toEqual([
+      [
+        [0, 0],
+        [5, 5],
+      ],
+      [
+        [5, 5],
+        [10, 0],
+      ],
+    ]);
+    expect(ends).toEqual(['0:1', '1:0']);
+  });
+
+  it('连接两条线的端点：接成一条，方向不对的先倒过来；重合的端点合成一个', () => {
+    // 第一条的起点接第二条的终点：两条都要倒过来
+    const joined = joinEndpoints([line(0, 0, 10, 0), line(20, 0, 30, 0)], '0:0', '1:1');
+    expect(joined).toHaveLength(1);
+    expect(points(joined[0]!)).toEqual([
+      [10, 0],
+      [0, 0],
+      [30, 0],
+      [20, 0],
+    ]);
+    const touching = joinEndpoints([line(0, 0, 10, 0), line(10, 0, 20, 5)], '0:1', '1:0');
+    expect(points(touching[0]!)).toEqual([
+      [0, 0],
+      [10, 0],
+      [20, 5],
+    ]);
+    // 同一条的两头：闭合；不是端点、或者是闭合路径上的锚点：不能连
+    const open: Subpath = { closed: false, anchors: [corner(0, 0), corner(5, 5), corner(10, 0)] };
+    expect(joinEndpoints([open], '0:0', '0:2')[0]!.closed).toBe(true);
+    expect(canJoin([open], '0:0', '0:1')).toBe(false);
+    expect(canJoin([square, open], '0:0', '1:0')).toBe(false);
+  });
+
+  it('闭合路径：只闭合选中的锚点所在的；没选时闭合全部开放的；转尖角、转平滑只动没转过的', () => {
+    const subpaths = [line(0, 0, 10, 0), line(0, 5, 10, 5)];
+    expect(closeSubpaths(subpaths, new Set(['1:0'])).map((s) => s.closed)).toEqual([false, true]);
+    expect(closeSubpaths(subpaths, new Set()).map((s) => s.closed)).toEqual([true, true]);
+    const smooth = setSmooth([square], new Set(['0:1', '0:2']), true);
+    expect(smooth[0]!.anchors.map(isSmooth)).toEqual([false, true, true, false]);
+    expect(setSmooth(smooth, new Set(['0:1']), false)[0]!.anchors.map(isSmooth)).toEqual([false, false, true, false]);
+  });
+});
+
+describe('锚点菜单', () => {
+  it('直接选择工具里右键点在锚点上：弹锚点菜单，选中它；命令断开、闭合都是一步撤销', () => {
+    const s = scene(ck, [[100, 100, 100, 100]]);
+    s.editor.select([s.rects[0]!]);
+    s.editor.commands.run('path.flatten');
+    s.editor.setTool('direct');
+    const info = s.editor.contextAt(200, 200);
+    expect(info.target).toEqual({ kind: 'anchor', id: s.rects[0], keys: ['0:2'] });
+    expect(s.editor.commands.canRun('anchor.join')).toBe(false);
+    expect(s.editor.commands.run('anchor.break')).toBe(true);
+    const path = () => s.store.get(s.rects[0]!) as PathNode;
+    expect(path().subpaths[0]!.closed).toBe(false);
+    expect(path().subpaths[0]!.anchors).toHaveLength(5);
+    // 断开后选中的是两头，正好可以再连起来
+    expect(s.editor.commands.canRun('anchor.join')).toBe(true);
+    s.editor.commands.run('anchor.join');
+    expect(path().subpaths[0]!.closed).toBe(true);
+    expect(path().subpaths[0]!.anchors).toHaveLength(4);
+    s.store.undo();
+    s.store.undo();
+    expect(path().subpaths[0]!.closed).toBe(true);
+    // 在空白处右键：不是锚点菜单
+    expect(s.editor.contextAt(600, 500).target.kind).not.toBe('anchor');
+    // 选择工具里点在锚点的位置上：是对象菜单
+    s.editor.setTool('select');
+    expect(s.editor.contextAt(200, 200).target.kind).toBe('object');
   });
 });
