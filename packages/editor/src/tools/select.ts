@@ -863,7 +863,8 @@ export function createSelectTool(): Tool {
       // 双击编组、画框：进入它，选中鼠标下面的那个成员。之后单击里面的其他成员也是选成员。
       // 蒙版组也一样：蒙版本身点不中，选中的是被遮住的内容，拖动它时蒙版不动。
       // 双击画框的空白处（下面没有它里面的东西）：画框填了渐变或图片时在画布上调整它
-      if (hit.type === 'group' || hit.type === 'frame') {
+      // 布尔组也一样：双击选中鼠标下面的那个运算对象（被减掉的部分也点得中），改它时结果跟着变
+      if (hit.type === 'group' || hit.type === 'frame' || hit.type === 'boolean') {
         const inner = editor.pickInside(e.world, hit.id);
         if (inner) {
           editor.select([inner.id]);

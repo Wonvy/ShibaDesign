@@ -129,7 +129,11 @@
       "subtract": "减去顶层",
       "intersect": "交集",
       "exclude": "排除",
-      "release": "解散布尔组"
+      "release": "解散布尔组",
+      "divide": "分割",
+      "trim": "修边",
+      "divideHint": "分割：重叠的地方切成一块块钢笔路径，每块用盖在最上面的那个的颜色",
+      "trimHint": "修边：每个形状去掉被上面盖住的部分，去掉描边"
     },
     "prop": {
       "x": "X",
@@ -1401,7 +1405,9 @@
       "text_auto_space": "中英文自动间距",
       "text_sizing": "文本框宽度",
       "layout_stacking": "自动布局的层叠顺序",
-      "spacing": "间距"
+      "spacing": "间距",
+      "divide": "分割",
+      "trim": "修边"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

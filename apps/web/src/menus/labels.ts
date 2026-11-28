@@ -93,6 +93,8 @@ export const COMMAND_LABELS: Record<string, string> = {
   'boolean.create|"intersect"': 'boolean.intersect',
   'boolean.create|"exclude"': 'boolean.exclude',
   'boolean.release': 'boolean.release',
+  'boolean.divide': 'boolean.divide',
+  'boolean.trim': 'boolean.trim',
   'path.flatten': 'menu.flatten',
   'path.outlineStroke': 'path.outlineStroke',
   'path.offset': 'path.offset',

@@ -42,7 +42,7 @@ import {
   toggleSkip,
   toggleSlide,
 } from './organize';
-import { flattenShapes, offsetPath, outlineStroke, outlineText } from './path';
+import { divideShapes, flattenShapes, offsetPath, outlineStroke, outlineText, trimShapes } from './path';
 import { copyProperties, pasteProperties } from './properties';
 import {
   addColorStyle,
@@ -174,6 +174,8 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(zoomToSelection)
     .register(toggleMask)
     .register(flattenShapes)
+    .register(divideShapes)
+    .register(trimShapes)
     .register(selectParent)
     .register(selectChildren)
     .register(selectNext)

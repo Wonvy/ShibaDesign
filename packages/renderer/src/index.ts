@@ -12,6 +12,17 @@ export * from './text/fonts';
 export * from './text/layout';
 export * from './text/appearance';
 export * from './path-ops';
+export {
+  clipperCombine,
+  combinePaths,
+  dividePaths,
+  isEmptyArea,
+  pathOpsCombine,
+  splitFaces,
+  trimPaths,
+  type PathPiece,
+  type PrimaryCombine,
+} from './boolean-ops';
 export * from './image-look';
 export { arrowPaths } from './arrows';
 export { fromPathData, toPathData } from './path-data';

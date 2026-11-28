@@ -16,7 +16,9 @@ import {
   Frame,
   Group,
   Hash,
+  Scissors,
   SendToBack,
+  SquareSplitHorizontal,
   SquaresExclude,
   SquaresIntersect,
   SquaresSubtract,
@@ -226,6 +228,22 @@ export function BooleanPanel({ editor, nodes }: PanelProps): ReactNode {
           <Icon size={16} />
         </IconButton>
       ))}
+      <span className="row-divider" />
+      {/* 分割、修边：换成一块块钢笔路径（不能再改回去），所以和上面四个非破坏的运算分开放 */}
+      <IconButton
+        title={t('boolean.divideHint')}
+        disabled={!editor.commands.canRun('boolean.divide')}
+        onClick={() => editor.commands.run('boolean.divide')}
+      >
+        <SquareSplitHorizontal size={16} />
+      </IconButton>
+      <IconButton
+        title={t('boolean.trimHint')}
+        disabled={!editor.commands.canRun('boolean.trim')}
+        onClick={() => editor.commands.run('boolean.trim')}
+      >
+        <Scissors size={16} />
+      </IconButton>
       <span className="row-divider" />
       <IconButton
         title={t('boolean.release')}

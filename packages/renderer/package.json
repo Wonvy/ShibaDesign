@@ -12,6 +12,7 @@
   "dependencies": {
     "@shiba/core": "*",
     "@shiba/io": "*",
-    "canvaskit-wasm": "^0.42.0"
+    "canvaskit-wasm": "^0.42.0",
+    "clipper2-ts": "2.0.1"
   }
 }

@@ -615,15 +615,31 @@ export class Editor {
   pick(world: Point): { node: SceneNode | null; artboard: ArtboardNode | null } {
     const tolerance = 4 / this.camera.zoom;
     const hit = this.geometry.hitTest(world.x, world.y, this.roots(), tolerance);
-    if (!hit) return { node: null, artboard: null };
-    if (hit.type === 'artboard') return { node: null, artboard: hit };
     const entered = new Set<NodeId>();
     for (const selected of this.selectedNodes()) {
       const parent = selected.parent ? this.store.get(selected.parent) : undefined;
       if (parent && isEnterable(parent)) entered.add(parent.id);
     }
-    const chain = [hit, ...ancestors(this.store, hit.id)];
-    let node: SceneNode = hit;
+    // 已经进入的布尔组：命中测试只认整个布尔组的结果，换成里面鼠标下的那个运算对象（可能一层层套着）。
+    // 减去顶层时上面那个形状落在被减掉的地方，结果上点不中，所以点空了（或者只点到画板）时也在进入的布尔组里找
+    let target: SceneNode | null = hit && hit.type !== 'artboard' ? hit : null;
+    if (!target) {
+      for (const id of entered) {
+        const inner = this.store.get(id)?.type === 'boolean' ? this.pickInBoolean(world, id) : null;
+        if (inner) {
+          target = inner;
+          break;
+        }
+      }
+    }
+    while (target?.type === 'boolean' && entered.has(target.id)) {
+      const inner = this.pickInBoolean(world, target.id);
+      if (!inner) break;
+      target = inner;
+    }
+    if (!target) return { node: null, artboard: hit?.type === 'artboard' ? hit : null };
+    const chain = [target, ...ancestors(this.store, target.id)];
+    let node: SceneNode = target;
     for (const candidate of chain) {
       const parent = candidate.parent ? this.store.get(candidate.parent) : undefined;
       if (!parent || parent.type === 'page' || parent.type === 'artboard' || entered.has(parent.id)) {
@@ -910,9 +926,23 @@ export class Editor {
    * 这个点下面没有该容器的内容时返回 null。
    */
   pickInside(world: Point, containerId: NodeId): SceneNode | null {
+    if (this.store.get(containerId)?.type === 'boolean') return this.pickInBoolean(world, containerId);
     const hit = this.geometry.hitTest(world.x, world.y, this.roots(), 4 / this.camera.zoom);
     if (!hit) return null;
     return [hit, ...ancestors(this.store, hit.id)].find((n) => n.parent === containerId) ?? null;
+  }
+
+  /**
+   * 布尔组里鼠标下面的那个运算对象（从上往下找，按它自己的形状算，被减掉、没画出来的部分也点得中）。
+   * 布尔组的子节点不单独画，命中测试只认整个布尔组，所以单独一个个查
+   */
+  private pickInBoolean(world: Point, booleanId: NodeId): SceneNode | null {
+    const tolerance = 4 / this.camera.zoom;
+    const kids = this.store.children(booleanId);
+    for (let i = kids.length - 1; i >= 0; i--) {
+      if (this.geometry.hitTest(world.x, world.y, [kids[i]!.id], tolerance)) return kids[i]!;
+    }
+    return null;
   }
 
   /**

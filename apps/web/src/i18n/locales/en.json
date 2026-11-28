@@ -129,7 +129,11 @@
       "subtract": "Subtract",
       "intersect": "Intersect",
       "exclude": "Exclude",
-      "release": "Release boolean group"
+      "release": "Release boolean group",
+      "divide": "Divide",
+      "trim": "Trim",
+      "divideHint": "Divide: cut overlapping areas into separate paths, each colored like the topmost shape over it",
+      "trimHint": "Trim: remove the parts hidden by shapes above, and remove strokes"
     },
     "prop": {
       "x": "X",
@@ -1401,7 +1405,9 @@
       "text_auto_space": "CJK–Latin spacing",
       "text_sizing": "Text box width",
       "layout_stacking": "Auto layout stacking",
-      "spacing": "Spacing"
+      "spacing": "Spacing",
+      "divide": "Divide",
+      "trim": "Trim"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

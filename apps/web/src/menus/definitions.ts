@@ -177,6 +177,9 @@ function structureItems(ctx: MenuContext): MenuEntry[] {
             cmd('boolean.create', 'intersect'),
             cmd('boolean.create', 'exclude'),
             'separator',
+            cmd('boolean.divide'),
+            cmd('boolean.trim'),
+            'separator',
             cmd('path.flatten'),
           ]),
         ]

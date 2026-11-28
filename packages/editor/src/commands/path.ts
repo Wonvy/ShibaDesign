@@ -5,14 +5,18 @@ import {
   createId,
   createNode,
   hasShapeStyle,
+  invert,
   isInstanceCopy,
   keyBetween,
   keysBetween,
   multiply,
   nextSeq,
   solid,
+  sortByZOrder,
   strokeAlignOf,
+  topLevelOnly,
   translation,
+  worldTransform,
   type Color,
   type NodeId,
   type PathNode,
@@ -21,7 +25,15 @@ import {
   type TextNode,
   type Transaction,
 } from '@shiba/core';
-import { offsetOutline, pathGeometry, strokeOutline } from '@shiba/renderer';
+import {
+  dividePaths,
+  offsetOutline,
+  pathGeometry,
+  strokeOutline,
+  toSkMatrix,
+  transformed,
+  trimPaths,
+} from '@shiba/renderer';
 import type { Editor } from '../editor';
 import type { Command } from './command';
 
@@ -313,3 +325,73 @@ export const flattenShapes: Command = {
     editor.select(plans.map((p) => p.node.id));
   },
 };
+
+/** 分割、修边的运算对象：选中的最外层形状（矩形、椭圆、钢笔路径、布尔组），从下到上 */
+function pathfinderOperands(editor: Editor): Extract<SceneNode, { stroke: unknown }>[] {
+  const ids = sortByZOrder(editor.store, topLevelOnly(editor.store, editor.selection)).map((n) => n.id);
+  return shapesOf(editor, ids);
+}
+
+/**
+ * 分割（Illustrator 的"分割"）和修边（"修边"）。都是"换掉原来的对象"：选中的形状换成一个编组，
+ * 里面是切出来的一块块钢笔路径，放在最上面那个形状原来的层位。
+ * - 分割：重叠的地方切成互不重叠的小块，每块用盖在它最上面的那个形状的填充、描边；不连着的部分各是一块
+ * - 修边：每个形状去掉被上面的形状盖住的部分，保留自己的填充，去掉描边（和 Illustrator 一样）；全被盖住的没有
+ * 每块沿用来源形状的不透明度和混合模式。原来的形状（连同上面的动画）去掉，整个是一步撤销
+ */
+function pathfinder(kind: 'divide' | 'trim'): Command {
+  return {
+    id: kind === 'divide' ? 'boolean.divide' : 'boolean.trim',
+    enabled: (editor) => pathfinderOperands(editor).length >= 2,
+    run(editor) {
+      const { store, ck } = editor;
+      const nodes = pathfinderOperands(editor);
+      const bottom = nodes[0];
+      if (!bottom?.parent || nodes.length < 2) return;
+      const parentId = bottom.parent;
+      const parentInverse = invert(worldTransform(store, parentId));
+      if (!parentInverse) return;
+      // 全部换到同一个坐标系里（结果编组所在的父节点）
+      const paths = nodes.map((node) =>
+        transformed(
+          ck,
+          editor.geometry.outlineOf(node),
+          toSkMatrix(multiply(parentInverse, worldTransform(store, node.id))),
+        ),
+      );
+      const pieces = kind === 'divide' ? dividePaths(ck, paths) : trimPaths(ck, paths);
+      const parts = pieces.flatMap(({ path, source }) => {
+        const from = nodes[source]!;
+        const part = pathNode(editor, path, IDENTITY, {
+          fill: from.fill,
+          stroke: kind === 'trim' ? null : from.stroke,
+        });
+        return part ? [{ ...part, opacity: from.opacity, blendMode: from.blendMode }] : [];
+      });
+      for (const path of paths) path.delete();
+      for (const piece of pieces) piece.path.delete();
+      if (parts.length === 0) return;
+
+      const anchor = [...nodes].reverse().find((n) => n.parent === parentId) ?? bottom;
+      const group = createNode('group', {
+        parent: parentId,
+        index: anchor.index,
+        seq: nextSeq(store, 'group'),
+        transform: IDENTITY,
+      });
+      const indices = keysBetween(null, null, parts.length);
+      store.transact(kind, (tx) => {
+        for (const node of nodes) tx.remove(node.id);
+        tx.create(group);
+        parts.forEach((part, i) => {
+          tx.create({ ...part, parent: group.id, index: indices[i]!, seq: nextSeq(store, 'path') + i });
+        });
+      });
+      store.sealHistory();
+      editor.select([group.id]);
+    },
+  };
+}
+
+export const divideShapes = pathfinder('divide');
+export const trimShapes = pathfinder('trim');

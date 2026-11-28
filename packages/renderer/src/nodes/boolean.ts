@@ -1,6 +1,7 @@
 import type { CanvasKit, Path, PathOp } from 'canvaskit-wasm';
 import type { BooleanNode, BooleanOp } from '@shiba/core';
 import type { NodeTypeDef } from '../node-types';
+import { booleanFailures, combinePaths } from '../boolean-ops';
 import { toSkMatrix } from '../skia';
 
 /**
@@ -15,7 +16,6 @@ export const booleanType: NodeTypeDef<BooleanNode> = {
   },
   outline(node, ctx) {
     const { ck } = ctx;
-    const op = toPathOp(ck, node.op);
     let result: Path | null = null;
     for (const child of ctx.children(node)) {
       if (!child.visible) continue;
@@ -24,15 +24,13 @@ export const booleanType: NodeTypeDef<BooleanNode> = {
         result = operand;
         continue;
       }
-      // 类型声明里的 path.makeCombined 在 0.42 的默认构建里并不存在，实测可用的是这个静态方法
-      const combined: Path | null = ck.Path.MakeFromOp(result, operand, op);
+      // PathOps 算不出来或者结果明显不对时 combinePaths 换 Clipper2 再算；两个都不行时保留上一步的结果
+      const combined = combinePaths(ck, result, operand, node.op);
       operand.delete();
       if (combined) {
         result.delete();
         result = combined;
       } else {
-        // PathOps 在边几乎重合等情况下可能失败；保留上一步结果并记录，后续会接 Clipper2 回退
-        booleanFailures.count += 1;
         console.warn(`[shiba] 布尔运算失败：节点 ${node.id}，操作 ${node.op}`);
       }
     }
@@ -40,8 +38,8 @@ export const booleanType: NodeTypeDef<BooleanNode> = {
   },
 };
 
-/** 运行期统计，供稳健性测试读取 */
-export const booleanFailures = { count: 0 };
+/** 运行期统计，供稳健性测试读取（定义在 boolean-ops.ts） */
+export { booleanFailures };
 
 export function toPathOp(ck: CanvasKit, op: BooleanOp): PathOp {
   switch (op) {
