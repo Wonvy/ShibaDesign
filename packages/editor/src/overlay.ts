@@ -16,6 +16,7 @@ import {
 import type { Editor } from './editor';
 import { gradientHandlePoints, imageRect, type GradientPoint } from './fill-handles';
 import { drawCornerWidgets } from './corner-handles';
+import { drawLayoutHandles } from './layout-handles';
 import { drawMotionPaths } from './motion-handles';
 import {
   drawGuides,
@@ -440,6 +441,7 @@ export class Overlay {
         ctx.restore();
       }
       drawCornerWidgets(ctx, editor, null);
+      drawLayoutHandles(ctx, editor, null);
       // 按住 Alt 测距时不画尺寸标签，免得和距离的数字叠在一起
       if (editor.view.sizeLabel && !editor.measuring) this.drawSizeLabel(frame);
     }

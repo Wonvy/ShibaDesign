@@ -1194,7 +1194,19 @@
       "remove_guide": "删除辅助线",
       "clear_guides": "清除辅助线",
       "template": "模板",
-      "footer": "页脚"
+      "footer": "页脚",
+      "image_curves": "曲线",
+      "image_filter": "滤镜",
+      "layout_limits": "最小最大宽高",
+      "layout_row_gap": "自动布局的行距",
+      "layout_spacing": "自动布局的间距和内边距",
+      "layout_wrap": "自动布局换行",
+      "prototype_link": "原型连线",
+      "reset_image": "重置图片",
+      "star_ratio": "星形内径",
+      "swap_instance": "换主组件",
+      "text_auto_space": "中英文自动间距",
+      "text_sizing": "文本框宽度"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

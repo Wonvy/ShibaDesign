@@ -24,6 +24,7 @@ import {
   type TextNode,
   withClickNavigate,
   type ArtboardNode,
+  type AutoLayout,
 } from '@shiba/core';
 import { hasAutoLayout, layoutFrames, layoutInsertion } from '../auto-layout';
 import { pruneAnimations, setAnimationPath } from '../commands/animation';
@@ -39,6 +40,13 @@ import {
   type CornerWidget,
 } from '../corner-handles';
 import { drawLinkDrag, hitLinkHandle, linkHandle, linkTargetAt } from '../prototype-handles';
+import {
+  frameLocal,
+  hitLayoutHandle,
+  layoutAfterDrag,
+  setHoveredLayoutHandle,
+  type LayoutHandle,
+} from '../layout-handles';
 import { drawPill, formatNumber } from '../overlay-guides';
 import { snapMove, snapPoint, type SnapTargets } from '../snap';
 import type { PointerInfo } from '../types';
@@ -164,6 +172,8 @@ type Drag =
       distance: number;
       key: string;
     }
+  // 拖自动布局的间距、内边距拖柄，见 layout-handles.ts
+  | { kind: 'layout'; handle: LayoutHandle; start: Point; original: AutoLayout; key: string }
   // 从连线的圆点拖出原型的连线，松手处是哪一页就连到哪一页，见 prototype-handles.ts
   | { kind: 'link'; id: NodeId; from: Point; to: Point; target: ArtboardNode | null; moved: boolean }
   // 拖圆角控件：所有的角一起（选中了好几个时它们的角也一起），或者（按着 Alt）只改这一个
@@ -345,6 +355,17 @@ export function createSelectTool(): Tool {
       // 记下按下之前的选区：双击空白处时（第一下已经把选区清掉了）靠它知道刚才在哪个组里
       selectionBeforeClick = [...editor.selection];
       if (beginFillEdit(editor, e.world, e.x, e.y)) return;
+      // 自动布局的间距、内边距拖柄（很小一块，画框里别的地方照常是移动）
+      const spacing = hitLayoutHandle(editor, e.x, e.y);
+      if (spacing) {
+        const frame = editor.store.get(spacing.frame);
+        const start = frameLocal(editor, spacing.frame, e.world);
+        if (frame?.type === 'frame' && frame.layout && start) {
+          drag = { kind: 'layout', handle: spacing, start, original: frame.layout, key: editor.newMergeKey('layout') };
+          setHoveredLayoutHandle(editor, spacing);
+          return;
+        }
+      }
       // 原型连线的圆点在选区外面，不会和控制柄重叠
       const linked = hitLinkHandle(editor, e.x, e.y);
       if (linked) {
@@ -445,6 +466,13 @@ export function createSelectTool(): Tool {
         const overlay = editor.overlayLayer;
         if (hitMotionHandle(editor, e.x, e.y)) {
           editor.setCursor('move');
+          return;
+        }
+        const spacing = hitLayoutHandle(editor, e.x, e.y);
+        setHoveredLayoutHandle(editor, spacing);
+        if (spacing) {
+          editor.setCursor(spacing.axis === 'x' ? 'ew-resize' : 'ns-resize');
+          editor.setHover(null);
           return;
         }
         if (hitCornerWidget(editor, e.x, e.y) || hitLinkHandle(editor, e.x, e.y)) {
@@ -626,6 +654,16 @@ export function createSelectTool(): Tool {
         return;
       }
 
+      if (drag.kind === 'layout') {
+        const { handle, start, original, key } = drag;
+        const local = frameLocal(editor, handle.frame, e.world);
+        if (!local) return;
+        const delta = handle.axis === 'x' ? local.x - start.x : local.y - start.y;
+        const layout = layoutAfterDrag(original, handle, delta, e.alt, e.shift);
+        store.transact('layout spacing', (tx) => tx.update(handle.frame, { layout }), { mergeKey: key });
+        return;
+      }
+
       if (drag.kind === 'link') {
         drag.to = { x: e.x, y: e.y };
         drag.moved ||= Math.hypot(e.x - drag.from.x, e.y - drag.from.y) > LINK_DRAG_MIN;
@@ -696,6 +734,11 @@ export function createSelectTool(): Tool {
       drag = null;
       editor.setSnapFeedback(null);
       if (!finished) return;
+      if (finished.kind === 'layout') {
+        editor.store.sealHistory();
+        setHoveredLayoutHandle(editor, null);
+        return;
+      }
       if (finished.kind === 'link') {
         // 拖到一页上：点击时跳到那一页；拖到空白处：去掉点击交互。只是点了一下圆点：什么都不做
         const node = editor.store.get(finished.id);

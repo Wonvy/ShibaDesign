@@ -1194,7 +1194,19 @@
       "remove_guide": "Remove guide",
       "clear_guides": "Clear guides",
       "template": "Template",
-      "footer": "Footer"
+      "footer": "Footer",
+      "image_curves": "Curves",
+      "image_filter": "Filter",
+      "layout_limits": "Min / max size",
+      "layout_row_gap": "Row gap",
+      "layout_spacing": "Auto layout spacing",
+      "layout_wrap": "Auto layout wrap",
+      "prototype_link": "Prototype link",
+      "reset_image": "Reset image",
+      "star_ratio": "Star ratio",
+      "swap_instance": "Swap component",
+      "text_auto_space": "CJK–Latin spacing",
+      "text_sizing": "Text box width"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

@@ -4,6 +4,7 @@ import {
   rgba,
   solid,
   translation,
+  worldTransform,
   type AutoLayout,
   type FrameNode,
   type GroupNode,
@@ -11,6 +12,7 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
+import { hitLayoutHandle, layoutAfterDrag, layoutHandles } from '../src';
 import { canvasKit, pointer, scene, type Scene } from './helpers';
 
 let ck: CanvasKit;
@@ -23,6 +25,7 @@ const pos = (s: Scene, id: NodeId) => {
   return [n.transform[4], n.transform[5]];
 };
 const frameOf = (s: Scene, id: NodeId) => s.store.get(id) as FrameNode;
+const worldTransformOf = (s: Scene, id: NodeId) => worldTransform(s.store, id);
 
 /** 三个高低不一的矩形横着排，⇧A 包成自动布局画框 */
 function wrapped() {
@@ -258,5 +261,53 @@ describe('换行和最小最大宽高', () => {
     s.store.transact('min', (tx) => tx.update(s.frame, { layoutLimits: { minW: 500 } }));
     s.store.sealHistory();
     expect(frameOf(s, s.frame).size[0]).toBe(500);
+  });
+});
+
+describe('在画布上拖间距和内边距', () => {
+  /** 用选择工具从 a 拖到 b（不按修饰键，或者按给定的） */
+  function dragTool(s: Scene, a: { x: number; y: number }, b: { x: number; y: number }, keys = {}) {
+    const tool = s.editor.tools.get('select')!;
+    tool.onPointerDown!(pointer(a, keys), s.editor);
+    tool.onPointerMove!(pointer(b, keys), s.editor);
+    tool.onPointerUp!(pointer(b, { ...keys, down: false }), s.editor);
+  }
+  /** 画框坐标里的点在屏幕上（测试里相机是 1 倍、不平移，屏幕就是世界坐标） */
+  const toScreen = (s: Scene, frame: NodeId, p: { x: number; y: number }) => {
+    const m = worldTransformOf(s, frame);
+    return { x: m[4] + p.x, y: m[5] + p.y };
+  };
+
+  it('选中自动布局画框时每个间距、每条内边距中间有拖柄；拖间距的拖柄改间距，一步撤销', () => {
+    const s = wrapped();
+    setLayout(s, s.frame, { padding: [20, 20, 20, 20] });
+    s.editor.select([s.frame]);
+    const handles = layoutHandles(s.editor);
+    expect(handles.filter((h) => h.kind === 'gap')).toHaveLength(2);
+    expect(handles.filter((h) => h.kind === 'padding')).toHaveLength(4);
+    const gap = handles.find((h) => h.kind === 'gap')!;
+    const at = toScreen(s, s.frame, gap.center);
+    expect(hitLayoutHandle(s.editor, at.x, at.y)).toMatchObject({ kind: 'gap', index: 0 });
+    dragTool(s, at, { x: at.x + 15, y: at.y });
+    expect(frameOf(s, s.frame).layout!.gap).toBe(45 + 15);
+    s.store.undo();
+    expect(frameOf(s, s.frame).layout!.gap).toBe(45);
+  });
+
+  it('拖内边距：往里拖变大；按住 Alt 对边一起改，按住 Shift 四边一起改；不小于 0', () => {
+    const s = wrapped();
+    setLayout(s, s.frame, { padding: [20, 20, 20, 20] });
+    s.editor.select([s.frame]);
+    const left = () => layoutHandles(s.editor).find((h) => h.kind === 'padding' && h.side === 3)!;
+    let at = toScreen(s, s.frame, left().center);
+    dragTool(s, at, { x: at.x + 8, y: at.y });
+    expect(frameOf(s, s.frame).layout!.padding).toEqual([20, 20, 20, 28]);
+    at = toScreen(s, s.frame, left().center);
+    dragTool(s, at, { x: at.x - 4, y: at.y }, { alt: true });
+    expect(frameOf(s, s.frame).layout!.padding).toEqual([20, 24, 20, 24]);
+    at = toScreen(s, s.frame, left().center);
+    dragTool(s, at, { x: at.x + 6, y: at.y }, { shift: true });
+    expect(frameOf(s, s.frame).layout!.padding).toEqual([30, 30, 30, 30]);
+    expect(layoutAfterDrag(frameOf(s, s.frame).layout!, left(), -100, false, false).padding[3]).toBe(0);
   });
 });
