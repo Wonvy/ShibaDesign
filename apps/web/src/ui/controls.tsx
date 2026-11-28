@@ -87,6 +87,9 @@ function format(value: number): string {
  * 数字输入框。输入过程中只改本地草稿，回车或失焦时才提交（Tab 跳到下一个框也会提交）；Esc 恢复。
  * 能输入算式：`100+20`、`*2`（现在的两倍）、`/3`、`+10`、`50%`（现在的一半），见 core 的 expression.ts。
  * 上下方向键加减 1，按住 Shift 加减 10。按住标签左右拖动改数值（Shift 每像素 10，Alt 每像素 0.1），整个拖动是一步撤销。
+ *
+ * 选中的几个对象这一项不一样（`mixed`）时，给了 `onCommitBy` 就按各自的值改：拖标签、方向键各自加减，
+ * 输入 `+10`、`*2`、`50%` 这类相对的算式各自按自己的值算，输入一个数还是统一改成它。
  */
 export function NumberField(props: {
   label: string;
@@ -98,6 +101,11 @@ export function NumberField(props: {
   disabled?: boolean;
   /** 选中的几个对象（或几段字）这一项不一样：显示为空白，输入后统一改成新值 */
   mixed?: boolean;
+  /**
+   * 值不一样时按各自的值改：调用方把 `next` 用在每个对象自己现在的值上（`next(旧值)` 得到新值，已经夹在 min、max 之间）。
+   * 拖标签时每一帧给的是这一帧比上一帧多出来的部分，所以夹到下限的对象往回拖时从下限开始加
+   */
+  onCommitBy?: (next: (old: number) => number) => void;
 }): ReactNode {
   const [draft, setDraft] = useState<string | null>(null);
   const editor = useEditorMaybe();
@@ -105,10 +113,23 @@ export function NumberField(props: {
   // 拖标签时每一帧都用最新的提交函数：调用方的函数里往往带着这一刻的选区范围，用旧的会越改越偏
   const commitRef = useRef(props.onCommit);
   commitRef.current = props.onCommit;
+  const commitByRef = useRef(props.onCommitBy);
+  commitByRef.current = props.onCommitBy;
+  /** 值不一样、而且调用方能按各自的值改 */
+  const each = !!props.mixed && !!props.onCommitBy;
 
   const clamp = (n: number): number => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, n));
   const commit = (text: string): void => {
     setDraft(null);
+    if (each) {
+      // 先拿一个值试算：算不出来（比如空着、写错了）就什么都不改
+      if (evaluateNumberInput(text, props.value) === null) return;
+      props.onCommitBy!((old) => {
+        const result = evaluateNumberInput(text, old);
+        return result === null ? old : clamp(Math.round(result * 10000) / 10000);
+      });
+      return;
+    }
     const parsed = evaluateNumberInput(text, props.value);
     if (parsed === null) return;
     const next = clamp(Math.round(parsed * 10000) / 10000);
@@ -128,9 +149,20 @@ export function NumberField(props: {
     const startX = event.clientX;
     const base = props.mixed ? 0 : props.value;
     let last = base;
+    /** 按各自的值改时，到上一帧为止已经加上去的量 */
+    let applied = 0;
+    const byEach = each;
     editor?.store.beginGroup();
     const move = (e: PointerEvent): void => {
       const step = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
+      if (byEach) {
+        const total = Math.round(Math.round(e.clientX - startX) * step * 100) / 100;
+        const delta = Math.round((total - applied) * 100) / 100;
+        if (delta === 0) return;
+        applied = total;
+        commitByRef.current?.((old) => clamp(Math.round((old + delta) * 100) / 100));
+        return;
+      }
       const next = clamp(Math.round((base + Math.round(e.clientX - startX) * step) * 100) / 100);
       if (next === last) return;
       last = next;
@@ -169,6 +201,10 @@ export function NumberField(props: {
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
             const step = (e.shiftKey ? 10 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
+            if (each && draft === null) {
+              props.onCommitBy!((old) => clamp(old + step));
+              return;
+            }
             const base = Number(shown);
             const next = clamp((Number.isFinite(base) ? base : props.value) + step);
             setDraft(null);

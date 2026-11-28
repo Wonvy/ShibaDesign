@@ -15,6 +15,7 @@ import {
   rangeParagraphStyle,
   rangeStyle,
   setCharacterStyle,
+  mapCharacterStyle,
   setParagraphStyle,
   spansAfterEdit,
   styleAtCaret,
@@ -25,6 +26,7 @@ import {
   translation,
   worldTransform,
   type CharacterStyle,
+  type NumericCharacterKey,
   type Color,
   type NodeId,
   type Point,
@@ -256,7 +258,16 @@ export function registerTextTool(editor: Editor): void {
    * @param mergeKey 连续的修改（拖动取色器）合成一步撤销，由调用方在结束时封存
    * @param refocus 改完把键盘焦点还给文字，可以接着打字。点按钮时需要，在输入框里改数字时不要
    */
-  const applyStyle = (patch: Partial<CharacterStyle>, mergeKey?: string, refocus = false): void => {
+  /**
+   * 改字符样式：`patch` 统一改成给的值；`map` 按每个字现在的值改一项数值（几段字号不一样时各按各的加减，
+   * 多选时拖数字框的标签用）
+   */
+  const applyStyle = (change: Partial<CharacterStyle> | StyleMap, mergeKey?: string, refocus = false): void => {
+    const isMap = 'next' in change;
+    const patchOf = (style: CharacterStyle): Partial<CharacterStyle> =>
+      isMap ? { [change.key]: change.next(style[change.key]) } : change;
+    const rangePatch = (n: TextNode, start: number, end: number) =>
+      isMap ? mapCharacterStyle(n, start, end, change.key, change.next) : setCharacterStyle(n, start, end, change);
     const node = nodeOf();
     if (session && node) {
       const { anchor, focus } = readSelection(session.textarea);
@@ -264,10 +275,10 @@ export function registerTextTool(editor: Editor): void {
       const end = Math.max(anchor, focus);
       if (start === end && node.text.length > 0) {
         const base = session.typing?.at === start ? session.typing.style : styleAtCaret(node, start);
-        session.typing = { style: { ...base, ...patch }, at: start };
+        session.typing = { style: { ...base, ...patchOf(base) }, at: start };
       } else {
         sealTyping();
-        editor.store.transact('text style', (tx) => tx.update(node.id, setCharacterStyle(node, start, end, patch)), {
+        editor.store.transact('text style', (tx) => tx.update(node.id, rangePatch(node, start, end)), {
           mergeKey,
         });
         if (!mergeKey) editor.store.sealHistory();
@@ -277,11 +288,7 @@ export function registerTextTool(editor: Editor): void {
       refresh();
       return;
     }
-    editor.updateSelection(
-      'text style',
-      (n) => (n.type === 'text' ? setCharacterStyle(n, 0, n.text.length, patch) : null),
-      mergeKey,
-    );
+    editor.updateSelection('text style', (n) => (n.type === 'text' ? rangePatch(n, 0, n.text.length) : null), mergeKey);
     if (!mergeKey) editor.store.sealHistory();
   };
 
@@ -885,11 +892,18 @@ export function registerTextTool(editor: Editor): void {
     },
   };
 
-  const styleText: Command<{ patch: Partial<CharacterStyle>; mergeKey?: string; refocus?: boolean }> = {
+  const styleText: Command<{
+    patch?: Partial<CharacterStyle>;
+    /** 按每个字现在的值改一项数值，和 patch 二选一 */
+    map?: StyleMap;
+    mergeKey?: string;
+    refocus?: boolean;
+  }> = {
     id: 'text.style',
     enabled: () => session !== null || editor.selectedNodes().some((n) => n.type === 'text'),
     run(_editor, args) {
-      applyStyle(args.patch, args.mergeKey, args.refocus);
+      const change = args.map ?? args.patch;
+      if (change) applyStyle(change, args.mergeKey, args.refocus);
     },
   };
 
@@ -947,6 +961,12 @@ export function registerTextTool(editor: Editor): void {
   editor.commands.register(paragraphText);
   editor.commands.register(listText);
   editor.commands.register(levelText);
+}
+
+/** 按每个字现在的值改一项数值样式 */
+export interface StyleMap {
+  key: NumericCharacterKey;
+  next: (old: number) => number;
 }
 
 /** 可以一键开关的字符样式 */

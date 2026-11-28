@@ -375,8 +375,20 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
             <NumberField
               label=""
               value={stroke.width}
+              mixed={strokable.some((n) => n.stroke && n.stroke.width !== stroke.width)}
               min={0}
               max={1000}
+              onCommitBy={(next) => {
+                // 几个对象线宽不一样：各按各的加减，虚线、点线的间隔跟着各自的线宽变
+                editor.updateSelection('stroke', (node) => {
+                  if (!hasShapeStyle(node) || !node.stroke) return null;
+                  const width = next(node.stroke.width);
+                  const own = dashKind(node.stroke);
+                  const dash = own === 'dashed' || own === 'dotted' ? dashPreset(own, width) : {};
+                  return { stroke: { ...node.stroke, width, ...dash } };
+                });
+                seal();
+              }}
               onCommit={(v) => {
                 // 用的是虚线、点线预设时，间隔跟着线宽一起变
                 patchStroke(
@@ -550,11 +562,16 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
           <NumberField
             label=""
             value={Math.round(first.opacity * 100)}
+            mixed={nodes.some((n) => Math.round(n.opacity * 100) !== Math.round(first.opacity * 100))}
             min={0}
             max={100}
             suffix="%"
             onCommit={(v) => {
               editor.updateSelection('opacity', () => ({ opacity: v / 100 }));
+              seal();
+            }}
+            onCommitBy={(next) => {
+              editor.updateSelection('opacity', (node) => ({ opacity: next(Math.round(node.opacity * 100)) / 100 }));
               seal();
             }}
           />

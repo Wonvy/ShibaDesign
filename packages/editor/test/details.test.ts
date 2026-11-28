@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { PathNode } from '@shiba/core';
+import { createNode, rgba, solid, translation, type PathNode, type TextNode } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
 import { canvasKit, pointer, scene } from './helpers';
 
@@ -72,5 +72,51 @@ describe('选择的细节', () => {
     s.editor.setView({ marqueeContain: true });
     marquee();
     expect(s.editor.selection).toEqual([s.rects[0]]);
+  });
+});
+
+describe('多选时按各自的值改', () => {
+  it('两个字号不一样的文本：按各自的字号加；其中一个有一段大字时那一段也加；一步撤销', () => {
+    const s = scene(ck, []);
+    const make = (seq: number, size: number, spans?: TextNode['spans']): TextNode =>
+      s.store.transact('text', (tx) =>
+        tx.create(
+          createNode('text', {
+            parent: s.board,
+            index: s.store.indexOnTop(s.board),
+            seq,
+            transform: translation(100, 100 * seq),
+            text: 'Hello',
+            style: {
+              fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+              fontSize: size,
+              fontWeight: 400,
+              lineHeight: 1.4,
+              letterSpacing: 0,
+            },
+            align: 'left',
+            sizing: 'auto',
+            fill: solid(rgba(0, 0, 0)),
+            spans,
+          }),
+        ),
+      ) as TextNode;
+    const a = make(1, 20);
+    const b = make(2, 36, [{ start: 0, end: 2, style: { fontSize: 48 } }]);
+    s.store.sealHistory();
+    s.editor.select([a.id, b.id]);
+    s.editor.commands.run('text.style', { map: { key: 'fontSize', next: (v: number) => v + 4 } });
+    const text = (id: string) => s.store.get(id) as TextNode;
+    expect(text(a.id).style.fontSize).toBe(24);
+    expect(text(b.id).style.fontSize).toBe(40);
+    expect(text(b.id).spans).toEqual([{ start: 0, end: 2, style: { fontSize: 52 } }]);
+    s.editor.commands.run('text.style', { map: { key: 'letterSpacing', next: (v: number) => v - 1 } });
+    expect(text(a.id).style.letterSpacing).toBe(-1);
+    expect(text(b.id).style.letterSpacing).toBe(-1);
+    s.store.undo();
+    s.store.undo();
+    expect(text(a.id).style.fontSize).toBe(20);
+    expect(text(b.id).style.fontSize).toBe(36);
+    expect(text(b.id).spans).toEqual([{ start: 0, end: 2, style: { fontSize: 48 } }]);
   });
 });

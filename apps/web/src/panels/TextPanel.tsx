@@ -30,6 +30,8 @@ import {
   paragraphStyles,
   rangeParagraphStyle,
   rangeStyle,
+  sameStyleValue,
+  CHARACTER_STYLE_KEYS,
   rgba,
   type CharacterStyle,
   type ListKind,
@@ -78,6 +80,22 @@ const MIXED = '';
  * 行高、对齐、列表、缩进、段距按段落设置：编辑时改选区碰到的那几段（没选中时是光标所在的一段），没在编辑时改全部段落。
  * 宽度模式是整个文本的。范围里不一致的项显示为空白。多选时显示第一个文本的值，修改作用于选中的全部文本。
  */
+/**
+ * 选中的几个文本（没在编辑时）的字符样式：显示第一个的，哪一项在任何一个文本里不一样就算"混合"，
+ * 这样字号框显示空白，拖标签、方向键按各自的字号加减
+ */
+function selectionStyle(texts: readonly TextNode[]): ReturnType<typeof rangeStyle> {
+  const [head, ...rest] = texts;
+  const result = rangeStyle(head!, 0, head!.text.length);
+  for (const node of rest) {
+    const other = rangeStyle(node, 0, node.text.length);
+    for (const key of CHARACTER_STYLE_KEYS) {
+      if (other.mixed.has(key) || !sameStyleValue(key, other.style[key], result.style[key])) result.mixed.add(key);
+    }
+  }
+  return result;
+}
+
 export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const editing = useEditorState((s) => s.textEditing);
@@ -92,7 +110,7 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
       ? { style: target.typing, mixed: new Set<keyof CharacterStyle>() }
       : target
         ? rangeStyle(first, target.start, target.end)
-        : rangeStyle(first, 0, first.text.length);
+        : selectionStyle(nodes.filter((n): n is TextNode => n.type === 'text'));
   const families = editor.fonts.familyNames();
   const paragraph = target
     ? rangeParagraphStyle(first, target.start, target.end)
@@ -190,6 +208,7 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
             min={1}
             max={2000}
             onCommit={(v) => setChars({ fontSize: v })}
+            onCommitBy={(next) => editor.commands.run('text.style', { map: { key: 'fontSize', next } })}
           />
         </div>
       </div>
@@ -238,6 +257,7 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
             min={-100}
             max={500}
             onCommit={(v) => setChars({ letterSpacing: v })}
+            onCommitBy={(next) => editor.commands.run('text.style', { map: { key: 'letterSpacing', next } })}
           />
         </div>
       </div>

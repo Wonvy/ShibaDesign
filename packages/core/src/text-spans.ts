@@ -210,6 +210,46 @@ export function setCharacterStyle(node: Source, start: number, end: number, patc
   return { spans: compress(chars, baseCharacterStyle(node)) };
 }
 
+/** 能按各自的值加减的字符样式（多选时拖数字框的标签用） */
+export type NumericCharacterKey = 'fontSize' | 'letterSpacing';
+
+/**
+ * 按每个字现在的值改一项数值样式：`next(旧值)` 得到新值。和 `setCharacterStyle` 不同，几段字号不一样的字
+ * 各按各的改（"每段都大 2 号"），不会统一成一个值。范围是整段时改默认样式和每个区间里的这一项
+ */
+export function mapCharacterStyle(
+  node: Source,
+  start: number,
+  end: number,
+  key: NumericCharacterKey,
+  next: (old: number) => number,
+): NodePatch {
+  const from = Math.max(0, Math.min(start, end));
+  const to = Math.min(node.text.length, Math.max(start, end));
+  if (from <= 0 && to >= node.text.length) {
+    const style = { ...node.style, [key]: next(node.style[key]) };
+    const spans = node.spans?.map((span) => {
+      const value = span.style[key];
+      return value === undefined ? span : { ...span, style: { ...span.style, [key]: next(value) } };
+    });
+    return { style, spans: normalizeSpans({ ...node, style, spans }) };
+  }
+  if (to <= from) return {};
+  const base = baseCharacterStyle(node);
+  const chars = expand(node);
+  const memo = new Map<Override | null, Override>();
+  for (let i = from; i < to; i++) {
+    const current = chars[i] ?? null;
+    let mapped = memo.get(current);
+    if (!mapped) {
+      mapped = { ...(current ?? {}), [key]: next(current?.[key] ?? base[key]) };
+      memo.set(current, mapped);
+    }
+    chars[i] = mapped;
+  }
+  return { spans: compress(chars, base) };
+}
+
 /** 改整段的默认样式，各个区间里的这几项一并去掉 */
 export function setBaseStyle(node: Source, patch: Override): NodePatch {
   const style = { ...node.style };

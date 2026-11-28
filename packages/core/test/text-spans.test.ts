@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DocumentError,
   createNode,
+  mapCharacterStyle,
   rangeStyle,
   rgba,
   setCharacterStyle,
@@ -41,6 +42,32 @@ function text(value: string, patch: Partial<TextNode> = {}): TextNode {
 function styled(node: TextNode, start: number, end: number, patch: Parameters<typeof setCharacterStyle>[3]): TextNode {
   return { ...node, ...setCharacterStyle(node, start, end, patch) } as TextNode;
 }
+
+describe('按各自的值改字号、字距', () => {
+  const mapped = (node: TextNode, start: number, end: number, next: (old: number) => number): TextNode =>
+    ({ ...node, ...mapCharacterStyle(node, start, end, 'fontSize', next) }) as TextNode;
+
+  it('整段：默认样式和每个区间各按各的加', () => {
+    const node = mapped(styled(text('Hello world'), 6, 11, { fontSize: 30 }), 0, 11, (v) => v + 2);
+    expect(node.style.fontSize).toBe(22);
+    expect(node.spans).toEqual([{ start: 6, end: 11, style: { fontSize: 32 } }]);
+  });
+
+  it('一部分：范围里没有覆盖的按默认值算，有覆盖的按覆盖算，范围外不动', () => {
+    const node = mapped(styled(text('abcdef'), 3, 6, { fontSize: 40, fontWeight: 700 }), 2, 5, (v) => v * 2);
+    expect(node.style.fontSize).toBe(20);
+    expect(node.spans).toEqual([
+      { start: 2, end: 3, style: { fontSize: 40 } },
+      { start: 3, end: 5, style: { fontSize: 80, fontWeight: 700 } },
+      { start: 5, end: 6, style: { fontSize: 40, fontWeight: 700 } },
+    ]);
+  });
+
+  it('改完和默认一样的区间去掉', () => {
+    const node = mapped(styled(text('abcd'), 0, 2, { fontSize: 18 }), 0, 2, (v) => v + 2);
+    expect(node.spans).toBeUndefined();
+  });
+});
 
 describe('字符级样式', () => {
   it('给一段字设置样式：只记和默认样式不同的项，按样式切成连续的几段', () => {

@@ -41,6 +41,15 @@ function radiusOf(node: Rounded): number {
   return 0;
 }
 
+/** 按各自的半径改（多选时拖标签）：四个角分开的矩形、画框每个角各按各的改 */
+function radiusPatchBy(node: Rounded, next: (old: number) => number): NodePatch {
+  if (hasBoxCorners(node) && node.cornerRadii) {
+    const [a, b, c, d] = rectCornerRadii(node);
+    return { cornerRadii: [next(a), next(b), next(c), next(d)] };
+  }
+  return radiusPatch(node, next(radiusOf(node)));
+}
+
 function radiusPatch(node: Rounded, radius: number): NodePatch {
   if (hasBoxCorners(node)) return { cornerRadius: radius, cornerRadii: undefined };
   if (node.type === 'polygon') return { cornerRadius: radius };
@@ -89,6 +98,7 @@ export function CornerFields({ editor, nodes }: { editor: Editor; nodes: Rounded
           mixed={mixed}
           min={0}
           onCommit={(v) => update('radius', (node) => radiusPatch(node, v))}
+          onCommitBy={(next) => update('radius', (node) => radiusPatchBy(node, next))}
         />
         {rects.length === nodes.length && (
           <IconButton title={t('prop.cornersSeparate')} active={expanded} onClick={() => setExpanded((open) => !open)}>

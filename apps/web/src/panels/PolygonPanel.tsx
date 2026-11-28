@@ -43,6 +43,7 @@ export function PolygonPanel({ editor, nodes }: PanelProps): ReactNode {
           min={MIN_SIDES}
           max={MAX_SIDES}
           onCommit={(v) => update('polygon sides', () => ({ sides: Math.round(v) }))}
+          onCommitBy={(next) => update('polygon sides', (node) => ({ sides: Math.round(next(node.sides)) }))}
         />
         {star && (
           <NumberField
