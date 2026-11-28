@@ -822,6 +822,8 @@
       "pos_center_end": "bottom center",
       "pos_end_end": "bottom right",
       "firstOnTop": "First on top",
+      "baseline": "Align text baselines",
+      "baselineHint": "In a row, texts of different sizes line up on their first baseline; non-text items use their bottom edge (vertical alignment is ignored)",
       "firstOnTopHint": "Earlier items overlap later ones (for overlapping avatar stacks)"
     },
     "layoutText": {
@@ -1161,6 +1163,7 @@
       "duplicate": "Duplicate",
       "paste": "Paste",
       "paste_text": "Paste text",
+      "layout_baseline": "Baseline alignment",
       "paste_properties": "Paste properties",
       "copy_animation": "Copy animation",
       "paste_adjustments": "Paste adjustments",

@@ -94,6 +94,20 @@ function pinUserSizes(tx: Transaction, userPatches: readonly Patch[]): void {
 /** 拖动中留出来的空位在排列里的 id（不是真的节点，排出来的位置不写回去） */
 const PREVIEW_SLOT = '\u0000preview-slot';
 
+/**
+ * 按基线对齐时一个子对象的基线：文字是第一行的基线（从它在画框坐标里的外框上沿量起），
+ * 别的东西没有基线（排列算法按底边算）。只认没转角度的文字
+ */
+function baselineOf(editor: Editor, node: SceneNode): { baseline?: number } {
+  if (node.type !== 'text') return {};
+  const t = node.transform;
+  if (Math.abs(t[1]) > EPSILON || Math.abs(t[2]) > EPSILON || t[3] <= 0) return {};
+  const first = editor.textLayouts.get(node).lines[0];
+  if (!first) return {};
+  const local = editor.geometry.localBounds(node);
+  return { baseline: (first.baseline - local.y) * t[3] };
+}
+
 /** 排一个画框。返回它的大小有没有变（变了的话外层的自动布局画框也要排） */
 export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): boolean {
   const { store } = editor;
@@ -111,6 +125,7 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
       height: box.h,
       sizing: child.layoutSizing ?? DEFAULT_ITEM_SIZING,
       limits: child.layoutLimits,
+      ...(frame.layout.baseline ? baselineOf(editor, child) : {}),
     };
   });
   // 拖动中鼠标在这个画框上：在要插进去的位置留一个和拖的东西一样大的空位

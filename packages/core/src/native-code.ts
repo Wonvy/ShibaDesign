@@ -149,7 +149,9 @@ export function swiftUICode(node: SceneNode, context: CssContext): string[] {
     const l = node.layout;
     const horizontal = l.direction === 'horizontal';
     const align = horizontal
-      ? { start: 'top', center: 'center', end: 'bottom' }[l.align]
+      ? l.baseline
+        ? 'firstTextBaseline'
+        : { start: 'top', center: 'center', end: 'bottom' }[l.align]
       : { start: 'leading', center: 'center', end: 'trailing' }[l.align];
     const spacing = l.justify === 'spaceBetween' ? '' : `, spacing: ${round(Math.max(0, l.gap))}`;
     lines.push(`${horizontal ? 'HStack' : 'VStack'}(alignment: .${align}${spacing}) {`);
@@ -399,11 +401,14 @@ export function composeCode(node: SceneNode, context: CssContext): string[] {
       ? `verticalAlignment = Alignment.${{ start: 'Top', center: 'CenterVertically', end: 'Bottom' }[l.align]}`
       : `horizontalAlignment = Alignment.${{ start: 'Start', center: 'CenterHorizontally', end: 'End' }[l.align]}`;
     const name = wraps(l) ? (horizontal ? 'FlowRow' : 'FlowColumn') : horizontal ? 'Row' : 'Column';
+    // 按基线对齐：Compose 要给每个子对象加 Modifier.alignByBaseline()
+    const body =
+      horizontal && l.baseline ? '子对象依次放在这里，每个加 Modifier.alignByBaseline()' : '子对象依次放在这里';
     lines.push(
       ...call(
         name,
         [modifierParam, `${horizontal ? 'horizontalArrangement' : 'verticalArrangement'} = ${arrangement}`, cross],
-        '子对象依次放在这里',
+        body,
       ),
     );
   } else if (node.type === 'path' || node.type === 'polygon' || node.type === 'boolean') {

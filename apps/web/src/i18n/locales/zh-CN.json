@@ -822,6 +822,8 @@
       "pos_center_end": "下中",
       "pos_end_end": "右下",
       "firstOnTop": "前面的盖在上面",
+      "baseline": "文字按基线对齐",
+      "baselineHint": "横排时字号不同的几段字按第一行的基线对齐，不是文字的按底边算（这时不看上下的对齐）",
       "firstOnTopHint": "排在前面的压在后面的上面（做互相压着的头像列表时用）"
     },
     "layoutText": {
@@ -1161,6 +1163,7 @@
       "duplicate": "复制一份",
       "paste": "粘贴",
       "paste_text": "粘贴文字",
+      "layout_baseline": "按基线对齐",
       "paste_properties": "粘贴属性",
       "copy_animation": "复制动画",
       "paste_adjustments": "粘贴调整",

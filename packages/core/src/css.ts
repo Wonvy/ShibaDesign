@@ -90,7 +90,7 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
     const justify = { start: 'flex-start', center: 'center', end: 'flex-end', spaceBetween: 'space-between' };
     const align = { start: 'flex-start', center: 'center', end: 'flex-end' };
     add('justify-content', justify[l.justify]);
-    add('align-items', align[l.align]);
+    add('align-items', l.baseline && l.direction === 'horizontal' ? 'baseline' : align[l.align]);
     if (wraps(l)) {
       add('flex-wrap', 'wrap');
       // 换行时行间距可以单独设：row-gap 是行和行之间，column-gap 是一行里相邻的两个之间

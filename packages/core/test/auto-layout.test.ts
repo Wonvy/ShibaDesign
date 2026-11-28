@@ -188,3 +188,67 @@ describe('负的间距', () => {
     expect(r.size[0]).toBe(20 + 40 + 60 + 20 - 20 + 20);
   });
 });
+
+describe('按文字基线对齐', () => {
+  // a：字号大的文字，高 40、基线在 30；b：字号小的文字，高 20、基线在 15；c：图标，高 24，没有基线（按底边）
+  const baseItems = [{ ...item('a', 50, 40), baseline: 30 }, { ...item('b', 50, 20), baseline: 15 }, item('c', 24, 24)];
+
+  it('横排：基线以上最高的是 30（a）；每个的上沿 = 30 − 自己的基线；包住内容的高度 = 30 + 基线以下最深的 10', () => {
+    const result = computeLayout(
+      [0, 0],
+      layout({ baseline: true, gap: 10, padding: [0, 0, 0, 0], sizing: { h: 'hug', v: 'hug' } }),
+      baseItems,
+    );
+    expect(result.boxes.get('a')).toEqual({ x: 0, y: 0, w: 50, h: 40 });
+    expect(result.boxes.get('b')).toEqual({ x: 60, y: 15, w: 50, h: 20 });
+    expect(result.boxes.get('c')).toEqual({ x: 120, y: 6, w: 24, h: 24 });
+    expect(result.size).toEqual([144, 40]);
+    // 不按基线时（靠上对齐）都从 0 开始
+    expect(
+      computeLayout(
+        [0, 0],
+        layout({ gap: 10, padding: [0, 0, 0, 0], sizing: { h: 'hug', v: 'hug' } }),
+        baseItems,
+      ).boxes.get('b')!.y,
+    ).toBe(0);
+  });
+
+  it('不看 align；竖排时不起作用', () => {
+    const end = computeLayout(
+      [0, 0],
+      layout({ baseline: true, align: 'end', gap: 10, padding: [0, 0, 0, 0] }),
+      baseItems,
+    );
+    expect(end.boxes.get('b')!.y).toBe(15);
+    const vertical = computeLayout(
+      [0, 0],
+      layout({ baseline: true, direction: 'vertical', gap: 10, padding: [0, 0, 0, 0] }),
+      baseItems,
+    );
+    expect(vertical.boxes.get('b')!.x).toBe(0);
+  });
+
+  it('换行：每一行按自己的基线对齐，行高是基线以上加基线以下', () => {
+    const wrapped = computeLayout(
+      [120, 0],
+      layout({
+        baseline: true,
+        wrap: true,
+        gap: 10,
+        rowGap: 5,
+        padding: [0, 0, 0, 0],
+        sizing: { h: 'fixed', v: 'hug' },
+      }),
+      baseItems,
+    );
+    expect(wrapped.boxes.get('b')).toEqual({ x: 60, y: 15, w: 50, h: 20 });
+    // c 换到第二行：一个人一行，上沿就是这一行的上沿（40 + 5）
+    expect(wrapped.boxes.get('c')).toEqual({ x: 0, y: 45, w: 24, h: 24 });
+    expect(wrapped.size).toEqual([120, 69]);
+  });
+
+  it('文件校验认 baseline', () => {
+    expect(isAutoLayout(layout({ baseline: true }))).toBe(true);
+    expect(isAutoLayout({ ...layout(), baseline: 'yes' })).toBe(false);
+  });
+});

@@ -47,6 +47,11 @@ export interface AutoLayout {
    * 层序最上面的排第一个。省略时排在前面的在下层
    */
   firstOnTop?: boolean;
+  /**
+   * 横排时按文字第一行的基线对齐（Figma 的 Baseline，字号不同的几段字底下对齐），这时不看 align；
+   * 不是文字的按底边算。竖排时不起作用。省略表示不按基线
+   */
+  baseline?: boolean;
 }
 
 /** 最小、最大宽高：填满的子对象、包住内容的画框不小于、不大于多少。都是可选的，最小优先（和 CSS 一样） */
@@ -83,6 +88,25 @@ export interface LayoutItem {
   sizing: ItemLayoutSizing;
   /** 最小、最大宽高，只对填满的方向起作用 */
   limits?: LayoutLimits;
+  /** 从上沿到第一行文字基线的距离（按基线对齐时用）；省略表示没有文字，按底边算 */
+  baseline?: number;
+}
+
+/** 按基线对齐时一组东西的排法：基线以上最高的、基线以下最深的，每个的上沿离这一组上沿多远 */
+function baselineBand(entries: readonly { baseline?: number; h: number }[]): {
+  above: number;
+  below: number;
+  offsets: number[];
+} {
+  const lines = entries.map((e) => Math.min(e.h, Math.max(0, e.baseline ?? e.h)));
+  const above = lines.reduce((max, b) => Math.max(max, b), 0);
+  const below = entries.reduce((max, e, i) => Math.max(max, e.h - lines[i]!), 0);
+  return { above, below, offsets: lines.map((b) => above - b) };
+}
+
+/** 这套自动布局是不是按基线对齐：横排、开了 baseline */
+export function alignsBaseline(layout: AutoLayout): boolean {
+  return layout.baseline === true && layout.direction === 'horizontal';
 }
 
 export interface LayoutResult {
@@ -156,7 +180,11 @@ export function computeLayout(
     else s.h = shares[i]!;
     remeasure(s);
   });
-  if (crossHug) innerCross = sized.reduce((max, s) => Math.max(max, crossOf(s.w, s.h)), 0);
+  // 按基线对齐：基线以上最高的加基线以下最深的才是这一排的高度
+  const band = alignsBaseline(layout) ? baselineBand(sized.map((s) => ({ baseline: s.item.baseline, h: s.h }))) : null;
+  if (crossHug) {
+    innerCross = band ? band.above + band.below : sized.reduce((max, s) => Math.max(max, crossOf(s.w, s.h)), 0);
+  }
 
   const used = sized.reduce((sum, s) => sum + mainOf(s.w, s.h), 0) + gaps;
   // 包住内容的画框按自己的最小最大夹住（夹小了的话内容伸出去）
@@ -178,18 +206,19 @@ export function computeLayout(
   }
 
   const boxes = new Map<string, Rect>();
-  for (const s of sized) {
+  sized.forEach((s, index) => {
     const main = mainOf(s.w, s.h);
     const cross = crossOf(s.w, s.h);
     let crossStart = padCrossStart;
-    if (layout.align === 'center') crossStart += (innerCross - cross) / 2;
+    if (band) crossStart += band.offsets[index]!;
+    else if (layout.align === 'center') crossStart += (innerCross - cross) / 2;
     else if (layout.align === 'end') crossStart += innerCross - cross;
     boxes.set(
       s.item.id,
       horizontal ? { x: cursor, y: crossStart, w: s.w, h: s.h } : { x: crossStart, y: cursor, w: s.w, h: s.h },
     );
     cursor += main + step;
-  }
+  });
   return { size: horizontal ? [mainLength, crossLength] : [crossLength, mainLength], boxes };
 }
 
@@ -258,6 +287,14 @@ function computeWrapped(
     row.width += gap + item.width;
     row.height = Math.max(row.height, item.height);
   }
+  // 按基线对齐：每一行自己的基线，行高是基线以上最高的加基线以下最深的
+  const bands = alignsBaseline(layout)
+    ? rows.map((r) => {
+        const band = baselineBand(r.items.map((item) => ({ baseline: item.baseline, h: item.height })));
+        r.height = band.above + band.below;
+        return band;
+      })
+    : null;
   const content = rows.reduce((sum, r) => sum + r.height, 0) + Math.max(0, rows.length - 1) * rowGap;
   const hugV = layout.sizing.v === 'hug';
   const height = hugV ? clampToLimits(frameLimits, false, content + top + bottom) : size[1];
@@ -266,19 +303,20 @@ function computeWrapped(
 
   const boxes = new Map<string, Rect>();
   let y = top + (hugV ? 0 : offset(innerH - content));
-  for (const r of rows) {
+  rows.forEach((r, rowIndex) => {
     const n = r.items.length;
     let x = left;
     let step = gap;
     if (layout.justify === 'spaceBetween' && n > 1) step = (innerW - (r.width - gap * (n - 1))) / (n - 1);
     else if (layout.justify === 'center') x += (innerW - r.width) / 2;
     else if (layout.justify === 'end') x += innerW - r.width;
-    for (const item of r.items) {
-      boxes.set(item.id, { x, y: y + offset(r.height - item.height), w: item.width, h: item.height });
+    r.items.forEach((item, i) => {
+      const dy = bands ? bands[rowIndex]!.offsets[i]! : offset(r.height - item.height);
+      boxes.set(item.id, { x, y: y + dy, w: item.width, h: item.height });
       x += item.width + step;
-    }
+    });
     y += r.height + rowGap;
-  }
+  });
   return { size: [size[0], height], boxes };
 }
 
@@ -341,6 +379,7 @@ export function isAutoLayout(value: unknown): value is AutoLayout {
     (sizing.v === 'fixed' || sizing.v === 'hug') &&
     (l.wrap === undefined || typeof l.wrap === 'boolean') &&
     (l.firstOnTop === undefined || typeof l.firstOnTop === 'boolean') &&
+    (l.baseline === undefined || typeof l.baseline === 'boolean') &&
     (l.rowGap === undefined || finite(l.rowGap))
   );
 }

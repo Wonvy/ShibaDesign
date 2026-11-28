@@ -1,6 +1,8 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { DocStore, createNode, rgba, solid, translation, type NodeId, type Point } from '@shiba/core';
-import { loadCanvasKit, type CanvasKit } from '@shiba/renderer';
+import { loadCanvasKit, parseUnicodeRange, type CanvasKit, type FontFaceSource } from '@shiba/renderer';
 import { createEditor, type Editor } from '../src';
 import type { PointerInfo } from '../src/types';
 
@@ -86,4 +88,30 @@ export function pointer(
     down: options.down ?? true,
     space: options.space ?? false,
   };
+}
+
+/** 给测试用的编辑器装上 Inter（fontsource 的 woff2 分片，常规和粗体），要真的排字、量基线时用 */
+export function addInterFont(editor: Editor): void {
+  const pkg = '@fontsource/inter';
+  const unicode = require(`${pkg}/unicode.json`) as Record<string, string>;
+  const dir = path.dirname(require.resolve(`${pkg}/package.json`));
+  const faces: FontFaceSource[] = [];
+  for (const [key, range] of Object.entries(unicode)) {
+    const chunk = key.replace(/[[\]]/g, '');
+    for (const weight of [400, 700]) {
+      const name = `inter-${chunk}-${weight}-normal`;
+      if (!existsSync(path.join(dir, 'files', `${name}.woff2`))) continue;
+      faces.push({
+        chunk,
+        weight,
+        italic: false,
+        ranges: parseUnicodeRange(range),
+        load: async () => {
+          const buffer = readFileSync(path.join(dir, 'files', `${name}.woff2`));
+          return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+        },
+      });
+    }
+  }
+  editor.fonts.addFamily({ name: 'Inter', faces });
 }

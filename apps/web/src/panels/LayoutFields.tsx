@@ -166,6 +166,18 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
           />
           {t('layout.firstOnTop')}
         </label>
+        {layout.direction === 'horizontal' && (
+          <label className="check-row" title={t('layout.baselineHint')}>
+            <input
+              type="checkbox"
+              checked={layout.baseline === true}
+              onChange={(event) =>
+                update('layout baseline', () => ({ baseline: event.target.checked ? true : undefined }))
+              }
+            />
+            {t('layout.baseline')}
+          </label>
+        )}
       </div>
       <div className="layout-row">
         {separate ? (

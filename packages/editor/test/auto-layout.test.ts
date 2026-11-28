@@ -15,7 +15,7 @@ import {
 import type { CanvasKit } from '@shiba/renderer';
 import { hitLayoutHandle, layoutAfterDrag, layoutHandles, layoutOrder } from '../src';
 import { layoutInsertion } from '../src/auto-layout';
-import { canvasKit, pointer, scene, type Scene } from './helpers';
+import { addInterFont, canvasKit, pointer, scene, type Scene } from './helpers';
 
 let ck: CanvasKit;
 beforeAll(async () => {
@@ -450,5 +450,51 @@ describe('前面的盖在上面', () => {
     const base = frameOf(s, s.frame).layout!;
     expect(isAutoLayout({ ...base, firstOnTop: true })).toBe(true);
     expect(isAutoLayout({ ...base, firstOnTop: 1 })).toBe(false);
+  });
+});
+
+describe('按文字基线对齐（编辑器）', () => {
+  it('两段字号不同的文字和一个方块：打开以后两段字第一行的基线在同一高度，方块的底边也在这条线上', async () => {
+    const s = scene(ck, [[300, 100, 30, 30]]);
+    const text = (seq: number, x: number, size: number) =>
+      s.store.transact('text', (tx) =>
+        tx.create(
+          createNode('text', {
+            parent: s.board,
+            index: `b${seq}`,
+            seq,
+            transform: translation(x, 100),
+            text: 'Hg',
+            style: {
+              fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+              fontSize: size,
+              fontWeight: 400,
+              lineHeight: 1.2,
+              letterSpacing: 0,
+            },
+            align: 'left',
+            sizing: 'auto',
+            fill: solid(rgba(0, 0, 0)),
+          }),
+        ),
+      ).id;
+    addInterFont(s.editor);
+    const big = text(1, 100, 40);
+    const small = text(2, 200, 16);
+    await s.editor.fontsReady(s.board);
+    s.editor.select([big, small, s.rects[0]!]);
+    s.editor.commands.run('frame.autoLayout');
+    const frame = s.editor.selection[0]!;
+    const baselineY = (id: NodeId) => {
+      const node = s.store.get(id) as SceneNode;
+      return node.transform[5] + s.editor.textLayouts.get(node as never).lines[0]!.baseline;
+    };
+    setLayout(s, frame, { baseline: true });
+    expect(baselineY(small)).toBeCloseTo(baselineY(big), 6);
+    const rect = s.store.get(s.rects[0]!) as SceneNode;
+    expect(rect.transform[5] + 30).toBeCloseTo(baselineY(big), 6);
+    // 关掉以后回到靠上对齐（⇧A 猜的是靠上）
+    setLayout(s, frame, { baseline: undefined });
+    expect(pos(s, small)[1]).toBe(0);
   });
 });
