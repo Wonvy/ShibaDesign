@@ -22,6 +22,8 @@ import {
   type Rect,
   type SceneNode,
   type TextNode,
+  withClickNavigate,
+  type ArtboardNode,
 } from '@shiba/core';
 import { hasAutoLayout, layoutFrames, layoutInsertion } from '../auto-layout';
 import { pruneAnimations, setAnimationPath } from '../commands/animation';
@@ -36,6 +38,7 @@ import {
   type CornerTarget,
   type CornerWidget,
 } from '../corner-handles';
+import { drawLinkDrag, hitLinkHandle, linkHandle, linkTargetAt } from '../prototype-handles';
 import { drawPill, formatNumber } from '../overlay-guides';
 import { snapMove, snapPoint, type SnapTargets } from '../snap';
 import type { PointerInfo } from '../types';
@@ -55,6 +58,9 @@ import {
 import type { Tool } from './tool';
 
 const DRAG_THRESHOLD = 3;
+
+/** 从连线的圆点拖出去多远才算拖了（没拖开就松手，不改连线），屏幕像素 */
+const LINK_DRAG_MIN = 8;
 /** 按住 Shift 旋转时吸附的步长：15° */
 const ROTATE_SNAP = Math.PI / 12;
 /** 按住 Shift 移动时方向吸附的步长：45° */
@@ -158,6 +164,8 @@ type Drag =
       distance: number;
       key: string;
     }
+  // 从连线的圆点拖出原型的连线，松手处是哪一页就连到哪一页，见 prototype-handles.ts
+  | { kind: 'link'; id: NodeId; from: Point; to: Point; target: ArtboardNode | null; moved: boolean }
   // 拖圆角控件：所有的角一起（选中了好几个时它们的角也一起），或者（按着 Alt）只改这一个
   | {
       kind: 'corner';
@@ -337,6 +345,13 @@ export function createSelectTool(): Tool {
       // 记下按下之前的选区：双击空白处时（第一下已经把选区清掉了）靠它知道刚才在哪个组里
       selectionBeforeClick = [...editor.selection];
       if (beginFillEdit(editor, e.world, e.x, e.y)) return;
+      // 原型连线的圆点在选区外面，不会和控制柄重叠
+      const linked = hitLinkHandle(editor, e.x, e.y);
+      if (linked) {
+        const at = { x: e.x, y: e.y };
+        drag = { kind: 'link', id: linked.id, from: linkHandle(editor)!.at, to: at, target: null, moved: false };
+        return;
+      }
       // 圆角控件在形状里面，离控制柄远，先看它
       const corner = hitCornerWidget(editor, e.x, e.y);
       if (corner) {
@@ -432,7 +447,7 @@ export function createSelectTool(): Tool {
           editor.setCursor('move');
           return;
         }
-        if (hitCornerWidget(editor, e.x, e.y)) {
+        if (hitCornerWidget(editor, e.x, e.y) || hitLinkHandle(editor, e.x, e.y)) {
           editor.setCursor('pointer');
           editor.setHover(null);
           return;
@@ -608,6 +623,15 @@ export function createSelectTool(): Tool {
         return;
       }
 
+      if (drag.kind === 'link') {
+        drag.to = { x: e.x, y: e.y };
+        drag.moved ||= Math.hypot(e.x - drag.from.x, e.y - drag.from.y) > LINK_DRAG_MIN;
+        const node = store.get(drag.id);
+        drag.target = node ? linkTargetAt(editor, e.world, node) : null;
+        editor.requestRender();
+        return;
+      }
+
       if (drag.kind === 'corner') {
         const local = toNodeLocal(drag.target, e.world);
         if (!local) return;
@@ -669,6 +693,17 @@ export function createSelectTool(): Tool {
       drag = null;
       editor.setSnapFeedback(null);
       if (!finished) return;
+      if (finished.kind === 'link') {
+        // 拖到一页上：点击时跳到那一页；拖到空白处：去掉点击交互。只是点了一下圆点：什么都不做
+        const node = editor.store.get(finished.id);
+        if (node && finished.moved) {
+          const interactions = withClickNavigate(node, finished.target?.id ?? null);
+          editor.store.transact('prototype link', (tx) => tx.update(node.id, { interactions }));
+          editor.store.sealHistory();
+        }
+        editor.requestRender();
+        return;
+      }
       if (finished.kind === 'pending' && finished.collapseTo) editor.select([finished.collapseTo]);
       if (finished.kind === 'pending' && finished.keyToggle) {
         editor.setKeyObject(editor.keyObject === finished.keyToggle ? null : finished.keyToggle);
@@ -749,6 +784,10 @@ export function createSelectTool(): Tool {
     },
 
     drawOverlay(ctx, editor) {
+      if (drag?.kind === 'link') {
+        drawLinkDrag(ctx, editor, drag.from, drag.to, drag.target);
+        return;
+      }
       if (drag?.kind === 'move') {
         drawInsertionBar(ctx, editor, drag.copies ? [...drag.copies.values()] : [...drag.originals.keys()]);
         return;

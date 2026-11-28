@@ -44,3 +44,22 @@ export function isInteractionList(value: unknown): boolean {
 export function clickInteraction(node: { interactions?: readonly Interaction[] }): Interaction | null {
   return node.interactions?.find((i) => i.trigger === 'click') ?? null;
 }
+
+/**
+ * 把一个对象的点击交互改成跳到 target（保留原来的过渡效果）；target 为 null 时去掉点击交互。
+ * 返回新的交互列表，没有交互了时返回 undefined（节点上就不留这个字段）
+ */
+export function withClickNavigate(
+  node: { interactions?: readonly Interaction[] },
+  target: NodeId | null,
+): Interaction[] | undefined {
+  const others = (node.interactions ?? []).filter((i) => i.trigger !== 'click');
+  if (target === null) return others.length > 0 ? others : undefined;
+  const old = clickInteraction(node);
+  const next: Interaction = {
+    trigger: 'click',
+    action: { type: 'navigate', target },
+    ...(old?.transition ? { transition: old.transition } : {}),
+  };
+  return [next, ...others];
+}

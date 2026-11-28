@@ -1,4 +1,5 @@
 import { clickInteraction, stripeBands, toCssColor, type Rect } from '@shiba/core';
+import { drawLinkHandle } from './prototype-handles';
 import type { Editor } from './editor';
 import { RULER_SIZE, rulerStep } from './guides';
 import { measureBetween, type SpacingMark } from './snap';
@@ -121,6 +122,7 @@ export function drawLayoutGrids(ctx: CanvasRenderingContext2D, editor: Editor): 
  */
 export function drawPrototypeLinks(ctx: CanvasRenderingContext2D, editor: Editor): void {
   if (editor.viewMode !== 'canvas') return;
+  drawLinkHandle(ctx, editor);
   for (const node of editor.selectedNodes()) {
     const interaction = clickInteraction(node);
     if (interaction?.action.type !== 'navigate') continue;
