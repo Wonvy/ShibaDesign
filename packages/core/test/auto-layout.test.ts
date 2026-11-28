@@ -252,3 +252,55 @@ describe('按文字基线对齐', () => {
     expect(isAutoLayout({ ...layout(), baseline: 'yes' })).toBe(false);
   });
 });
+
+describe('换行时的填满', () => {
+  const wrapLayout = layout({
+    wrap: true,
+    gap: 10,
+    rowGap: 10,
+    padding: [0, 0, 0, 0],
+    sizing: { h: 'fixed', v: 'hug' },
+  });
+
+  it('一行里宽度填满的平分这一行剩下的宽度；断行按现在的宽度算；下一行只有一个填满的就占满整行', () => {
+    const list = [
+      item('a', 60, 20),
+      item('b', 40, 20, { h: 'fill' }),
+      item('c', 80, 20),
+      item('d', 50, 20, { h: 'fill' }),
+    ];
+    // 内宽 220：a + b + c = 200 放得下，再加 d 就超了
+    const result = computeLayout([220, 0], wrapLayout, list);
+    expect(result.boxes.get('a')).toEqual({ x: 0, y: 0, w: 60, h: 20 });
+    expect(result.boxes.get('b')).toEqual({ x: 70, y: 0, w: 60, h: 20 });
+    expect(result.boxes.get('c')).toEqual({ x: 140, y: 0, w: 80, h: 20 });
+    expect(result.boxes.get('d')).toEqual({ x: 0, y: 30, w: 220, h: 20 });
+  });
+
+  it('两个填满的按最小最大宽分；宽度变了的文字重新量高度', () => {
+    const list = [
+      { ...item('a', 50, 20, { h: 'fill' }), limits: { maxW: 60 } },
+      item('b', 50, 20, { h: 'fill' }),
+      item('c', 30, 20),
+    ];
+    const measured: string[] = [];
+    const result = computeLayout([200, 0], wrapLayout, list, (it, width) => {
+      measured.push(it.id);
+      return width > 100 ? 10 : 40;
+    });
+    // 剩下 200 − 30 − 20 = 150：a 夹在 60，b 拿 90
+    expect(result.boxes.get('a')!.w).toBe(60);
+    expect(result.boxes.get('b')!.w).toBe(90);
+    expect(result.boxes.get('c')!.x).toBe(170);
+    expect(measured).toEqual(['a', 'b']);
+    expect(result.boxes.get('b')!.h).toBe(40);
+  });
+
+  it('高度填满的撑到这一行里其余东西的最高高度；一行全是高度填满的保持各自的高度', () => {
+    const list = [item('a', 50, 30), item('b', 50, 10, { v: 'fill' }), item('c', 150, 12, { v: 'fill' })];
+    const result = computeLayout([200, 0], wrapLayout, list);
+    expect(result.boxes.get('b')).toEqual({ x: 60, y: 0, w: 50, h: 30 });
+    // c 换到第二行，一个人一行，保持 12
+    expect(result.boxes.get('c')).toEqual({ x: 0, y: 40, w: 150, h: 12 });
+  });
+});

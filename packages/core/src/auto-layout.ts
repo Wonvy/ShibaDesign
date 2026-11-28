@@ -37,7 +37,7 @@ export interface AutoLayout {
   sizing: { readonly h: FrameSizing; readonly v: FrameSizing };
   /**
    * 换行：横排、宽度固定时，一行放不下的换到下一行。省略表示不换行。
-   * 竖排或者宽度包住内容时不起作用（没有"放不下"）。换行时子对象的"填满"按固定算
+   * 竖排或者宽度包住内容时不起作用（没有"放不下"）。换行时宽度"填满"的子对象平分它所在那一行剩下的宽度
    */
   wrap?: boolean;
   /** 换行时行和行之间的距离。省略时和 gap 一样 */
@@ -130,7 +130,7 @@ export function computeLayout(
   measure?: (item: LayoutItem, width: number) => number,
   frameLimits?: LayoutLimits,
 ): LayoutResult {
-  if (wraps(layout)) return computeWrapped(size, layout, items, frameLimits);
+  if (wraps(layout)) return computeWrapped(size, layout, items, measure, frameLimits);
   const horizontal = layout.direction === 'horizontal';
   const [top, right, bottom, left] = layout.padding;
   const mainHug = (horizontal ? layout.sizing.h : layout.sizing.v) === 'hug';
@@ -260,14 +260,17 @@ export function wraps(layout: AutoLayout): boolean {
 }
 
 /**
- * 换行的横排：按顺序往一行里放，放不下就换行（一行至少放一个）。每一行的高度是这一行最高的那个，
- * 行与行之间隔 rowGap。每一行自己按 justify 在宽度里摆，行里的东西按 align 在这一行的高度里对齐；
- * 高度固定时所有的行合起来再按 align 在画框里对齐。子对象的"填满"按固定算
+ * 换行的横排：按顺序往一行里放，放不下就换行（一行至少放一个；断行按子对象现在的宽度算）。
+ * 每一行里宽度"填满"的子对象平分这一行剩下的宽度（按最小最大宽夹住，见 shareFill；Figma 换行时的填满），
+ * 宽度变了的文字重新量高度；高度"填满"的撑到这一行的高度（这一行里别的东西里最高的）。
+ * 行与行之间隔 rowGap。每一行自己按 justify 在宽度里摆（有填满的时候已经占满了），行里的东西按 align
+ * （或者基线）在这一行的高度里对齐；高度固定时所有的行合起来再按 align 在画框里对齐
  */
 function computeWrapped(
   size: readonly [number, number],
   layout: AutoLayout,
   items: readonly LayoutItem[],
+  measure?: (item: LayoutItem, width: number) => number,
   frameLimits?: LayoutLimits,
 ): LayoutResult {
   const [top, right, bottom, left] = layout.padding;
@@ -275,7 +278,9 @@ function computeWrapped(
   const gap = layout.gap;
   const rowGap = Math.max(0, layout.rowGap ?? layout.gap);
   const innerW = Math.max(0, size[0] - left - right);
-  const rows: { items: LayoutItem[]; width: number; height: number }[] = [];
+  const hugV = layout.sizing.v === 'hug';
+  type Entry = { item: LayoutItem; w: number; h: number };
+  const rows: { items: Entry[]; width: number; height: number }[] = [];
   let row: (typeof rows)[number] | null = null;
   for (const item of items) {
     if (row && row.width + gap + item.width > innerW + 1e-6) row = null;
@@ -283,20 +288,48 @@ function computeWrapped(
       row = { items: [], width: -gap, height: 0 };
       rows.push(row);
     }
-    row.items.push(item);
+    row.items.push({ item, w: item.width, h: item.height });
     row.width += gap + item.width;
-    row.height = Math.max(row.height, item.height);
   }
+
+  for (const r of rows) {
+    // 宽度填满的平分这一行剩下的
+    const fillers = r.items.filter((e) => e.item.sizing.h === 'fill');
+    if (fillers.length > 0) {
+      const fixed = r.items.filter((e) => e.item.sizing.h !== 'fill').reduce((sum, e) => sum + e.w, 0);
+      const gaps = gap * (r.items.length - 1);
+      const shares = shareFill(
+        fillers.map((e) => e.item.limits),
+        true,
+        innerW - fixed - gaps,
+      );
+      fillers.forEach((e, k) => {
+        const width = shares[k]!;
+        if (measure && width !== e.w && e.item.sizing.v !== 'fill') e.h = measure(e.item, width);
+        e.w = width;
+      });
+      r.width = r.items.reduce((sum, e) => sum + e.w, 0) + gaps;
+    }
+    // 高度填满的撑到这一行里其余东西的最高高度；一行全都是高度填满的，保持各自的高度
+    const others = r.items.filter((e) => e.item.sizing.v !== 'fill');
+    if (others.length > 0 && others.length < r.items.length) {
+      const rowHeight = others.reduce((max, e) => Math.max(max, e.h), 0);
+      for (const e of r.items) {
+        if (e.item.sizing.v === 'fill') e.h = clampToLimits(e.item.limits, false, rowHeight);
+      }
+    }
+    r.height = r.items.reduce((max, e) => Math.max(max, e.h), 0);
+  }
+
   // 按基线对齐：每一行自己的基线，行高是基线以上最高的加基线以下最深的
   const bands = alignsBaseline(layout)
     ? rows.map((r) => {
-        const band = baselineBand(r.items.map((item) => ({ baseline: item.baseline, h: item.height })));
+        const band = baselineBand(r.items.map((e) => ({ baseline: e.item.baseline, h: e.h })));
         r.height = band.above + band.below;
         return band;
       })
     : null;
   const content = rows.reduce((sum, r) => sum + r.height, 0) + Math.max(0, rows.length - 1) * rowGap;
-  const hugV = layout.sizing.v === 'hug';
   const height = hugV ? clampToLimits(frameLimits, false, content + top + bottom) : size[1];
   const innerH = height - top - bottom;
   const offset = (free: number) => (layout.align === 'center' ? free / 2 : layout.align === 'end' ? free : 0);
@@ -310,10 +343,10 @@ function computeWrapped(
     if (layout.justify === 'spaceBetween' && n > 1) step = (innerW - (r.width - gap * (n - 1))) / (n - 1);
     else if (layout.justify === 'center') x += (innerW - r.width) / 2;
     else if (layout.justify === 'end') x += innerW - r.width;
-    r.items.forEach((item, i) => {
-      const dy = bands ? bands[rowIndex]!.offsets[i]! : offset(r.height - item.height);
-      boxes.set(item.id, { x, y: y + dy, w: item.width, h: item.height });
-      x += item.width + step;
+    r.items.forEach((e, i) => {
+      const dy = bands ? bands[rowIndex]!.offsets[i]! : offset(r.height - e.h);
+      boxes.set(e.item.id, { x, y: y + dy, w: e.w, h: e.h });
+      x += e.w + step;
     });
     y += r.height + rowGap;
   });
