@@ -14,7 +14,7 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import type { Editor } from './editor';
-import { gradientHandlePoints, imageRect, type GradientPoint } from './fill-handles';
+import { gradientHandlePoints, imageRect, stopPoint, type GradientPoint } from './fill-handles';
 import { drawCornerWidgets } from './corner-handles';
 import { drawLayoutHandles } from './layout-handles';
 import { drawSpacingHandles } from './spacing-handles';
@@ -53,12 +53,20 @@ export type HandleHit =
   | { kind: 'rotate' }
   /** 在画布上调整渐变时的手柄 */
   | { kind: 'gradient'; point: GradientPoint }
+  /** 渐变线上的色标（按位置排好的第几个） */
+  | { kind: 'gradient-stop'; index: number }
+  /** 渐变线上没有手柄的地方（单击加一个色标），t 是位置 */
+  | { kind: 'gradient-line'; t: number }
   /** 在画布上调整图片时，图片四个角的缩放手柄（0 左上、1 右上、2 右下、3 左下） */
   | { kind: 'image'; corner: number };
 
 /** 填充手柄的半径、点中的范围，屏幕像素 */
 const FILL_HANDLE_RADIUS = 6;
 const FILL_HANDLE_HIT = 9;
+/** 渐变线上的色标：半径、点中的范围；线本身点中的范围 */
+const STOP_RADIUS = 4.5;
+const STOP_HIT = 7;
+const LINE_HIT = 5;
 
 /** 在画布上调整填充时，手柄在屏幕上的位置 */
 type FillHandles =
@@ -69,6 +77,8 @@ type FillHandles =
       aspect: Point | null;
       /** 起点和终点的颜色（第一个和最后一个色标），画在手柄里 */
       colors: [string, string];
+      /** 每个色标在线上的位置和颜色（按位置排好）；和起点终点叠在一起的不画、点不中 */
+      stops: { at: Point; color: string; free: boolean }[];
     }
   | { kind: 'image'; corners: Point[] };
 
@@ -147,6 +157,22 @@ export class Overlay {
         if (near(handles.end)) return { kind: 'gradient', point: 'end' };
         if (near(handles.start)) return { kind: 'gradient', point: 'start' };
         if (near(handles.aspect)) return { kind: 'gradient', point: 'aspect' };
+        // 色标：从上往下（后画的在上面）
+        for (let i = handles.stops.length - 1; i >= 0; i--) {
+          const stop = handles.stops[i]!;
+          if (stop.free && Math.hypot(x - stop.at.x, y - stop.at.y) <= STOP_HIT)
+            return { kind: 'gradient-stop', index: i };
+        }
+        // 线上别的地方：单击加一个色标
+        const { start, end } = handles;
+        const dx = end.x - start.x;
+        const dy = end.y - start.y;
+        const length2 = dx * dx + dy * dy;
+        if (length2 > 1) {
+          const t = ((x - start.x) * dx + (y - start.y) * dy) / length2;
+          const distance = Math.hypot(x - (start.x + dx * t), y - (start.y + dy * t));
+          if (t > 0 && t < 1 && distance <= LINE_HIT) return { kind: 'gradient-line', t };
+        }
         return null;
       }
       const corner = handles.corners.findIndex((p) => near(p));
@@ -193,12 +219,19 @@ export class Overlay {
       const points = gradientHandlePoints(fill, box);
       const stops = normalizeStops(fill.stops);
       const color = (i: number): string => (stops[i] ? toCssColor({ ...stops[i]!.color, a: 1 }) : '#fff');
+      const start = screen(points.start);
+      const end = screen(points.end);
       return {
         kind: 'gradient',
-        start: screen(points.start),
-        end: screen(points.end),
+        start,
+        end,
         aspect: points.aspect ? screen(points.aspect) : null,
         colors: [color(0), color(stops.length - 1)],
+        stops: stops.map((s, i) => {
+          const at = screen(stopPoint(fill, box, s.offset));
+          const onEnd = Math.min(Math.hypot(at.x - start.x, at.y - start.y), Math.hypot(at.x - end.x, at.y - end.y));
+          return { at, color: color(i), free: onEnd > FILL_HANDLE_HIT };
+        }),
       };
     }
     if (fill.type === 'image') {
@@ -340,6 +373,7 @@ export class Overlay {
       }
       dot(handles.start, handles.colors[0]);
       dot(handles.end, handles.colors[1]);
+      for (const stop of handles.stops) if (stop.free) dot(stop.at, stop.color, STOP_RADIUS);
     } else {
       ctx.setLineDash([5, 4]);
       ctx.lineWidth = 1;

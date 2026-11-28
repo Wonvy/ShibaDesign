@@ -12,9 +12,14 @@ import {
 } from '@shiba/core';
 import { loadCanvasKit, type CanvasKit } from '@shiba/renderer';
 import {
+  addGradientStop,
   createEditor,
   dragGradientPoint,
+  dragGradientStop,
   gradientHandlePoints,
+  gradientSnapPoints,
+  projectOnGradient,
+  stopPoint,
   imageRect,
   panImage,
   reparentByPosition,
@@ -185,5 +190,63 @@ describe('编辑器', () => {
     store.transact('reparent', (tx) => reparentByPosition(editor, tx, [inner.id, loose.id]));
     expect(store.require(inner.id).parent).toBe(group.id);
     expect(store.require(loose.id).parent).toBe(store.root.id);
+  });
+});
+
+describe('渐变手柄吸附', () => {
+  const snap = { points: gradientSnapPoints(box), tolerance: 6 };
+
+  it('起点、终点离外框的角、边的中点、正中间不到容差就吸过去；按住 ⌘（不给）不吸', () => {
+    // 终点拖到 (195, 3)：离右上角 (200, 0) 不到 6
+    expect(dragGradientPoint(linear, box, 'end', { x: 195, y: 3 }, false, snap).end).toEqual({ x: 1, y: 0 });
+    expect(dragGradientPoint(linear, box, 'end', { x: 195, y: 3 }, false).end).toEqual({ x: 0.975, y: 0.03 });
+    // 离得远的不吸
+    expect(dragGradientPoint(linear, box, 'end', { x: 150, y: 20 }, false, snap).end).toEqual({ x: 0.75, y: 0.2 });
+    // 起点吸到正中间
+    expect(dragGradientPoint(linear, box, 'start', { x: 103, y: 52 }, false, snap).start).toEqual({ x: 0.5, y: 0.5 });
+  });
+
+  it('径向渐变拖圆心吸到点上，整个渐变一起挪；按 Shift 时只管方向，不吸点', () => {
+    const moved = dragGradientPoint(radial, box, 'start', { x: 4, y: 47 }, false, snap);
+    expect(moved.start).toEqual({ x: 0, y: 0.5 });
+    expect(moved.end).toEqual({ x: 0.5, y: 0.5 });
+    const shifted = dragGradientPoint(linear, box, 'end', { x: 195, y: 3 }, true, snap);
+    expect(shifted.end.y).toBeCloseTo(0.5);
+  });
+});
+
+describe('渐变线上的色标', () => {
+  const three: GradientFill = {
+    ...linear,
+    stops: [
+      { offset: 0, color: rgba(1, 0, 0) },
+      { offset: 0.4, color: rgba(0, 1, 0) },
+      { offset: 1, color: rgba(0, 0, 1) },
+    ],
+  };
+
+  it('色标在线上的位置；一点投到线上的位置和离线多远', () => {
+    expect(stopPoint(three, box, 0.4)).toEqual({ x: 80, y: 50 });
+    expect(projectOnGradient(three, box, { x: 50, y: 70 })).toEqual({ t: 0.25, distance: 20 });
+    // 超出两头的夹住
+    expect(projectOnGradient(three, box, { x: -30, y: 50 }).t).toBe(0);
+  });
+
+  it('线上单击加一个色标：颜色是那里原来的颜色，排在中间', () => {
+    const { fill, index } = addGradientStop(three, 0.7);
+    expect(index).toBe(2);
+    expect(fill.stops).toHaveLength(4);
+    expect(fill.stops[2]!.offset).toBe(0.7);
+    expect(fill.stops[2]!.color.g).toBeCloseTo(0.5);
+    expect(fill.stops[2]!.color.b).toBeCloseTo(0.5);
+  });
+
+  it('拖色标改位置，越过别的色标时重新排；拖离线远时去掉，但至少留两个', () => {
+    expect(dragGradientStop(three, 1, 0.8, false).stops.map((s) => s.offset)).toEqual([0, 0.8, 1]);
+    const passed = dragGradientStop(three, 0, 0.6, false).stops;
+    expect(passed.map((s) => s.offset)).toEqual([0.4, 0.6, 1]);
+    expect(passed[1]!.color).toEqual(rgba(1, 0, 0));
+    expect(dragGradientStop(three, 1, 0.5, true).stops.map((s) => s.offset)).toEqual([0, 1]);
+    expect(dragGradientStop(linear, 0, 0.5, true).stops).toHaveLength(2);
   });
 });

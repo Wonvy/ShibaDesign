@@ -954,3 +954,40 @@ describe('导出 SVG：斜接限制', () => {
     expect(rects.map((r) => r['stroke-miterlimit'])).toEqual(['10', undefined, undefined]);
   });
 });
+
+describe('导出 SVG：角度渐变', () => {
+  it('写成一个图案，里面是 180 块楔形，形状用它填充', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 20, 20],
+        size: [100, 100],
+        cornerRadius: 0,
+        fill: {
+          type: 'gradient',
+          kind: 'angular',
+          start: { x: 0.5, y: 0.5 },
+          end: { x: 1, y: 0.5 },
+          stops: [
+            { offset: 0, color: rgba(1, 0, 0) },
+            { offset: 1, color: rgba(0, 0, 1) },
+          ],
+        },
+        stroke: null,
+      }),
+    );
+    const svg = await exportBoard(env);
+    const [pattern] = elements(svg, 'pattern');
+    expect(pattern).toMatchObject({ patternUnits: 'userSpaceOnUse' });
+    const rect = elements(svg, 'rect')[1]!;
+    expect(rect.fill).toBe(`url(#${pattern!.id})`);
+    const wedges = elements(svg, 'path');
+    expect(wedges).toHaveLength(180);
+    // 第一块（从右边开始）几乎是红的，最后一块几乎是蓝的（每块取它中间那个角度的颜色）
+    const channel = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+    expect(channel(wedges[0]!.fill!, 0)).toBeGreaterThan(250);
+    expect(channel(wedges[179]!.fill!, 2)).toBeGreaterThan(250);
+    expect(wedges[0]!.d!.startsWith('M50 50L')).toBe(true);
+  });
+});

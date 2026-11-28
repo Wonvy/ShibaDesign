@@ -1,4 +1,6 @@
 import {
+  angularStartAngle,
+  gradientDegenerate,
   gradientGeometry,
   normalizeStops,
   radialEllipseMatrix,
@@ -210,8 +212,7 @@ function paintGradient(
   const stops = normalizeStops(fill.stops);
   const last = stops[stops.length - 1]?.color;
   const g = gradientGeometry(fill, bounds);
-  const degenerate =
-    stops.length < 2 || (fill.kind === 'radial' ? g.radius < 1e-6 : Math.hypot(g.x1 - g.x0, g.y1 - g.y0) < 1e-6);
+  const degenerate = stops.length < 2 || gradientDegenerate(fill, bounds);
   ctx.save();
   if (degenerate) {
     if (last) {
@@ -245,6 +246,9 @@ function paintGradient(
       };
     }
     gradient = ctx.createRadialGradient(g.x0, g.y0, 0, g.x0, g.y0, g.radius);
+  } else if (fill.kind === 'angular') {
+    // 画布的锥形渐变和 Skia 一样从水平向右开始顺时针转
+    gradient = ctx.createConicGradient(angularStartAngle(fill, bounds), g.x0, g.y0);
   } else {
     gradient = ctx.createLinearGradient(g.x0, g.y0, g.x1, g.y1);
   }

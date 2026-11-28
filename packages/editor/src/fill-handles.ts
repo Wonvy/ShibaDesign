@@ -1,4 +1,14 @@
-import { gradientGeometry, type GradientFill, type ImageFill, type NodeId, type Point, type Rect } from '@shiba/core';
+import {
+  gradientColorAt,
+  gradientGeometry,
+  normalizeStops,
+  type GradientFill,
+  type GradientStop,
+  type ImageFill,
+  type NodeId,
+  type Point,
+  type Rect,
+} from '@shiba/core';
 import { placeImage } from '@shiba/renderer';
 
 /**
@@ -41,10 +51,33 @@ export function gradientHandlePoints(
   return { start, end, aspect: { x: g.x0 - (g.y1 - g.y0) * aspect, y: g.y0 + (g.x1 - g.x0) * aspect } };
 }
 
+/** 拖渐变手柄时吸附的点：外框的四个角、四条边的中点和正中间（本地坐标） */
+export function gradientSnapPoints(box: Rect): Point[] {
+  const xs = [box.x, box.x + box.w / 2, box.x + box.w];
+  const ys = [box.y, box.y + box.h / 2, box.y + box.h];
+  return xs.flatMap((x) => ys.map((y) => ({ x, y })));
+}
+
+/** 离 p 最近、而且在 tolerance 以内的吸附点；没有时返回 p 自己 */
+function snapToPoints(p: Point, snap: { points: readonly Point[]; tolerance: number } | undefined): Point {
+  if (!snap) return p;
+  let best: Point | null = null;
+  let bestDistance = snap.tolerance;
+  for (const q of snap.points) {
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d <= bestDistance) {
+      best = q;
+      bestDistance = d;
+    }
+  }
+  return best ?? p;
+}
+
 /**
  * 把某个渐变手柄拖到本地坐标里的 to 之后的渐变。
- * 线性渐变：起点、终点各自移动。径向渐变：拖圆心整个渐变一起移动，拖终点改半径和方向，拖第三个手柄改压扁比例。
- * Shift：线性渐变的方向、径向渐变终点的方向按 45° 吸附
+ * 线性渐变：起点、终点各自移动。径向、角度渐变：拖圆心整个渐变一起移动，拖终点改半径和方向，拖第三个手柄改压扁比例。
+ * Shift：线性渐变的方向、径向渐变终点的方向按 45° 吸附（这时不吸附到点）。
+ * snap：给了时起点、终点、圆心离外框的角、边的中点、正中间不到 tolerance 就吸过去（按住 ⌘ 拖时调用方不给）
  * @param original 开始拖动时的渐变
  */
 export function dragGradientPoint(
@@ -53,6 +86,7 @@ export function dragGradientPoint(
   point: GradientPoint,
   to: Point,
   shift: boolean,
+  snap?: { points: readonly Point[]; tolerance: number },
 ): GradientFill {
   const w = box.w || 1;
   const h = box.h || 1;
@@ -71,9 +105,11 @@ export function dragGradientPoint(
     return { ...original, aspect: Math.abs(aspect - 1) < 1e-3 ? undefined : round(aspect) };
   }
 
-  if (original.kind === 'radial' && point === 'start') {
-    const dx = to.x - handles.start.x;
-    const dy = to.y - handles.start.y;
+  // 径向、角度渐变拖圆心：整个渐变一起挪
+  if (original.kind !== 'linear' && point === 'start') {
+    const center = shift ? to : snapToPoints(to, snap);
+    const dx = center.x - handles.start.x;
+    const dy = center.y - handles.start.y;
     return {
       ...original,
       start: relative({ x: handles.start.x + dx, y: handles.start.y + dy }),
@@ -83,7 +119,7 @@ export function dragGradientPoint(
 
   // 另一头不动；Shift 时方向吸附到 45° 的倍数，长度不变
   const anchor = point === 'start' ? handles.end : handles.start;
-  let target = to;
+  let target = snapToPoints(to, snap);
   if (shift) {
     const length = Math.hypot(to.x - anchor.x, to.y - anchor.y);
     const angle = Math.round(Math.atan2(to.y - anchor.y, to.x - anchor.x) / SNAP) * SNAP;
@@ -91,6 +127,47 @@ export function dragGradientPoint(
   }
   const moved = relative(target);
   return point === 'start' ? { ...original, start: roundPoint(moved) } : { ...original, end: roundPoint(moved) };
+}
+
+/** 色标在渐变线上的位置：线性渐变是起点到终点的连线，径向、角度渐变是圆心到 end 的那条线 */
+export function stopPoint(fill: GradientFill, box: Rect, offset: number): Point {
+  const { start, end } = gradientHandlePoints(fill, box);
+  return { x: start.x + (end.x - start.x) * offset, y: start.y + (end.y - start.y) * offset };
+}
+
+/**
+ * 本地坐标里的一点投到渐变线上：t 是位置（夹在 0 到 1），distance 是离这条线有多远（本地单位）。线退化成一点时 t 为 0
+ */
+export function projectOnGradient(fill: GradientFill, box: Rect, p: Point): { t: number; distance: number } {
+  const { start, end } = gradientHandlePoints(fill, box);
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length2 = dx * dx + dy * dy;
+  const raw = length2 > 1e-12 ? ((p.x - start.x) * dx + (p.y - start.y) * dy) / length2 : 0;
+  const t = Math.min(1, Math.max(0, raw));
+  const q = { x: start.x + dx * t, y: start.y + dy * t };
+  return { t, distance: Math.hypot(p.x - q.x, p.y - q.y) };
+}
+
+/** 在渐变线的 t 处加一个色标，颜色就是那里原来的颜色（看起来不变）。返回新的渐变和新色标排好序以后是第几个 */
+export function addGradientStop(fill: GradientFill, t: number): { fill: GradientFill; index: number } {
+  const stops = normalizeStops(fill.stops);
+  const offset = round(Math.min(1, Math.max(0, t)));
+  const added: GradientStop = { offset, color: gradientColorAt(stops, offset) };
+  const next = [...stops, added].sort((a, b) => a.offset - b.offset);
+  return { fill: { ...fill, stops: next }, index: next.indexOf(added) };
+}
+
+/**
+ * 拖第 index 个色标（按位置排好的顺序）到 t。remove 为真时（拖离渐变线太远）去掉它，但至少留两个色标。
+ * original 是开始拖动时的渐变，结果按位置重新排
+ */
+export function dragGradientStop(original: GradientFill, index: number, t: number, remove: boolean): GradientFill {
+  const stops = normalizeStops(original.stops);
+  if (!stops[index]) return original;
+  if (remove && stops.length > 2) return { ...original, stops: stops.filter((_, i) => i !== index) };
+  const next = stops.map((s, i) => (i === index ? { ...s, offset: round(Math.min(1, Math.max(0, t))) } : s));
+  return { ...original, stops: next.sort((a, b) => a.offset - b.offset) };
 }
 
 /** 图片整张在节点本地坐标里占的矩形（形状之外被裁掉的部分也算） */

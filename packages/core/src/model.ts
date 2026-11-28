@@ -149,7 +149,7 @@ export const NO_ADJUSTMENTS: ImageAdjustments = {
   blur: 0,
 };
 
-export const GRADIENT_KINDS = ['linear', 'radial'] as const;
+export const GRADIENT_KINDS = ['linear', 'radial', 'angular'] as const;
 /** linear：线性渐变；radial：径向渐变 */
 export type GradientKind = (typeof GRADIENT_KINDS)[number];
 
@@ -167,9 +167,12 @@ export interface GradientStop {
 export interface GradientFill {
   type: 'gradient';
   kind: GradientKind;
-  /** 线性：起点；径向：圆心 */
+  /** 线性：起点；径向、角度：圆心 */
   start: { x: number; y: number };
-  /** 线性：终点；径向：圆周上的一点，到圆心的距离就是半径 */
+  /**
+   * 线性：终点；径向：圆周上的一点，到圆心的距离就是半径；
+   * 角度（锥形）：从圆心指向它的方向是位置 0（色标绕圆心顺时针转一圈到 1），离圆心多远不影响画出来的样子
+   */
   end: { x: number; y: number };
   /**
    * 径向渐变压扁成椭圆：垂直于圆心到 end 方向的半径，是 end 方向半径的多少倍。省略表示 1，正圆。

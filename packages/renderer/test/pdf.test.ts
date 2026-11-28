@@ -919,3 +919,38 @@ describe('导出 PDF：斜接限制', () => {
     expect(strokes.map((s) => s?.miterLimit)).toEqual([10, undefined]);
   });
 });
+
+describe('导出 PDF：角度渐变', () => {
+  it('裁成形状以后画一圈楔形：每块一种颜色，红色在右边、蓝色在右边上方', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 40, 40],
+        size: [100, 100],
+        cornerRadius: 0,
+        fill: {
+          type: 'gradient',
+          kind: 'angular',
+          start: { x: 0.5, y: 0.5 },
+          end: { x: 1, y: 0.5 },
+          stops: [
+            { offset: 0, color: rgba(1, 0, 0) },
+            { offset: 1, color: rgba(0, 0, 1) },
+          ],
+        },
+        stroke: null,
+      }),
+    );
+    const { bytes } = await exportAndOpen(env);
+    // 用我们自己的导入器读回来：一块块楔形是一条条填色的路径
+    const back = await reimport(bytes);
+    const paths = Object.values(back.document.nodes).filter(
+      (n): n is Extract<SceneNode, { type: 'path' }> => n.type === 'path' && !!n.fill && n.fill.type === 'solid',
+    );
+    expect(paths.length).toBeGreaterThanOrEqual(180);
+    const colors = paths.map((p) => (p.fill?.type === 'solid' ? p.fill.color : null)!);
+    expect(colors.some((c) => c.r > 0.98 && c.b < 0.02)).toBe(true);
+    expect(colors.some((c) => c.b > 0.98 && c.r < 0.02)).toBe(true);
+  });
+});

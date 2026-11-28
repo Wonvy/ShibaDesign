@@ -1,6 +1,8 @@
 import type { Image } from 'canvaskit-wasm';
 import { arrowPaths } from './arrows';
 import {
+  gradientDegenerate,
+  angularWedges,
   miterLimitOf,
   DEFAULT_MITER_LIMIT,
   activeEffects,
@@ -705,9 +707,37 @@ class SvgExporter {
     if (stops.length === 0) return null;
     const last = stops[stops.length - 1]!.color;
     const g = gradientGeometry(fill, bounds);
-    const degenerate = fill.kind === 'radial' ? g.radius < 1e-6 : Math.hypot(g.x1 - g.x0, g.y1 - g.y0) < 1e-6;
-    if (stops.length < 2 || degenerate) return last;
+    if (stops.length < 2 || gradientDegenerate(fill, bounds)) return last;
     const id = this.id('g');
+    if (fill.kind === 'angular') {
+      // SVG 没有锥形渐变：一圈楔形（见 core 的 angularWedges）放进一个盖住整个外框的图案里，形状用它填充
+      const wedges = angularWedges(fill, bounds);
+      const xs = wedges.flatMap((w) => [w.points[2], w.points[4]]);
+      const ys = wedges.flatMap((w) => [w.points[3], w.points[5]]);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      this.defs.push(
+        svgEl(
+          'pattern',
+          { id, patternUnits: 'userSpaceOnUse', x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y },
+          [
+            // 图案里的内容从图案左上角量起，挪回本地坐标
+            svgEl(
+              'g',
+              { transform: `translate(${svgNumber(-x)} ${svgNumber(-y)})` },
+              wedges.map((w) =>
+                svgEl('path', {
+                  d: `M${svgNumber(w.points[0])} ${svgNumber(w.points[1])}L${svgNumber(w.points[2])} ${svgNumber(w.points[3])}L${svgNumber(w.points[4])} ${svgNumber(w.points[5])}Z`,
+                  fill: svgColor(w.color),
+                  'fill-opacity': svgOpacity(w.color.a),
+                }),
+              ),
+            ),
+          ],
+        ),
+      );
+      return id;
+    }
     const children = stops.map((stop) =>
       svgEl('stop', {
         offset: Math.min(1, Math.max(0, stop.offset)),

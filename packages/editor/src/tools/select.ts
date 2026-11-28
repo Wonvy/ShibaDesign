@@ -53,7 +53,17 @@ import { drawPill, formatNumber } from '../overlay-guides';
 import { snapMove, snapPoint, type SnapTargets } from '../snap';
 import type { PointerInfo } from '../types';
 import type { Editor, LayoutDragPreview } from '../editor';
-import { dragGradientPoint, imageRect, panImage, zoomImage, type GradientPoint } from '../fill-handles';
+import {
+  addGradientStop,
+  dragGradientPoint,
+  dragGradientStop,
+  gradientSnapPoints,
+  imageRect,
+  panImage,
+  projectOnGradient,
+  zoomImage,
+  type GradientPoint,
+} from '../fill-handles';
 import { dragMotionPoint, hitMotionHandle, toPathPoint, type MotionPart, type MotionPathView } from '../motion-handles';
 import { reparentByPosition, translateFromOriginals, translateNode } from '../ops';
 import {
@@ -156,6 +166,18 @@ type Drag =
       toLocal: Matrix;
       key: string;
     }
+  // 拖渐变线上的色标（按位置排好的第几个）；拖离线太远松手是去掉它
+  | {
+      kind: 'gradient-stop';
+      id: NodeId;
+      index: number;
+      original: GradientFill;
+      box: Rect;
+      toLocal: Matrix;
+      /** 本地坐标的一个单位在屏幕上是多少像素：离线多远按屏幕像素算 */
+      scale: number;
+      key: string;
+    }
   | {
       kind: 'image-pan';
       id: NodeId;
@@ -209,6 +231,11 @@ type Drag =
       key: string;
     };
 
+/** 拖渐变手柄时吸附的距离，屏幕像素 */
+const GRADIENT_SNAP = 8;
+/** 色标拖离渐变线超过这么多屏幕像素时松手就去掉它（至少留两个） */
+const STOP_REMOVE_DISTANCE = 32;
+
 /** 正在画布上调整的那个节点的填充、外框、本地坐标换算；没在调整时返回 null */
 function fillTarget(
   editor: Editor,
@@ -252,6 +279,22 @@ export function createSelectTool(): Tool {
     const { node, fill, box, toLocal } = target;
     const hit = editor.overlayLayer?.hitHandle(x, y) ?? null;
     const local = toLocalPoint(toLocal, world);
+    if ((hit?.kind === 'gradient-stop' || hit?.kind === 'gradient-line') && fill.type === 'gradient') {
+      const key = editor.newMergeKey('gradient stop');
+      let original = fill;
+      let index = hit.kind === 'gradient-stop' ? hit.index : 0;
+      if (hit.kind === 'gradient-line') {
+        // 单击线上：在那里加一个色标（颜色就是那里原来的颜色），接着就能拖它
+        const added = addGradientStop(fill, hit.t);
+        original = added.fill;
+        index = added.index;
+        editor.store.transact('gradient stop', (tx) => tx.update(node.id, { fill: original }), { mergeKey: key });
+      }
+      const m = worldTransform(editor.store, node.id);
+      const scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) * editor.camera.zoom || 1;
+      drag = { kind: 'gradient-stop', id: node.id, index, original, box, toLocal, scale, key };
+      return true;
+    }
     if (hit?.kind === 'gradient' && fill.type === 'gradient') {
       drag = {
         kind: 'gradient',
@@ -662,9 +705,21 @@ export function createSelectTool(): Tool {
         return;
       }
 
+      if (drag.kind === 'gradient-stop') {
+        const { id, original, box, index, scale, key } = drag;
+        const { t, distance } = projectOnGradient(original, box, toLocalPoint(drag.toLocal, e.world));
+        const fill = dragGradientStop(original, index, t, distance * scale > STOP_REMOVE_DISTANCE);
+        store.transact('gradient stop', (tx) => tx.update(id, { fill }), { mergeKey: key });
+        return;
+      }
+
       if (drag.kind === 'gradient') {
         const { id, original, box, point, key } = drag;
-        const fill = dragGradientPoint(original, box, point, toLocalPoint(drag.toLocal, e.world), e.shift);
+        // 起点、终点、圆心吸到外框的角、边的中点、正中间（离 8 个屏幕像素以内）；按住 ⌘ 不吸
+        const m = worldTransform(store, id);
+        const scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) * editor.camera.zoom || 1;
+        const snap = e.mod ? undefined : { points: gradientSnapPoints(box), tolerance: GRADIENT_SNAP / scale };
+        const fill = dragGradientPoint(original, box, point, toLocalPoint(drag.toLocal, e.world), e.shift, snap);
         store.transact('gradient', (tx) => tx.update(id, { fill }), { mergeKey: key });
         return;
       }

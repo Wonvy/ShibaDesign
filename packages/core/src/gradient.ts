@@ -77,8 +77,76 @@ export function linearGradientAngle(fill: Pick<GradientFill, 'start' | 'end'>, w
   return Math.round(((degrees % 360) + 360) % 360);
 }
 
-/** 径向渐变的默认摆法：圆心在中间，半径是外框宽度的一半 */
+/** 径向渐变的默认摆法：圆心在中间，半径是外框宽度的一半。角度渐变也这样摆：从中间往右是位置 0 */
 export const RADIAL_DEFAULT: Pick<GradientFill, 'start' | 'end'> = { start: { x: 0.5, y: 0.5 }, end: { x: 1, y: 0.5 } };
+
+/**
+ * 渐变退化到没法画（起点终点重合，或者半径为 0）：这时整个填成最后一个颜色，和 PDF 阅读器的做法一致。
+ * 线性看起止点的距离；径向看半径；角度渐变只要方向，也是看圆心到 end 的距离
+ */
+export function gradientDegenerate(fill: Pick<GradientFill, 'start' | 'end'>, bounds: Rect): boolean {
+  const g = gradientGeometry(fill, bounds);
+  return Math.hypot(g.x1 - g.x0, g.y1 - g.y0) < 1e-6;
+}
+
+/** 角度渐变的起始方向（弧度）：从圆心指向 end，从水平向右顺时针量（画布的 y 轴向下） */
+export function angularStartAngle(fill: Pick<GradientFill, 'start' | 'end'>, bounds: Rect): number {
+  const g = gradientGeometry(fill, bounds);
+  return Math.atan2(g.y1 - g.y0, g.x1 - g.x0);
+}
+
+/** 角度渐变拆成楔形时每一块：圆心和圆弧上的两个点（本地坐标），以及这一块的颜色 */
+export interface AngularWedge {
+  points: [number, number, number, number, number, number];
+  color: Color;
+}
+
+/** 角度渐变拆成多少块楔形：每块 2°，色带看不出台阶 */
+export const ANGULAR_WEDGES = 180;
+
+/**
+ * 把角度渐变拆成一块块楔形（PDF、SVG 都没有锥形渐变，导出时用它近似）：从起始方向顺时针，每块用它中间那个角度的颜色；
+ * 半径够盖住整个外框。相邻两块各往外多盖半块，免得阅读器抗锯齿时在接缝上露出细线
+ */
+export function angularWedges(fill: GradientFill, bounds: Rect, count = ANGULAR_WEDGES): AngularWedge[] {
+  const stops = normalizeStops(fill.stops);
+  const g = gradientGeometry(fill, bounds);
+  const corners = [
+    [bounds.x, bounds.y],
+    [bounds.x + bounds.w, bounds.y],
+    [bounds.x, bounds.y + bounds.h],
+    [bounds.x + bounds.w, bounds.y + bounds.h],
+  ];
+  const radius = Math.max(1, ...corners.map(([x, y]) => Math.hypot(x! - g.x0, y! - g.y0))) * 1.5;
+  const start = angularStartAngle(fill, bounds);
+  const step = (Math.PI * 2) / count;
+  const out: AngularWedge[] = [];
+  for (let i = 0; i < count; i++) {
+    const a0 = start + step * (i - 0.5 * (i > 0 ? 1 : 0));
+    const a1 = start + step * (i + 1 + (i < count - 1 ? 0.5 : 0));
+    out.push({
+      points: [
+        g.x0,
+        g.y0,
+        g.x0 + Math.cos(a0) * radius,
+        g.y0 + Math.sin(a0) * radius,
+        g.x0 + Math.cos(a1) * radius,
+        g.y0 + Math.sin(a1) * radius,
+      ],
+      color: gradientColorAt(stops, (i + 0.5) / count),
+    });
+  }
+  return out;
+}
+
+/** 换成某种渐变时的默认摆法：线性从上到下，径向、角度从中间往右 */
+export function gradientPointsFor(
+  kind: GradientKind,
+  width: number,
+  height: number,
+): Pick<GradientFill, 'start' | 'end'> {
+  return kind === 'linear' ? linearGradientPoints(90, width, height) : RADIAL_DEFAULT;
+}
 
 /** 从一个颜色生成默认的渐变：这个颜色过渡到它的浅色（深色）版本 */
 export function defaultGradient(color: Color, kind: GradientKind, width: number, height: number): GradientFill {
@@ -89,7 +157,7 @@ export function defaultGradient(color: Color, kind: GradientKind, width: number,
   return {
     type: 'gradient',
     kind,
-    ...(kind === 'linear' ? linearGradientPoints(90, width, height) : RADIAL_DEFAULT),
+    ...gradientPointsFor(kind, width, height),
     stops: [
       { offset: 0, color },
       { offset: 1, color: other },
@@ -166,6 +234,13 @@ export function gradientCss(fill: GradientFill, width: number, height: number): 
   const g = gradientGeometry(fill, { x: 0, y: 0, w, h });
   const pct = (v: number) => `${round(v * 100)}%`;
   const last = stops[stops.length - 1]!.color;
+  if (fill.kind === 'angular') {
+    if (Math.hypot(g.x1 - g.x0, g.y1 - g.y0) < 1e-6) return toCssColor(last);
+    const list = stops.map((s) => `${toCssColor(s.color)} ${pct(s.offset)}`).join(', ');
+    // CSS 的锥形渐变从正上方开始顺时针量
+    const from = round((Math.atan2(g.y1 - g.y0, g.x1 - g.x0) * 180) / Math.PI + 90);
+    return `conic-gradient(from ${from}deg at ${pct(g.x0 / w)} ${pct(g.y0 / h)}, ${list})`;
+  }
   if (fill.kind === 'radial') {
     if (g.radius < 1e-6) return toCssColor(last);
     const list = stops.map((s) => `${toCssColor(s.color)} ${pct(s.offset)}`).join(', ');

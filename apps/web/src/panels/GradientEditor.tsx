@@ -3,9 +3,9 @@ import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNod
 import { useTranslation } from 'react-i18next';
 import {
   GRADIENT_KINDS,
-  RADIAL_DEFAULT,
   gradientColorAt,
   linearGradientAngle,
+  gradientPointsFor,
   linearGradientPoints,
   normalizeStops,
   reverseStops,
@@ -114,7 +114,7 @@ export function GradientEditor(props: {
                 update((f, b) => ({
                   ...f,
                   kind,
-                  ...(kind === 'linear' ? linearGradientPoints(90, b.w, b.h) : RADIAL_DEFAULT),
+                  ...gradientPointsFor(kind, b.w, b.h),
                   aspect: undefined,
                 }));
                 seal();

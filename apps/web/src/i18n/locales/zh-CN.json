@@ -577,7 +577,8 @@
       "stop": "色标",
       "addStop": "点击色条添加色标，拖动色标改位置",
       "removeStop": "删除色标",
-      "onCanvas": "在画布上拖动起点和终点（双击渐变也可以，Esc 退出）"
+      "onCanvas": "在画布上拖动起点和终点（双击渐变也可以，Esc 退出）",
+      "angular": "角度"
     },
     "path": {
       "outlineText": "文字转轮廓",

@@ -240,3 +240,56 @@ describe('偏移路径的端点', () => {
     line.delete();
   });
 });
+
+describe('角度渐变', () => {
+  it('从圆心指向 end 的方向开始，顺时针由第一个色标转到最后一个', () => {
+    const store = DocStore.create();
+    const registry = registerBuiltinNodeTypes(new NodeTypeRegistry());
+    const geometry = new GeometryCache(ck, store, registry);
+    const renderer = new Renderer(
+      ck,
+      {} as HTMLCanvasElement,
+      store,
+      registry,
+      geometry,
+      new ImageCache(ck, new AssetStore()),
+    );
+    const node = store.transact('rect', (tx) =>
+      tx.create(
+        createNode('rect', {
+          parent: store.root.id,
+          index: 'a0',
+          seq: 1,
+          size: [100, 100],
+          cornerRadius: 0,
+          fill: {
+            type: 'gradient',
+            kind: 'angular',
+            start: { x: 0.5, y: 0.5 },
+            end: { x: 1, y: 0.5 },
+            stops: [
+              { offset: 0, color: rgba(1, 0, 0) },
+              { offset: 1, color: rgba(0, 0, 1) },
+            ],
+          },
+          stroke: null,
+        }),
+      ),
+    );
+    const bitmap = renderer.renderToBitmap(node.id, 100, 100)!;
+    const at = (x: number, y: number) => [...bitmap.data.slice((y * 100 + x) * 4, (y * 100 + x) * 4 + 3)];
+    // 正右边稍往下（刚转过一点）：红；正下方（转了 1/4）：四分之一蓝；正左边（一半）：一半；正右边稍往上（快转完）：蓝
+    const [r0, , b0] = at(90, 52);
+    expect(r0).toBeGreaterThan(240);
+    expect(b0).toBeLessThan(15);
+    const [r1, , b1] = at(50, 95);
+    expect(Math.abs(r1! - 191)).toBeLessThan(8);
+    expect(Math.abs(b1! - 64)).toBeLessThan(8);
+    const [r2, , b2] = at(5, 50);
+    expect(Math.abs(r2! - 128)).toBeLessThan(8);
+    expect(Math.abs(b2! - 128)).toBeLessThan(8);
+    const [r3, , b3] = at(90, 47);
+    expect(b3).toBeGreaterThan(240);
+    expect(r3).toBeLessThan(15);
+  });
+});

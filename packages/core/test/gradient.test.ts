@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DocumentError,
+  angularWedges,
   createNode,
   defaultGradient,
+  DocumentError,
   gradientAverage,
   gradientColorAt,
   gradientCss,
+  gradientDegenerate,
   linearGradientAngle,
   linearGradientPoints,
   normalizeStops,
@@ -129,5 +131,57 @@ describe('渐变', () => {
     ]) {
       expect(() => validateDocument(doc(bad))).toThrow(DocumentError);
     }
+  });
+});
+
+describe('角度渐变', () => {
+  const angular = {
+    type: 'gradient' as const,
+    kind: 'angular' as const,
+    start: { x: 0.5, y: 0.5 },
+    end: { x: 0.5, y: 0 },
+    stops: [
+      { offset: 0, color: rgba(1, 0, 0) },
+      { offset: 1, color: rgba(0, 0, 1) },
+    ],
+  };
+  const box = { x: 0, y: 0, w: 200, h: 100 };
+
+  it('CSS 写成 conic-gradient：起始方向从正上方顺时针量，圆心是百分比', () => {
+    expect(gradientCss(angular, 200, 100)).toBe(
+      'conic-gradient(from 0deg at 50% 50%, rgba(255, 0, 0, 1) 0%, rgba(0, 0, 255, 1) 100%)',
+    );
+    expect(gradientCss({ ...angular, end: { x: 1, y: 0.5 } }, 200, 100)).toContain('from 90deg');
+  });
+
+  it('拆成楔形：180 块，从起始方向顺时针，颜色按中间的角度取，半径盖住外框', () => {
+    const wedges = angularWedges(angular, box);
+    expect(wedges).toHaveLength(180);
+    const [cx, cy, x1, y1] = wedges[0]!.points;
+    expect([cx, cy]).toEqual([100, 50]);
+    // 第一块从正上方开始（起始方向朝上），稍微往右转
+    expect(x1).toBeCloseTo(100);
+    expect(y1).toBeLessThan(-100);
+    expect(wedges[0]!.color.r).toBeGreaterThan(0.99);
+    expect(wedges[179]!.color.b).toBeGreaterThan(0.99);
+    expect(wedges[90]!.color.r).toBeCloseTo(0.5, 1);
+  });
+
+  it('圆心和 end 重合时没法画；文件校验认得角度渐变', () => {
+    expect(gradientDegenerate({ start: { x: 0.5, y: 0.5 }, end: { x: 0.5, y: 0.5 } }, box)).toBe(true);
+    expect(gradientDegenerate(angular, box)).toBe(false);
+    const page = createNode('page', { parent: null, index: 'a0', seq: 1 });
+    const rect = createNode('rect', {
+      parent: page.id,
+      index: 'a0',
+      seq: 1,
+      size: [10, 10],
+      cornerRadius: 0,
+      fill: angular,
+      stroke: null,
+    });
+    expect(() =>
+      validateDocument({ version: 1, rootId: page.id, nodes: { [page.id]: page, [rect.id]: rect } }),
+    ).not.toThrow();
   });
 });

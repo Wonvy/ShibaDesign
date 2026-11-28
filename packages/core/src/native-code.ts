@@ -107,6 +107,11 @@ function swiftFill(fill: Fill, w: number, h: number): string | null {
       const radius = Math.hypot((fill.end.x - fill.start.x) * w, (fill.end.y - fill.start.y) * h);
       return `RadialGradient(stops: [${stops}], center: ${point(fill.start)}, startRadius: 0, endRadius: ${round(radius)})`;
     }
+    if (fill.kind === 'angular') {
+      // SwiftUI 的角度渐变也是从水平向右开始顺时针转，起始方向写成 startAngle
+      const degrees = (Math.atan2((fill.end.y - fill.start.y) * h, (fill.end.x - fill.start.x) * w) * 180) / Math.PI;
+      return `AngularGradient(stops: [${stops}], center: ${point(fill.start)}, angle: .degrees(${round(degrees)}))`;
+    }
     return `LinearGradient(stops: [${stops}], startPoint: ${point(fill.start)}, endPoint: ${point(fill.end)})`;
   }
   return null;
@@ -261,6 +266,8 @@ function composeBrush(fill: Fill, w: number, h: number): string | null {
     const radius = Math.hypot((fill.end.x - fill.start.x) * w, (fill.end.y - fill.start.y) * h);
     return `Brush.radialGradient(${stops}, center = ${offset(fill.start)}, radius = ${round(radius)}f)`;
   }
+  // Compose 的扫描渐变固定从水平向右开始，没有起始方向的参数；起始方向不是向右时要自己转一下（写在注释里）
+  if (fill.kind === 'angular') return `Brush.sweepGradient(${stops}, center = ${offset(fill.start)})`;
   return `Brush.linearGradient(${stops}, start = ${offset(fill.start)}, end = ${offset(fill.end)})`;
 }
 

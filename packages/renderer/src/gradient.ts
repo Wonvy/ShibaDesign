@@ -1,5 +1,13 @@
 import type { CanvasKit, Shader } from 'canvaskit-wasm';
-import { gradientGeometry, normalizeStops, radialEllipseMatrix, type GradientFill, type Rect } from '@shiba/core';
+import {
+  angularStartAngle,
+  gradientDegenerate,
+  gradientGeometry,
+  normalizeStops,
+  radialEllipseMatrix,
+  type GradientFill,
+  type Rect,
+} from '@shiba/core';
 import type { DrawContext } from './node-types';
 
 /**
@@ -14,8 +22,14 @@ export function makeGradientShader(ck: CanvasKit, fill: GradientFill, bounds: Re
   const last = stops[stops.length - 1]?.color ?? { r: 0, g: 0, b: 0, a: 0 };
   const g = gradientGeometry(fill, bounds);
   // 起点终点重合（或者半径为 0）时没有方向可言，整个填成最后一个颜色，和 PDF 阅读器的做法一致
-  if (stops.length < 2 || (fill.kind === 'radial' ? g.radius < 1e-6 : Math.hypot(g.x1 - g.x0, g.y1 - g.y0) < 1e-6)) {
+  if (stops.length < 2 || gradientDegenerate(fill, bounds)) {
     return ck.Shader.MakeColor(ck.Color4f(last.r, last.g, last.b, last.a), ck.ColorSpace.SRGB);
+  }
+  if (fill.kind === 'angular') {
+    // Skia 的扫描渐变从水平向右开始顺时针转一圈；绕圆心转到 end 的方向
+    const degrees = (angularStartAngle(fill, bounds) * 180) / Math.PI;
+    const rotate = ck.Matrix.rotated((degrees * Math.PI) / 180, g.x0, g.y0);
+    return ck.Shader.MakeSweepGradient(g.x0, g.y0, colors, positions, ck.TileMode.Clamp, rotate);
   }
   if (fill.kind === 'radial') {
     const m = radialEllipseMatrix(fill, bounds);

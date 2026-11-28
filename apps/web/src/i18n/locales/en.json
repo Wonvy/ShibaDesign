@@ -577,7 +577,8 @@
       "stop": "Color stop",
       "addStop": "Click the bar to add a stop; drag a stop to move it",
       "removeStop": "Remove stop",
-      "onCanvas": "Drag the start and end points on the canvas (or double-click the gradient; Esc to finish)"
+      "onCanvas": "Drag the start and end points on the canvas (or double-click the gradient; Esc to finish)",
+      "angular": "Angular"
     },
     "path": {
       "outlineText": "Outline text",

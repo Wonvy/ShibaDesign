@@ -2,6 +2,8 @@ import type { CanvasKit, Image } from 'canvaskit-wasm';
 import { arrowPaths } from './arrows';
 import type { EffectPart } from './effects';
 import {
+  gradientDegenerate,
+  angularWedges,
   miterLimitOf,
   activeEffects,
   dashPattern,
@@ -589,11 +591,14 @@ class PdfExporter {
     if (outline.data.length === 0) return;
     const stops = normalizeStops(fill.stops);
     if (stops.length < 2) return;
+    if (fill.kind === 'angular' && !gradientDegenerate(fill, bounds)) {
+      this.fillAngular(content, outline, fill, bounds, paint);
+      return;
+    }
     const g = gradientGeometry(fill, bounds);
     const coords =
       fill.kind === 'radial' ? [g.x0, g.y0, 0, g.x0, g.y0, Math.max(g.radius, 1e-4)] : [g.x0, g.y0, g.x1, g.y1];
-    const degenerate = fill.kind === 'radial' ? g.radius < 1e-6 : Math.hypot(g.x1 - g.x0, g.y1 - g.y0) < 1e-6;
-    if (degenerate) {
+    if (gradientDegenerate(fill, bounds)) {
       this.fillPath(content, outline, stops[stops.length - 1]!.color, paint);
       return;
     }
@@ -633,6 +638,31 @@ class PdfExporter {
     const ellipse = radialEllipseMatrix(fill, bounds);
     if (ellipse) content.transform(ellipse);
     content.raw(`/${name} sh`);
+    content.restore();
+  }
+
+  /**
+   * 角度（锥形）渐变：PDF 没有这种渐变，裁成轮廓的形状以后画一圈楔形（每块 2°，用它中间那个角度的颜色，见 core 的
+   * angularWedges）。色标有透明度时每块带自己的透明度
+   */
+  private fillAngular(
+    content: ContentStream,
+    outline: { data: number[]; evenOdd: boolean },
+    fill: GradientFill,
+    bounds: Rect,
+    paint: Paint,
+  ): void {
+    content.save();
+    this.clipTo(content, outline);
+    for (const wedge of angularWedges(fill, bounds)) {
+      const [cx, cy, x1, y1, x2, y2] = wedge.points;
+      const state = this.state(paint.opacity, wedge.color.a, paint.blend, false);
+      content.save();
+      if (state) content.graphicsState(state);
+      // 路径数据：0 移动、1 直线、4 闭合
+      content.fillColor(wedge.color).path([0, cx, cy, 1, x1, y1, 1, x2, y2, 4]).fill();
+      content.restore();
+    }
     content.restore();
   }
 
