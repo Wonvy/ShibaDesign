@@ -272,6 +272,7 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
               target="fill"
               label={t('prop.fill')}
               value={fill.color}
+              alpha
               linked={fill.colorStyle}
               onChange={(color) => setFill(solid(color), 'fill-color')}
               onCommit={seal}
@@ -337,6 +338,7 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
                   target="stroke"
                   label={t('prop.stroke')}
                   value={stroke.color}
+                  alpha
                   linked={stroke.colorStyle}
                   onChange={(c) => patchStroke({ color: c }, 'stroke-color')}
                   onCommit={seal}

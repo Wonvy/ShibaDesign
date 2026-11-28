@@ -174,6 +174,40 @@ export class Renderer {
   }
 
   /**
+   * 屏幕上某一点画出来是什么颜色（取色器在画布上取色用，没有浏览器吸管的 Safari、Firefox 靠它）。
+   * 不读屏幕上的画布：WebGL 的画面交给浏览器合成以后可能已经清掉了，而且读 GPU 要等它画完。
+   * 这里在一个 1 × 1 的离屏位图上把那一点重新画一遍，背景、相机、设备像素比都和画布一样，
+   * 所以取到的就是画布上那个物理像素的颜色（叠加层的选区框、参考线不算）。
+   * @param x 屏幕坐标，CSS 像素
+   */
+  sampleColor(camera: Camera, options: FrameOptions, x: number, y: number, dpr = this.dpr): Color | null {
+    const { ck } = this;
+    const surface = ck.MakeSurface(1, 1);
+    if (!surface) return null;
+    const canvas = surface.getCanvas();
+    canvas.clear(toSkColor(ck, options.background));
+    // 物理像素 (⌊x·dpr⌋, ⌊y·dpr⌋) 挪到位图的 (0, 0)，其余和 render 一样
+    canvas.translate(-Math.floor(x * dpr), -Math.floor(y * dpr));
+    canvas.scale(dpr, dpr);
+    canvas.translate(camera.x, camera.y);
+    canvas.scale(camera.zoom, camera.zoom);
+    const pad = 2 / camera.zoom;
+    const world = { x: (x - camera.x) / camera.zoom, y: (y - camera.y) / camera.zoom };
+    this.drawRoots(canvas, options.roots, { x: world.x - pad, y: world.y - pad, w: pad * 2, h: pad * 2 });
+    const pixels = canvas.readPixels(0, 0, {
+      width: 1,
+      height: 1,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    });
+    surface.delete();
+    if (!pixels || pixels.length < 4) return null;
+    const [r, g, b, a] = [...pixels.slice(0, 4)].map((v) => v / 255) as [number, number, number, number];
+    return { r, g, b, a };
+  }
+
+  /**
    * 把一个节点单独画成位图（缩略图用）。
    * 节点被放在原点，等比缩放到不超过给定尺寸。
    */

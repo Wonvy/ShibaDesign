@@ -1081,11 +1081,15 @@
       "hintBoard": "Drag outside artboards to draw a new artboard, inside one to draw a frame, or pick a size to add an artboard."
     },
     "color": {
+      "open": "Open color picker",
+      "saturation": "Saturation and brightness",
+      "hue": "Hue",
+      "alpha": "Opacity",
       "eyedropper": "Eyedropper: pick a color from anywhere on screen",
-      "palette": "Recent and document colors",
+      "sampleCanvas": "Eyedropper: pick a color from the canvas",
+      "sampleHint": "Click on the canvas to pick a color. Press Esc to cancel.",
       "recent": "Recent",
-      "document": "In this document",
-      "paletteEmpty": "Nothing yet. Colors you use will show up here."
+      "document": "In this document"
     },
     "history": {
       "start": "Opened",

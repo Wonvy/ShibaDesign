@@ -173,25 +173,12 @@ export function GradientEditor(props: {
       <div className="prop-controls">
         <ColorField
           label={t('gradient.stop')}
-          value={{ ...stop.color, a: 1 }}
+          value={stop.color}
+          alpha
           onChange={(color) =>
-            setStops(
-              (list) => list.map((s, i) => (i === index ? { ...s, color: { ...color, a: s.color.a } } : s)),
-              'gradient-color',
-            )
+            setStops((list) => list.map((s, i) => (i === index ? { ...s, color } : s)), 'gradient-color')
           }
           onCommit={seal}
-        />
-        <NumberField
-          label=""
-          value={Math.round(stop.color.a * 100)}
-          min={0}
-          max={100}
-          suffix="%"
-          onCommit={(v) => {
-            setStops((list) => list.map((s, i) => (i === index ? { ...s, color: { ...s.color, a: v / 100 } } : s)));
-            seal();
-          }}
         />
         <IconButton
           title={t('gradient.removeStop')}

@@ -90,21 +90,13 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
           </div>
           {isShadow(effect) ? (
             <>
-              <div className="effect-color">
-                <ColorField
-                  label={t('effects.color')}
-                  value={effect.color}
-                  onChange={(color) => replace(index, { ...effect, color }, `effect-color-${index}`)}
-                  onCommit={seal}
-                />
-                <NumberField
-                  label="%"
-                  value={Math.round(effect.color.a * 100)}
-                  min={0}
-                  max={100}
-                  onCommit={(v) => commit(index, { ...effect, color: { ...effect.color, a: v / 100 } })}
-                />
-              </div>
+              <ColorField
+                label={t('effects.color')}
+                value={effect.color}
+                alpha
+                onChange={(color) => replace(index, { ...effect, color }, `effect-color-${index}`)}
+                onCommit={seal}
+              />
               <div className="field-grid">
                 <NumberField label="X" value={effect.x} onCommit={(v) => commit(index, { ...effect, x: v })} />
                 <NumberField label="Y" value={effect.y} onCommit={(v) => commit(index, { ...effect, y: v })} />

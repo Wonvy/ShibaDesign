@@ -78,7 +78,7 @@ function scene(frame: Partial<FrameNode> = {}) {
     const i = (y * bitmap.width + x) * 4;
     return [bitmap.data[i]!, bitmap.data[i + 1]!, bitmap.data[i + 2]!];
   };
-  return { store, geometry, ids, pixel };
+  return { store, geometry, renderer, ids, pixel };
 }
 
 describe('画框', () => {
@@ -121,5 +121,29 @@ describe('画框', () => {
     expect(open.geometry.hitTest(160, 40, [open.store.root.id], 1)?.id).toBe(open.ids.child);
     // 没有填充也点得中空白处
     expect(open.geometry.hitTest(30, 60, [open.store.root.id], 1)?.id).toBe(open.ids.frame);
+  });
+});
+
+describe('在画布上取色', () => {
+  it('按相机和设备像素比取到屏幕上那一个物理像素的颜色，画板外面是背景色', () => {
+    const { renderer, store } = scene();
+    const options = { background: rgba(0.5, 0.5, 0.5), roots: [store.root.id] };
+    const at = (camera: { x: number; y: number; zoom: number }, x: number, y: number, dpr = 1) => {
+      const c = renderer.sampleColor(camera, options, x, y, dpr)!;
+      return [c.r, c.g, c.b, c.a].map((v) => Math.round(v * 255));
+    };
+    const plain = { x: 0, y: 0, zoom: 1 };
+    expect(at(plain, 30, 60)).toEqual([255, 255, 255, 255]);
+    expect(at(plain, 90, 40)).toEqual([255, 0, 0, 255]);
+    expect(at(plain, 160, 40)).toEqual([0, 0, 255, 255]);
+    expect(at(plain, 250, 40)).toEqual([128, 128, 128, 255]);
+    // 放大两倍再挪开：屏幕上 (100 + 90·2, 50 + 40·2) 是红色矩形，(100 + 160·2, …) 是画板
+    const zoomed = { x: 100, y: 50, zoom: 2 };
+    expect(at(zoomed, 280, 130)).toEqual([255, 0, 0, 255]);
+    expect(at(zoomed, 420, 130)).toEqual([0, 0, 255, 255]);
+    expect(at(zoomed, 90, 130)).toEqual([128, 128, 128, 255]);
+    // 高分屏：CSS 像素 (120.2, 40) 落在物理像素 (240, 80)，正好是描边（x = 119..121）
+    expect(at(plain, 120.2, 40, 2)).toEqual([0, 0, 0, 255]);
+    expect(at(plain, 121.6, 40, 2)).toEqual([0, 0, 255, 255]);
   });
 });

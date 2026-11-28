@@ -218,6 +218,7 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
             target="fill"
             label={t('text.color')}
             value={style.color ?? rgba(0, 0, 0)}
+            alpha
             // 颜色样式管的是整段的颜色：在改一部分字时显示这几个字自己的颜色
             linked={target ? undefined : first.fill?.colorStyle}
             onChange={(color) => setChars({ color }, { mergeKey: 'text-color' })}

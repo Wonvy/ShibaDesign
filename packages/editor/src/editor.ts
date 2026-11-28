@@ -23,6 +23,7 @@ import {
   type LayoutGrid,
   type PageNode,
   type AssetMeta,
+  type Color,
   type ImageFill,
   type ImageHistogram,
   type Matrix,
@@ -1059,6 +1060,15 @@ export class Editor {
     if (this.state.zoom !== this.camera.zoom) this.publish({ zoom: this.camera.zoom });
     this.renderer.render(this.camera, { background: this.theme.background, roots: this.roots() });
     this.overlay.draw();
+  }
+
+  /**
+   * 画布上屏幕坐标 (x, y)（CSS 像素，相对画布左上角）画出来的颜色，不含叠加层的选区框、参考线。
+   * 取色器在没有浏览器吸管的地方靠它在画布上取色。没挂载时返回 null
+   */
+  sampleColorAt(x: number, y: number): Color | null {
+    if (!this.renderer) return null;
+    return this.renderer.sampleColor(this.camera, { background: this.theme.background, roots: this.roots() }, x, y);
   }
 
   get overlayLayer(): Overlay | null {

@@ -71,6 +71,8 @@ export function ColorStyleField(props: {
   value: Color;
   /** 链接的样式 id */
   linked?: string;
+  /** 能不能在颜色框里改透明度 */
+  alpha?: boolean;
   onChange: (color: Color) => void;
   onCommit: () => void;
 }): ReactNode {
@@ -93,7 +95,13 @@ export function ColorStyleField(props: {
   }
   return (
     <>
-      <ColorField label={props.label} value={props.value} onChange={props.onChange} onCommit={props.onCommit} />
+      <ColorField
+        label={props.label}
+        value={props.value}
+        alpha={props.alpha}
+        onChange={props.onChange}
+        onCommit={props.onCommit}
+      />
       <ColorStyleMenu editor={editor} target={target} color={props.value} />
     </>
   );

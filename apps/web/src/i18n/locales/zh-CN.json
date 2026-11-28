@@ -1081,11 +1081,15 @@
       "hintBoard": "在画板外拖出一个新画板，在画板里拖出画框；也可以点一个尺寸放一个新画板。"
     },
     "color": {
+      "open": "打开颜色选择器",
+      "saturation": "饱和度和明度",
+      "hue": "色相",
+      "alpha": "不透明度",
       "eyedropper": "吸管：取屏幕上任何地方的颜色",
-      "palette": "最近用过的颜色、文档里的颜色",
+      "sampleCanvas": "吸管：在画布上取色",
+      "sampleHint": "在画布上点一下取色，按 Esc 取消。",
       "recent": "最近用过",
-      "document": "文档里的颜色",
-      "paletteEmpty": "还没有。改过颜色以后这里会列出最近用过的。"
+      "document": "文档里的颜色"
     },
     "history": {
       "start": "打开时",

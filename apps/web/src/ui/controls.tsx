@@ -1,9 +1,10 @@
-import { ChevronDown, ChevronRight, Pipette } from 'lucide-react';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { evaluateNumberInput, parseColorText, toHex, type Color } from '@shiba/core';
+import { evaluateNumberInput, hasExplicitAlpha, parseColorText, toHex, type Color } from '@shiba/core';
 import { useEditorMaybe } from '../editor/context';
-import { documentColors, pushRecentColor, recentColors } from './colors';
+import { AlphaInput, ColorPicker, checkerBackground } from './ColorPicker';
+import { pushRecentColor } from './colors';
 
 /** 图标按钮。title 同时用作悬停提示和无障碍名称 */
 export function IconButton(props: {
@@ -181,146 +182,131 @@ export function NumberField(props: {
 }
 
 /**
- * 颜色输入：色块（系统取色器）+ 十六进制文本。
- * 拖动取色器时连续触发 onChange，松手后触发一次 onCommit，方便调用方把整个拖动合并成一步撤销。
+ * 颜色输入：色块 + 十六进制文本（`alpha` 时再加一个透明度的百分比）。点色块弹出颜色选择器（`ColorPicker`），
+ * 吸管、最近用过和文档里的颜色都在选择器里。
+ * 拖动选择器时连续触发 onChange，松手后触发一次 onCommit，方便调用方把整个拖动合并成一步撤销。
+ * 不给 `alpha` 时透明度由调用方自己管，这里改颜色时保持原来的透明度。
  */
 export function ColorField(props: {
   value: Color;
   onChange: (color: Color) => void;
   onCommit: () => void;
   label: string;
+  /** 能不能在这里改透明度 */
+  alpha?: boolean;
 }): ReactNode {
-  const pickerRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const [palette, setPalette] = useState(false);
+  const [open, setOpen] = useState<{ keyboard: boolean } | null>(null);
   const { t } = useTranslation();
-  const editor = useEditorMaybe();
   const hex = toHex(props.value);
-  const { onCommit } = props;
-  /** 选定一个颜色：改值、提交、记进最近用过的颜色 */
-  const choose = (color: Color): void => {
-    props.onChange({ ...color, a: props.value.a });
-    onCommit();
-    pushRecentColor(color);
-  };
-  const eyeDropper = typeof window !== 'undefined' ? (window as { EyeDropper?: EyeDropperCtor }).EyeDropper : undefined;
-
-  useEffect(() => {
-    // React 的 onChange 对应原生 input 事件；真正的"选完了"要听原生 change 事件
-    const el = pickerRef.current;
-    if (!el) return;
-    el.addEventListener('change', onCommit);
-    return () => el.removeEventListener('change', onCommit);
-  }, [onCommit]);
+  const alpha = props.alpha ?? false;
 
   const apply = (text: string): void => {
     const parsed = parseColorText(text);
-    if (parsed) props.onChange({ ...parsed, a: props.value.a });
+    if (!parsed) return;
+    props.onChange({ ...parsed, a: alpha && hasExplicitAlpha(text) ? parsed.a : props.value.a });
+    props.onCommit();
+    pushRecentColor(parsed);
   };
 
   return (
-    <div className="color-field">
-      <input
-        ref={pickerRef}
-        type="color"
-        className="color-swatch"
-        aria-label={props.label}
-        value={hex}
-        onChange={(e) => apply(e.target.value)}
-      />
+    <div className="color-field" ref={rootRef}>
+      <button
+        type="button"
+        className={`color-swatch${open ? ' is-active' : ''}`}
+        title={t('color.open')}
+        aria-label={`${props.label} – ${t('color.open')}`}
+        aria-haspopup="dialog"
+        aria-expanded={!!open}
+        onClick={(e) => setOpen((v) => (v ? null : { keyboard: e.detail === 0 }))}
+      >
+        <span style={{ background: checkerBackground(props.value) }} />
+      </button>
       <input
         className="field-input color-hex"
         aria-label={`${props.label} HEX`}
-        value={draft ?? hex.toUpperCase()}
+        // 不写 #，省地方（输入时有没有 # 都行）
+        value={draft ?? hex.slice(1).toUpperCase()}
+        spellCheck={false}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={(e) => {
-          apply(e.target.value);
+          if (draft !== null) apply(e.target.value);
           setDraft(null);
-          onCommit();
-          const parsed = parseColorText(e.target.value);
-          if (parsed) pushRecentColor(parsed);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') {
+            setDraft(null);
+            e.currentTarget.blur();
+          }
         }}
       />
-      {eyeDropper && (
-        <button
-          type="button"
-          className="icon-btn color-tool"
-          title={t('color.eyedropper')}
-          aria-label={t('color.eyedropper')}
-          onClick={() => {
-            // 浏览器的吸管（Chromium 内核才有）：能取屏幕上任何地方的颜色
-            new eyeDropper()
-              .open()
-              .then((result) => {
-                const parsed = parseColorText(result.sRGBHex);
-                if (parsed) choose(parsed);
-              })
-              .catch(() => undefined);
+      {alpha && (
+        <AlphaInput
+          label={t('color.alpha')}
+          value={props.value.a}
+          onCommit={(a) => {
+            props.onChange({ ...props.value, a });
+            props.onCommit();
           }}
-        >
-          <Pipette size={13} />
-        </button>
+        />
       )}
-      <button
-        type="button"
-        className={`icon-btn color-tool${palette ? ' is-active' : ''}`}
-        title={t('color.palette')}
-        aria-label={t('color.palette')}
-        aria-expanded={palette}
-        onClick={() => setPalette((open) => !open)}
-      >
-        <ChevronDown size={13} />
-      </button>
-      {palette && (
-        <ColorPalette
-          recent={recentColors()}
-          document={editor ? documentColors(editor.store) : []}
-          onPick={(color) => {
-            choose(color);
-            setPalette(false);
-          }}
+      {open && rootRef.current && (
+        <ColorPicker
+          value={props.value}
+          alpha={alpha}
+          label={props.label}
+          anchor={rootRef.current}
+          autoFocus={open.keyboard}
+          onChange={props.onChange}
+          onCommit={props.onCommit}
+          onClose={() => setOpen(null)}
         />
       )}
     </div>
   );
 }
 
-interface EyeDropperCtor {
-  new (): { open(): Promise<{ sRGBHex: string }> };
-}
-
-/** 颜色输入框下面展开的色板：最近用过的颜色、文档里用到的颜色 */
-function ColorPalette(props: { recent: Color[]; document: Color[]; onPick: (color: Color) => void }): ReactNode {
+/**
+ * 只有色块的颜色输入（资源面板里颜色样式前面的那个）：点开颜色选择器，规则和 `ColorField` 一样
+ */
+export function ColorSwatch(props: {
+  value: Color;
+  onChange: (color: Color) => void;
+  onCommit: () => void;
+  label: string;
+  alpha?: boolean;
+  className?: string;
+}): ReactNode {
+  const rootRef = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState<{ keyboard: boolean } | null>(null);
   const { t } = useTranslation();
-  const row = (title: string, colors: Color[]) =>
-    colors.length > 0 && (
-      <div className="palette-row">
-        <span className="palette-title">{title}</span>
-        <div className="palette-swatches">
-          {colors.map((c) => (
-            <button
-              key={toHex(c) + c.a}
-              type="button"
-              className="palette-swatch"
-              title={toHex(c).toUpperCase()}
-              aria-label={toHex(c).toUpperCase()}
-              style={{ background: toHex(c) }}
-              onClick={() => props.onPick(c)}
-            />
-          ))}
-        </div>
-      </div>
-    );
   return (
-    <div className="color-palette">
-      {row(t('color.recent'), props.recent)}
-      {row(t('color.document'), props.document)}
-      {props.recent.length === 0 && props.document.length === 0 && (
-        <p className="panel-hint">{t('color.paletteEmpty')}</p>
+    <span className="color-swatch-anchor" ref={rootRef}>
+      <button
+        type="button"
+        className={`color-swatch${props.className ? ` ${props.className}` : ''}${open ? ' is-active' : ''}`}
+        title={props.label}
+        aria-label={`${props.label} – ${t('color.open')}`}
+        aria-haspopup="dialog"
+        aria-expanded={!!open}
+        onClick={(e) => setOpen((v) => (v ? null : { keyboard: e.detail === 0 }))}
+      >
+        <span style={{ background: checkerBackground(props.value) }} />
+      </button>
+      {open && rootRef.current && (
+        <ColorPicker
+          value={props.value}
+          alpha={props.alpha ?? false}
+          label={props.label}
+          anchor={rootRef.current}
+          autoFocus={open.keyboard}
+          onChange={props.onChange}
+          onCommit={props.onCommit}
+          onClose={() => setOpen(null)}
+        />
       )}
-    </div>
+    </span>
   );
 }

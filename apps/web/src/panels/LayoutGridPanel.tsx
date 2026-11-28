@@ -137,26 +137,18 @@ export function LayoutGridPanel({ editor, nodes }: PanelProps): ReactNode {
               )}
             </>
           )}
-          <div className="effect-color">
-            <ColorField
-              label={t('grids.color')}
-              value={grid.color}
-              onChange={(color) =>
-                write(
-                  grids.map((g, i) => (i === index ? { ...g, color } : g)),
-                  `grid-color-${index}`,
-                )
-              }
-              onCommit={seal}
-            />
-            <NumberField
-              label="%"
-              value={Math.round(grid.color.a * 100)}
-              min={0}
-              max={100}
-              onCommit={(v) => commit(index, { ...grid, color: { ...grid.color, a: v / 100 } })}
-            />
-          </div>
+          <ColorField
+            label={t('grids.color')}
+            value={grid.color}
+            alpha
+            onChange={(color) =>
+              write(
+                grids.map((g, i) => (i === index ? { ...g, color } : g)),
+                `grid-color-${index}`,
+              )
+            }
+            onCommit={seal}
+          />
         </div>
       ))}
       <button

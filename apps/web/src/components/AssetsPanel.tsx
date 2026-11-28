@@ -7,7 +7,6 @@ import {
   rgba,
   textStyles,
   toHex,
-  parseHex,
   type ColorStyleDef,
   type GroupNode,
   type TextStyleDef,
@@ -15,6 +14,7 @@ import {
 import { selectionColor, type Editor } from '@shiba/editor';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
+import { ColorSwatch } from '../ui/controls';
 import { displayName } from '../names';
 import { nextStyleName as nextName } from '../panels/StylePickers';
 
@@ -94,36 +94,18 @@ function EditableName(props: {
   );
 }
 
-/** 色块：点开系统取色器改颜色样式。拖动取色器的整个过程是一步撤销 */
+/** 色块：点开颜色选择器改颜色样式（能改透明度）。拖动的整个过程是一步撤销 */
 function StyleSwatch({ editor, style }: { editor: Editor; style: ColorStyleDef }): ReactNode {
   const { t } = useTranslation();
-  const ref = useRef<HTMLInputElement>(null);
   const [mergeKey] = useState(() => editor.newMergeKey('color-style'));
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const seal = (): void => editor.store.sealHistory();
-    el.addEventListener('change', seal);
-    return () => el.removeEventListener('change', seal);
-  }, [editor]);
   return (
-    <input
-      ref={ref}
-      type="color"
-      className="color-swatch style-swatch"
-      aria-label={`${t('style.editColor')}: ${style.name}`}
-      title={t('style.editColor')}
-      value={toHex(style.color)}
-      onChange={(e) => {
-        const parsed = parseHex(e.target.value);
-        if (parsed) {
-          editor.commands.run('style.color.update', {
-            id: style.id,
-            color: { ...parsed, a: style.color.a },
-            mergeKey,
-          });
-        }
-      }}
+    <ColorSwatch
+      className="style-swatch"
+      label={`${t('style.editColor')}: ${style.name}`}
+      value={style.color}
+      alpha
+      onChange={(color) => editor.commands.run('style.color.update', { id: style.id, color, mergeKey })}
+      onCommit={() => editor.store.sealHistory()}
     />
   );
 }
@@ -248,7 +230,10 @@ export function AssetsPanel(): ReactNode {
               onClick={() => hasSelection && editor.commands.run('style.color.apply', { id: style.id, target: 'fill' })}
               onRename={(name) => editor.commands.run('style.color.update', { id: style.id, name })}
             />
-            <span className="asset-meta">{toHex(style.color).toUpperCase()}</span>
+            <span className="asset-meta">
+              {toHex(style.color).slice(1).toUpperCase()}
+              {style.color.a < 1 && ` ${Math.round(style.color.a * 100)}%`}
+            </span>
             <button
               type="button"
               className="layer-eye"
