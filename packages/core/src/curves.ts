@@ -147,3 +147,41 @@ export function normalizeCurves(curves: ImageCurves | undefined): ImageCurves | 
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
+
+// ───────────── 直方图 ─────────────
+
+/** 每个通道 256 格，rgb 是亮度（Rec. 709 的权重） */
+export type ImageHistogram = Record<CurveChannel, Uint32Array>;
+
+/**
+ * 统计一张图（RGBA，未预乘）的直方图，曲线编辑器画在曲线后面。几乎透明的像素（不透明度不到 3%）不算
+ */
+export function imageHistogram(pixels: ArrayLike<number>): ImageHistogram {
+  const out: ImageHistogram = {
+    rgb: new Uint32Array(256),
+    red: new Uint32Array(256),
+    green: new Uint32Array(256),
+    blue: new Uint32Array(256),
+  };
+  for (let i = 0; i + 3 < pixels.length; i += 4) {
+    if (pixels[i + 3]! < 8) continue;
+    const r = pixels[i]!;
+    const g = pixels[i + 1]!;
+    const b = pixels[i + 2]!;
+    out.red[r]!++;
+    out.green[g]!++;
+    out.blue[b]!++;
+    out.rgb[Math.min(255, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b))]!++;
+  }
+  return out;
+}
+
+/**
+ * 直方图画多高：每格的高度除以这个数（再夹到 1）。纯黑、纯白那两格常常特别高（背景、过曝），
+ * 按它们算的话别的格子都扁成一条线，所以按去掉两头之后最高的那一格算
+ */
+export function histogramScale(bins: ArrayLike<number>): number {
+  let max = 0;
+  for (let i = 1; i < bins.length - 1; i++) max = Math.max(max, bins[i]!);
+  return max || Math.max(bins[0] ?? 0, bins[bins.length - 1] ?? 0) || 1;
+}

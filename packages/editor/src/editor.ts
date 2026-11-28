@@ -12,6 +12,7 @@ import {
   isEnterable,
   isInstanceCopy,
   hasShapeStyle,
+  imageHistogram,
   stripeBands,
   rectCenter,
   rectContainsPoint,
@@ -23,6 +24,7 @@ import {
   type PageNode,
   type AssetMeta,
   type ImageFill,
+  type ImageHistogram,
   type Matrix,
   type NodeId,
   type NodePatch,
@@ -66,6 +68,8 @@ import { DEFAULT_VIEW_OPTIONS } from './types';
 import type { CanvasTheme, ContextInfo, EditorState, TextEditing, ViewMode, ViewOptions } from './types';
 import type { FillEditing } from './fill-handles';
 
+/** 统计直方图用的预览图长边多少像素：几万个像素，统计出来的形状和原图几乎一样，算起来几毫秒 */
+const HISTOGRAM_SIDE = 256;
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 64;
 /**
@@ -145,6 +149,8 @@ export class Editor {
   private input: InputController | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private frame = 0;
+  /** 图片直方图的缓存，见 imageHistogram */
+  private histograms = new Map<string, ImageHistogram>();
   /** 平滑缩放的动画，见 smoothZoomAt */
   private zoomAnimation: { target: number; x: number; y: number; frame: number; last: number } | null = null;
   private autoFit = true;
@@ -1239,6 +1245,30 @@ export class Editor {
     if (!image) return null;
     const data = renderImagePreview(this.ck, image, fill, width, height);
     return data ? { width, height, data } : null;
+  }
+
+  /**
+   * 图片填充"进曲线之前"的直方图（曲线编辑器画在曲线后面）：其余的调色、滤镜、锐化都算上，只是不算曲线本身，
+   * 和 Photoshop 的曲线对话框一样。按长边 256 像素的预览统计，按图片和调色参数缓存（拖滑块时只算变了的）。
+   * 图片还没到时返回 null
+   */
+  imageHistogram(fill: ImageFill): ImageHistogram | null {
+    const image = this.images.get(fill.assetId);
+    if (!image) return null;
+    const input: ImageFill = { ...fill, curves: undefined };
+    const key = JSON.stringify(input);
+    const cached = this.histograms.get(key);
+    if (cached) return cached;
+    const scale = Math.min(1, HISTOGRAM_SIDE / Math.max(image.width(), image.height()));
+    const width = Math.max(1, Math.round(image.width() * scale));
+    const height = Math.max(1, Math.round(image.height() * scale));
+    const pixels = renderImagePreview(this.ck, image, input, width, height);
+    if (!pixels) return null;
+    const histogram = imageHistogram(pixels);
+    // 只留最近的几份：拖滑块时每一帧参数都不一样
+    if (this.histograms.size >= 8) this.histograms.delete(this.histograms.keys().next().value!);
+    this.histograms.set(key, histogram);
+    return histogram;
   }
 
   /**

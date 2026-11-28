@@ -4,12 +4,14 @@ import {
   CURVE_CHANNELS,
   IDENTITY_CURVE,
   curveFunction,
+  histogramScale,
   isIdentityCurve,
   normalizeCurve,
   normalizeCurves,
   type CurveChannel,
   type CurvePoint,
   type ImageCurves,
+  type ImageHistogram,
 } from '@shiba/core';
 
 /** 曲线区域的边长（SVG 用户单位），实际显示时铺满面板宽度 */
@@ -43,19 +45,35 @@ function curvePath(points: readonly CurvePoint[] | undefined): string {
   return parts.join('');
 }
 
+/** 直方图画成一块填色的区域：每格一个竖条连成的轮廓，高度按 histogramScale 归一（太高的夹到顶） */
+function histogramPath(bins: ArrayLike<number>): string {
+  const scale = histogramScale(bins);
+  const step = SIZE / bins.length;
+  const parts = [`M0 ${SIZE}`];
+  for (let i = 0; i < bins.length; i++) {
+    const h = Math.min(1, bins[i]! / scale) * SIZE;
+    const y = (SIZE - h).toFixed(2);
+    parts.push(`L${(i * step).toFixed(2)} ${y}L${((i + 1) * step).toFixed(2)} ${y}`);
+  }
+  parts.push(`L${SIZE} ${SIZE}Z`);
+  return parts.join('');
+}
+
 /**
- * 曲线编辑器：上面选通道（RGB 是总曲线），下面是曲线。
+ * 曲线编辑器：上面选通道（RGB 是总曲线），下面是曲线，后面衬着这个通道的直方图（RGB 时是亮度）。
  * 在空白处按下添加一个控制点并接着拖；拖控制点改它的位置（不会越过左右的邻居）；双击控制点删掉它（两端的点删不掉）。
  * 拖动时连续调用 onChange(…, true)，松手后调用 onCommit，整个拖动是一步撤销。
  * 曲线变回直线时那个通道从文档里去掉，全都是直线时整个字段去掉
  */
 export function CurveEditor(props: {
   curves: ImageCurves | undefined;
+  /** 进曲线之前的直方图；图片还没到时没有 */
+  histogram?: ImageHistogram | null;
   onChange: (curves: ImageCurves | undefined, dragging: boolean) => void;
   onCommit: () => void;
 }): ReactNode {
   const { t } = useTranslation();
-  const { curves, onChange, onCommit } = props;
+  const { curves, histogram, onChange, onCommit } = props;
   const [channel, setChannel] = useState<CurveChannel>('rgb');
   const svgRef = useRef<SVGSVGElement>(null);
   /** 正在拖的控制点；拖动过程中文档会变，所以在按下时记下整条曲线，按它来改 */
@@ -173,6 +191,13 @@ export function CurveEditor(props: {
         onDoubleClick={(event) => remove(nearest(position(event)))}
       >
         <rect className="curve-area" x={0} y={0} width={SIZE} height={SIZE} />
+        {histogram && (
+          <path
+            className="curve-histogram"
+            d={histogramPath(histogram[channel])}
+            fill={channel === 'rgb' ? 'var(--text-dim)' : CHANNEL_COLORS[channel]}
+          />
+        )}
         {[0.25, 0.5, 0.75].map((v) => (
           <g key={v} className="curve-grid">
             <line x1={v * SIZE} y1={0} x2={v * SIZE} y2={SIZE} />

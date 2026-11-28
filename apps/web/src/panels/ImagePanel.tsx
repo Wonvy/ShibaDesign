@@ -232,7 +232,12 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
       <div className="appearance">{COLOR.map((spec) => slider(spec))}</div>
 
       <h4 className="image-subtitle">{t('adjust.curves')}</h4>
-      <CurveEditor curves={first.curves} onChange={setCurves} onCommit={seal} />
+      <CurveEditor
+        curves={first.curves}
+        histogram={editor.imageHistogram(first)}
+        onChange={setCurves}
+        onCommit={seal}
+      />
 
       <h4 className="image-subtitle">{t('adjust.detail')}</h4>
       <div className="appearance">

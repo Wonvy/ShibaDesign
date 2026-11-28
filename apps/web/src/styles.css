@@ -1434,6 +1434,12 @@ button {
   rx: 4px;
 }
 
+/* 直方图衬在曲线后面，淡一些，不和网格、曲线抢 */
+.curve-histogram {
+  opacity: 0.22;
+  pointer-events: none;
+}
+
 .curve-grid line,
 .curve-diagonal {
   stroke: var(--border);
