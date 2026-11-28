@@ -93,7 +93,7 @@ export interface TextBlock {
 export interface TextLayout {
   /** 每一段一个，从上到下 */
   blocks: TextBlock[];
-  /** 文本框的宽度：固定宽度时是设定值，自动宽度时是最宽一段（连同缩进）的宽度 */
+  /** 文本框的宽度：固定宽度时是设定值，自动宽度时是最宽一段（连同左右缩进）的宽度 */
   width: number;
   height: number;
   /** 所有段落的行，位置换算成整个文本的字符下标，坐标换算成本地坐标 */
@@ -142,7 +142,8 @@ const AUTO_LAYOUT_WIDTH = 1e6;
  * 所有字符位置都是 JavaScript 字符串下标（UTF-16），坐标都是节点本地坐标。
  *
  * 每一段（用换行分开）单独排成一个 Skia 段落，按段前段后距从上往下摆：Skia 的段落样式（对齐）是整个段落共用的，
- * 也不支持缩进，所以每段各排各的。左缩进就是把这一段往右挪、排版宽度相应减小；首行缩进是在段首放一个
+ * 也不支持缩进，所以每段各排各的。左缩进就是把这一段往右挪、排版宽度相应减小，右缩进只减小排版宽度；
+ * 行高也按段（支柱和每段字的行高）；首行缩进是在段首放一个
  * 这么宽的占位符；列表的符号单独排成一个小段落，放在缩进出来的那一档里。
  */
 export class TextLayouts {
@@ -333,14 +334,15 @@ export class TextLayouts {
     // 用"支柱"把每一行的高度强制成 字号 × 行高，行距才均匀。
     // 但有字比默认字号大时不能强制，否则大字的行会和上下行叠在一起：这时支柱只是最小行高，行跟着大字长高
     const forced = runs.every((run) => run.style.fontSize <= style.fontSize + 1e-6);
-    const strutStyle = {
+    // 每段可以有自己的行高，支柱也按段走
+    const strutStyle = (lineHeight: number) => ({
       strutEnabled: true,
       fontFamilies: baseNames,
       fontSize: style.fontSize,
-      heightMultiplier: style.lineHeight,
+      heightMultiplier: lineHeight,
       halfLeading: true,
       forceStrutHeight: forced,
-    };
+    });
     const ranges = paragraphRanges(node.text);
     const styles = paragraphStyles(node);
     const markers = listMarkers(styles);
@@ -351,8 +353,8 @@ export class TextLayouts {
       const builder = ck.ParagraphBuilder.MakeFromFontProvider(
         new ck.ParagraphStyle({
           textAlign: toSkAlign(ck, paragraphStyle.align),
-          strutStyle,
-          textStyle: this.skTextStyle(base, baseNames, style.lineHeight),
+          strutStyle: strutStyle(paragraphStyle.lineHeight),
+          textStyle: this.skTextStyle(base, baseNames, paragraphStyle.lineHeight),
         }),
         fonts.provider,
       );
@@ -368,7 +370,9 @@ export class TextLayouts {
           const to = Math.min(run.end, range.end);
           if (from >= to) continue;
           const text = node.text.slice(from, to);
-          builder.pushStyle(new ck.TextStyle(this.skTextStyle(run.style, resolve(run.style, text), style.lineHeight)));
+          builder.pushStyle(
+            new ck.TextStyle(this.skTextStyle(run.style, resolve(run.style, text), paragraphStyle.lineHeight)),
+          );
           builder.addText(text);
           builder.pop();
         }
@@ -391,7 +395,7 @@ export class TextLayouts {
       let widest = 0;
       for (const draft of drafts) {
         draft.paragraph.layout(AUTO_LAYOUT_WIDTH);
-        widest = Math.max(widest, draft.geometry.left + draft.paragraph.getLongestLine());
+        widest = Math.max(widest, draft.geometry.left + draft.paragraph.getLongestLine() + draft.geometry.right);
       }
       width = Math.ceil(widest) + 1;
     }
@@ -402,7 +406,7 @@ export class TextLayouts {
     const lineHeights: number[] = [];
     let y = 0;
     drafts.forEach((draft, i) => {
-      const blockWidth = Math.max(1, width - draft.geometry.left);
+      const blockWidth = Math.max(1, width - draft.geometry.left - draft.geometry.right);
       draft.paragraph.layout(blockWidth);
       if (i > 0) y += drafts[i - 1]!.style.spaceAfter + draft.style.spaceBefore;
       const height = draft.paragraph.getHeight();
@@ -468,7 +472,7 @@ export class TextLayouts {
       strikethrough: false,
     };
     const builder = ck.ParagraphBuilder.MakeFromFontProvider(
-      new ck.ParagraphStyle({ textStyle: this.skTextStyle(style, resolve(style, text), node.style.lineHeight) }),
+      new ck.ParagraphStyle({ textStyle: this.skTextStyle(style, resolve(style, text), block.style.lineHeight) }),
       fonts.provider,
     );
     builder.addText(text);

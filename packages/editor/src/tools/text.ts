@@ -421,21 +421,12 @@ export function registerTextTool(editor: Editor): void {
         const next = Math.round((current.style.letterSpacing + delta) * 10) / 10;
         applyStyle({ letterSpacing: next }, `letter-spacing:${session.nodeId}`, true);
       } else {
+        // 行高按段：改选区碰到的那几段，碰到全部段落时改整个文本的
+        const paragraph = currentParagraph();
+        if (!paragraph) return;
         const delta = (event.key === 'ArrowUp' ? -0.05 : 0.05) * big;
-        editor.updateSelection(
-          'line height',
-          (n) =>
-            n.type === 'text'
-              ? {
-                  style: {
-                    ...n.style,
-                    lineHeight: Math.max(0.5, Math.round((n.style.lineHeight + delta) * 100) / 100),
-                  },
-                }
-              : null,
-          `line-height:${session.nodeId}`,
-        );
-        syncFromDocument();
+        const next = Math.max(0.5, Math.round((paragraph.style.lineHeight + delta) * 100) / 100);
+        applyParagraph({ lineHeight: next }, `line-height:${session.nodeId}`, true);
       }
       return;
     }

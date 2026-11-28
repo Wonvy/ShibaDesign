@@ -284,10 +284,17 @@
       "indent": "Indent",
       "indentLeft": "Left",
       "firstLine": "First",
+      "firstLineRow": "First line",
       "firstLineTwo": "Indent first line by two characters",
       "spacing": "Spacing",
       "spaceBefore": "Before",
-      "spaceAfter": "After"
+      "spaceAfter": "After",
+      "indentRight": "Right",
+      "listStart": "Start at",
+      "listContinue": "Continue",
+      "listContinueHint": "Continue numbering from the previous item",
+      "bulletChar": "Bullet",
+      "bulletAuto": "By level ({{bullets}})"
     },
     "file": {
       "menu": "File",

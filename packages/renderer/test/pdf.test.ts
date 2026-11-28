@@ -409,6 +409,15 @@ describe('导出 PDF', () => {
     expect(textContent.replace(/\s+/g, '')).toBe('1.One2.Two');
   });
 
+  it('起始编号和自定义项目符号也写成文字', async () => {
+    const env = setup();
+    text(env, 'One\nTwo\nThree', {
+      paragraphs: [{ list: 'number', listStart: 4 }, { list: 'number' }, { list: 'bullet', bullet: '–' }],
+    });
+    const { textContent } = await exportAndOpen(env);
+    expect(textContent.replace(/\s+/g, '')).toBe('4.One5.Two–Three');
+  });
+
   it('排版用的 WOFF2 和嵌入用的 WOFF 字形编号不一致时，按字符换成嵌入文件里的字形（全角冒号）', async () => {
     const env = setup();
     text(env, '：', { style: { ...text(setup(), '').style, fontSize: 100 } });

@@ -508,6 +508,25 @@ describe('导出 SVG', () => {
     expect(xOf('居')).toBeCloseTo(150 - 20, 0);
   });
 
+  it('段落样式的补充：起始编号、自定义项目符号、右缩进都写进导出的文字和位置', async () => {
+    const env = setup();
+    text(env, '一\n二\n三', {
+      sizing: 'fixed',
+      size: [300, 0],
+      paragraphs: [
+        { list: 'number', listStart: 3 },
+        { align: 'right', indentRight: 40 },
+        { list: 'bullet', bullet: '★' },
+      ],
+    });
+    const svg = await exportBoard(env);
+    expect(texts(svg)).toEqual(['3.一二★三']);
+    const spans = elements(svg, 'tspan');
+    const index = spans.findIndex((_, i) => svgSpanText(svg, i).includes('二'));
+    // 字号 20：右对齐、右缩进 40，这个字在 300 - 40 - 20 = 240
+    expect(Number(spans[index]!.x!.split(' ')[0])).toBeCloseTo(240, 0);
+  });
+
   it('文字转轮廓：没有 <text>，每段字是一条路径，形状和字体里的字形一致', async () => {
     const env = setup();
     text(env, 'Io 中', { style: { ...text(setup(), '').style, italic: true } });

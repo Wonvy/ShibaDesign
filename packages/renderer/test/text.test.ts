@@ -496,6 +496,43 @@ describe('段落样式', () => {
     expect(layout.width).toBeGreaterThan(100 + env.layouts.caretRect(fresh, 6).x - env.layouts.caretRect(fresh, 4).x);
   });
 
+  it('右缩进让右对齐的字离开右边；自动宽度的文本框连同右缩进一起变宽', async () => {
+    const { layouts, node } = await three([{ align: 'right', indentRight: 40 }]);
+    expect(layouts.caretRect(node, 5).x).toBeCloseTo(360, 0);
+    expect(layouts.get(node).blocks[0]!.width).toBe(360);
+
+    const env = setup();
+    const plain = addText(env.store, 'abc');
+    const wide = addText(env.store, 'abc', { paragraphs: [{ indentRight: 50 }] });
+    await ensureTextFonts(env.fonts, wide);
+    await Promise.resolve();
+    const a = env.layouts.get(env.store.require(plain.id) as TextNode);
+    const b = env.layouts.get(env.store.require(wide.id) as TextNode);
+    expect(b.width - a.width).toBeCloseTo(50, 0);
+  });
+
+  it('每段自己的行高：这一段的行跟着变高，别的段不变', async () => {
+    const text = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj\nkk\nmm';
+    const { layouts, node } = await three([null, { lineHeight: 3 }], text);
+    const layout = layouts.get(node);
+    const [a, b, c] = layout.blocks;
+    // 字号 40：默认行高 1.4 是每行 56，第二段 3 倍是 120
+    expect(a!.height / a!.lines.length).toBeCloseTo(56, 0);
+    expect(b!.height).toBeCloseTo(120, 0);
+    expect(c!.height).toBeCloseTo(56, 0);
+    // 光标的高度也按这一段的行高
+    expect(layouts.caretRect(node, text.indexOf('kk')).h).toBeCloseTo(120, 0);
+  });
+
+  it('编号可以另起，项目符号可以换成自己的字', async () => {
+    const { layouts, node } = await three([
+      { list: 'number', listStart: 7 },
+      { list: 'number' },
+      { list: 'bullet', bullet: '★' },
+    ]);
+    expect(layouts.get(node).blocks.map((b) => b.marker?.text)).toEqual(['7.', '8.', '★']);
+  });
+
   it('列表符号的字体也会预先加载', async () => {
     const env = setup();
     const node = addText(env.store, '中文', { paragraphs: [{ list: 'bullet' }] });

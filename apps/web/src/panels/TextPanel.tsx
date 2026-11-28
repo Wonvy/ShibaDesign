@@ -16,8 +16,16 @@ import {
 import { useCallback, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  BULLET_CHOICES,
+  DEFAULT_BULLETS,
+  MAX_LINE_HEIGHT,
   MAX_LIST_LEVEL,
+  MAX_LIST_START,
+  MIN_LINE_HEIGHT,
   hasLiveAppearance,
+  listNumbers,
+  paragraphIndexAt,
+  paragraphStyles,
   rangeParagraphStyle,
   rangeStyle,
   rgba,
@@ -26,7 +34,6 @@ import {
   type ParagraphOverride,
   type TextAlign,
   type TextNode,
-  type TextStyle,
 } from '@shiba/core';
 import type { TextToggle } from '@shiba/editor';
 import { useEditorState } from '../editor/context';
@@ -66,8 +73,8 @@ const MIXED = '';
  * 文本属性。
  * 字体、字号、粗细、斜体、下划线、删除线、颜色、字距可以按字设置：编辑文字时改的是选中的那几个字
  * （没选中时是接下来要打的字），没在编辑时改选中文本的全部文字。
- * 对齐、列表、缩进、段距按段落设置：编辑时改选区碰到的那几段（没选中时是光标所在的一段），没在编辑时改全部段落。
- * 行高、宽度模式是整个文本的。范围里不一致的项显示为空白。多选时显示第一个文本的值，修改作用于选中的全部文本。
+ * 行高、对齐、列表、缩进、段距按段落设置：编辑时改选区碰到的那几段（没选中时是光标所在的一段），没在编辑时改全部段落。
+ * 宽度模式是整个文本的。范围里不一致的项显示为空白。多选时显示第一个文本的值，修改作用于选中的全部文本。
  */
 export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
@@ -94,12 +101,12 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
   const listOn = (kind: ListKind): boolean => paragraph.style.list === kind && !paragraph.mixed.has('list');
   const inList = paragraph.style.list !== null && !paragraph.mixed.has('list');
   const lengthField = (
-    key: 'indent' | 'firstLine' | 'spaceBefore' | 'spaceAfter',
-    labelKey: string,
+    key: 'indent' | 'indentRight' | 'firstLine' | 'spaceBefore' | 'spaceAfter',
+    labelKey: string | null,
     disabled = false,
   ): ReactNode => (
     <NumberField
-      label={t(labelKey)}
+      label={labelKey ? t(labelKey) : ''}
       value={paragraph.style[key]}
       mixed={paragraph.mixed.has(key)}
       min={0}
@@ -116,8 +123,14 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
     editor.updateSelection(label, (node) => (node.type === 'text' ? patch(node) : null));
     editor.store.sealHistory();
   };
-  const setParagraph = (patch: Partial<TextStyle>): void =>
-    update('text style', (node) => ({ style: { ...node.style, ...patch } }));
+  const listKind = inList ? paragraph.style.list : null;
+  // 选区第一段实际排到的编号（没设起始编号时是接着数出来的），起始编号框里显示它
+  const firstIndex = paragraphIndexAt(first.text, target ? Math.min(target.start, target.end) : 0);
+  const shownNumber = listKind === 'number' ? (listNumbers(paragraphStyles(first))[firstIndex] ?? 1) : 1;
+  const bullets =
+    paragraph.style.bullet && !BULLET_CHOICES.includes(paragraph.style.bullet)
+      ? [...BULLET_CHOICES, paragraph.style.bullet]
+      : BULLET_CHOICES;
 
   const active = (key: TextToggle): boolean => {
     if (key === 'bold') return style.fontWeight >= 600 && !mixed.has('fontWeight');
@@ -220,19 +233,6 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
         </div>
       </div>
 
-      <div className="prop-row">
-        <span className="prop-label">{t('text.lineHeight')}</span>
-        <div className="prop-controls">
-          <NumberField
-            label=""
-            value={first.style.lineHeight}
-            min={0.5}
-            max={10}
-            onCommit={(v) => setParagraph({ lineHeight: v })}
-          />
-        </div>
-      </div>
-
       <p className="menu-hint text-scope">
         {t(
           target
@@ -242,6 +242,20 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
             : 'text.paragraphScopeAll',
         )}
       </p>
+
+      <div className="prop-row">
+        <span className="prop-label">{t('text.lineHeight')}</span>
+        <div className="prop-controls">
+          <NumberField
+            label=""
+            value={paragraph.style.lineHeight}
+            mixed={paragraph.mixed.has('lineHeight')}
+            min={MIN_LINE_HEIGHT}
+            max={MAX_LINE_HEIGHT}
+            onCommit={(v) => editor.commands.run('text.paragraph', { patch: { lineHeight: v } })}
+          />
+        </div>
+      </div>
 
       <div className="prop-row">
         <span className="prop-label">{t('text.align')}</span>
@@ -290,12 +304,67 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
         </div>
       </div>
 
+      {listKind === 'number' && (
+        <div className="prop-row">
+          <span className="prop-label">{t('text.listStart')}</span>
+          <div className="prop-controls">
+            <NumberField
+              label=""
+              value={shownNumber}
+              mixed={paragraph.mixed.has('listStart')}
+              min={1}
+              max={MAX_LIST_START}
+              // 输入框里按回车提交：不把焦点交回文字，否则这个回车会被当成换行打进去
+              onCommit={(v) => editor.commands.run('text.paragraph', { patch: { listStart: Math.round(v) } })}
+            />
+            {paragraph.style.listStart !== null && !paragraph.mixed.has('listStart') && (
+              <button
+                type="button"
+                className="text-btn text-btn-small"
+                title={t('text.listContinueHint')}
+                onClick={() => setParagraphs({ listStart: null })}
+              >
+                {t('text.listContinue')}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {listKind === 'bullet' && (
+        <div className="prop-row">
+          <span className="prop-label">{t('text.bulletChar')}</span>
+          <div className="prop-controls">
+            <select
+              className="select"
+              aria-label={t('text.bulletChar')}
+              value={paragraph.mixed.has('bullet') ? MIXED : (paragraph.style.bullet ?? 'auto')}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value) setParagraphs({ bullet: value === 'auto' ? null : value });
+              }}
+            >
+              {paragraph.mixed.has('bullet') && <option value={MIXED}>—</option>}
+              <option value="auto">{t('text.bulletAuto', { bullets: DEFAULT_BULLETS.join(' ') })}</option>
+              {bullets.map((bullet) => (
+                <option key={bullet} value={bullet}>
+                  {bullet}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
       <div className="prop-row">
         <span className="prop-label">{t('text.indent')}</span>
         <div className="prop-controls field-grid">
           {lengthField('indent', 'text.indentLeft')}
-          {lengthField('firstLine', 'text.firstLine', inList)}
+          {lengthField('indentRight', 'text.indentRight')}
         </div>
+      </div>
+      <div className="prop-row">
+        <span className="prop-label">{t('text.firstLineRow')}</span>
+        <div className="prop-controls">{lengthField('firstLine', null, inList)}</div>
       </div>
       {!inList && (
         <div className="prop-row">

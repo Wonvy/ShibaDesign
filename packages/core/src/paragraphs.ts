@@ -1,10 +1,11 @@
-import type { NodePatch, TextAlign, TextNode } from './model';
+import type { NodePatch, TextAlign, TextNode, TextStyle } from './model';
 
 /**
- * 段落样式。文本里用换行分开的每一段可以有自己的对齐、段前段后距、缩进，也可以是列表的一项。
+ * 段落样式。文本里用换行分开的每一段可以有自己的对齐、行高、段前段后距、左右缩进，也可以是列表的一项。
  *
  * 数据：文本节点的 paragraphs 是一个按段落序号排的数组，每一项只记和默认值不同的那几项，
- * 没有不同的写成 null；末尾的 null 去掉，全都没有时整个字段省略。默认对齐是节点的 align，其余默认为 0 / 不是列表。
+ * 没有不同的写成 null；末尾的 null 去掉，全都没有时整个字段省略。默认对齐是节点的 align，默认行高是节点 style 里的行高，
+ * 其余默认为 0 / 不是列表 / 不另起编号 / 按层级用默认符号。
  * 打字时数组跟着走：按回车分出来的新段落接着原来那段的样式，删掉换行合并的两段用前一段的样式。
  */
 
@@ -17,39 +18,73 @@ export const MAX_LIST_LEVEL = 8;
 
 export interface ParagraphStyle {
   align: TextAlign;
+  /** 行高，字号的倍数。默认是整个文本的行高（节点 style 里的） */
+  lineHeight: number;
   /** 段前距、段后距，文档单位。只用在段与段之间，文本框的最上面和最下面不留 */
   spaceBefore: number;
   spaceAfter: number;
   /** 整段的左缩进 */
   indent: number;
+  /** 整段的右缩进：右边空出多少，自动宽度的文本框也会跟着变宽 */
+  indentRight: number;
   /** 首行再缩进多少（在左缩进之外），≥ 0。列表项不用它 */
   firstLine: number;
   /** 列表：项目符号或编号；null 不是列表 */
   list: ListKind | null;
   /** 列表的层级，0 是最外层；每一级多缩进一档，符号和编号的样式也跟着换 */
   level: number;
+  /** 编号列表从这一项起重新从几数；null 接着上一项数 */
+  listStart: number | null;
+  /** 项目符号用什么字；null 按层级用默认的（• ◦ ▪） */
+  bullet: string | null;
 }
 
 export type ParagraphOverride = Partial<ParagraphStyle>;
 type Key = keyof ParagraphStyle;
-type Source = Pick<TextNode, 'text' | 'align' | 'paragraphs'>;
+/** 算段落样式要用到的节点字段：默认的对齐和行高来自节点 */
+type Defaults = Pick<TextNode, 'align'> & { style: Pick<TextStyle, 'lineHeight'> };
+type Source = Pick<TextNode, 'text' | 'align' | 'paragraphs'> & { style: Pick<TextStyle, 'lineHeight'> };
 
 export const PARAGRAPH_KEYS: readonly Key[] = [
   'align',
+  'lineHeight',
   'spaceBefore',
   'spaceAfter',
   'indent',
+  'indentRight',
   'firstLine',
   'list',
   'level',
+  'listStart',
+  'bullet',
 ];
+
+/** 编号最大从几开始 */
+export const MAX_LIST_START = 9999;
+/** 自定义项目符号最长几个字符（UTF-16） */
+export const MAX_BULLET_LENGTH = 8;
+/** 行高的范围，和属性面板里整个文本的行高一致 */
+export const MIN_LINE_HEIGHT = 0.5;
+export const MAX_LINE_HEIGHT = 10;
 
 /** 列表每一级缩进多少，以整段字号为单位。符号或编号放在这一档里，右边留半个字的空 */
 export const LIST_STEP_EM = 1.8;
 export const LIST_GAP_EM = 0.5;
 
-export function defaultParagraphStyle(node: Pick<TextNode, 'align'>): ParagraphStyle {
-  return { align: node.align, spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, list: null, level: 0 };
+export function defaultParagraphStyle(node: Defaults): ParagraphStyle {
+  return {
+    align: node.align,
+    lineHeight: node.style.lineHeight,
+    spaceBefore: 0,
+    spaceAfter: 0,
+    indent: 0,
+    indentRight: 0,
+    firstLine: 0,
+    list: null,
+    level: 0,
+    listStart: null,
+    bullet: null,
+  };
 }
 
 /** 每一段的范围（字符串下标，不含换行）。空文本也有一段 */
@@ -108,23 +143,29 @@ export function rangeParagraphStyle(
 }
 
 /**
- * 给选区碰到的段落设样式。碰到了全部段落时，对齐改的是整段的默认值（节点的 align），并去掉各段自己的对齐
+ * 给选区碰到的段落设样式。碰到了全部段落时，对齐和行高改的是整个文本的默认值（节点的 align 和 style 里的行高），
+ * 并去掉各段自己的对齐和行高
  */
 export function setParagraphStyle(node: Source, start: number, end: number, patch: ParagraphOverride): NodePatch {
   const count = paragraphRanges(node.text).length;
   const [first, last] = paragraphSpan(node.text, start, end);
   const all = first === 0 && last === count - 1;
   const align = all && patch.align !== undefined ? patch.align : node.align;
+  const lineHeight = all && patch.lineHeight !== undefined ? clampLineHeight(patch.lineHeight) : node.style.lineHeight;
   const list: (ParagraphOverride | null)[] = [];
   for (let i = 0; i < count; i++) {
     const own: ParagraphOverride = { ...(node.paragraphs?.[i] ?? {}) };
     if (i >= first && i <= last) {
       Object.assign(own, patch);
       if (all && patch.align !== undefined) delete own.align;
+      if (all && patch.lineHeight !== undefined) delete own.lineHeight;
     }
     list.push(own);
   }
-  return { align, paragraphs: normalizeParagraphs(list, count, align) };
+  const out: NodePatch = { align, paragraphs: normalizeParagraphs(list, count, { align, style: { lineHeight } }) };
+  // 节点的 style 是整个换掉的，所以带上其余各项
+  if (lineHeight !== node.style.lineHeight) (out as { style?: unknown }).style = { ...node.style, lineHeight };
+  return out;
 }
 
 /**
@@ -155,21 +196,29 @@ export function paragraphsAfterEdit(
   const oldCount = paragraphRanges(old).length;
   const list: (ParagraphOverride | null)[] = [];
   for (let i = 0; i < first; i++) list.push(entry(i));
-  for (let i = 0; i <= added; i++) list.push(entry(first));
+  // 分出来的后几段不接着另起编号，否则回车分出的新一项会和上一项是同一个号
+  for (let i = 0; i <= added; i++) list.push(i === 0 ? entry(first) : withoutStart(entry(first)));
   for (let i = last + 1; i < oldCount; i++) list.push(entry(i));
-  return normalizeParagraphs(list, paragraphRanges(text).length, node.align);
+  return normalizeParagraphs(list, paragraphRanges(text).length, node);
+}
+
+function withoutStart(entry: ParagraphOverride | null): ParagraphOverride | null {
+  if (!entry || entry.listStart === undefined) return entry;
+  const { listStart: _, ...rest } = entry;
+  return rest;
 }
 
 /**
  * 整理成规范的样子：每项只留和默认值不同的值，没有的写成 null；末尾的 null 去掉；全空时返回 undefined。
- * 数值夹到合理范围，列表的层级取整
+ * 数值夹到合理范围，列表的层级和起始编号取整，项目符号去掉换行、截短
+ * @param defaults 节点（或者只有对齐和行高的样子）：默认的对齐和行高来自它
  */
 export function normalizeParagraphs(
   list: readonly (ParagraphOverride | null | undefined)[],
   count: number,
-  align: TextAlign,
+  defaults: Defaults,
 ): (ParagraphOverride | null)[] | undefined {
-  const base = defaultParagraphStyle({ align });
+  const base = defaultParagraphStyle(defaults);
   const out: (ParagraphOverride | null)[] = [];
   for (let i = 0; i < count; i++) {
     const source = list[i];
@@ -181,14 +230,28 @@ export function normalizeParagraphs(
     for (const key of PARAGRAPH_KEYS) {
       const value = source[key];
       if (value === undefined) continue;
-      const fixed =
-        key === 'level' ? clampLevel(value as number) : typeof value === 'number' ? clampLength(value) : value;
+      const fixed = cleanValue(key, value);
       if (fixed !== base[key]) (clean as Record<string, unknown>)[key] = fixed;
     }
     out.push(Object.keys(clean).length > 0 ? clean : null);
   }
   while (out.length > 0 && out[out.length - 1] === null) out.pop();
   return out.length > 0 ? out : undefined;
+}
+
+function cleanValue(key: Key, value: unknown): unknown {
+  switch (key) {
+    case 'level':
+      return clampLevel(value as number);
+    case 'lineHeight':
+      return clampLineHeight(value as number);
+    case 'listStart':
+      return value === null ? null : clampStart(value as number);
+    case 'bullet':
+      return cleanBullet(value as string | null);
+    default:
+      return typeof value === 'number' ? clampLength(value) : value;
+  }
 }
 
 function clampLength(value: number): number {
@@ -199,16 +262,40 @@ function clampLevel(value: number): number {
   return Number.isFinite(value) ? Math.min(MAX_LIST_LEVEL, Math.max(0, Math.round(value))) : 0;
 }
 
+function clampLineHeight(value: number): number {
+  return Number.isFinite(value) ? Math.min(MAX_LINE_HEIGHT, Math.max(MIN_LINE_HEIGHT, value)) : 1;
+}
+
+function clampStart(value: number): number {
+  return Number.isFinite(value) ? Math.min(MAX_LIST_START, Math.max(1, Math.round(value))) : 1;
+}
+
+/** 项目符号：去掉换行和首尾空白，太长的截掉（不截断代理对）；空的当作没设 */
+export function cleanBullet(value: string | null): string | null {
+  if (typeof value !== 'string') return null;
+  let text = value.replace(/[\r\n\t]/g, '').trim();
+  if (text.length > MAX_BULLET_LENGTH) {
+    let cut = MAX_BULLET_LENGTH;
+    const code = text.charCodeAt(cut - 1);
+    if (code >= 0xd800 && code <= 0xdbff) cut--;
+    text = text.slice(0, cut);
+  }
+  return text.length > 0 ? text : null;
+}
+
 // ───────────── 列表 ─────────────
 
-const BULLETS = ['•', '◦', '▪'];
+/** 各层级默认的项目符号，按层级轮换 */
+export const DEFAULT_BULLETS = ['•', '◦', '▪'];
+/** 属性面板里可以选的项目符号 */
+export const BULLET_CHOICES = ['•', '◦', '▪', '–', '›', '→', '✓', '★', '◆', '○', '■', '□'];
 
 /**
- * 每一段的列表符号（不是列表的段落是 null）。编号：同一级连续的编号项依次加一，
- * 碰到不是列表的段落从头数；更外一级的项之后，里面一级重新数；同一级夹了项目符号也重新数。
- * 编号的样式按层级轮换：1. → a. → i.
+ * 每一段的列表编号（不是编号项的段落是 null）。同一级连续的编号项依次加一，
+ * 碰到不是列表的段落从头数；更外一级的项之后，里面一级重新数；同一级夹了项目符号也重新数；
+ * 设了起始编号的项从那个数重新数
  */
-export function listMarkers(styles: readonly ParagraphStyle[]): (string | null)[] {
+export function listNumbers(styles: readonly ParagraphStyle[]): (number | null)[] {
   const counters: number[] = [];
   return styles.map((style) => {
     if (!style.list) {
@@ -217,14 +304,27 @@ export function listMarkers(styles: readonly ParagraphStyle[]): (string | null)[
     }
     const level = style.level;
     counters.length = Math.min(counters.length, level + 1);
+    for (let i = 0; i < level; i++) counters[i] ??= 0;
     if (style.list === 'bullet') {
       counters[level] = 0;
-      return BULLETS[level % BULLETS.length]!;
+      return null;
     }
-    const n = (counters[level] ?? 0) + 1;
+    const n = style.listStart ?? (counters[level] ?? 0) + 1;
     counters[level] = n;
-    for (let i = 0; i < level; i++) counters[i] ??= 0;
-    return `${formatNumber(n, level % 3)}.`;
+    return n;
+  });
+}
+
+/**
+ * 每一段的列表符号（不是列表的段落是 null）。编号按 listNumbers 数，样式按层级轮换：1. → a. → i.
+ * 项目符号设了自己的字就用它，否则按层级轮换默认的
+ */
+export function listMarkers(styles: readonly ParagraphStyle[]): (string | null)[] {
+  const numbers = listNumbers(styles);
+  return styles.map((style, i) => {
+    if (!style.list) return null;
+    if (style.list === 'bullet') return style.bullet ?? DEFAULT_BULLETS[style.level % DEFAULT_BULLETS.length]!;
+    return `${formatNumber(numbers[i]!, style.level % 3)}.`;
   });
 }
 
@@ -269,15 +369,17 @@ function roman(n: number): string {
 }
 
 /**
- * 一段的水平几何：文字从哪里开始（left），首行再缩进多少（firstLine），列表符号的右边缘在哪（markerRight）。
+ * 一段的水平几何：文字从哪里开始（left），右边空出多少（right），首行再缩进多少（firstLine），
+ * 列表符号的右边缘在哪（markerRight）。
  * 列表项的文字缩进 (层级 + 1) 档，符号放在最后一档里、右边留半个字的空，所以不同位数的编号按小数点对齐
  * @param em 整段的字号
  */
 export function paragraphGeometry(
   style: ParagraphStyle,
   em: number,
-): { left: number; firstLine: number; markerRight: number | null } {
-  if (!style.list) return { left: style.indent, firstLine: style.firstLine, markerRight: null };
+): { left: number; right: number; firstLine: number; markerRight: number | null } {
+  const right = style.indentRight;
+  if (!style.list) return { left: style.indent, right, firstLine: style.firstLine, markerRight: null };
   const left = style.indent + (style.level + 1) * LIST_STEP_EM * em;
-  return { left, firstLine: 0, markerRight: left - LIST_GAP_EM * em };
+  return { left, right, firstLine: 0, markerRight: left - LIST_GAP_EM * em };
 }

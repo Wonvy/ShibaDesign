@@ -284,10 +284,17 @@
       "indent": "缩进",
       "indentLeft": "左",
       "firstLine": "首行",
+      "firstLineRow": "首行缩进",
       "firstLineTwo": "首行缩进两个字",
       "spacing": "段距",
       "spaceBefore": "段前",
-      "spaceAfter": "段后"
+      "spaceAfter": "段后",
+      "indentRight": "右",
+      "listStart": "起始编号",
+      "listContinue": "接着编号",
+      "listContinueHint": "不另起编号，接着上一项往下数",
+      "bulletChar": "符号",
+      "bulletAuto": "按层级（{{bullets}}）"
     },
     "file": {
       "menu": "文件",

@@ -14,12 +14,14 @@ import {
   type TextNode,
 } from '../src';
 
-type Node = Pick<TextNode, 'text' | 'align' | 'paragraphs'>;
+type Node = Pick<TextNode, 'text' | 'align' | 'paragraphs'> & { style: { lineHeight: number } };
 const node = (text: string, paragraphs?: TextNode['paragraphs'], align: TextNode['align'] = 'left'): Node => ({
   text,
   align,
   paragraphs,
+  style: { lineHeight: 1.2 },
 });
+const LEFT = { align: 'left' as const, style: { lineHeight: 1.2 } };
 
 describe('段落', () => {
   it('按换行分段；空文本、末尾的换行也各算一段', () => {
@@ -43,6 +45,16 @@ describe('段落', () => {
     expect(all.paragraphs).toEqual([null, { spaceAfter: 12 }]);
     // 和默认值一样的项不存
     expect(setParagraphStyle(n, 0, 0, { indent: 0, list: null })).toEqual({ align: 'left', paragraphs: undefined });
+  });
+
+  it('行高按段设置；碰到全部段落时改的是整个文本的行高', () => {
+    const n = { ...node('一\n二'), style: { lineHeight: 1.2, fontSize: 12 } };
+    const second = setParagraphStyle(n, 2, 2, { lineHeight: 2 });
+    expect(second).toEqual({ align: 'left', paragraphs: [null, { lineHeight: 2 }] });
+    expect(paragraphStyles({ ...n, ...second } as Node).map((p) => p.lineHeight)).toEqual([1.2, 2]);
+
+    const all = setParagraphStyle({ ...n, ...second } as Node, 0, 3, { lineHeight: 1.5 });
+    expect(all).toEqual({ align: 'left', paragraphs: undefined, style: { lineHeight: 1.5, fontSize: 12 } });
   });
 
   it('选区跨了几段时，不一致的项算作 mixed', () => {
@@ -74,12 +86,29 @@ describe('段落', () => {
     ]);
   });
 
+  it('回车分出的新一项不继承起始编号，接着往下数', () => {
+    const n = node('一\n二', [{ list: 'number', listStart: 5 }, { list: 'number' }]);
+    const paragraphs = paragraphsAfterEdit(n, '一\n\n二', 2);
+    expect(paragraphs).toEqual([{ list: 'number', listStart: 5 }, { list: 'number' }, { list: 'number' }]);
+    expect(listMarkers(paragraphStyles({ ...n, text: '一\n\n二', paragraphs }))).toEqual(['5.', '6.', '7.']);
+  });
+
   it('整理：数值夹到范围里，层级取整，末尾的空项去掉', () => {
-    expect(normalizeParagraphs([{ indent: -5, level: 2.6, list: 'bullet' }, {}, null], 3, 'left')).toEqual([
+    expect(normalizeParagraphs([{ indent: -5, level: 2.6, list: 'bullet' }, {}, null], 3, LEFT)).toEqual([
       { level: 3, list: 'bullet' },
     ]);
-    expect(normalizeParagraphs([{ align: 'left' }], 1, 'left')).toBeUndefined();
-    expect(normalizeParagraphs([{ align: 'left' }], 1, 'center')).toEqual([{ align: 'left' }]);
+    expect(normalizeParagraphs([{ align: 'left' }], 1, LEFT)).toBeUndefined();
+    expect(normalizeParagraphs([{ align: 'left' }], 1, { ...LEFT, align: 'center' })).toEqual([{ align: 'left' }]);
+    expect(
+      normalizeParagraphs(
+        [
+          { lineHeight: 1.2, listStart: 0, bullet: ' \n ' },
+          { lineHeight: 40, listStart: 3.4, bullet: '★★★★★★★★★★' },
+        ],
+        2,
+        LEFT,
+      ),
+    ).toEqual([{ listStart: 1 }, { lineHeight: 10, listStart: 3, bullet: '★★★★★★★★' }]);
   });
 
   it('列表符号：编号连续，里一级重新数，碰到普通段落从头数，层级换样式', () => {
@@ -98,18 +127,50 @@ describe('段落', () => {
     expect(listMarkers(deep)).toEqual(['i.']);
   });
 
+  it('编号可以从某一项起重新从几数，项目符号可以换成自己的字', () => {
+    const n = node('a\nb\nc\nd\ne', [
+      { list: 'number', listStart: 5 },
+      { list: 'number' },
+      { list: 'number', listStart: 2 },
+      { list: 'bullet', bullet: '★' },
+      { list: 'bullet', level: 1 },
+    ]);
+    expect(listMarkers(paragraphStyles(n))).toEqual(['5.', '6.', '2.', '★', '◦']);
+    // 里一级从 3 开始，用字母
+    const inner = node('a\nb\nc', [
+      { list: 'number' },
+      { list: 'number', level: 1, listStart: 3 },
+      { list: 'number', level: 1 },
+    ]);
+    expect(listMarkers(paragraphStyles(inner))).toEqual(['1.', 'c.', 'd.']);
+  });
+
   it('列表项的文字缩进一档，符号右边留半个字', () => {
     const style: ParagraphStyle = {
       align: 'left',
+      lineHeight: 1.2,
       spaceBefore: 0,
       spaceAfter: 0,
       indent: 10,
+      indentRight: 6,
       firstLine: 24,
       list: 'bullet',
       level: 1,
+      listStart: null,
+      bullet: null,
     };
-    expect(paragraphGeometry(style, 20)).toEqual({ left: 10 + 2 * 1.8 * 20, firstLine: 0, markerRight: 10 + 72 - 10 });
-    expect(paragraphGeometry({ ...style, list: null }, 20)).toEqual({ left: 10, firstLine: 24, markerRight: null });
+    expect(paragraphGeometry(style, 20)).toEqual({
+      left: 10 + 2 * 1.8 * 20,
+      right: 6,
+      firstLine: 0,
+      markerRight: 10 + 72 - 10,
+    });
+    expect(paragraphGeometry({ ...style, list: null }, 20)).toEqual({
+      left: 10,
+      right: 6,
+      firstLine: 24,
+      markerRight: null,
+    });
   });
 
   it('打开文件时检查段落样式', () => {
@@ -145,6 +206,15 @@ describe('段落', () => {
     expect(() => validateDocument(doc([{ level: 99 }]))).toThrow();
     expect(() => validateDocument(doc([{ indent: -1 }]))).toThrow();
     expect(() => validateDocument(doc([{ color: 'red' }]))).toThrow();
+    expect(() =>
+      validateDocument(doc([{ indentRight: 4, lineHeight: 2, listStart: 3, bullet: '★', list: 'bullet' }])),
+    ).not.toThrow();
+    expect(() => validateDocument(doc([{ lineHeight: 0 }]))).toThrow();
+    expect(() => validateDocument(doc([{ listStart: 0 }]))).toThrow();
+    expect(() => validateDocument(doc([{ listStart: 1.5 }]))).toThrow();
+    expect(() => validateDocument(doc([{ bullet: '' }]))).toThrow();
+    expect(() => validateDocument(doc([{ bullet: 'a\nb' }]))).toThrow();
+    expect(() => validateDocument(doc([{ bullet: 'x'.repeat(20) }]))).toThrow();
   });
 });
 

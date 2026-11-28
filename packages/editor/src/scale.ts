@@ -79,7 +79,7 @@ function scaleStroke(stroke: Stroke, k: number): Stroke {
 
 function scaleParagraph(p: ParagraphOverride, k: number): ParagraphOverride {
   const out: ParagraphOverride = { ...p };
-  for (const key of ['spaceBefore', 'spaceAfter', 'indent', 'firstLine'] as const) {
+  for (const key of ['spaceBefore', 'spaceAfter', 'indent', 'indentRight', 'firstLine'] as const) {
     if (p[key] !== undefined) out[key] = p[key]! * k;
   }
   return out;

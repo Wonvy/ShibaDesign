@@ -8,7 +8,14 @@ import { CORNER_STYLES } from './corners';
 import { CURVE_CHANNELS, MAX_CURVE_POINTS } from './curves';
 import { MAX_GRADIENT_STOPS } from './gradient';
 import { DOCUMENT_VERSION, TEXT_ALIGNS, type DocumentData } from './model';
-import { LIST_KINDS, MAX_LIST_LEVEL } from './paragraphs';
+import {
+  LIST_KINDS,
+  MAX_BULLET_LENGTH,
+  MAX_LINE_HEIGHT,
+  MAX_LIST_LEVEL,
+  MAX_LIST_START,
+  MIN_LINE_HEIGHT,
+} from './paragraphs';
 import { ARROW_HEADS, MAX_DASH_SEGMENTS, STROKE_CAPS, STROKE_JOINS } from './stroke';
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
 
@@ -437,8 +444,15 @@ function isParagraphs(value: unknown, text: string): boolean {
         if (v !== null && !(LIST_KINDS as readonly unknown[]).includes(v)) return false;
       } else if (key === 'level') {
         if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > MAX_LIST_LEVEL) return false;
-      } else if (['spaceBefore', 'spaceAfter', 'indent', 'firstLine'].includes(key)) {
+      } else if (['spaceBefore', 'spaceAfter', 'indent', 'indentRight', 'firstLine'].includes(key)) {
         if (!isFiniteNumber(v) || (v as number) < 0 || (v as number) > 10_000) return false;
+      } else if (key === 'lineHeight') {
+        if (!isFiniteNumber(v) || (v as number) < MIN_LINE_HEIGHT || (v as number) > MAX_LINE_HEIGHT) return false;
+      } else if (key === 'listStart') {
+        if (v !== null && (!Number.isInteger(v) || (v as number) < 1 || (v as number) > MAX_LIST_START)) return false;
+      } else if (key === 'bullet') {
+        if (v !== null && (typeof v !== 'string' || v.length === 0 || v.length > MAX_BULLET_LENGTH || /[\r\n]/.test(v)))
+          return false;
       } else {
         return false;
       }
