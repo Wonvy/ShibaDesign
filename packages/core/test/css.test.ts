@@ -4,11 +4,16 @@ import {
   cssText,
   exportFileName,
   isExportList,
+  isMirrored,
+  multiply,
   nodeCss,
   rgba,
+  rotation,
+  rotationOf,
   solid,
   translation,
   type FrameNode,
+  type Matrix,
   type RectNode,
   type TextNode,
 } from '../src';
@@ -200,5 +205,29 @@ describe('导出设置', () => {
     expect(isExportList([{ scale: 9, format: 'png' }])).toBe(false);
     expect(isExportList([{ scale: 1, format: 'gif' }])).toBe(false);
     expect(isExportList([{ scale: 1, format: 'png', suffix: 'x'.repeat(65) }])).toBe(false);
+  });
+});
+
+describe('翻转过的对象的角度', () => {
+  const deg = (m: Matrix) => Math.round((rotationOf(m) * 180) / Math.PI);
+
+  it('水平翻转读成 0°，竖直翻转读成 180°；翻转后再转 30°，读出来就是 30°', () => {
+    expect(deg([-1, 0, 0, 1, 0, 0])).toBe(0);
+    expect(deg([1, 0, 0, -1, 0, 0])).toBe(180);
+    expect(isMirrored([-1, 0, 0, 1, 0, 0])).toBe(true);
+    expect(isMirrored([0, 1, -1, 0, 0, 0])).toBe(false);
+    const turned = multiply(rotation(Math.PI / 6), [-1, 0, 0, 1, 0, 0]);
+    expect(deg(turned)).toBe(30);
+    // 没翻转的照旧
+    expect(deg(rotation(Math.PI / 6))).toBe(30);
+  });
+
+  it('写成 CSS：翻转过的加 scaleX(-1)', () => {
+    const rect = createNode('rect', { ...base, size: [10, 10], cornerRadius: 0, fill: null, stroke: null });
+    const flipped = { ...rect, transform: multiply(rotation(Math.PI / 6), [-1, 0, 0, 1, 0, 0]) } as RectNode;
+    expect(nodeCss(flipped, { width: 10, height: 10 })).toContainEqual({
+      property: 'transform',
+      value: 'rotate(30deg) scaleX(-1)',
+    });
   });
 });

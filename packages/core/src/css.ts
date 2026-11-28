@@ -3,7 +3,7 @@ import { blurSigma } from './effects';
 import { toCssColor, toHex } from './color';
 import { rectCornerRadii } from './corners';
 import { gradientCss } from './gradient';
-import { rotationOf } from './matrix';
+import { isMirrored, rotationOf } from './matrix';
 import type { Color, Fill, SceneNode } from './model';
 import { strokeAlignOf } from './stroke';
 
@@ -76,7 +76,12 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
   }
 
   const degrees = (rotationOf(node.transform) * 180) / Math.PI;
-  if (Math.abs(degrees) > 0.01) add('transform', `rotate(${num(degrees)}deg)`);
+  // 翻转过的：转完再水平镜像（和 rotationOf 的读法一样）
+  const parts = [
+    Math.abs(degrees) > 0.01 ? `rotate(${num(degrees)}deg)` : '',
+    isMirrored(node.transform) ? 'scaleX(-1)' : '',
+  ];
+  if (parts.some(Boolean)) add('transform', parts.filter(Boolean).join(' '));
 
   if (node.type === 'frame' && node.layout) {
     const l = node.layout;

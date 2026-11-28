@@ -48,8 +48,20 @@ export function around(m: Matrix, cx: number, cy: number): Matrix {
 }
 
 /** 矩阵里包含的旋转角，弧度，范围 (-π, π] */
+/**
+ * 变换转了多少（弧度）。有镜像（行列式为负）时按"先水平翻、再转"来读：水平翻转是 0°，竖直翻转是 180°
+ * （等于水平翻再转半圈，Figma 也这样显示）。不这样读的话，水平翻转过的对象会显示转了 180°。
+ * 属性面板改角度时按这个读法算差值，再整体转过去，改完显示的正好是填进去的数
+ */
 export function rotationOf(m: Matrix): number {
-  return Math.atan2(m[1], m[0]);
+  const angle = isMirrored(m) ? Math.atan2(-m[1], -m[0]) : Math.atan2(m[1], m[0]);
+  // 范围是 (-180°, 180°]：-180° 写成 180°，-0 写成 0（面板上不显示"-0"）
+  return angle <= -Math.PI + 1e-12 ? Math.PI : angle || 0;
+}
+
+/** 变换带不带镜像（翻转过奇数次） */
+export function isMirrored(m: Matrix): boolean {
+  return m[0] * m[3] - m[1] * m[2] < 0;
 }
 
 /** 在父坐标系里把节点平移 (dx, dy) */
