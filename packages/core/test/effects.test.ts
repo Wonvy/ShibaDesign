@@ -114,4 +114,11 @@ describe('挖投影时放大的倍数', () => {
     expect(isEffectList([{ ...base, knockout: 'yes' }])).toBe(false);
     expect(isEffectList([{ ...base, type: 'innerShadow', knockout: true }])).toBe(false);
   });
+
+  it('文件校验：阴影可以链接颜色样式，模糊不行', () => {
+    const shadow = { type: 'dropShadow', color: { r: 0, g: 0, b: 0, a: 1 }, x: 0, y: 0, blur: 0, spread: 0 };
+    expect(isEffectList([{ ...shadow, colorStyle: 'brand' }])).toBe(true);
+    expect(isEffectList([{ ...shadow, colorStyle: 3 }])).toBe(false);
+    expect(isEffectList([{ type: 'layerBlur', radius: 4, colorStyle: 'brand' }])).toBe(false);
+  });
 });

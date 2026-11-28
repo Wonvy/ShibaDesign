@@ -608,6 +608,13 @@ function unlinkMissingStyles(node: Record<string, unknown>, styleIds: ReadonlySe
       node[key] = rest;
     }
   }
+  if (Array.isArray(node.effects)) {
+    node.effects = (node.effects as { colorStyle?: string }[]).map((effect) => {
+      if (!effect.colorStyle || styleIds.has(effect.colorStyle)) return effect;
+      const { colorStyle: _gone, ...rest } = effect;
+      return rest;
+    });
+  }
   if (typeof node.textStyle === 'string' && !styleIds.has(node.textStyle)) delete node.textStyle;
 }
 

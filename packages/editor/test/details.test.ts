@@ -167,3 +167,26 @@ describe('复制调整、粘贴调整', () => {
     expect(fill(c)).toEqual({ type: 'image', assetId: 'three', fit: 'cover' });
   });
 });
+
+describe('阴影颜色链接颜色样式的命令', () => {
+  it('套用到第几个效果、按样式选中、断开', () => {
+    const s = scene(ck, [[0, 0, 100, 100]]);
+    const rect = s.rects[0]!;
+    const shadow = { type: 'dropShadow' as const, color: rgba(0, 0, 0, 0.25), x: 0, y: 4, blur: 8, spread: 0 };
+    s.store.transact('fx', (tx) => tx.update(rect, { effects: [{ type: 'layerBlur', radius: 2 }, shadow] }));
+    s.editor.commands.run('style.color.add', { id: 'brand', name: 'Brand', color: rgba(0.2, 0.4, 0.9) });
+    s.editor.select([rect]);
+    // 第 0 个是模糊，套不上
+    s.editor.commands.run('style.color.apply', { id: 'brand', target: { effect: 0 } });
+    const effects = () => (s.store.get(rect) as unknown as { effects: Record<string, unknown>[] }).effects;
+    expect(effects()[0]).toEqual({ type: 'layerBlur', radius: 2 });
+    s.editor.commands.run('style.color.apply', { id: 'brand', target: { effect: 1 } });
+    expect(effects()[1]).toMatchObject({ color: rgba(0.2, 0.4, 0.9), colorStyle: 'brand', y: 4 });
+    s.editor.select([]);
+    s.editor.commands.run('select.byStyle', 'brand');
+    expect(s.editor.selection).toEqual([rect]);
+    s.editor.commands.run('style.color.detach', { target: { effect: 1 } });
+    expect(effects()[1]!.colorStyle).toBeUndefined();
+    expect(effects()[1]!.color).toEqual(rgba(0.2, 0.4, 0.9));
+  });
+});

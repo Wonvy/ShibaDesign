@@ -161,11 +161,12 @@ function strokeStyleOf(node: SceneNode): string | undefined {
   return 'stroke' in node && node.stroke ? node.stroke.colorStyle : undefined;
 }
 
-/** 有没有链接任何样式 */
+/** 有没有链接任何样式（填充、描边、阴影颜色、文字样式） */
 export function hasStyleLinks(node: SceneNode): boolean {
   return (
     fillStyleOf(node) !== undefined ||
     strokeStyleOf(node) !== undefined ||
+    (node.effects ?? []).some((e) => 'colorStyle' in e && e.colorStyle !== undefined) ||
     (node.type === 'text' && node.textStyle !== undefined)
   );
 }
@@ -203,6 +204,25 @@ function relink(
     } else if (color && !sameColor(color, node.stroke.color)) {
       patch.stroke = { ...node.stroke, color };
     }
+  }
+  // 阴影的颜色：和填充、描边一样
+  if (node.effects?.some((e) => 'colorStyle' in e && e.colorStyle !== undefined)) {
+    let changed = false;
+    const effects = node.effects.map((e) => {
+      if (!('colorStyle' in e) || e.colorStyle === undefined) return e;
+      const color = colors(e.colorStyle);
+      if (color === null || (keepEdited && color && !sameColor(color, e.color))) {
+        changed = true;
+        const { colorStyle: _drop, ...rest } = e;
+        return rest;
+      }
+      if (color && !sameColor(color, e.color)) {
+        changed = true;
+        return { ...e, color };
+      }
+      return e;
+    });
+    if (changed) patch.effects = effects;
   }
   if (node.type === 'text' && node.textStyle !== undefined) {
     const style = texts(node.textStyle);

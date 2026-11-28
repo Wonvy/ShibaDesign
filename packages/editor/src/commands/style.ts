@@ -7,6 +7,7 @@ import {
   findColorStyle,
   findTextStyle,
   hasShapeStyle,
+  isShadow,
   newStyleId,
   setBaseStyle,
   textStyles,
@@ -14,6 +15,7 @@ import {
   type ColorStyleDef,
   type NodePatch,
   type SceneNode,
+  type ShadowEffect,
   type TextNode,
   type TextStyle,
   type TextStyleDef,
@@ -27,7 +29,14 @@ import type { Command } from './command';
  * 所以这里只管改样式列表和链接本身。样式的名字由界面起（内核不产生给人看的文字）。
  */
 
-export type ColorTarget = 'fill' | 'stroke';
+/** 颜色样式套在哪：填充、描边，或者第几个效果（投影、内阴影）的颜色 */
+export type ColorTarget = 'fill' | 'stroke' | { effect: number };
+
+/** 第 index 个效果，是阴影时返回它 */
+function shadowAt(node: SceneNode, index: number): ShadowEffect | null {
+  const effect = node.effects?.[index];
+  return effect && isShadow(effect) ? effect : null;
+}
 
 function writeColorStyles(tx: Transaction, editor: Editor, next: readonly ColorStyleDef[]): void {
   tx.update(editor.store.root.id, { colorStyles: next.length > 0 ? next : undefined });
@@ -46,6 +55,14 @@ function canFill(node: SceneNode): boolean {
 
 /** 给一个节点的填充或描边套上颜色样式 */
 function linkColor(node: SceneNode, target: ColorTarget, style: ColorStyleDef): NodePatch | null {
+  if (typeof target === 'object') {
+    const shadow = shadowAt(node, target.effect);
+    if (!shadow) return null;
+    const effects = node.effects!.map((e, i) =>
+      i === target.effect ? { ...shadow, color: style.color, colorStyle: style.id } : e,
+    );
+    return { effects };
+  }
   if (target === 'stroke') {
     if (!hasShapeStyle(node)) return null;
     return { stroke: { ...(node.stroke ?? { width: 1 }), color: style.color, colorStyle: style.id } };
@@ -62,6 +79,11 @@ function linkColor(node: SceneNode, target: ColorTarget, style: ColorStyleDef): 
 /** 选区里第一个能取到颜色的对象的颜色，新建颜色样式时用 */
 export function selectionColor(editor: Editor, target: ColorTarget): Color | null {
   for (const node of editor.selectedNodes()) {
+    if (typeof target === 'object') {
+      const shadow = shadowAt(node, target.effect);
+      if (shadow) return shadow.color;
+      continue;
+    }
     if (target === 'stroke' && hasShapeStyle(node) && node.stroke) return node.stroke.color;
     if (target === 'fill' && 'fill' in node && node.fill?.type === 'solid') return node.fill.color;
   }
@@ -142,6 +164,12 @@ export const detachColorStyle: Command<{ target: ColorTarget }> = {
   id: 'style.color.detach',
   run(editor, { target }) {
     editor.updateSelection('detach color style', (node) => {
+      if (typeof target === 'object') {
+        const shadow = shadowAt(node, target.effect);
+        if (!shadow?.colorStyle) return null;
+        const { colorStyle: _drop, ...rest } = shadow;
+        return { effects: node.effects!.map((e, i) => (i === target.effect ? rest : e)) };
+      }
       if (target === 'stroke' && hasShapeStyle(node) && node.stroke?.colorStyle) {
         const { colorStyle: _drop, ...stroke } = node.stroke;
         return { stroke };

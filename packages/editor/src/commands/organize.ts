@@ -179,7 +179,10 @@ export const selectByStyle: Command<string> = {
         const fill = 'fill' in node ? (node.fill as { colorStyle?: string } | null) : null;
         const stroke = 'stroke' in node ? (node.stroke as { colorStyle?: string } | null) : null;
         const text = node.type === 'text' ? node.textStyle : undefined;
-        if (fill?.colorStyle === styleId || stroke?.colorStyle === styleId || text === styleId) ids.push(node.id);
+        const shadow = (node.effects ?? []).some((e) => 'colorStyle' in e && e.colorStyle === styleId);
+        if (fill?.colorStyle === styleId || stroke?.colorStyle === styleId || text === styleId || shadow) {
+          ids.push(node.id);
+        }
       }
     }
     editor.select(topLevelOnly(editor.store, ids));

@@ -2,7 +2,8 @@ import { Eye, EyeOff, GripVertical, Minus, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EFFECT_TYPES, defaultEffect, isShadow, type Effect, type EffectType, type SceneNode } from '@shiba/core';
-import { ColorField, IconButton, NumberField } from '../ui/controls';
+import { IconButton, NumberField } from '../ui/controls';
+import { ColorStyleField } from './StylePickers';
 import type { PanelProps } from './registry';
 
 /** 画板不画效果 */
@@ -156,13 +157,19 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
           </div>
           {isShadow(effect) ? (
             <>
-              <ColorField
-                label={t('effects.color')}
-                value={effect.color}
-                alpha
-                onChange={(color) => replace(index, { ...effect, color }, `effect-color-${index}`)}
-                onCommit={seal}
-              />
+              {/* 阴影颜色也能链接颜色样式（几个对象效果不一样时改的是第一个的，统一以后再链接） */}
+              <div className="prop-controls effect-color-row">
+                <ColorStyleField
+                  editor={editor}
+                  target={{ effect: index }}
+                  label={t('effects.color')}
+                  value={effect.color}
+                  linked={mixed ? undefined : effect.colorStyle}
+                  alpha
+                  onChange={(color) => replace(index, { ...effect, color }, `effect-color-${index}`)}
+                  onCommit={seal}
+                />
+              </div>
               <div className="field-grid">
                 <NumberField label="X" value={effect.x} onCommit={(v) => commit(index, { ...effect, x: v })} />
                 <NumberField label="Y" value={effect.y} onCommit={(v) => commit(index, { ...effect, y: v })} />

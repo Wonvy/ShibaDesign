@@ -22,6 +22,8 @@ export interface ShadowEffect {
    * 和 CSS 的 box-shadow 一样。省略表示不挖。挖的范围见 knockoutBoost
    */
   knockout?: boolean;
+  /** 阴影颜色链接的颜色样式，和 SolidFill.colorStyle 一样（color 始终是样式当前的颜色）。省略表示没有链接 */
+  colorStyle?: string;
   /** 暂时关掉（面板里的眼睛）。省略表示打开 */
   hidden?: boolean;
 }
@@ -113,6 +115,7 @@ export function isEffectList(value: unknown): boolean {
     const e = item as Record<string, unknown>;
     if (e.hidden !== undefined && typeof e.hidden !== 'boolean') return false;
     if (e.knockout !== undefined && (typeof e.knockout !== 'boolean' || e.type !== 'dropShadow')) return false;
+    if (e.colorStyle !== undefined && (typeof e.colorStyle !== 'string' || !('color' in e))) return false;
     if (e.type === 'dropShadow' || e.type === 'innerShadow') {
       return isColor(e.color) && finite(e.x) && finite(e.y) && finite(e.blur) && e.blur >= 0 && finite(e.spread);
     }

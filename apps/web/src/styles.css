@@ -3096,6 +3096,10 @@ button.template-card:hover,
   min-width: 0;
 }
 
+.effect-color-row {
+  min-width: 0;
+}
+
 .effect-grip {
   flex: none;
   display: inline-flex;

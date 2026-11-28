@@ -120,6 +120,40 @@ describe('颜色样式', () => {
   });
 });
 
+describe('阴影颜色链接颜色样式', () => {
+  const shadow = (color: typeof RED, colorStyle?: string) => ({
+    type: 'dropShadow' as const,
+    color,
+    x: 0,
+    y: 4,
+    blur: 8,
+    spread: 0,
+    ...(colorStyle ? { colorStyle } : {}),
+  });
+  const effectsOf = (store: DocStore) => (store.get('r') as RectNode).effects;
+
+  it('改样式时阴影跟着改；手动改了阴影颜色断开；删掉样式断开、颜色留着', () => {
+    const { store } = setup();
+    store.transact('link', (tx) => tx.update('r', { effects: [shadow(RED, 'brand'), shadow(BLUE)] }));
+    store.sealHistory();
+    setColorStyle(store, rgba(0, 1, 0));
+    expect(effectsOf(store)).toEqual([shadow(rgba(0, 1, 0), 'brand'), shadow(BLUE)]);
+
+    store.transact('edit', (tx) => tx.update('r', { effects: [{ ...shadow(RED, 'brand') }, shadow(BLUE)] }));
+    expect(effectsOf(store)?.[0]).toEqual(shadow(RED));
+
+    store.undo();
+    store.transact('delete style', (tx) => tx.update(store.root.id, { colorStyles: [] }));
+    expect(effectsOf(store)?.[0]).toEqual(shadow(rgba(0, 1, 0)));
+  });
+
+  it('文件校验：阴影的 colorStyle 要是字符串，模糊效果不能带', () => {
+    const { store } = setup();
+    store.transact('ok', (tx) => tx.update('r', { effects: [shadow(RED, 'brand')] }));
+    expect(() => validateDocument(JSON.parse(JSON.stringify(store.toJSON())))).not.toThrow();
+  });
+});
+
 describe('文字样式', () => {
   it('改样式时只换整段的默认样式，单独加粗的字保留', () => {
     const { store } = setup();
