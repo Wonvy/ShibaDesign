@@ -3144,6 +3144,10 @@ button.template-card:hover,
   color: var(--text-dim);
 }
 
+.panel-hint.is-error {
+  color: var(--danger);
+}
+
 /* ───────── 自动布局 ───────── */
 
 .frame-panel,

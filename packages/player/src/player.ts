@@ -34,6 +34,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     fx: HTMLElement;
     /** 图层内容：<img>，或者装着内联 SVG 的元素 */
     image: HTMLElement;
+    /** 这一层的原型热区的容器（盖在所有图层上面，跟着这一层显示隐藏、移动）；没有热区时没有 */
+    hot?: HTMLElement;
   }
   interface SlideView {
     data: PlayerSlide;
@@ -199,12 +201,24 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       el.appendChild(mover);
       layers.set(layerData.id, { data: layerData, mover, layer, fx, image });
     }
-    // 原型的热区：透明的方块盖在图层上面，鼠标移上去变成手形，点它跳到别的页（不带 data-shiba，录视频时不读它）
+    // 原型的热区：透明的方块盖在所有图层上面，鼠标移上去变成手形，点它跳到别的页（不带 data-shiba，录视频时不读它）。
+    // 跟着图层的热区放进这一层自己的透明容器：和图层一起显示隐藏、一起被动作路径挪动
     (slide.links || []).forEach((link, index) => {
       const hot = doc.createElement('div');
       hot.style.cssText = `position:absolute;left:${link.x}px;top:${link.y}px;width:${link.width}px;height:${link.height}px;cursor:pointer;`;
       hot.dataset.link = String(index);
-      el.appendChild(hot);
+      const owner = link.layer ? layers.get(link.layer) : undefined;
+      if (!owner) {
+        el.appendChild(hot);
+        return;
+      }
+      if (!owner.hot) {
+        owner.hot = doc.createElement('div');
+        owner.hot.style.cssText = 'position:absolute;left:0;top:0;';
+        if (owner.data.hidden) owner.hot.style.visibility = 'hidden';
+        el.appendChild(owner.hot);
+      }
+      owner.hot.appendChild(hot);
     });
     return { data: slide, frame, el, layers };
   }
@@ -252,7 +266,10 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         done: false,
         begin() {
           entry.timer = 0;
-          if (animation.show) target.mover.style.visibility = 'visible';
+          if (animation.show) {
+            target.mover.style.visibility = 'visible';
+            if (target.hot) target.hot.style.visibility = 'visible';
+          }
           const timing: KeyframeAnimationOptions = {
             duration: Math.max(1, animation.duration),
             easing: animation.easing,
@@ -260,7 +277,11 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
           };
           if (animation.duration > 0) {
             if (animation.fx) entry.animations.push(animate(target.fx, animation.fx as Keyframe[], timing));
-            if (animation.move) entry.animations.push(animate(target.mover, animation.move as Keyframe[], timing));
+            if (animation.move) {
+              entry.animations.push(animate(target.mover, animation.move as Keyframe[], timing));
+              // 热区跟着动作路径走
+              if (target.hot) entry.animations.push(animate(target.hot, animation.move as Keyframe[], timing));
+            }
           }
           if (entry.animations.length === 0) entry.end();
           else Promise.all(entry.animations.map((a) => a.finished)).then(entry.end, () => undefined);
@@ -268,7 +289,10 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         end() {
           if (entry.done) return;
           entry.done = true;
-          if (animation.hide) target.mover.style.visibility = 'hidden';
+          if (animation.hide) {
+            target.mover.style.visibility = 'hidden';
+            if (target.hot) target.hot.style.visibility = 'hidden';
+          }
           if (!isBusy()) notify();
         },
       };
@@ -476,6 +500,14 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         ? (current.data.links || [])[Number(hot.getAttribute('data-link'))]
         : null;
     if (link) {
+      // 打开网址：新窗口，不让新页面拿到这个窗口（noopener）；录视频时（虚拟时钟）不开
+      if (link.url) {
+        if (!manual) {
+          const view = doc.defaultView;
+          if (view) view.open(link.url, '_blank', 'noopener');
+        }
+        return;
+      }
       if (transition) transition.finish();
       if (link.target < 0) {
         const back = visited.pop();

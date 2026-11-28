@@ -102,9 +102,62 @@ describe('原型的热区', () => {
       [first, 0],
       [last, 1],
     ]);
-    expect(prototypeLinks(editor, first, index)).toEqual([
+    // 热区记着所在的图层（这一页的直接子对象），播放器让它跟着那一层显示隐藏、移动
+    const firstLinks = prototypeLinks(editor, first, index);
+    expect(firstLinks.map(({ layer: _layer, ...rest }) => rest)).toEqual([
       { x: 120, y: 80, width: 200, height: 60, target: 1, transition: { effect: 'push', duration: 300 } },
     ]);
-    expect(prototypeLinks(editor, last, index)).toEqual([{ x: 10, y: 10, width: 40, height: 40, target: -1 }]);
+    expect(editor.store.get(firstLinks[0]!.layer!)?.parent).toBe(first);
+    const lastLinks = prototypeLinks(editor, last, index);
+    expect(lastLinks.map(({ layer: _layer, ...rest }) => rest)).toEqual([
+      { x: 10, y: 10, width: 40, height: 40, target: -1 },
+    ]);
+  });
+
+  it('编组里的对象的热区跟着编组那一层；打开链接的热区带着网址、不带过渡；不安全的网址跳过', () => {
+    const { store, editor, boards } = setup();
+    const slide = boards[0]!;
+    let group = '';
+    store.transact('build', (tx) => {
+      const g = tx.create(
+        createNode('group', { parent: slide, index: 'a0', seq: 1, transform: translation(100, 100) }),
+      );
+      group = g.id;
+      tx.create(
+        createNode('rect', {
+          parent: g.id,
+          index: 'a0',
+          seq: 1,
+          transform: translation(10, 20),
+          size: [30, 30],
+          cornerRadius: 0,
+          fill: null,
+          stroke: null,
+          interactions: [
+            {
+              trigger: 'click',
+              action: { type: 'url', url: 'https://example.com/a' },
+              transition: { effect: 'fade', duration: 200 },
+            },
+          ],
+        }),
+      );
+      tx.create(
+        createNode('rect', {
+          parent: slide,
+          index: 'a1',
+          seq: 2,
+          size: [10, 10],
+          cornerRadius: 0,
+          fill: null,
+          stroke: null,
+          // 文件校验不会让这种网址进来；编译时再查一遍
+          interactions: [{ trigger: 'click', action: { type: 'url', url: 'javascript:alert(1)' } }],
+        }),
+      );
+    });
+    expect(prototypeLinks(editor, slide, new Map([[slide, 0]]))).toEqual([
+      { x: 110, y: 120, width: 30, height: 30, target: 0, layer: group, url: 'https://example.com/a' },
+    ]);
   });
 });

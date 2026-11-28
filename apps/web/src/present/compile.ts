@@ -1,5 +1,6 @@
 import {
   clickInteraction,
+  isSafeLinkUrl,
   multiply,
   scheduleAnimations,
   slides,
@@ -64,11 +65,21 @@ export function prototypeLinks(editor: Editor, slideId: NodeId, slideIndex: Read
   if (!slide) return [];
   const origin = editor.geometry.worldBounds(slide);
   const links: PlayerLink[] = [];
-  const visit = (node: SceneNode): void => {
+  // layer：这个对象在这一页上属于哪一层（这一页的直接子对象），热区跟着那一层显示隐藏、移动
+  const visit = (node: SceneNode, layer: NodeId): void => {
     if (!node.visible) return;
     const interaction = clickInteraction(node);
     if (interaction) {
-      const target = interaction.action.type === 'back' ? -1 : (slideIndex.get(interaction.action.target) ?? null);
+      const { action } = interaction;
+      const url = action.type === 'url' && isSafeLinkUrl(action.url) ? action.url : null;
+      const target =
+        action.type === 'back'
+          ? -1
+          : action.type === 'navigate'
+            ? (slideIndex.get(action.target) ?? null)
+            : url
+              ? 0
+              : null;
       if (target !== null) {
         const box = editor.geometry.worldBounds(node);
         links.push({
@@ -77,13 +88,15 @@ export function prototypeLinks(editor: Editor, slideId: NodeId, slideIndex: Read
           width: box.w,
           height: box.h,
           target,
-          ...(interaction.transition ? { transition: interaction.transition } : {}),
+          layer,
+          ...(url ? { url } : {}),
+          ...(!url && interaction.transition ? { transition: interaction.transition } : {}),
         });
       }
     }
-    store.children(node.id).forEach(visit);
+    store.children(node.id).forEach((child) => visit(child, layer));
   };
-  store.children(slideId).forEach(visit);
+  store.children(slideId).forEach((node) => visit(node, node.id));
   return links;
 }
 

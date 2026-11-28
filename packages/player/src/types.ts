@@ -59,10 +59,17 @@ export interface PlayerLink {
   y: number;
   width: number;
   height: number;
-  /** 跳到第几页（从 0 数）；-1 表示回到上一个看过的页 */
+  /** 跳到第几页（从 0 数）；-1 表示回到上一个看过的页。给了 url 时不看它 */
   target: number;
   /** 过渡效果；省略时用目标页自己的切换效果 */
   transition?: PlayerTransition;
+  /** 在新窗口打开这个网址（编译时已经检查过只有 http、https、mailto、tel） */
+  url?: string;
+  /**
+   * 热区跟着哪个图层（点的对象所在的、这一页的直接子对象）：那一层没出现（进入动画还没播）、
+   * 已经退出时热区点不中，被动作路径挪走时热区跟着走。省略时一直在原处
+   */
+  layer?: string;
 }
 
 export interface PlayerSlide {
