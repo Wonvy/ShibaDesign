@@ -1,3 +1,4 @@
+import { wraps } from './auto-layout';
 import { blurSigma } from './effects';
 import { toCssColor, toHex } from './color';
 import { rectCornerRadii } from './corners';
@@ -65,6 +66,14 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
     if (mainFill === 'fill') add('flex', '1 0 0');
     if (crossFill === 'fill') add('align-self', 'stretch');
   }
+  // 最小最大宽高（填满的子对象、包住内容的画框）
+  const limits = node.layoutLimits;
+  if (limits) {
+    if (limits.minW !== undefined) add('min-width', px(limits.minW));
+    if (limits.maxW !== undefined) add('max-width', px(limits.maxW));
+    if (limits.minH !== undefined) add('min-height', px(limits.minH));
+    if (limits.maxH !== undefined) add('max-height', px(limits.maxH));
+  }
 
   const degrees = (rotationOf(node.transform) * 180) / Math.PI;
   if (Math.abs(degrees) > 0.01) add('transform', `rotate(${num(degrees)}deg)`);
@@ -77,7 +86,16 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
     const align = { start: 'flex-start', center: 'center', end: 'flex-end' };
     add('justify-content', justify[l.justify]);
     add('align-items', align[l.align]);
-    if (l.justify !== 'spaceBetween') add('gap', px(l.gap));
+    if (wraps(l)) {
+      add('flex-wrap', 'wrap');
+      // 换行时行间距可以单独设：row-gap 是行和行之间，column-gap 是一行里相邻的两个之间
+      const rowGap = l.rowGap ?? l.gap;
+      if (l.justify !== 'spaceBetween' && rowGap === l.gap) add('gap', px(l.gap));
+      else {
+        add('row-gap', px(rowGap));
+        if (l.justify !== 'spaceBetween') add('column-gap', px(l.gap));
+      }
+    } else if (l.justify !== 'spaceBetween') add('gap', px(l.gap));
     const [top, right, bottom, left] = l.padding;
     if (top || right || bottom || left) {
       add(

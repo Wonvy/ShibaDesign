@@ -16,6 +16,34 @@ import {
 const base = { parent: 'p', index: 'a0', seq: 1 };
 
 describe('写成 CSS', () => {
+  it('自动布局换行写成 flex-wrap，行间距单独设时写 row-gap；最小最大宽高写成 min / max', () => {
+    const frame = createNode('frame', {
+      ...base,
+      size: [300, 100],
+      cornerRadius: 0,
+      fill: null,
+      stroke: null,
+      clip: true,
+      layoutLimits: { minW: 100, maxH: 400 },
+      layout: {
+        direction: 'horizontal',
+        gap: 8,
+        rowGap: 16,
+        wrap: true,
+        padding: [0, 0, 0, 0],
+        justify: 'start',
+        align: 'start',
+        sizing: { h: 'fixed', v: 'hug' },
+      },
+    });
+    const css = nodeCss(frame, { width: 300, height: 100 });
+    expect(css).toContainEqual({ property: 'flex-wrap', value: 'wrap' });
+    expect(css).toContainEqual({ property: 'row-gap', value: '16px' });
+    expect(css).toContainEqual({ property: 'column-gap', value: '8px' });
+    expect(css).toContainEqual({ property: 'min-width', value: '100px' });
+    expect(css).toContainEqual({ property: 'max-height', value: '400px' });
+  });
+
   it('外侧描边写成 outline，内侧和居中写成 border', () => {
     const rect = (align?: 'inside' | 'outside') =>
       createNode('rect', {

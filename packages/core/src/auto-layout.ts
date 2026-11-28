@@ -5,9 +5,11 @@ import type { Rect } from './rect';
  * 画框自己的宽高可以固定，也可以"包住内容"；子对象的宽高可以固定，也可以"填满"剩下的空间。
  * 不参与自动布局的子对象（layoutIgnore）照常按自己的位置和约束放。
  *
+ * 横排时可以换行：一行放不下就换到下一行，行和行之间按行间距排。
+ * 填满的子对象和包住内容的画框可以有最小、最大宽高（layoutLimits）。
+ *
  * 这里只有纯计算：给出画框和每个子对象现在的大小，算出画框的新大小和每个子对象的位置大小。
  * 算出来的结果由编辑器的整理器写回节点的 transform 和 size，所以渲染、导出、播放器都不用认识自动布局。
- * 换行以后再做
  */
 
 export const LAYOUT_DIRECTIONS = ['horizontal', 'vertical'] as const;
@@ -33,6 +35,32 @@ export interface AutoLayout {
   align: LayoutAlign;
   /** 画框的宽、高 */
   sizing: { readonly h: FrameSizing; readonly v: FrameSizing };
+  /**
+   * 换行：横排、宽度固定时，一行放不下的换到下一行。省略表示不换行。
+   * 竖排或者宽度包住内容时不起作用（没有"放不下"）。换行时子对象的"填满"按固定算
+   */
+  wrap?: boolean;
+  /** 换行时行和行之间的距离。省略时和 gap 一样 */
+  rowGap?: number;
+}
+
+/** 最小、最大宽高：填满的子对象、包住内容的画框不小于、不大于多少。都是可选的，最小优先（和 CSS 一样） */
+export interface LayoutLimits {
+  minW?: number;
+  maxW?: number;
+  minH?: number;
+  maxH?: number;
+}
+
+/** 按最小最大宽高夹住一个长度（width 为 true 时是宽，否则是高） */
+export function clampToLimits(limits: LayoutLimits | undefined, width: boolean, value: number): number {
+  if (!limits) return value;
+  const max = width ? limits.maxW : limits.maxH;
+  const min = width ? limits.minW : limits.minH;
+  let out = value;
+  if (max !== undefined) out = Math.min(out, max);
+  if (min !== undefined) out = Math.max(out, min);
+  return out;
 }
 
 export interface ItemLayoutSizing {
@@ -48,6 +76,8 @@ export interface LayoutItem {
   width: number;
   height: number;
   sizing: ItemLayoutSizing;
+  /** 最小、最大宽高，只对填满的方向起作用 */
+  limits?: LayoutLimits;
 }
 
 export interface LayoutResult {
@@ -62,13 +92,16 @@ export interface LayoutResult {
  * @param size 画框现在的大小（固定的方向按它）
  * @param items 参与排列的子对象，按排列顺序
  * @param measure 子对象在某个方向填满、宽度变了以后的新高度（文字折行后变高）。不给时高度不变
+ * @param frameLimits 画框自己的最小、最大宽高，只对包住内容的方向起作用
  */
 export function computeLayout(
   size: readonly [number, number],
   layout: AutoLayout,
   items: readonly LayoutItem[],
   measure?: (item: LayoutItem, width: number) => number,
+  frameLimits?: LayoutLimits,
 ): LayoutResult {
+  if (wraps(layout)) return computeWrapped(size, layout, items, frameLimits);
   const horizontal = layout.direction === 'horizontal';
   const [top, right, bottom, left] = layout.padding;
   const mainHug = (horizontal ? layout.sizing.h : layout.sizing.v) === 'hug';
@@ -94,31 +127,40 @@ export function computeLayout(
     if (measure && s.w !== s.item.width && !heightFilled(s.item)) s.h = measure(s.item, s.w);
   };
 
-  // 先定交叉轴：填满的等于画框里的宽度（或高度）；宽度变了的重新量高度（文字折行）
+  // 先定交叉轴：填满的等于画框里的宽度（或高度），再按最小最大夹住；宽度变了的重新量高度（文字折行）
   const sized = items.map((item) => ({ item, w: item.width, h: item.height }));
   for (const s of sized) {
     if (!fillCross(s.item)) continue;
-    if (horizontal) s.h = innerCross;
-    else s.w = innerCross;
+    if (horizontal) s.h = clampToLimits(s.item.limits, false, innerCross);
+    else s.w = clampToLimits(s.item.limits, true, innerCross);
     remeasure(s);
   }
 
-  // 再定主轴：固定的先占，剩下的平分给填满的
+  // 再定主轴：固定的先占，剩下的平分给填满的（有最小最大的按 CSS 弹性盒的办法分，见 shareFill）
   const fixedMain = sized.filter((s) => !fillMain(s.item)).reduce((sum, s) => sum + mainOf(s.w, s.h), 0);
-  const fillCount = sized.filter((s) => fillMain(s.item)).length;
-  const spaceBetween = layout.justify === 'spaceBetween' && !mainHug && fillCount === 0;
-  const share = fillCount > 0 ? Math.max(1, (innerMain - fixedMain - gaps) / fillCount) : 0;
-  for (const s of sized) {
-    if (!fillMain(s.item)) continue;
-    if (horizontal) s.w = share;
-    else s.h = share;
+  const fillers = sized.filter((s) => fillMain(s.item));
+  const spaceBetween = layout.justify === 'spaceBetween' && !mainHug && fillers.length === 0;
+  const shares = shareFill(
+    fillers.map((s) => s.item.limits),
+    horizontal,
+    innerMain - fixedMain - gaps,
+  );
+  fillers.forEach((s, i) => {
+    if (horizontal) s.w = shares[i]!;
+    else s.h = shares[i]!;
     remeasure(s);
-  }
+  });
   if (crossHug) innerCross = sized.reduce((max, s) => Math.max(max, crossOf(s.w, s.h)), 0);
 
   const used = sized.reduce((sum, s) => sum + mainOf(s.w, s.h), 0) + gaps;
-  const mainLength = mainHug ? used + padMainStart + padMainEnd : mainOf(size[0], size[1]);
-  const crossLength = crossHug ? innerCross + padCrossStart + padCrossEnd : crossOf(size[0], size[1]);
+  // 包住内容的画框按自己的最小最大夹住（夹小了的话内容伸出去）
+  const mainLength = mainHug
+    ? clampToLimits(frameLimits, horizontal, used + padMainStart + padMainEnd)
+    : mainOf(size[0], size[1]);
+  const crossLength = crossHug
+    ? clampToLimits(frameLimits, !horizontal, innerCross + padCrossStart + padCrossEnd)
+    : crossOf(size[0], size[1]);
+  if (crossHug) innerCross = crossLength - padCrossStart - padCrossEnd;
   const available = mainLength - padMainStart - padMainEnd;
 
   let cursor = padMainStart;
@@ -143,6 +185,94 @@ export function computeLayout(
     cursor += main + step;
   }
   return { size: horizontal ? [mainLength, crossLength] : [crossLength, mainLength], boxes };
+}
+
+/**
+ * 把主轴上剩下的空间分给填满的子对象。没有最小最大时平分；有的话按 CSS 弹性盒的做法：
+ * 先平分，夹住以后总量对不上，就把违反最小（或最大）的那几个定在限制上，剩下的再平分，直到没有违反的。
+ * 每份至少 1（和以前一样，空间不够时也不会变成 0）
+ */
+function shareFill(limits: readonly (LayoutLimits | undefined)[], horizontal: boolean, space: number): number[] {
+  const out: number[] = limits.map(() => 0);
+  const open = new Set(limits.map((_, i) => i));
+  let remaining = space;
+  while (open.size > 0) {
+    const share = Math.max(1, remaining / open.size);
+    let total = 0;
+    const clamped = new Map<number, number>();
+    for (const i of open) {
+      const v = Math.max(1, clampToLimits(limits[i], horizontal, share));
+      clamped.set(i, v);
+      total += v - share;
+    }
+    // 总量多了（有人被最小撑大）就定住撑大的那几个；少了（有人被最大压小）就定住压小的；正好时全部定下
+    const fix = [...open].filter((i) => {
+      const d = clamped.get(i)! - share;
+      return Math.abs(total) < 1e-9 ? true : total > 0 ? d > 1e-9 : d < -1e-9;
+    });
+    for (const i of fix.length > 0 ? fix : [...open]) {
+      out[i] = clamped.get(i)!;
+      remaining -= out[i]!;
+      open.delete(i);
+    }
+  }
+  return out;
+}
+
+/** 这套自动布局是不是真的换行：横排、宽度固定、开了换行 */
+export function wraps(layout: AutoLayout): boolean {
+  return layout.wrap === true && layout.direction === 'horizontal' && layout.sizing.h === 'fixed';
+}
+
+/**
+ * 换行的横排：按顺序往一行里放，放不下就换行（一行至少放一个）。每一行的高度是这一行最高的那个，
+ * 行与行之间隔 rowGap。每一行自己按 justify 在宽度里摆，行里的东西按 align 在这一行的高度里对齐；
+ * 高度固定时所有的行合起来再按 align 在画框里对齐。子对象的"填满"按固定算
+ */
+function computeWrapped(
+  size: readonly [number, number],
+  layout: AutoLayout,
+  items: readonly LayoutItem[],
+  frameLimits?: LayoutLimits,
+): LayoutResult {
+  const [top, right, bottom, left] = layout.padding;
+  const gap = Math.max(0, layout.gap);
+  const rowGap = Math.max(0, layout.rowGap ?? layout.gap);
+  const innerW = Math.max(0, size[0] - left - right);
+  const rows: { items: LayoutItem[]; width: number; height: number }[] = [];
+  let row: (typeof rows)[number] | null = null;
+  for (const item of items) {
+    if (row && row.width + gap + item.width > innerW + 1e-6) row = null;
+    if (!row) {
+      row = { items: [], width: -gap, height: 0 };
+      rows.push(row);
+    }
+    row.items.push(item);
+    row.width += gap + item.width;
+    row.height = Math.max(row.height, item.height);
+  }
+  const content = rows.reduce((sum, r) => sum + r.height, 0) + Math.max(0, rows.length - 1) * rowGap;
+  const hugV = layout.sizing.v === 'hug';
+  const height = hugV ? clampToLimits(frameLimits, false, content + top + bottom) : size[1];
+  const innerH = height - top - bottom;
+  const offset = (free: number) => (layout.align === 'center' ? free / 2 : layout.align === 'end' ? free : 0);
+
+  const boxes = new Map<string, Rect>();
+  let y = top + (hugV ? 0 : offset(innerH - content));
+  for (const r of rows) {
+    const n = r.items.length;
+    let x = left;
+    let step = gap;
+    if (layout.justify === 'spaceBetween' && n > 1) step = (innerW - (r.width - gap * (n - 1))) / (n - 1);
+    else if (layout.justify === 'center') x += (innerW - r.width) / 2;
+    else if (layout.justify === 'end') x += innerW - r.width;
+    for (const item of r.items) {
+      boxes.set(item.id, { x, y: y + offset(r.height - item.height), w: item.width, h: item.height });
+      x += item.width + step;
+    }
+    y += r.height + rowGap;
+  }
+  return { size: [size[0], height], boxes };
 }
 
 /**
@@ -201,7 +331,22 @@ export function isAutoLayout(value: unknown): value is AutoLayout {
     typeof sizing === 'object' &&
     sizing !== null &&
     (sizing.h === 'fixed' || sizing.h === 'hug') &&
-    (sizing.v === 'fixed' || sizing.v === 'hug')
+    (sizing.v === 'fixed' || sizing.v === 'hug') &&
+    (l.wrap === undefined || typeof l.wrap === 'boolean') &&
+    (l.rowGap === undefined || finite(l.rowGap))
+  );
+}
+
+/** 最小最大宽高：每一项都是可选的非负数 */
+export function isLayoutLimits(value: unknown): value is LayoutLimits {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  return Object.entries(value as Record<string, unknown>).every(
+    ([key, v]) =>
+      ['minW', 'maxW', 'minH', 'maxH'].includes(key) &&
+      typeof v === 'number' &&
+      Number.isFinite(v) &&
+      v >= 0 &&
+      v <= 1_000_000,
   );
 }
 

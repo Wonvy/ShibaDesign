@@ -8,6 +8,7 @@ import {
   type FrameNode,
   type ItemLayoutSizing,
   type LayoutAlign,
+  type LayoutLimits,
   type SceneNode,
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
@@ -16,8 +17,44 @@ import { IconButton, NumberField } from '../ui/controls';
 type LayoutFrame = FrameNode & { layout: AutoLayout };
 
 /**
- * 画框的自动布局：方向、间距、内边距（左右、上下，可以四边分开）、3 × 3 的对齐小图和两端对齐、宽高的尺寸方式。
- * 几个画框一起选中时显示第一个的，改的是改动的那一项
+ * 最小、最大宽（或高）的一行。没设时显示"—"，填 0 去掉。改的是选中的每个对象自己的 layoutLimits 里的这一项
+ */
+function LimitRow({ editor, first, axis }: { editor: Editor; first: SceneNode; axis: 'h' | 'v' }): ReactNode {
+  const { t } = useTranslation();
+  const keys = axis === 'h' ? (['minW', 'maxW'] as const) : (['minH', 'maxH'] as const);
+  const set = (key: keyof LayoutLimits, value: number): void => {
+    editor.updateSelection('layout limits', (node) => {
+      const next: LayoutLimits = { ...node.layoutLimits, [key]: value > 0 ? value : undefined };
+      for (const k of Object.keys(next) as (keyof LayoutLimits)[]) if (next[k] === undefined) delete next[k];
+      return { layoutLimits: Object.keys(next).length > 0 ? next : undefined };
+    });
+    editor.store.sealHistory();
+  };
+  return (
+    <div className="layout-row" title={t('layout.limitHint')}>
+      <span className="field-label layout-limit-label">
+        {t(axis === 'h' ? 'layout.widthRange' : 'layout.heightRange')}
+      </span>
+      {keys.map((key) => {
+        const value = first.layoutLimits?.[key];
+        return (
+          <NumberField
+            key={key}
+            label={t(key.startsWith('min') ? 'layout.min' : 'layout.max')}
+            value={value ?? 0}
+            mixed={value === undefined}
+            min={0}
+            onCommit={(v) => set(key, v)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * 画框的自动布局：方向、间距、换行和行间距、内边距（左右、上下，可以四边分开）、3 × 3 的对齐小图和两端对齐、
+ * 宽高的尺寸方式（包住内容时可以设最小最大）。几个画框一起选中时显示第一个的，改的是改动的那一项
  */
 export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: readonly LayoutFrame[] }): ReactNode {
   const { t } = useTranslation();
@@ -69,6 +106,27 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
           onCommit={(v) => update('layout gap', () => ({ gap: v }))}
         />
       </div>
+      {horizontal && (
+        <div className="layout-row">
+          <label className="check-row" title={layout.sizing.h === 'hug' ? t('layout.wrapHugHint') : undefined}>
+            <input
+              type="checkbox"
+              checked={layout.wrap === true}
+              onChange={(event) => update('layout wrap', () => ({ wrap: event.target.checked ? true : undefined }))}
+            />
+            {t('layout.wrap')}
+          </label>
+          {layout.wrap && (
+            <NumberField
+              label={t('layout.rowGap')}
+              value={layout.rowGap ?? layout.gap}
+              min={0}
+              onCommit={(v) => update('layout row gap', () => ({ rowGap: v }))}
+            />
+          )}
+        </div>
+      )}
+      {horizontal && layout.wrap && layout.sizing.h === 'hug' && <p className="menu-hint">{t('layout.wrapHugHint')}</p>}
       <div className="layout-row">
         <div className="layout-align" role="group" aria-label={t('layout.align')}>
           {LAYOUT_ALIGN.map((row) =>
@@ -159,6 +217,8 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
           </label>
         ))}
       </div>
+      {layout.sizing.h === 'hug' && <LimitRow editor={editor} first={first} axis="h" />}
+      {layout.sizing.v === 'hug' && <LimitRow editor={editor} first={first} axis="v" />}
     </div>
   );
 }
@@ -211,6 +271,8 @@ export function ItemLayoutFields({ editor, nodes }: { editor: Editor; nodes: rea
           ))}
         </div>
       )}
+      {!ignored && sizing.h === 'fill' && <LimitRow editor={editor} first={first} axis="h" />}
+      {!ignored && sizing.v === 'fill' && <LimitRow editor={editor} first={first} axis="v" />}
       <label className="check-row">
         <input
           type="checkbox"

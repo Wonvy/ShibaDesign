@@ -1,4 +1,4 @@
-import type { AutoLayout, ItemLayoutSizing } from './auto-layout';
+import type { AutoLayout, ItemLayoutSizing, LayoutLimits } from './auto-layout';
 import type { Constraints } from './constraints';
 import type { CornerStyle } from './corners';
 import type { Effect } from './effects';
@@ -236,6 +236,11 @@ export interface BaseNode {
   layoutSizing?: ItemLayoutSizing;
   /** 在自动布局的画框里时不参与排列，照常按自己的位置放。省略表示参与 */
   layoutIgnore?: boolean;
+  /**
+   * 最小、最大宽高：在自动布局的画框里"填满"时不小于、不大于多少；自己是包住内容的自动布局画框时，自己的大小也按它夹住。
+   * 省略表示不限。见 auto-layout.ts
+   */
+  layoutLimits?: LayoutLimits;
   /** 导出设置（倍率、格式、后缀），"导出全部"时按它导出。省略表示没有。见 export-settings.ts */
   exports?: readonly ExportSetting[];
   /** 原型的交互：演示时点它跳到别的页。省略表示没有。见 interactions.ts */

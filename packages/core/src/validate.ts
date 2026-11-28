@@ -1,4 +1,4 @@
-import { isAutoLayout, isItemSizing } from './auto-layout';
+import { isAutoLayout, isItemSizing, isLayoutLimits } from './auto-layout';
 import { isConstraints } from './constraints';
 import { isEffectList } from './effects';
 import { isExportList } from './export-settings';
@@ -183,6 +183,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if (node.constraints !== undefined && !isConstraints(node.constraints)) fail('constraints');
   if (node.effects !== undefined && !isEffectList(node.effects)) fail('effects');
   if (node.layoutSizing !== undefined && !isItemSizing(node.layoutSizing)) fail('layoutSizing');
+  if (node.layoutLimits !== undefined && !isLayoutLimits(node.layoutLimits)) fail('layoutLimits');
   if (node.layoutIgnore !== undefined && typeof node.layoutIgnore !== 'boolean') fail('layoutIgnore');
   if (node.exports !== undefined && !isExportList(node.exports)) fail('exports');
   if (node.interactions !== undefined && !isInteractionList(node.interactions)) fail('interactions');

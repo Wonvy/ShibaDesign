@@ -226,3 +226,37 @@ describe('组件里的自动布局', () => {
     expect(pos(s, s.rects[2]!)).toEqual([70, 0]);
   });
 });
+
+describe('换行和最小最大宽高', () => {
+  it('宽度固定、开了换行：放不下的换到下一行，画框高度包住所有行；关掉换行回到一行', () => {
+    const s = wrapped();
+    // 子对象依次是 60、50、40 宽，间距 45
+    setLayout(s, s.frame, { wrap: true, rowGap: 6, sizing: { h: 'fixed', v: 'hug' } });
+    s.store.transact('narrow', (tx) => tx.update(s.frame, { size: [160, frameOf(s, s.frame).size[1]] }));
+    s.store.sealHistory();
+    // 60 + 45 + 50 = 155 ≤ 160，第三个换行
+    expect(pos(s, s.rects[1]!)).toEqual([0, 0]);
+    expect(pos(s, s.rects[2]!)).toEqual([105, 0]);
+    expect(pos(s, s.rects[0]!)).toEqual([0, 36]);
+    expect(frameOf(s, s.frame).size).toEqual([160, 30 + 6 + 40]);
+    setLayout(s, s.frame, { wrap: undefined });
+    expect(pos(s, s.rects[0]!)).toEqual([200, 0]);
+  });
+
+  it('填满的子对象按最小最大宽夹住，包住内容的画框按自己的最小宽撑开', () => {
+    const s = wrapped();
+    setLayout(s, s.frame, { sizing: { h: 'fixed', v: 'hug' } });
+    s.store.transact('fill', (tx) => {
+      tx.update(s.frame, { size: [400, 40] });
+      tx.update(s.rects[1]!, { layoutSizing: { h: 'fill', v: 'fixed' }, layoutLimits: { maxW: 100 } });
+    });
+    s.store.sealHistory();
+    // 剩下的 400 - 50 - 40 - 90 = 220 本来都给它，最大 100
+    expect(s.editor.geometry.localBounds(s.store.get(s.rects[1]!)!).w).toBeCloseTo(100, 6);
+
+    setLayout(s, s.frame, { sizing: { h: 'hug', v: 'hug' } });
+    s.store.transact('min', (tx) => tx.update(s.frame, { layoutLimits: { minW: 500 } }));
+    s.store.sealHistory();
+    expect(frameOf(s, s.frame).size[0]).toBe(500);
+  });
+});

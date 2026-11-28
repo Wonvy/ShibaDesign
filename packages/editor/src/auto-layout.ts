@@ -91,7 +91,13 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
   const textWidth = (node: TextNode): number => editor.textLayouts.get(node).width;
   const items: LayoutItem[] = children.map((child) => {
     const box = boxOf(editor, child);
-    return { id: child.id, width: box.w, height: box.h, sizing: child.layoutSizing ?? DEFAULT_ITEM_SIZING };
+    return {
+      id: child.id,
+      width: box.w,
+      height: box.h,
+      sizing: child.layoutSizing ?? DEFAULT_ITEM_SIZING,
+      limits: child.layoutLimits,
+    };
   });
   // 宽度变了的文字重新量高度
   const measure = (item: LayoutItem, width: number): number => {
@@ -99,7 +105,7 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
     if (node?.type !== 'text') return item.height;
     return editor.textLayouts.get({ ...node, size: [width, node.size[1]], sizing: 'fixed' }).height;
   };
-  const result = computeLayout(frame.size, frame.layout, items, measure);
+  const result = computeLayout(frame.size, frame.layout, items, measure, frame.layoutLimits);
   const resized = sizeChangedTo(frame.size, result.size);
   if (resized) tx.update(frameId, { size: result.size });
 
