@@ -13,7 +13,8 @@ import {
   isInstanceCopy,
   hasShapeStyle,
   imageHistogram,
-  stripeBands,
+  containerStripeBands,
+  squareGridLines,
   rectCenter,
   rectContainsPoint,
   slides,
@@ -811,10 +812,23 @@ export class Editor {
     for (const { node, world, grids } of this.layoutGridContainers()) {
       if (Math.abs(world[1]) > 1e-9 || Math.abs(world[2]) > 1e-9 || world[0] <= 0 || world[3] <= 0) continue;
       const range = this.geometry.worldBounds(node);
+      const padding = node.type === 'frame' && node.layout ? node.layout.padding : undefined;
       for (const grid of grids) {
-        if (grid.type === 'grid') continue;
+        if (grid.type === 'grid') {
+          // 方格：屏幕上每格不小于 8 像素时格线也吸（再密就吸得满处都是，没法用）
+          if (
+            grid.size * world[0] * this.camera.zoom < SQUARE_SNAP_MIN ||
+            grid.size * world[3] * this.camera.zoom < SQUARE_SNAP_MIN
+          )
+            continue;
+          for (const v of squareGridLines(grid.size, node.size[0]))
+            lines.push({ axis: 'x', value: world[4] + v * world[0], range });
+          for (const v of squareGridLines(grid.size, node.size[1]))
+            lines.push({ axis: 'y', value: world[5] + v * world[3], range });
+          continue;
+        }
         const columns = grid.type === 'columns';
-        for (const band of stripeBands(grid, columns ? node.size[0] : node.size[1])) {
+        for (const band of containerStripeBands(grid, node.size, padding)) {
           for (const edge of [band.start, band.start + band.size]) {
             lines.push({
               axis: columns ? 'x' : 'y',
@@ -1342,6 +1356,9 @@ export class Editor {
     this.listeners.clear();
   }
 }
+
+/** 方格网格的格线在屏幕上至少隔这么多像素才进吸附的候选 */
+const SQUARE_SNAP_MIN = 8;
 
 /** 拖动中的自动布局预览，见 Editor.layoutDrag */
 export interface LayoutDragPreview {

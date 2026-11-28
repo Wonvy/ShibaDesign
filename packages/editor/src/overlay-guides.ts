@@ -3,7 +3,8 @@ import {
   applyToPoint,
   clickInteraction,
   constraintGuides,
-  stripeBands,
+  containerStripeBands,
+  squareGridLines,
   toCssColor,
   transformRect,
   worldTransform,
@@ -105,11 +106,11 @@ export function drawLayoutGrids(ctx: CanvasRenderingContext2D, editor: Editor): 
         ctx.strokeStyle = `rgba(${rgb}, ${Math.min(1, a * 3)})`;
         ctx.lineWidth = 1 / scale;
         ctx.beginPath();
-        for (let x = grid.size; x < w; x += grid.size) {
+        for (const x of squareGridLines(grid.size, w)) {
           ctx.moveTo(x, 0);
           ctx.lineTo(x, h);
         }
-        for (let y = grid.size; y < h; y += grid.size) {
+        for (const y of squareGridLines(grid.size, h)) {
           ctx.moveTo(0, y);
           ctx.lineTo(w, y);
         }
@@ -118,7 +119,9 @@ export function drawLayoutGrids(ctx: CanvasRenderingContext2D, editor: Editor): 
       }
       ctx.fillStyle = `rgba(${rgb}, ${a})`;
       const columns = grid.type === 'columns';
-      for (const band of stripeBands(grid, columns ? w : h)) {
+      // 自动布局的画框：网格铺在内边距里面
+      const padding = node.type === 'frame' && node.layout ? node.layout.padding : undefined;
+      for (const band of containerStripeBands(grid, node.size, padding)) {
         if (columns) ctx.fillRect(band.start, 0, band.size, h);
         else ctx.fillRect(0, band.start, w, band.size);
       }

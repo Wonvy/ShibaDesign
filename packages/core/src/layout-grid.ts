@@ -63,6 +63,36 @@ export function stripeBands(grid: StripeGrid, length: number): { start: number; 
   return Array.from({ length: count }, (_, i) => ({ start: start + i * (size + gutter), size }));
 }
 
+/**
+ * 列（行）网格在容器里的每一条（容器的本地坐标）。自动布局的画框先按内边距让出四周，网格只铺在放内容的那一块
+ * （Figma 的做法，内边距改了网格跟着走）；别的容器按整个宽（高）
+ * @param padding 自动布局的内边距：上、右、下、左
+ */
+export function containerStripeBands(
+  grid: StripeGrid,
+  size: readonly [number, number],
+  padding?: readonly [number, number, number, number],
+): { start: number; size: number }[] {
+  const columns = grid.type === 'columns';
+  const length = columns ? size[0] : size[1];
+  if (!padding) return stripeBands(grid, length);
+  const [top, right, bottom, left] = padding;
+  const before = Math.max(0, columns ? left : top);
+  const after = Math.max(0, columns ? right : bottom);
+  return stripeBands(grid, Math.max(0, length - before - after)).map((band) => ({
+    start: band.start + before,
+    size: band.size,
+  }));
+}
+
+/** 方格网格的格线（容器本地坐标，不含 0 和边上），超过 limit 条时返回空（太密了，画也画不清、吸也没意义） */
+export function squareGridLines(cell: number, length: number, limit = 2000): number[] {
+  if (!(cell > 0) || length / cell > limit) return [];
+  const out: number[] = [];
+  for (let v = cell; v < length - 1e-9; v += cell) out.push(v);
+  return out;
+}
+
 function isColor(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false;
   const c = value as Record<string, unknown>;
