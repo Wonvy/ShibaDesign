@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   createNode,
+  isAutoLayout,
   rgba,
   solid,
   translation,
@@ -12,7 +13,8 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
-import { hitLayoutHandle, layoutAfterDrag, layoutHandles } from '../src';
+import { hitLayoutHandle, layoutAfterDrag, layoutHandles, layoutOrder } from '../src';
+import { layoutInsertion } from '../src/auto-layout';
 import { canvasKit, pointer, scene, type Scene } from './helpers';
 
 let ck: CanvasKit;
@@ -309,5 +311,42 @@ describe('在画布上拖间距和内边距', () => {
     dragTool(s, at, { x: at.x + 6, y: at.y }, { shift: true });
     expect(frameOf(s, s.frame).layout!.padding).toEqual([30, 30, 30, 30]);
     expect(layoutAfterDrag(frameOf(s, s.frame).layout!, left(), -100, false, false).padding[3]).toBe(0);
+  });
+});
+
+describe('前面的盖在上面', () => {
+  it('打开后排列顺序和层序反过来：层序最上面的排第一个；关掉恢复', () => {
+    const s = wrapped();
+    // 层序（从下到上）：rects[1]、rects[2]、rects[0]
+    const order = () => layoutOrder(s.store, s.frame).map((n) => n.id);
+    expect(order()).toEqual([s.rects[1], s.rects[2], s.rects[0]]);
+    setLayout(s, s.frame, { firstOnTop: true });
+    expect(order()).toEqual([s.rects[0], s.rects[2], s.rects[1]]);
+    // 层序最上面的（rects[0]，宽 40）排第一个
+    expect(pos(s, s.rects[0]!)).toEqual([0, 0]);
+    expect(pos(s, s.rects[2]!)).toEqual([40 + 45, 0]);
+    setLayout(s, s.frame, { firstOnTop: undefined });
+    expect(pos(s, s.rects[1]!)).toEqual([0, 0]);
+  });
+
+  it('拖进去插在两个之间时，层序也夹在它们之间（倒过来算）', () => {
+    const s = wrapped();
+    setLayout(s, s.frame, { firstOnTop: true });
+    const frame = frameOf(s, s.frame);
+    // 排列：rects[0]（0–40）、rects[2]（85–135）、rects[1]（180–240）；放在 60 处，插在 rects[0] 和 rects[2] 之间
+    const at = worldTransformOf(s, s.frame);
+    const slot = layoutInsertion(s.editor, frame.id, { x: at[4] + 60, y: at[5] + 10 }, new Set())!;
+    expect(slot.before).toBe(s.rects[0]);
+    expect(slot.after).toBe(s.rects[2]);
+    const index = (id: NodeId) => s.store.get(id)!.index;
+    // 层序：要比 rects[2] 高、比 rects[0] 低
+    expect(slot.index > index(s.rects[2]!) && slot.index < index(s.rects[0]!)).toBe(true);
+  });
+
+  it('文件里只能是布尔值', () => {
+    const s = wrapped();
+    const base = frameOf(s, s.frame).layout!;
+    expect(isAutoLayout({ ...base, firstOnTop: true })).toBe(true);
+    expect(isAutoLayout({ ...base, firstOnTop: 1 })).toBe(false);
   });
 });

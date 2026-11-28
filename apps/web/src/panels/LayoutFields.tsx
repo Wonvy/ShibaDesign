@@ -102,7 +102,7 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
         <NumberField
           label={t('layout.gap')}
           value={layout.gap}
-          min={0}
+          min={-10000}
           onCommit={(v) => update('layout gap', () => ({ gap: v }))}
         />
       </div>
@@ -155,6 +155,16 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
             }
           />
           {t('layout.spaceBetween')}
+        </label>
+        <label className="check-row" title={t('layout.firstOnTopHint')}>
+          <input
+            type="checkbox"
+            checked={layout.firstOnTop === true}
+            onChange={(event) =>
+              update('layout stacking', () => ({ firstOnTop: event.target.checked ? true : undefined }))
+            }
+          />
+          {t('layout.firstOnTop')}
         </label>
       </div>
       <div className="layout-row">

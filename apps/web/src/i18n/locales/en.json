@@ -810,7 +810,9 @@
       "pos_end_center": "middle right",
       "pos_start_end": "bottom left",
       "pos_center_end": "bottom center",
-      "pos_end_end": "bottom right"
+      "pos_end_end": "bottom right",
+      "firstOnTop": "First on top",
+      "firstOnTopHint": "Earlier items overlap later ones (for overlapping avatar stacks)"
     },
     "layoutText": {
       "title": "Title",
@@ -1209,7 +1211,8 @@
       "star_ratio": "Star ratio",
       "swap_instance": "Swap component",
       "text_auto_space": "CJK–Latin spacing",
-      "text_sizing": "Text box width"
+      "text_sizing": "Text box width",
+      "layout_stacking": "Auto layout stacking"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

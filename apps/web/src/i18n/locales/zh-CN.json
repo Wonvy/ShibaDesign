@@ -810,7 +810,9 @@
       "pos_end_center": "右中",
       "pos_start_end": "左下",
       "pos_center_end": "下中",
-      "pos_end_end": "右下"
+      "pos_end_end": "右下",
+      "firstOnTop": "前面的盖在上面",
+      "firstOnTopHint": "排在前面的压在后面的上面（做互相压着的头像列表时用）"
     },
     "layoutText": {
       "title": "标题",
@@ -1209,7 +1211,8 @@
       "star_ratio": "星形内径",
       "swap_instance": "换主组件",
       "text_auto_space": "中英文自动间距",
-      "text_sizing": "文本框宽度"
+      "text_sizing": "文本框宽度",
+      "layout_stacking": "自动布局的层叠顺序"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

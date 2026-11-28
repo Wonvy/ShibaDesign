@@ -18,7 +18,7 @@ import {
   type SceneNode,
   type Transaction,
 } from '@shiba/core';
-import { flowChildren, layoutInsertion } from './auto-layout';
+import { layoutInsertion, layoutOrder } from './auto-layout';
 import type { Editor } from './editor';
 
 /** 工具和命令共用的文档操作。都在调用方的事务里执行 */
@@ -95,7 +95,7 @@ function sameSlot(
   slot: { before: NodeId | null; after: NodeId | null },
   moving: ReadonlySet<NodeId>,
 ): boolean {
-  const siblings = flowChildren(store, node.parent!).filter((c) => c.id === node.id || !moving.has(c.id));
+  const siblings = layoutOrder(store, node.parent!).filter((c) => c.id === node.id || !moving.has(c.id));
   const i = siblings.findIndex((c) => c.id === node.id);
   return (siblings[i - 1]?.id ?? null) === slot.before && (siblings[i + 1]?.id ?? null) === slot.after;
 }

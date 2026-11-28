@@ -40,6 +40,15 @@ export function flowChildren(store: DocStore, frameId: NodeId): SceneNode[] {
   return store.children(frameId).filter((c) => c.visible && !c.layoutIgnore);
 }
 
+/**
+ * 参与排列的子对象，按排列的顺序：平常就是层序（前面的在下层）；画框设了"排在前面的盖在上面"时反过来
+ */
+export function layoutOrder(store: DocStore, frameId: NodeId): SceneNode[] {
+  const kids = flowChildren(store, frameId);
+  const frame = store.get(frameId);
+  return frame?.type === 'frame' && frame.layout?.firstOnTop ? [...kids].reverse() : kids;
+}
+
 /** 子对象在画框坐标里的外框 */
 function boxOf(editor: Editor, node: SceneNode): Rect {
   return transformRect(node.transform, editor.geometry.localBounds(node));
@@ -87,7 +96,7 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
   const { store } = editor;
   const frame = tx.get(frameId);
   if (!isLayoutFrame(frame) || editor.layoutPaused.has(frameId)) return false;
-  const children = flowChildren(store, frameId);
+  const children = layoutOrder(store, frameId);
   const textWidth = (node: TextNode): number => editor.textLayouts.get(node).width;
   const items: LayoutItem[] = children.map((child) => {
     const box = boxOf(editor, child);
@@ -214,7 +223,7 @@ export function layoutInsertion(
   if (!inverse) return null;
   const [px, py] = applyToPoint(inverse, world.x, world.y);
   const horizontal = frame.layout.direction === 'horizontal';
-  const siblings = flowChildren(store, frameId).filter((c) => !moving.has(c.id));
+  const siblings = layoutOrder(store, frameId).filter((c) => !moving.has(c.id));
   const boxes = siblings.map((c) => boxOf(editor, c));
   const main = (b: Rect) => (horizontal ? { start: b.x, end: b.x + b.w } : { start: b.y, end: b.y + b.h });
   const p = horizontal ? px : py;
@@ -222,7 +231,10 @@ export function layoutInsertion(
   if (i < 0) i = siblings.length;
   const before = siblings[i - 1] ?? null;
   const after = siblings[i] ?? null;
-  const index = keyBetween(before?.index ?? null, after?.index ?? null);
+  // 层序索引：平常排在前面的层序也在前；"排在前面的盖在上面"时反过来
+  const index = frame.layout.firstOnTop
+    ? keyBetween(after?.index ?? null, before?.index ?? null)
+    : keyBetween(before?.index ?? null, after?.index ?? null);
   const gap = frame.layout.gap;
   const [top, right, bottom, left] = frame.layout.padding;
   let at: number;

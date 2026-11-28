@@ -42,6 +42,11 @@ export interface AutoLayout {
   wrap?: boolean;
   /** 换行时行和行之间的距离。省略时和 gap 一样 */
   rowGap?: number;
+  /**
+   * 排在前面的盖在上面（Figma 的"First on top"，做互相压着的头像列表用）：排列的顺序和层序反过来，
+   * 层序最上面的排第一个。省略时排在前面的在下层
+   */
+  firstOnTop?: boolean;
 }
 
 /** 最小、最大宽高：填满的子对象、包住内容的画框不小于、不大于多少。都是可选的，最小优先（和 CSS 一样） */
@@ -110,7 +115,8 @@ export function computeLayout(
   const padMainEnd = horizontal ? right : bottom;
   const padCrossStart = horizontal ? top : left;
   const padCrossEnd = horizontal ? bottom : right;
-  const gap = Math.max(0, layout.gap);
+  // 间距可以是负的：相邻的互相压着（头像列表）
+  const gap = layout.gap;
   // 包住内容的方向上"填满"没有意义（画框的大小反过来由内容决定），按固定算
   const fillMain = (item: LayoutItem) => !mainHug && (horizontal ? item.sizing.h : item.sizing.v) === 'fill';
   const fillCross = (item: LayoutItem) => !crossHug && (horizontal ? item.sizing.v : item.sizing.h) === 'fill';
@@ -236,7 +242,8 @@ function computeWrapped(
   frameLimits?: LayoutLimits,
 ): LayoutResult {
   const [top, right, bottom, left] = layout.padding;
-  const gap = Math.max(0, layout.gap);
+  // 间距可以是负的：相邻的互相压着（头像列表）
+  const gap = layout.gap;
   const rowGap = Math.max(0, layout.rowGap ?? layout.gap);
   const innerW = Math.max(0, size[0] - left - right);
   const rows: { items: LayoutItem[]; width: number; height: number }[] = [];
@@ -333,6 +340,7 @@ export function isAutoLayout(value: unknown): value is AutoLayout {
     (sizing.h === 'fixed' || sizing.h === 'hug') &&
     (sizing.v === 'fixed' || sizing.v === 'hug') &&
     (l.wrap === undefined || typeof l.wrap === 'boolean') &&
+    (l.firstOnTop === undefined || typeof l.firstOnTop === 'boolean') &&
     (l.rowGap === undefined || finite(l.rowGap))
   );
 }

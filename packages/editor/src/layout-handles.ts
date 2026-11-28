@@ -10,7 +10,7 @@ import {
   type Point,
   type Rect,
 } from '@shiba/core';
-import { flowChildren } from './auto-layout';
+import { layoutOrder } from './auto-layout';
 import type { Editor } from './editor';
 import { drawPill } from './overlay-guides';
 
@@ -72,7 +72,7 @@ export function layoutHandles(editor: Editor): LayoutHandle[] {
   // 两端对齐时间距是算出来的，换行时间距有两种，这两种情况只调内边距
   if (layout.justify !== 'spaceBetween' && !wraps(layout)) {
     const horizontal = layout.direction === 'horizontal';
-    const boxes = flowChildren(editor.store, frame.id).map((c) =>
+    const boxes = layoutOrder(editor.store, frame.id).map((c) =>
       transformRect(c.transform, editor.geometry.localBounds(c)),
     );
     for (let i = 1; i < boxes.length; i++) {
@@ -135,7 +135,7 @@ export function hitLayoutHandle(editor: Editor, x: number, y: number): LayoutHan
 }
 
 /**
- * 拖柄拖了 delta（画框坐标，沿拖柄的方向）之后的自动布局。间距：往后拖变大；内边距：往里拖变大。取整，不小于 0
+ * 拖柄拖了 delta（画框坐标，沿拖柄的方向）之后的自动布局。间距：往后拖变大，可以是负的；内边距：往里拖变大，不小于 0。取整
  * @param both Alt：对边一起改
  * @param all Shift：四边一起改
  */
@@ -146,7 +146,8 @@ export function layoutAfterDrag(
   both: boolean,
   all: boolean,
 ): AutoLayout {
-  if (handle.kind === 'gap') return { ...original, gap: Math.max(0, Math.round(original.gap + delta)) };
+  // 间距可以拖成负的（互相压着），内边距不小于 0
+  if (handle.kind === 'gap') return { ...original, gap: Math.round(original.gap + delta) };
   const inward = handle.side === 0 || handle.side === 3 ? delta : -delta;
   const value = Math.max(0, Math.round(original.padding[handle.side] + inward));
   const padding = [...original.padding] as [number, number, number, number];

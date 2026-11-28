@@ -179,3 +179,12 @@ describe('最小、最大宽高', () => {
     expect(isLayoutLimits({ width: 10 })).toBe(false);
   });
 });
+
+describe('负的间距', () => {
+  it('间距是负的时相邻的互相压着，包住内容的画框跟着变窄', () => {
+    const r = computeLayout([300, 100], layout({ gap: -10, sizing: { h: 'hug', v: 'hug' } }), items);
+    expect(r.boxes.get('b')!.x).toBe(20 + 40 - 10);
+    expect(r.boxes.get('c')!.x).toBe(20 + 40 - 10 + 60 - 10);
+    expect(r.size[0]).toBe(20 + 40 + 60 + 20 - 20 + 20);
+  });
+});

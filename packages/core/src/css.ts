@@ -100,7 +100,7 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
         add('row-gap', px(rowGap));
         if (l.justify !== 'spaceBetween') add('column-gap', px(l.gap));
       }
-    } else if (l.justify !== 'spaceBetween') add('gap', px(l.gap));
+    } else if (l.justify !== 'spaceBetween') add('gap', px(Math.max(0, l.gap)));
     const [top, right, bottom, left] = l.padding;
     if (top || right || bottom || left) {
       add(
