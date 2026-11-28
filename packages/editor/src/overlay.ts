@@ -156,7 +156,8 @@ export class Overlay {
       if (Math.abs(x - p.x) <= HANDLE_HIT && Math.abs(y - p.y) <= HANDLE_HIT) return { kind: 'resize', handle };
     }
     if (frame.rotate && Math.hypot(x - frame.rotate.x, y - frame.rotate.y) <= ROTATE_HIT) return { kind: 'rotate' };
-    if (frame.rotate && !insidePolygon(frame.corners, x, y)) {
+    // 角外侧的旋转感应区让给名字标签：页面上的画框能旋转，缩得很小时名字就落在左上角的感应区里，拖名字应该是挪动
+    if (frame.rotate && !insidePolygon(frame.corners, x, y) && !this.hitArtboardLabel(x, y)) {
       for (const corner of frame.corners) {
         const distance = Math.hypot(x - corner.x, y - corner.y);
         if (distance > HANDLE_HIT && distance <= ROTATE_CORNER_ZONE) return { kind: 'rotate' };
@@ -278,7 +279,9 @@ export class Overlay {
     const selected = new Set(editor.selection);
     ctx.font = LABEL_FONT;
     ctx.textBaseline = 'bottom';
-    for (const board of artboards(editor.store)) {
+    // 画板，以及直接放在页面上的画框（顶层画框，Figma 也在它们左上角写名字）：名字画在左上角上面，点名字选中、拖名字挪动
+    const topFrames = editor.store.children(editor.store.root.id).filter((n) => n.type === 'frame');
+    for (const board of [...artboards(editor.store), ...topFrames]) {
       if (!board.visible) continue;
       const rect = this.toScreen(editor.geometry.worldBounds(board));
       const text = editor.labelOf(board);

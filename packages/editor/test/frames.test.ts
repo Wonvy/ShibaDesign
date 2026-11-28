@@ -196,3 +196,42 @@ describe('对齐到画框', () => {
     expect(s.store.get(s.rects[1]!)?.transform[5]).toBe(160);
   });
 });
+
+describe('画框的补充', () => {
+  it('嵌套的画框里拖东西：吸附的候选有它所在的画框和外面每一层画框的边和中线', () => {
+    const s = scene(ck);
+    const outer = addFrame(s);
+    s.editor.setTool('frame');
+    drag(s, { x: 450, y: 250 }, { x: 550, y: 330 });
+    const inner = s.editor.selection[0]!;
+    expect(s.store.get(inner)?.parent).toBe(outer);
+    s.editor.setTool('rect');
+    drag(s, { x: 460, y: 260 }, { x: 480, y: 280 });
+    const rect = s.editor.selection[0]!;
+    expect(s.store.get(rect)?.parent).toBe(inner);
+
+    const { xs, ys } = s.editor.snapTargets([rect]);
+    const xValues = xs.map((e) => e.value);
+    const yValues = ys.map((e) => e.value);
+    // 里层画框的左、中、右和上、中、下
+    expect(xValues).toEqual(expect.arrayContaining([450, 500, 550]));
+    expect(yValues).toEqual(expect.arrayContaining([250, 290, 330]));
+    // 外层画框
+    expect(xValues).toEqual(expect.arrayContaining([400, 550, 700]));
+  });
+
+  it('编组里的画框也能当放进去的目标：在里面画的形状放进画框；拖的编组不会放进它自己里面的画框', () => {
+    const s = scene(ck);
+    const frame = addFrame(s);
+    s.editor.select([frame, s.rects[0]!]);
+    s.editor.commands.run('group.create');
+    const group = s.editor.selection[0]!;
+    expect(s.store.get(frame)?.parent).toBe(group);
+    expect(s.editor.containerAt({ x: 500, y: 300 }).id).toBe(frame);
+    s.editor.setTool('rect');
+    drag(s, { x: 450, y: 250 }, { x: 500, y: 300 });
+    expect(s.store.get(s.editor.selection[0]!)?.parent).toBe(frame);
+    // 拖的就是这个编组时，它里面的画框不算
+    expect(s.editor.containerAt({ x: 500, y: 300 }, new Set([group])).id).toBe(s.board);
+  });
+});

@@ -650,6 +650,9 @@ export class Editor {
     const label = this.overlay?.hitArtboardLabel(x, y);
     if (label) {
       this.select([label]);
+      // 页面上的画框也有名字标签，它的菜单是对象的菜单
+      if (this.store.get(label)?.type === 'frame')
+        return { target: { kind: 'object', ids: [label], hit: label }, world, stack };
       return { target: { kind: 'artboard', id: label }, world, stack };
     }
     const picked = this.pick(world);
@@ -751,10 +754,15 @@ export class Editor {
         rects.push(this.geometry.worldBounds(node));
       };
       this.selectableNodes().forEach(consider);
-      // 在编组里挪成员时，同一个组里的其他成员也是候选
+      // 在编组、画框里挪成员时，同一个组（画框）里的其他成员也是候选；外面套着的每一层编组、画框的边和中线也是，
+      // 嵌套的画框里的东西也能吸到外层画框的边
       for (const id of skip) {
         const parent = store.get(store.get(id)?.parent ?? '');
         if (parent && parent.type !== 'page' && parent.type !== 'artboard') store.children(parent.id).forEach(consider);
+        for (const outer of ancestors(store, id)) {
+          if (outer.type === 'page' || outer.type === 'artboard') break;
+          consider(outer);
+        }
       }
       const visibleBoards =
         this.state.viewMode === 'slides' ? (this.activeArtboard ? [this.activeArtboard] : []) : artboards(store);
@@ -951,13 +959,22 @@ export class Editor {
     return this.frameAt(container.id, world, exclude) ?? container;
   }
 
-  /** 容器里这一点下面最上层的画框，再往里找它里面的画框。看不见、锁定的、组件实例里的不算 */
+  /**
+   * 容器里这一点下面最上层的画框，再往里找它里面的画框。看不见、锁定的、组件实例里的不算。
+   * 编组本身不收东西，但会往编组里面找：编组里的画框也能放东西进去
+   */
   private frameAt(containerId: NodeId, world: Point, exclude?: ReadonlySet<NodeId>): SceneNode | null {
     const kids = this.store.children(containerId);
     for (let i = kids.length - 1; i >= 0; i--) {
       const child = kids[i]!;
-      if (child.type !== 'frame' || !child.visible || child.locked || isInstanceCopy(child)) continue;
-      if (exclude?.has(child.id)) continue;
+      // 拖的就是它（或者它在拖的编组里）：不能放进自己里面
+      if (exclude?.has(child.id) || !child.visible || child.locked || isInstanceCopy(child)) continue;
+      if (child.type === 'group') {
+        const inner = this.frameAt(child.id, world, exclude);
+        if (inner) return inner;
+        continue;
+      }
+      if (child.type !== 'frame') continue;
       const inverse = invert(worldTransform(this.store, child.id));
       if (!inverse) continue;
       const [x, y] = applyToPoint(inverse, world.x, world.y);
