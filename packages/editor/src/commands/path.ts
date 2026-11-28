@@ -12,6 +12,7 @@ import {
   keysBetween,
   multiply,
   nextSeq,
+  rebaseGradient,
   solid,
   sortByZOrder,
   strokeAlignOf,
@@ -104,6 +105,11 @@ function pathNode(
   });
 }
 
+/** pathNode 做出来的路径在原节点本地坐标里占的范围（它的变换只有平移） */
+function partBox(part: PathNode): { x: number; y: number; w: number; h: number } {
+  return { x: part.transform[4], y: part.transform[5], w: part.size[0], h: part.size[1] };
+}
+
 /**
  * 用新的内容换掉一个节点。id、lineageId、名字、父节点、层位、不透明度、混合模式、显示和锁定都沿用原来的。
  * 只有一样东西时直接换成它；好几样时换成一个编组，按顺序从下到上放在组里。
@@ -158,6 +164,11 @@ export const outlineStroke: Command = {
       if (!outline) continue;
       const stroke = pathNode(editor, outline, IDENTITY, { fill: solid(node.stroke!.color), stroke: null });
       outline.delete();
+      // 渐变描边：变成的路径用同一个渐变填，换成按新路径的外框记，画出来的位置不变
+      const gradient = node.stroke!.gradient;
+      if (stroke && gradient) {
+        stroke.fill = rebaseGradient(gradient, editor.geometry.localBounds(node), partBox(stroke));
+      }
       if (stroke) plans.push({ node, stroke });
     }
     if (plans.length === 0) return;
@@ -299,9 +310,13 @@ export function replaceTextWithOutlines(
   const plans: { node: TextNode; parts: PathNode[] }[] = [];
   for (const [node, list] of outlines) {
     if (store.get(node.id) !== node) continue;
+    // 渐变文字：每条路径都用这个渐变填，换成按路径自己的外框记（原来按文本框记），画出来的位置不变
+    const gradient = node.fillGradient;
+    const textBox = editor.geometry.localBounds(node);
     const parts = list
       .map(({ color, path }) => pathNode(editor, path, IDENTITY, { fill: solid(color), stroke: null }))
-      .filter((part): part is PathNode => part !== null);
+      .filter((part): part is PathNode => part !== null)
+      .map((part) => (gradient ? { ...part, fill: rebaseGradient(gradient, textBox, partBox(part)) } : part));
     if (parts.length > 0) plans.push({ node, parts });
   }
   if (plans.length === 0) return [];

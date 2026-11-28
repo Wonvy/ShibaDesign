@@ -201,6 +201,32 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
       mergeKey,
     );
 
+  /** 选中的每个节点按自己的外框算出新的描边渐变 */
+  const updateStrokeGradient = (next: (fill: GradientFill, bounds: Rect) => GradientFill, mergeKey?: string): void =>
+    editor.updateSelection(
+      'stroke',
+      (node) =>
+        hasShapeStyle(node) && node.stroke?.gradient
+          ? { stroke: { ...node.stroke, gradient: next(node.stroke.gradient, editor.geometry.localBounds(node)) } }
+          : null,
+      mergeKey,
+    );
+
+  /** 描边换成渐变（从描边的颜色生成）或者换回纯色（回到原来的颜色） */
+  const switchStroke = (kind: 'solid' | 'gradient'): void => {
+    editor.updateSelection('stroke', (node) => {
+      if (!hasShapeStyle(node) || !node.stroke) return null;
+      if (kind === 'solid') {
+        const { gradient: _gradient, ...rest } = node.stroke;
+        return { stroke: rest };
+      }
+      if (node.stroke.gradient) return null;
+      const bounds = editor.geometry.localBounds(node);
+      return { stroke: { ...node.stroke, gradient: defaultGradient(node.stroke.color, 'linear', bounds.w, bounds.h) } };
+    });
+    seal();
+  };
+
   /** 换填充的种类：纯色和渐变之间互换时保留颜色，换成图片时先选图片 */
   const switchFill = (kind: FillKind): void => {
     if (kind === fill?.type) return;
@@ -337,16 +363,20 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
           <div className="prop-controls">
             {stroke ? (
               <>
-                <ColorStyleField
-                  editor={editor}
-                  target="stroke"
-                  label={t('prop.stroke')}
-                  value={stroke.color}
-                  alpha
-                  linked={stroke.colorStyle}
-                  onChange={(c) => patchStroke({ color: c }, 'stroke-color')}
-                  onCommit={seal}
-                />
+                <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.stroke')}>
+                  {(['solid', 'gradient'] as const).map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      role="radio"
+                      aria-checked={(stroke.gradient ? 'gradient' : 'solid') === kind}
+                      className={(stroke.gradient ? 'gradient' : 'solid') === kind ? 'is-active' : ''}
+                      onClick={() => switchStroke(kind)}
+                    >
+                      {t(FILL_LABELS[kind])}
+                    </button>
+                  ))}
+                </div>
                 <IconButton
                   title={t('prop.remove')}
                   onClick={() => {
@@ -369,6 +399,36 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
               </IconButton>
             )}
           </div>
+        </div>
+      )}
+
+      {stroke && !stroke.gradient && (
+        <div className="prop-row">
+          <span className="prop-label" />
+          <div className="prop-controls">
+            <ColorStyleField
+              editor={editor}
+              target="stroke"
+              label={t('prop.stroke')}
+              value={stroke.color}
+              alpha
+              linked={stroke.colorStyle}
+              onChange={(c) => patchStroke({ color: c }, 'stroke-color')}
+              onCommit={seal}
+            />
+          </div>
+        </div>
+      )}
+
+      {stroke?.gradient && strokable[0] && (
+        <div className="prop-row">
+          <span className="prop-label" />
+          <GradientEditor
+            fill={stroke.gradient}
+            bounds={editor.geometry.localBounds(strokable[0])}
+            update={updateStrokeGradient}
+            seal={seal}
+          />
         </div>
       )}
 

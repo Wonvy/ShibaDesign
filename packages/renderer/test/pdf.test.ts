@@ -954,3 +954,56 @@ describe('导出 PDF：角度渐变', () => {
     expect(colors.some((c) => c.b > 0.98 && c.r < 0.02)).toBe(true);
   });
 });
+
+describe('导出 PDF：渐变文字和渐变描边', () => {
+  const redToBlue = {
+    type: 'gradient' as const,
+    kind: 'linear' as const,
+    start: { x: 0, y: 0.5 },
+    end: { x: 1, y: 0.5 },
+    stops: [
+      { offset: 0, color: rgba(1, 0, 0) },
+      { offset: 1, color: rgba(0, 0, 1) },
+    ],
+  };
+
+  it('渐变文字：字只当裁剪、再用渐变铺满，字还能复制；读回来还是一段渐变文字，没有多出一块渐变的矩形', async () => {
+    const env = setup();
+    text(env, 'Gradient 渐变', { fillGradient: redToBlue });
+    const { bytes, textContent } = await exportAndOpen(env);
+    expect(textContent).toBe('Gradient 渐变');
+    const back = await reimport(bytes);
+    expect(back.items.map((n) => n.type)).toEqual(['text']);
+    const node = back.items[0] as TextNode;
+    expect(node.text).toBe('Gradient 渐变');
+    expect(node.fillGradient?.kind).toBe('linear');
+    expect(node.fillGradient?.stops.map((s) => s.color)).toEqual([rgba(1, 0, 0), rgba(0, 0, 1)]);
+    // 按文本框记：起点在左边、终点在右边（读回来的文本框和导出时的差一点）
+    expect(node.fillGradient!.start.x).toBeCloseTo(0, 1);
+    expect(node.fillGradient!.end.x).toBeCloseTo(1, 1);
+  });
+
+  it('渐变描边：描边算成形状用渐变填，读回来是一块渐变填充的形状', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 40, 40],
+        size: [200, 100],
+        cornerRadius: 0,
+        fill: null,
+        stroke: { color: rgba(0.5, 0, 0.5), width: 10, gradient: redToBlue },
+      }),
+    );
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+    const shapes = back.items.filter((n) => 'fill' in n && n.fill?.type === 'gradient');
+    expect(shapes).toHaveLength(1);
+    const fill = (shapes[0] as Extract<SceneNode, { type: 'path' }>).fill as typeof redToBlue;
+    expect(fill.stops.map((s) => s.color)).toEqual([rgba(1, 0, 0), rgba(0, 0, 1)]);
+    // 描边那一圈比矩形宽出半个线宽：渐变还是从矩形的左边到右边
+    const node = shapes[0]!;
+    expect(node.transform[4] + fill.start.x * node.size[0]).toBeCloseTo(40, 0);
+    expect(node.transform[4] + fill.end.x * node.size[0]).toBeCloseTo(240, 0);
+  });
+});

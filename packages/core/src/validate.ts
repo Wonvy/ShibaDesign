@@ -200,10 +200,8 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if ('stroke' in node && node.stroke !== null) {
     const stroke = node.stroke;
     if (!isObject(stroke) || !isColor(stroke.color) || !isFiniteNumber(stroke.width)) fail('stroke');
-    const { dash, dashOffset, cap, join, miterLimit, align, colorStyle, arrowStart, arrowEnd } = stroke as Record<
-      string,
-      unknown
-    >;
+    const { dash, dashOffset, cap, join, miterLimit, align, colorStyle, arrowStart, arrowEnd, gradient } =
+      stroke as Record<string, unknown>;
     const isArrow = (v: unknown): boolean => v === undefined || (ARROW_HEADS as readonly unknown[]).includes(v);
     if (!isArrow(arrowStart) || !isArrow(arrowEnd)) fail('stroke');
     if (
@@ -223,7 +221,8 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
           (miterLimit as number) <= MAX_MITER_LIMIT
         )) ||
       (align !== undefined && !(STROKE_ALIGNS as readonly unknown[]).includes(align)) ||
-      (colorStyle !== undefined && typeof colorStyle !== 'string')
+      (colorStyle !== undefined && typeof colorStyle !== 'string') ||
+      (gradient !== undefined && !(isFill(gradient) && (gradient as { type: unknown }).type === 'gradient'))
     ) {
       fail('stroke');
     }
@@ -303,6 +302,12 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.paragraphs !== undefined && !isParagraphs(node.paragraphs, node.text as string)) fail('paragraphs');
       if (node.autoSpace !== undefined && typeof node.autoSpace !== 'boolean') fail('autoSpace');
       if (node.appearance !== undefined && !isAppearance(node.appearance)) fail('appearance');
+      if (
+        node.fillGradient !== undefined &&
+        !(isFill(node.fillGradient) && (node.fillGradient as { type: unknown }).type === 'gradient')
+      ) {
+        fail('fillGradient');
+      }
       break;
     }
   }

@@ -146,7 +146,10 @@ export function swiftUICode(node: SceneNode, context: CssContext): string[] {
         `.multilineTextAlignment(.${node.align === 'right' ? 'trailing' : node.align === 'center' ? 'center' : 'leading'})`,
       );
     }
-    if (node.fill?.type === 'solid') mod(`.foregroundStyle(${swiftColor(node.fill.color)})`);
+    // 渐变文字：foregroundStyle 也能用渐变
+    const textGradient = node.fillGradient ? swiftFill(node.fillGradient, w, h) : null;
+    if (textGradient) mod(`.foregroundStyle(${textGradient})`);
+    else if (node.fill?.type === 'solid') mod(`.foregroundStyle(${swiftColor(node.fill.color)})`);
     mod(
       `.frame(width: ${round(w)}, alignment: .${node.align === 'right' ? 'trailing' : node.align === 'center' ? 'center' : 'leading'})`,
     );
@@ -213,7 +216,9 @@ export function swiftUICode(node: SceneNode, context: CssContext): string[] {
     const method = align === 'inside' ? 'strokeBorder' : 'stroke';
     const shapeForStroke =
       shape === 'Rectangle()' || shape.startsWith('RoundedRectangle') || shape === 'Ellipse()' ? shape : 'Rectangle()';
-    mod(`.overlay(${shapeForStroke}.${method}(${swiftColor(color)}, ${style}))`);
+    // 渐变描边：stroke 也能用渐变（相对位置按节点的大小，和填充的渐变一样）
+    const paint = (node.stroke.gradient && swiftFill(node.stroke.gradient, w, h)) || swiftColor(color);
+    mod(`.overlay(${shapeForStroke}.${method}(${paint}, ${style}))`);
     if (align === 'outside')
       lines.push('    // 外侧描边：SwiftUI 没有，按居中画；要完全一样可以把形状放大描边宽度的一半');
   }
@@ -337,7 +342,9 @@ export function composeCode(node: SceneNode, context: CssContext): string[] {
     } else notes.push('// 图片填充：用 Image(painterResource(…), contentScale = ContentScale.Crop) 放在里面');
   }
   if ('stroke' in node && node.stroke && node.stroke.width > 0 && node.type !== 'path') {
-    add(`.border(${round(node.stroke.width)}.dp, ${composeColor(node.stroke.color)}, ${shape})`);
+    // 渐变描边：border 也能用 Brush
+    const brush = node.stroke.gradient ? composeBrush(node.stroke.gradient, w, h) : null;
+    add(`.border(${round(node.stroke.width)}.dp, ${brush ?? composeColor(node.stroke.color)}, ${shape})`);
     if (node.stroke.dash && node.stroke.dash.length > 0)
       notes.push('// 虚线描边：border 画不了，要在 drawBehind 里用 PathEffect.dashPathEffect 画');
     if (strokeAlignOf(node) !== 'inside')
@@ -384,7 +391,12 @@ export function composeCode(node: SceneNode, context: CssContext): string[] {
         `lineHeight = ${round(s.lineHeight * s.fontSize)}.sp`,
         decoration ? `textDecoration = ${decoration}` : '',
         align ? `textAlign = TextAlign.${align}` : '',
-        node.fill?.type === 'solid' ? `color = ${composeColor(node.fill.color)}` : '',
+        // 渐变文字：TextStyle 有 brush
+        node.fillGradient
+          ? `brush = ${composeBrush(node.fillGradient, w, h)}`
+          : node.fill?.type === 'solid'
+            ? `color = ${composeColor(node.fill.color)}`
+            : '',
       ]),
     );
   } else if (node.type === 'frame' && node.layout) {

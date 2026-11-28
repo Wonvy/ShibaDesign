@@ -112,6 +112,11 @@ interface State {
   lineJoin: number;
   /** 尖角的斜接限制，PDF 的默认值是 10 */
   miterLimit: number;
+  /**
+   * 裁剪是用"只当裁剪"的字（7 Tr）做的：那几行字。接着用渐变铺满（sh）时，它们就是渐变文字
+   * （我们自己导出渐变文字就是这样写的），见 shadingFill
+   */
+  clipText?: PdfTextItem[];
   softMask: boolean;
   /** 软蒙版画出来的内容。只有"一个灰度渐变"这种能还原成渐变透明度的蒙版才用得上 */
   mask: PdfSoftMask | null;
@@ -328,6 +333,7 @@ function sameStroke(a: PdfStroke | null, b: PdfStroke | null): boolean {
     Math.abs(a.width - b.width) < 1e-4 &&
     a.cap === b.cap &&
     a.join === b.join &&
+    a.gradient === b.gradient &&
     (a.miterLimit ?? DEFAULT_MITER_LIMIT) === (b.miterLimit ?? DEFAULT_MITER_LIMIT) &&
     dashA.length === dashB.length &&
     dashA.every((v, i) => Math.abs(v - dashB[i]!) < 1e-4) &&
@@ -366,6 +372,8 @@ class Interpreter {
   private hidden = 0;
   private pendingClip: 'nonzero' | 'evenodd' | null = null;
   private textClip = false;
+  /** 这一段文字（BT 到 ET）里"只当裁剪"的那些行，ET 时挂到图形状态上 */
+  private clipTextItems: PdfTextItem[] = [];
   private depth = 0;
   private readonly issues = emptyIssues();
   private readonly handlers: (((args: Args) => void) | undefined)[] = [];
@@ -495,7 +503,9 @@ class Interpreter {
     on('endText', () => {
       // 用文字轮廓做裁剪：没法用一个矩形表达，只能记下"这里有个说不清形状的裁剪"
       if (this.textClip) this.state.clip = { ...(this.state.clip ?? this.pageBox()), exact: false };
+      if (this.textClip && this.clipTextItems.length > 0) this.state.clipText = this.clipTextItems;
       this.textClip = false;
+      this.clipTextItems = [];
     });
     on('setCharSpacing', (a) => (this.state.charSpacing = Number(a[0]) || 0));
     on('setWordSpacing', (a) => (this.state.wordSpacing = Number(a[0]) || 0));
@@ -751,7 +761,9 @@ class Interpreter {
       this.issues.patterns++;
       return null;
     }
-    if (stroke.kind === 'gradient') this.issues.gradients++;
+    // 渐变描边能还原成渐变描边；还原不了的（解析不出渐变）按平均色，计入没还原的
+    const gradient = stroke.kind === 'gradient' && stroke.gradient ? withAlpha(stroke.gradient, strokeAlpha) : null;
+    if (stroke.kind === 'gradient' && !gradient) this.issues.gradients++;
     // PDF 里线宽为 0 表示"设备能画出的最细的线"，给它一个看得见的细线宽度
     const scale = scaleOf(ctm);
     const width = lineWidth * scale || 0.25;
@@ -766,6 +778,7 @@ class Interpreter {
       ...(lineJoin !== 1 && lineJoin !== 2 && miterLimit !== DEFAULT_MITER_LIMIT
         ? { miterLimit: Math.min(MAX_MITER_LIMIT, Math.max(MIN_MITER_LIMIT, miterLimit)) }
         : {}),
+      ...(gradient ? { gradient } : {}),
     };
   }
 
@@ -808,6 +821,23 @@ class Interpreter {
     if (!gradient) this.issues.gradients++;
     const masked = gradient && this.state.softMask ? this.maskedGradient(gradient) : null;
     if (masked) gradient = masked;
+    // 裁剪是"只当裁剪"的字：铺满的结果就是用渐变填的这几行字
+    const clipText = this.state.clipText;
+    if (clipText) {
+      this.state.clipText = undefined;
+      const fill = { ...color, a: alpha };
+      for (const item of clipText) {
+        for (const glyph of item.glyphs) glyph.fill = fill;
+        this.emitText({
+          ...item,
+          fill,
+          ...(gradient ? { gradient } : {}),
+          styles: item.styles.map((style) => ({ ...style, fill })),
+          blendMode: this.state.blendMode,
+        });
+      }
+      return;
+    }
     this.emit(
       {
         kind: 'path',
@@ -970,21 +1000,32 @@ class Interpreter {
       0,
     ]);
     const mode = s.renderMode & 3;
-    const shown = this.visible && mode !== 3;
+    // 7 Tr：字不画，只当裁剪。记下这些行，后面用渐变铺满时还原成渐变文字
+    const clipOnly = this.visible && s.renderMode === 7;
+    const shown = (this.visible && mode !== 3) || clipOnly;
     if (s.renderMode & 4) this.textClip = true;
 
     // 一次显示的字可能被很大的空隙隔成几段（排版软件常用这种办法对齐表格的列、项目符号和正文），
     // 每段单独成为一行文字，免得把不相干的内容拼在一起
     let segment = { glyphs: [] as PdfGlyph[], text: '', start: null as number | null, end: 0, fallback: false };
-    let style: { fill: Color | null; stroke: PdfStroke | null } | null = null;
+    let style: { fill: Color | null; gradient: PdfGradient | null; stroke: PdfStroke | null } | null = null;
     const flush = (): void => {
       const { glyphs: placed, text, start, end, fallback } = segment;
       segment = { glyphs: [], text: '', start: null, end: 0, fallback: false };
       if (!shown || start === null || (placed.length === 0 && !(fallback && text.trim()))) return;
-      style ??= {
-        fill: mode === 0 || mode === 2 ? this.fillColor() : null,
-        stroke: mode === 1 || mode === 2 ? this.strokeStyle() : null,
-      };
+      if (!style && clipOnly) {
+        // 颜色等铺满的时候再定，这里先放一个占位的黑色
+        style = { fill: { r: 0, g: 0, b: 0, a: 1 }, gradient: null, stroke: null };
+      }
+      if (!style) {
+        // 用渐变填的字：渐变能还原（文本节点的渐变文字），这时不算没还原
+        const gradient = mode === 0 || mode === 2 ? this.fillGradient() : null;
+        style = {
+          fill: mode === 0 || mode === 2 ? this.fillColor(gradient !== null) : null,
+          gradient,
+          stroke: mode === 1 || mode === 2 ? this.strokeStyle() : null,
+        };
+      }
       if (!style.fill && !style.stroke) return;
       for (const glyph of placed) glyph.fill = style.fill;
       const textFont = this.textFont(font);
@@ -994,11 +1035,12 @@ class Interpreter {
       const [endX, endY] = at(end);
       const length = Math.hypot(endX - startX, endY - startY);
       const axis = Math.hypot(base[0], base[1]) || 1;
-      this.emitText({
+      (clipOnly ? (item: PdfTextItem) => this.clipTextItems.push(item) : (item: PdfTextItem) => this.emitText(item))({
         kind: 'text',
         text,
         glyphs: placed,
         fill: style.fill,
+        ...(style.gradient ? { gradient: style.gradient } : {}),
         stroke: style.stroke,
         font: textFont,
         styles: [{ length: text.length, font: textFont, size: size * Math.hypot(base[2], base[3]), fill: style.fill }],

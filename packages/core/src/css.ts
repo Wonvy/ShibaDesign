@@ -2,7 +2,7 @@ import { wraps } from './auto-layout';
 import { blurSigma } from './effects';
 import { toCssColor, toHex } from './color';
 import { rectCornerRadii } from './corners';
-import { gradientCss } from './gradient';
+import { gradientAverage, gradientCss, normalizeStops } from './gradient';
 import { isMirrored, rotationOf } from './matrix';
 import type { Color, Fill, SceneNode } from './model';
 import { strokeAlignOf } from './stroke';
@@ -127,14 +127,24 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
     if (node.align !== 'left') add('text-align', node.align);
     // CSS Text 4 的自动间距，新的浏览器才认；不认的浏览器忽略这一行
     if (node.autoSpace) add('text-autospace', 'ideograph-alpha ideograph-numeric');
-    if (node.fill?.type === 'solid') add('color', cssColor(node.fill.color));
+    if (node.fillGradient) {
+      // 渐变文字：背景铺渐变，只留字的形状（background-clip: text），字本身透明
+      add('background', gradientCss(node.fillGradient, w, h));
+      add('-webkit-background-clip', 'text');
+      add('background-clip', 'text');
+      add('color', 'transparent');
+    } else if (node.fill?.type === 'solid') add('color', cssColor(node.fill.color));
   } else if ('fill' in node && node.fill) {
     add('background', background(node.fill, w, h));
   }
 
   if ('stroke' in node && node.stroke && node.stroke.width > 0 && node.type !== 'path') {
     const dashed = node.stroke.dash && node.stroke.dash.length > 0;
-    const value = `${px(node.stroke.width)} ${dashed ? 'dashed' : 'solid'} ${cssColor(node.stroke.color)}`;
+    // 渐变描边：border 只能是一种颜色，写渐变的平均色（border-image 能写渐变，但不跟着圆角走）
+    const color = node.stroke.gradient
+      ? gradientAverage(normalizeStops(node.stroke.gradient.stops))
+      : node.stroke.color;
+    const value = `${px(node.stroke.width)} ${dashed ? 'dashed' : 'solid'} ${cssColor(color)}`;
     add(strokeAlignOf(node) === 'outside' ? 'outline' : 'border', value);
   }
 

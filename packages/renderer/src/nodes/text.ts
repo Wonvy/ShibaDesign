@@ -1,5 +1,6 @@
 import { hasLiveAppearance, type TextNode } from '@shiba/core';
 import type { NodeTypeDef } from '../node-types';
+import { makeGradientShader } from '../gradient';
 import { toSkColor } from '../skia';
 import type { TextAppearances } from '../text/appearance';
 import { drawTextLayout, type TextLayouts } from '../text/layout';
@@ -26,8 +27,12 @@ export function createTextNodeType(layouts: TextLayouts, appearances: TextAppear
       builder.delete();
       return path;
     },
-    draw(node, { ck, canvas, paint, opacity, blendMode }) {
+    draw(node, { ck, canvas, paint, opacity, blendMode, bounds }) {
       if (!node.fill) return;
+      // 渐变文字：字照常画在一个单独的层里，再用渐变按"只留在已经画了的地方"（SrcIn）盖一遍，字的形状不变、颜色换成渐变。
+      // 不透明度和混合模式由外面那一层管（文字有 draw，不透明或者混合模式不是正常时渲染器会给它单独一层）
+      const gradient = node.fillGradient;
+      if (gradient) canvas.saveLayer();
       const glyphs = frozen(node);
       if (glyphs) {
         paint.setStyle(ck.PaintStyle.Fill);
@@ -36,9 +41,20 @@ export function createTextNodeType(layouts: TextLayouts, appearances: TextAppear
           paint.setColor(toSkColor(ck, color ?? node.fill.color, opacity));
           canvas.drawPath(path, paint);
         }
-        return;
+      } else {
+        drawTextLayout(canvas, layouts.get(node));
       }
-      drawTextLayout(canvas, layouts.get(node));
+      if (gradient) {
+        const shader = makeGradientShader(ck, gradient, bounds());
+        const tint = new ck.Paint();
+        tint.setShader(shader);
+        tint.setAlphaf(opacity);
+        tint.setBlendMode(ck.BlendMode.SrcIn);
+        canvas.drawPaint(tint);
+        tint.delete();
+        shader.delete();
+        canvas.restore();
+      }
     },
   };
 }

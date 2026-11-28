@@ -1411,7 +1411,8 @@
       "layout_stacking": "Auto layout stacking",
       "spacing": "Spacing",
       "divide": "Divide",
-      "trim": "Trim"
+      "trim": "Trim",
+      "text_color": "Text color"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

@@ -207,6 +207,11 @@ export interface Stroke {
   /** 开放路径起点、终点的箭头。省略表示没有。见 stroke.ts */
   arrowStart?: ArrowHead;
   arrowEnd?: ArrowHead;
+  /**
+   * 渐变描边：有它时描边按这个渐变上色（相对位置按节点的外框算，和填充的渐变一样），color 留着当退路
+   * （CSS、代码这类写不了渐变描边的地方用它）。省略是纯色描边
+   */
+  gradient?: GradientFill;
 }
 
 export interface BaseNode {
@@ -450,6 +455,11 @@ export interface TextNode extends BaseNode {
    */
   sizing: 'auto' | 'fixed';
   fill: SolidFill | null;
+  /**
+   * 文字的渐变：有它时整段字（包括单独设了颜色的字、下划线）都按这个渐变上色，相对位置按文本框算。
+   * fill 的颜色留着当退路（写不了渐变文字的地方用它），改回纯色时也回到它。省略是纯色
+   */
+  fillGradient?: GradientFill;
   /** 和默认样式不同的那些字，按位置排好、互不重叠。省略表示整段都是默认样式 */
   spans?: readonly TextSpan[];
   /**

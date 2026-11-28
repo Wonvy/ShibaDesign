@@ -14,6 +14,7 @@ import {
   translation,
   type ArtboardNode,
   type NodeId,
+  type PathNode,
   type SceneNode,
   type Stroke,
   type TextNode,
@@ -511,5 +512,43 @@ describe('偏移路径的预览', () => {
     expect(s.editor.selection).not.toEqual([s.rects[0]]);
     s.store.undo();
     expect([...s.store.all()].length).toBe(before);
+  });
+});
+
+describe('轮廓化渐变描边', () => {
+  it('变成的路径用同一个渐变填，按新路径的外框记，画出来的位置不变', () => {
+    const env = setup();
+    const gradient = {
+      type: 'gradient' as const,
+      kind: 'linear' as const,
+      start: { x: 0, y: 0.5 },
+      end: { x: 1, y: 0.5 },
+      stops: [
+        { offset: 0, color: rgba(1, 0, 0) },
+        { offset: 1, color: rgba(0, 0, 1) },
+      ],
+    };
+    const rect = env.add(
+      createNode('rect', {
+        ...on(env.store, env.board.id),
+        transform: translation(100, 50),
+        size: [100, 60],
+        cornerRadius: 0,
+        fill: null,
+        stroke: { color: rgba(0, 0, 0), width: 10, gradient },
+      }),
+    );
+    env.editor.select([rect.id]);
+    env.editor.commands.run('path.outlineStroke');
+    const path = env.store.get(rect.id) as PathNode;
+    expect(path.type).toBe('path');
+    expect(path.fill?.type).toBe('gradient');
+    const fill = path.fill as typeof gradient;
+    // 新路径比矩形宽出半个线宽：从 95 到 205。渐变仍从矩形的左边（100）到右边（200）
+    const left = path.transform[4] + fill.start.x * path.size[0];
+    const right = path.transform[4] + fill.end.x * path.size[0];
+    // 渐变的相对位置保留四位小数，换算回来差不到 0.05
+    expect(left).toBeCloseTo(100, 1);
+    expect(right).toBeCloseTo(200, 1);
   });
 });

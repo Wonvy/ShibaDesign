@@ -32,8 +32,11 @@ import {
   rangeStyle,
   sameStyleValue,
   CHARACTER_STYLE_KEYS,
+  defaultGradient,
   rgba,
   type CharacterStyle,
+  type GradientFill,
+  type Rect,
   type ListKind,
   type ParagraphOverride,
   type TextAlign,
@@ -45,6 +48,7 @@ import { ColorField, IconButton, NumberField } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
 import type { PanelProps } from './registry';
 import { ColorStyleField, TextStyleRow } from './StylePickers';
+import { GradientEditor } from './GradientEditor';
 
 const ALIGN: { align: TextAlign; icon: LucideIcon; labelKey: string }[] = [
   { align: 'left', icon: TextAlignStart, labelKey: 'text.alignLeft' },
@@ -135,6 +139,28 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
       onCommit={(v) => editor.commands.run('text.paragraph', { patch: { [key]: v } })}
     />
   );
+
+  /** 文字换成渐变（从文字的颜色生成）或者换回纯色（回到原来的颜色） */
+  const switchTextFill = (kind: 'solid' | 'gradient'): void => {
+    editor.updateSelection('text color', (node) => {
+      if (node.type !== 'text') return null;
+      if (kind === 'solid') return node.fillGradient ? { fillGradient: undefined } : null;
+      if (node.fillGradient) return null;
+      const bounds = editor.geometry.localBounds(node);
+      return { fillGradient: defaultGradient(node.fill?.color ?? rgba(0, 0, 0), 'linear', bounds.w, bounds.h) };
+    });
+    sealHistory();
+  };
+  /** 选中的每个文本按自己的文本框算出新的渐变 */
+  const updateTextGradient = (next: (fill: GradientFill, bounds: Rect) => GradientFill, mergeKey?: string): void =>
+    editor.updateSelection(
+      'text color',
+      (node) =>
+        node.type === 'text' && node.fillGradient
+          ? { fillGradient: next(node.fillGradient, editor.geometry.localBounds(node)) }
+          : null,
+      mergeKey,
+    );
 
   const setChars = (patch: Partial<CharacterStyle>, options: { mergeKey?: string; refocus?: boolean } = {}): void => {
     editor.commands.run('text.style', { patch, ...options });
@@ -229,23 +255,61 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
         </div>
       </div>
 
-      <div className="prop-row">
-        <span className="prop-label">{t('text.color')}</span>
-        <div className="prop-controls">
-          <ColorStyleField
-            editor={editor}
-            target="fill"
-            label={t('text.color')}
-            value={style.color ?? rgba(0, 0, 0)}
-            alpha
-            // 颜色样式管的是整段的颜色：在改一部分字时显示这几个字自己的颜色
-            linked={target ? undefined : first.fill?.colorStyle}
-            onChange={(color) => setChars({ color }, { mergeKey: 'text-color' })}
-            onCommit={sealHistory}
-          />
-          {mixed.has('color') && <span className="field-note">{t('text.mixed')}</span>}
+      {/* 渐变文字是整个文本的：没在改一部分字时才能换 */}
+      {!target && (
+        <div className="prop-row">
+          <span className="prop-label">{t('text.color')}</span>
+          <div className="prop-controls">
+            <div className="segmented segmented-small" role="radiogroup" aria-label={t('text.color')}>
+              {(['solid', 'gradient'] as const).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={(first.fillGradient ? 'gradient' : 'solid') === kind}
+                  className={(first.fillGradient ? 'gradient' : 'solid') === kind ? 'is-active' : ''}
+                  onClick={() => switchTextFill(kind)}
+                >
+                  {t(kind === 'solid' ? 'prop.fillSolid' : 'prop.fillGradient')}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
+
+      {!target && first.fillGradient && (
+        <div className="prop-row">
+          <span className="prop-label" />
+          <GradientEditor
+            fill={first.fillGradient}
+            bounds={editor.geometry.localBounds(first)}
+            update={updateTextGradient}
+            seal={sealHistory}
+          />
+        </div>
+      )}
+
+      {/* 渐变文字时纯色的颜色框不显示（改一部分字时照常显示，那是这几个字自己的颜色） */}
+      {(target || !first.fillGradient) && (
+        <div className="prop-row">
+          <span className="prop-label">{target ? t('text.color') : ''}</span>
+          <div className="prop-controls">
+            <ColorStyleField
+              editor={editor}
+              target="fill"
+              label={t('text.color')}
+              value={style.color ?? rgba(0, 0, 0)}
+              alpha
+              // 颜色样式管的是整段的颜色：在改一部分字时显示这几个字自己的颜色
+              linked={target ? undefined : first.fill?.colorStyle}
+              onChange={(color) => setChars({ color }, { mergeKey: 'text-color' })}
+              onCommit={sealHistory}
+            />
+            {mixed.has('color') && <span className="field-note">{t('text.mixed')}</span>}
+          </div>
+        </div>
+      )}
 
       <div className="prop-row">
         <span className="prop-label">{t('text.letterSpacing')}</span>

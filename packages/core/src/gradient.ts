@@ -212,6 +212,19 @@ export function gradientAverage(stops: readonly GradientStop[]): Color {
   return { r: sum.r / samples, g: sum.g / samples, b: sum.b / samples, a: sum.a / samples };
 }
 
+/**
+ * 把按 from 这个外框记的渐变换成按 to 记的，画出来的位置不变。文字转轮廓、轮廓化描边时新路径的外框和原来不同，要换一下
+ */
+export function rebaseGradient(fill: GradientFill, from: Rect, to: Rect): GradientFill {
+  const w = to.w || 1;
+  const h = to.h || 1;
+  const move = (p: { x: number; y: number }) => ({
+    x: round((from.x + p.x * from.w - to.x) / w),
+    y: round((from.y + p.y * from.h - to.y) / h),
+  });
+  return { ...fill, start: move(fill.start), end: move(fill.end) };
+}
+
 /** 色标反过来：起点的颜色到终点去 */
 export function reverseStops(stops: readonly GradientStop[]): GradientStop[] {
   return stops.map((s) => ({ offset: round(1 - s.offset), color: s.color })).reverse();

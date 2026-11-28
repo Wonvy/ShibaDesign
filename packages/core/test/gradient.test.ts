@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   angularWedges,
   createNode,
+  cssText,
   defaultGradient,
   DocumentError,
   gradientAverage,
@@ -10,7 +11,9 @@ import {
   gradientDegenerate,
   linearGradientAngle,
   linearGradientPoints,
+  nodeCss,
   normalizeStops,
+  rebaseGradient,
   reverseStops,
   rgba,
   validateDocument,
@@ -183,5 +186,76 @@ describe('角度渐变', () => {
     expect(() =>
       validateDocument({ version: 1, rootId: page.id, nodes: { [page.id]: page, [rect.id]: rect } }),
     ).not.toThrow();
+  });
+});
+
+describe('渐变换外框、渐变文字和描边', () => {
+  const gradient = {
+    type: 'gradient' as const,
+    kind: 'linear' as const,
+    start: { x: 0, y: 0.5 },
+    end: { x: 1, y: 0.5 },
+    stops: [
+      { offset: 0, color: rgba(1, 0, 0) },
+      { offset: 1, color: rgba(0, 0, 1) },
+    ],
+  };
+
+  it('换成按另一个外框记，画出来的位置不变', () => {
+    const moved = rebaseGradient(gradient, { x: 0, y: 0, w: 200, h: 100 }, { x: 50, y: 25, w: 100, h: 50 });
+    expect(moved.start).toEqual({ x: -0.5, y: 0.5 });
+    expect(moved.end).toEqual({ x: 1.5, y: 0.5 });
+  });
+
+  it('文件校验认得渐变文字、渐变描边；不是渐变的不认', () => {
+    const page = createNode('page', { parent: null, index: 'a0', seq: 1 });
+    const doc = (extra: Record<string, unknown>) => {
+      const rect = createNode('rect', {
+        parent: page.id,
+        index: 'a0',
+        seq: 1,
+        size: [10, 10],
+        cornerRadius: 0,
+        fill: null,
+        stroke: { color: rgba(0, 0, 0), width: 1, ...extra } as never,
+      });
+      return { version: 1, rootId: page.id, nodes: { [page.id]: page, [rect.id]: rect } };
+    };
+    expect(() => validateDocument(doc({ gradient }))).not.toThrow();
+    expect(() => validateDocument(doc({ gradient: { type: 'solid', color: rgba(0, 0, 0) } }))).toThrow();
+  });
+
+  it('CSS：渐变文字写成背景只留字形，渐变描边写平均色', () => {
+    const textNode = createNode('text', {
+      parent: null,
+      index: 'a0',
+      seq: 1,
+      text: 'Hi',
+      style: {
+        fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+        fontSize: 20,
+        fontWeight: 400,
+        lineHeight: 1.2,
+        letterSpacing: 0,
+      },
+      align: 'left',
+      sizing: 'auto',
+      fill: { type: 'solid', color: rgba(0, 0, 0) },
+      fillGradient: gradient,
+    });
+    const css = cssText(nodeCss(textNode, { width: 100, height: 24 }));
+    expect(css).toContain('background: linear-gradient(');
+    expect(css).toContain('background-clip: text;');
+    expect(css).toContain('color: transparent;');
+    const rect = createNode('rect', {
+      parent: null,
+      index: 'a0',
+      seq: 1,
+      size: [10, 10],
+      cornerRadius: 0,
+      fill: null,
+      stroke: { color: rgba(0, 1, 0), width: 2, gradient },
+    });
+    expect(cssText(nodeCss(rect, { width: 10, height: 10 }))).toContain('border: 2px solid #800080');
   });
 });

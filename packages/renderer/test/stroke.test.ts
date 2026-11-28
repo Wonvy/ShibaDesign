@@ -293,3 +293,61 @@ describe('角度渐变', () => {
     expect(r3).toBeLessThan(15);
   });
 });
+
+describe('渐变描边', () => {
+  it('描边按渐变上色，相对位置按节点的外框：左边的描边红、右边的蓝、中间一半', () => {
+    const store = DocStore.create();
+    const registry = registerBuiltinNodeTypes(new NodeTypeRegistry());
+    const geometry = new GeometryCache(ck, store, registry);
+    const renderer = new Renderer(
+      ck,
+      {} as HTMLCanvasElement,
+      store,
+      registry,
+      geometry,
+      new ImageCache(ck, new AssetStore()),
+    );
+    const node = store.transact('rect', (tx) =>
+      tx.create(
+        createNode('rect', {
+          parent: store.root.id,
+          index: 'a0',
+          seq: 1,
+          size: [200, 100],
+          cornerRadius: 0,
+          fill: null,
+          stroke: {
+            color: rgba(0, 1, 0),
+            width: 10,
+            align: 'inside',
+            gradient: {
+              type: 'gradient' as const,
+              kind: 'linear' as const,
+              start: { x: 0, y: 0.5 },
+              end: { x: 1, y: 0.5 },
+              stops: [
+                { offset: 0, color: rgba(1, 0, 0) },
+                { offset: 1, color: rgba(0, 0, 1) },
+              ],
+            },
+          },
+        }),
+      ),
+    );
+    const bitmap = renderer.renderToBitmap(node.id, 200, 100)!;
+    const at = (x: number, y: number) => [...bitmap.data.slice((y * 200 + x) * 4, (y * 200 + x) * 4 + 4)];
+    const [lr, lg, lb] = at(3, 50);
+    expect(lr).toBeGreaterThan(240);
+    expect(lg).toBeLessThan(10);
+    expect(lb).toBeLessThan(15);
+    const [rr, , rb] = at(196, 50);
+    expect(rb).toBeGreaterThan(240);
+    expect(rr).toBeLessThan(15);
+    const [mr, mg, mb] = at(100, 3);
+    expect(Math.abs(mr! - 128)).toBeLessThan(6);
+    expect(Math.abs(mb! - 128)).toBeLessThan(6);
+    expect(mg).toBeLessThan(10);
+    // 里面没有画
+    expect(at(100, 50)[3]).toBe(0);
+  });
+});

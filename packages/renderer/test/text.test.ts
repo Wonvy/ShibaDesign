@@ -16,6 +16,8 @@ import {
 import {
   FontManager,
   GeometryCache,
+  ImageCache,
+  Renderer,
   NodeTypeRegistry,
   TextLayouts,
   createTextNodeType,
@@ -601,3 +603,71 @@ describe('段落样式', () => {
     expect(layout.blocks[0]!.marker!.paragraph.unresolvedCodepoints()).toEqual([]);
   });
 });
+
+describe('渐变文字', () => {
+  it('字的形状不变，颜色换成渐变：左边的字偏红、右边的偏蓝，字以外的地方不画', async () => {
+    const env = setup();
+    const node = addText(env.store, 'MMMMMMMM', {
+      fill: solid(rgba(0, 1, 0)),
+      fillGradient: {
+        type: 'gradient',
+        kind: 'linear',
+        start: { x: 0, y: 0.5 },
+        end: { x: 1, y: 0.5 },
+        stops: [
+          { offset: 0, color: rgba(1, 0, 0) },
+          { offset: 1, color: rgba(0, 0, 1) },
+        ],
+      },
+    });
+    await ensureTextFonts(env.fonts, node);
+    const renderer = new Renderer(
+      ck,
+      {} as HTMLCanvasElement,
+      env.store,
+      createTextRegistry(env),
+      env.geometry,
+      new ImageCache(ck, env.assets),
+    );
+    const box = env.geometry.localBounds(env.store.get(node.id)!);
+    const width = Math.ceil(box.w);
+    const height = Math.ceil(box.h);
+    const bitmap = renderer.renderToBitmap(node.id, width, height)!;
+    // 每一列画上了的像素平均颜色
+    const column = (x0: number, x1: number) => {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let n = 0;
+      for (let y = 0; y < bitmap.height; y++) {
+        for (let x = x0; x < x1; x++) {
+          const i = (y * bitmap.width + x) * 4;
+          if (bitmap.data[i + 3]! < 250) continue;
+          r += bitmap.data[i]!;
+          g += bitmap.data[i + 1]!;
+          b += bitmap.data[i + 2]!;
+          n++;
+        }
+      }
+      return { r: r / n, g: g / n, b: b / n, n };
+    };
+    const left = column(0, Math.floor(bitmap.width * 0.15));
+    const right = column(Math.floor(bitmap.width * 0.85), bitmap.width);
+    expect(left.n).toBeGreaterThan(20);
+    expect(left.r).toBeGreaterThan(200);
+    expect(left.b).toBeLessThan(60);
+    expect(right.b).toBeGreaterThan(200);
+    expect(right.r).toBeLessThan(60);
+    // 原来的绿色一点都没剩
+    expect(left.g + right.g).toBeLessThan(5);
+    // 字和字之间（M 的上方空白）是透明的
+    let clear = 0;
+    for (let i = 3; i < bitmap.data.length; i += 4) if (bitmap.data[i] === 0) clear++;
+    expect(clear).toBeGreaterThan(bitmap.width * bitmap.height * 0.2);
+  });
+});
+
+/** 测试里的文字节点类型表（和 setup 里那份一样，渲染器要用） */
+function createTextRegistry(env: ReturnType<typeof setup>) {
+  return registerBuiltinNodeTypes(new NodeTypeRegistry()).register(createTextNodeType(env.layouts, env.appearances));
+}

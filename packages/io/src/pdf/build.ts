@@ -639,12 +639,19 @@ export class PdfDocumentBuilder {
       stroke,
     });
     // 渐变要等形状的位置和大小定下来，才能换算到它的本地坐标里
-    if (node && item.kind === 'path' && item.gradient && 'fill' in node) {
-      const fill = gradientFill(item.gradient, node.transform, node.size);
-      if (fill) return { ...node, fill } as Draft;
-      this.issues.gradients++;
+    let result = node;
+    if (result && item.kind === 'path' && item.gradient && 'fill' in result) {
+      const fill = gradientFill(item.gradient, result.transform, result.size);
+      if (fill) result = { ...result, fill } as Draft;
+      else this.issues.gradients++;
     }
-    return node;
+    // 渐变描边：同样按形状的外框换算
+    if (result && item.stroke?.gradient && 'stroke' in result && result.stroke) {
+      const gradient = gradientFill(item.stroke.gradient, result.transform, result.size);
+      if (gradient) result = { ...result, stroke: { ...result.stroke, gradient } } as Draft;
+      else this.issues.gradients++;
+    }
+    return result;
   }
 
   /**
@@ -792,7 +799,13 @@ export class PdfDocumentBuilder {
       fill: solid(fill),
     });
     // 和这一段主要样式不同的字（加粗或换色的词、换了字体的字、上标）变成字符级样式
-    const node: TextNode = { ...plain, spans: this.characterSpans(plain, block) };
+    let node: TextNode = { ...plain, spans: this.characterSpans(plain, block) };
+    // 用渐变填的字：换算到文本框里，成为渐变文字
+    if (first.gradient) {
+      const fillGradient = gradientFill(first.gradient, transform, [width, height]);
+      if (fillGradient) node = { ...node, fillGradient };
+      else this.issues.gradients++;
+    }
 
     const runs = this.glyphRuns(block, transform, fill);
     if (!runs) {

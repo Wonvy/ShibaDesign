@@ -991,3 +991,41 @@ describe('导出 SVG：角度渐变', () => {
     expect(wedges[0]!.d!.startsWith('M50 50L')).toBe(true);
   });
 });
+
+describe('导出 SVG：渐变描边和渐变文字', () => {
+  const gradient = {
+    type: 'gradient' as const,
+    kind: 'linear' as const,
+    start: { x: 0, y: 0.5 },
+    end: { x: 1, y: 0.5 },
+    stops: [
+      { offset: 0, color: rgba(1, 0, 0) },
+      { offset: 1, color: rgba(0, 0, 1) },
+    ],
+  };
+
+  it('描边写成 stroke="url(#…)"；文字的每段字都用渐变填', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 20, 20],
+        size: [100, 50],
+        cornerRadius: 0,
+        fill: null,
+        stroke: { color: rgba(0, 1, 0), width: 4, gradient },
+      }),
+    );
+    text(env, 'Gradient 渐变', { fillGradient: gradient });
+    const svg = await exportBoard(env);
+    const rect = elements(svg, 'rect')[1]!;
+    expect(rect.stroke).toMatch(/^url\(#/);
+    const ids = elements(svg, 'linearGradient').map((g) => g.id);
+    expect(ids).toHaveLength(2);
+    expect(rect.stroke).toBe(`url(#${ids[0]})`);
+    const spans = elements(svg, 'tspan');
+    expect(spans.length).toBeGreaterThan(0);
+    expect(spans.every((s) => s.fill === `url(#${ids[1]})`)).toBe(true);
+    expect(spans.some((s) => 'fill-opacity' in s)).toBe(false);
+  });
+});

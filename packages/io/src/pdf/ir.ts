@@ -71,6 +71,8 @@ export interface PdfStroke {
   join?: 'round' | 'bevel';
   /** 尖角的斜接限制；省略是 4（和文档的默认一样） */
   miterLimit?: number;
+  /** 用渐变描边时的渐变（color 是它的平均色） */
+  gradient?: PdfGradient;
 }
 
 /**
@@ -169,6 +171,8 @@ export interface PdfTextItem extends PdfItemBase {
   glyphs: PdfGlyph[];
   /** 主要的填充色：一行字换了颜色时，取字数最多的那种 */
   fill: Color | null;
+  /** 用渐变填字时的渐变（fill 是它的平均色） */
+  gradient?: PdfGradient;
   stroke: PdfStroke | null;
   /** 主要的字体：混排时取字数最多的那种 */
   font: PdfTextFont;

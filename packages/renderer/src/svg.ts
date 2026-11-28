@@ -612,10 +612,21 @@ class SvgExporter {
     const dash = stroke ? dashPattern(stroke) : null;
     const geometry = this.geometry(node, dash !== null);
     if (!geometry) return [];
+    // 渐变描边：SVG 的描边能直接用渐变（几何同样是节点的本地坐标）
+    const strokeGradient = stroke?.gradient
+      ? this.gradient(stroke.gradient, this.context.geometry.localBounds(node))
+      : null;
+    const strokePaint: Attrs =
+      typeof strokeGradient === 'string'
+        ? { stroke: `url(#${strokeGradient})` }
+        : strokeGradient
+          ? { stroke: svgColor(strokeGradient), 'stroke-opacity': svgOpacity(strokeGradient.a) }
+          : stroke
+            ? { stroke: svgColor(stroke.color), 'stroke-opacity': svgOpacity(stroke.color.a) }
+            : {};
     const strokeAttrs: Attrs = stroke
       ? {
-          stroke: svgColor(stroke.color),
-          'stroke-opacity': svgOpacity(stroke.color.a),
+          ...strokePaint,
           'stroke-width': stroke.width,
           'stroke-linecap': stroke.cap && stroke.cap !== 'butt' ? stroke.cap : null,
           'stroke-linejoin': stroke.join && stroke.join !== 'miter' ? stroke.join : null,
@@ -866,6 +877,30 @@ class SvgExporter {
   // ───────────── 文字 ─────────────
 
   private text(node: TextNode): SvgElement[] {
+    const out = this.plainText(node);
+    // 渐变文字：字、下划线（以及模拟粗体的描边）都改成用渐变填，几何是文本节点的本地坐标，和画布一样按文本框算
+    if (!node.fillGradient || out.length === 0) return out;
+    const gradient = this.gradient(node.fillGradient, this.context.geometry.localBounds(node));
+    if (gradient === null) return out;
+    const value = typeof gradient === 'string' ? `url(#${gradient})` : svgColor(gradient);
+    const opacity = typeof gradient === 'string' ? null : svgOpacity(gradient.a);
+    /** 换掉 fill 或 stroke 的颜色（连同它的透明度）：渐变自己带着透明度，原来的透明度去掉 */
+    const paint = (attrs: Record<string, string>, key: 'fill' | 'stroke'): void => {
+      attrs[key] = value;
+      if (opacity === null || opacity === undefined) delete attrs[`${key}-opacity`];
+      else attrs[`${key}-opacity`] = String(opacity);
+    };
+    const retint = (el: SvgElement): SvgElement => {
+      const attrs = { ...el.attrs };
+      // 看不见的那层（保真外观上面叠的可复制文字）保持看不见
+      if (attrs.fill !== undefined && attrs['fill-opacity'] !== '0') paint(attrs, 'fill');
+      if (attrs.stroke !== undefined) paint(attrs, 'stroke');
+      return { ...el, attrs, children: el.children.map((c) => (typeof c === 'string' ? c : retint(c))) };
+    };
+    return out.map(retint);
+  }
+
+  private plainText(node: TextNode): SvgElement[] {
     if (this.shaper.frozen(node)) return node.fill ? this.frozenText(node, node.fill.color) : [];
     const shaped = this.shaped.get(node.id);
     if (!shaped) return [];

@@ -28,7 +28,7 @@ import {
 import { adjustmentMatrix } from './adjust';
 import { lookPlan, makeLookShader } from './image-look';
 import type { GeometryCache } from './geometry';
-import { drawGradient } from './gradient';
+import { drawGradient, makeGradientShader } from './gradient';
 import { makeImageShader, type ImageCache } from './images';
 import { arrowPaths } from './arrows';
 import { buildEffectFilter, type EffectPart } from './effects';
@@ -573,6 +573,12 @@ function drawShape(node: SceneNode, ctx: DrawContext, parts: ShapeParts = 'all')
     paint.setStyle(ck.PaintStyle.Stroke);
     paint.setStrokeWidth(align === 'center' ? node.stroke.width : node.stroke.width * 2);
     paint.setColor(toSkColor(ck, node.stroke.color, ctx.opacity));
+    // 渐变描边：画笔的颜色只贡献不透明度，颜色来自渐变（相对位置按节点的外框算，箭头也用它）
+    const strokeShader = node.stroke.gradient ? makeGradientShader(ck, node.stroke.gradient, ctx.bounds()) : null;
+    if (strokeShader) {
+      paint.setColor(ck.Color4f(1, 1, 1, ctx.opacity));
+      paint.setShader(strokeShader);
+    }
     const dash = applyStrokeStyle(ck, paint, node.stroke);
     if (align !== 'center') {
       canvas.save();
@@ -597,6 +603,10 @@ function drawShape(node: SceneNode, ctx: DrawContext, parts: ShapeParts = 'all')
     paint.setStrokeCap(ck.StrokeCap.Butt);
     paint.setStrokeJoin(ck.StrokeJoin.Miter);
     paint.setStrokeMiter(DEFAULT_MITER_LIMIT);
+    if (strokeShader) {
+      paint.setShader(null);
+      strokeShader.delete();
+    }
   }
 }
 

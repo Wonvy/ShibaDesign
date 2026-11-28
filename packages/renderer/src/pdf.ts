@@ -531,6 +531,7 @@ class PdfExporter {
     if (
       fill?.type === 'solid' &&
       stroke &&
+      !stroke.gradient &&
       !arrows &&
       align === 'center' &&
       stroke.color.a >= 1 &&
@@ -549,7 +550,26 @@ class PdfExporter {
     else if (fill?.type === 'gradient') {
       this.fillGradient(content, outline, fill, this.c.geometry.localBounds(node), paint);
     } else if (fill?.type === 'image') this.drawImageFill(content, node, fill, outline, paint);
-    if (stroke && align !== 'center') {
+    if (stroke?.gradient) {
+      // 渐变描边：PDF 的描边只能用一种颜色（或者图案），把描边算成形状再用渐变填（相对位置还是按节点的外框）
+      const { ck } = this.c;
+      const bounds = this.c.geometry.localBounds(node);
+      const region = strokeOutline(ck, arrows?.line ?? this.c.geometry.outlineOf(node), stroke, align);
+      if (region) {
+        const evenOdd = region.getFillType() === ck.FillType.EvenOdd;
+        this.fillGradient(content, { data: toPathData(ck, region), evenOdd }, stroke.gradient, bounds, paint);
+        region.delete();
+      }
+      if (arrows) {
+        this.fillGradient(
+          content,
+          { data: toPathData(ck, arrows.heads), evenOdd: false },
+          stroke.gradient,
+          bounds,
+          paint,
+        );
+      }
+    } else if (stroke && align !== 'center') {
       // 内侧、外侧的描边：PDF 的描边只能居中，把描边那一圈算成形状再填色（和画布上画出来的一样）
       const { ck } = this.c;
       const region = strokeOutline(ck, this.c.geometry.outlineOf(node), stroke, align);
@@ -567,7 +587,7 @@ class PdfExporter {
       content.path(arrows ? toPathData(this.c.ck, arrows.line) : outline.data).stroke();
       content.restore();
     }
-    if (stroke && arrows) {
+    if (stroke && arrows && !stroke.gradient) {
       const heads = { data: toPathData(this.c.ck, arrows.heads), evenOdd: false };
       this.fillPath(content, heads, stroke.color, paint);
     }
@@ -639,6 +659,33 @@ class PdfExporter {
     if (ellipse) content.transform(ellipse);
     content.raw(`/${name} sh`);
     content.restore();
+  }
+
+  /**
+   * 渐变文字：字用"只当裁剪"的模式写（7 Tr，字还在，能复制、能搜索），写完以后裁剪区就是字的形状，再用渐变铺满。
+   * 下划线、删除线另外用渐变填。模拟粗体的那一圈描边在这种模式下没有
+   */
+  private gradientText(
+    content: ContentStream,
+    node: TextNode,
+    gradient: GradientFill,
+    paint: Paint,
+    writeText: () => void,
+    lines: readonly { x0: number; x1: number; y: number; thickness: number }[],
+  ): void {
+    const bounds = this.c.geometry.localBounds(node);
+    const big = { data: boxData(bounds, Math.max(bounds.w, bounds.h)), evenOdd: false };
+    content.save();
+    content.beginText().raw('7 Tr');
+    writeText();
+    content.endText();
+    // 裁剪已经是字的形状：再"裁"一个够大的方块就是原样铺满
+    this.fillGradient(content, big, gradient, bounds, paint);
+    content.restore();
+    for (const line of lines) {
+      const rect = boxData({ x: line.x0, y: line.y - line.thickness / 2, w: line.x1 - line.x0, h: line.thickness }, 0);
+      this.fillGradient(content, { data: rect, evenOdd: false }, gradient, bounds, paint);
+    }
   }
 
   /**
@@ -831,31 +878,41 @@ class PdfExporter {
       this.drawRaster(content, node);
       return;
     }
+    const gradient = node.fillGradient;
+    /** 写字：渐变文字时只写字形（裁剪模式，颜色不用设） */
+    const writeRuns = (setColor: ((color: Color) => void) | null): void => {
+      // 字距、颜色等状态在 q / Q 之间有效，restore 之后自动回到默认值
+      const textState: TextState = { spacing: 0 };
+      for (const run of shaped.runs) {
+        const embedded = this.embedded.get(run.face.key);
+        if (!embedded || !run.color) continue;
+        setColor?.(run.color);
+        const { font } = embedded;
+        const { size, glyphs, positions, skew } = run;
+        content.font(embedded.name, size);
+        // 模拟的粗体：填充之后再用同样的颜色描一圈边
+        if (run.embolden > 0 && setColor) content.raw('2 Tr').strokeColor(run.color).lineWidth(run.embolden);
+        const writer = new GlyphWriter(content, size, textState, [1, 0, skew, -1]);
+        for (let i = 0; i < glyphs.length; i++) {
+          const glyph = glyphs[i]!;
+          const x = positions[i * 2]!;
+          const y = positions[i * 2 + 1]!;
+          // 字号写在 Tf 里，文字矩阵只负责位置、把 y 轴翻回来，以及模拟斜体的斜切
+          writer.glyph(font.use(glyph, run.text[i]!), x, y, font.width(glyph) / 1000, () => [1, 0, skew, -1, x, y]);
+        }
+        writer.flush();
+        if (run.embolden > 0 && setColor) content.raw('0 Tr');
+      }
+    };
+    if (gradient) {
+      const lines = shaped.runs.flatMap((run) => (run.color ? run.lines : []));
+      this.gradientText(content, node, gradient, paint, () => writeRuns(null), lines);
+      return;
+    }
     content.save();
     content.beginText();
-    // 字距、颜色等状态在 q / Q 之间有效，restore 之后自动回到默认值
-    const textState: TextState = { spacing: 0 };
     const setColor = this.colorSetter(content, paint);
-    for (const run of shaped.runs) {
-      const embedded = this.embedded.get(run.face.key);
-      if (!embedded || !run.color) continue;
-      setColor(run.color);
-      const { font } = embedded;
-      const { size, glyphs, positions, skew } = run;
-      content.font(embedded.name, size);
-      // 模拟的粗体：填充之后再用同样的颜色描一圈边
-      if (run.embolden > 0) content.raw('2 Tr').strokeColor(run.color).lineWidth(run.embolden);
-      const writer = new GlyphWriter(content, size, textState, [1, 0, skew, -1]);
-      for (let i = 0; i < glyphs.length; i++) {
-        const glyph = glyphs[i]!;
-        const x = positions[i * 2]!;
-        const y = positions[i * 2 + 1]!;
-        // 字号写在 Tf 里，文字矩阵只负责位置、把 y 轴翻回来，以及模拟斜体的斜切
-        writer.glyph(font.use(glyph, run.text[i]!), x, y, font.width(glyph) / 1000, () => [1, 0, skew, -1, x, y]);
-      }
-      writer.flush();
-      if (run.embolden > 0) content.raw('0 Tr');
-    }
+    writeRuns(setColor);
     content.endText();
     // 下划线和删除线画在字的上面，和排版引擎一样
     for (const run of shaped.runs) {
@@ -888,12 +945,33 @@ class PdfExporter {
 
   /** 按原文件的字形写字：字形做成 Type3 字体，每个字放在原来的位置 */
   private drawFrozenText(content: ContentStream, node: TextNode, color: Color, paint: Paint): void {
+    if (node.fillGradient) {
+      this.gradientText(
+        content,
+        node,
+        node.fillGradient,
+        paint,
+        () => this.writeFrozenRuns(content, node, null, color),
+        [],
+      );
+      return;
+    }
     content.save();
     content.beginText();
+    this.writeFrozenRuns(content, node, this.colorSetter(content, paint), color);
+    content.endText().restore();
+  }
+
+  /** 按原文件字形写的那些字（在 BT / ET 之间）；setColor 为 null 时不设颜色（渐变文字的裁剪模式） */
+  private writeFrozenRuns(
+    content: ContentStream,
+    node: TextNode,
+    setColor: ((color: Color) => void) | null,
+    color: Color,
+  ): void {
     const textState: TextState = { spacing: 0 };
-    const setColor = this.colorSetter(content, paint);
     for (const run of node.appearance!.runs) {
-      setColor(run.color ?? color);
+      setColor?.(run.color ?? color);
       const library = this.c.appearances.library(run.library)!;
       const [a, b, c, d] = run.matrix;
       let current: { name: string; font: OutlineFont } | null = null;
@@ -918,7 +996,6 @@ class PdfExporter {
       }
       writer?.flush();
     }
-    content.endText().restore();
   }
 
   /** 放得下这个字形的 Type3 字体：已经有它的、或者还没满的；都没有就新建一个 */
@@ -1094,4 +1171,13 @@ function strokeStyle(content: ContentStream, stroke: Stroke): void {
 function paintCount(node: SceneNode): number {
   if (!hasShapeStyle(node)) return 0;
   return (node.fill ? 1 : 0) + (node.stroke && node.stroke.width > 0 ? 1 : 0);
+}
+
+/** 一个矩形（四周各放大 pad）写成路径数据：0 移动、1 直线、4 闭合 */
+function boxData(r: Rect, pad: number): number[] {
+  const x0 = r.x - pad;
+  const y0 = r.y - pad;
+  const x1 = r.x + r.w + pad;
+  const y1 = r.y + r.h + pad;
+  return [0, x0, y0, 1, x1, y0, 1, x1, y1, 1, x0, y1, 4];
 }
