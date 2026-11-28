@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { PathNode, RectNode } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
-import { cornerTarget, widgetScreen } from '../src';
+import { cornerTarget, cornerTargets, widgetScreen } from '../src';
 import { canvasKit, pointer, scene } from './helpers';
 
 let ck: CanvasKit;
@@ -10,7 +10,7 @@ beforeAll(async () => {
 });
 
 describe('画布上的圆角控件', () => {
-  it('只选中一个够大的矩形时出现，四个角各一个', () => {
+  it('选中够大的矩形时出现，四个角各一个；太小的不出', () => {
     const s = scene(ck, [
       [100, 100, 200, 100],
       [400, 100, 20, 20],
@@ -24,8 +24,49 @@ describe('画布上的圆角控件', () => {
     expect(p.y).toBeCloseTo(100 + 14 / Math.SQRT2);
     s.editor.select([s.rects[1]!]);
     expect(cornerTarget(s.editor)).toBeNull();
+    // 多选时够大的那个照样有控件
     s.editor.select([s.rects[0]!, s.rects[1]!]);
-    expect(cornerTarget(s.editor)).toBeNull();
+    expect(cornerTargets(s.editor).map((t) => t.node.id)).toEqual([s.rects[0]]);
+  });
+
+  it('选中好几个时都有控件，拖其中一个，所有的角一起变（各自不超过自己的最大半径）；按住 Alt 只改这一个', () => {
+    const s = scene(ck, [
+      [100, 100, 200, 100],
+      [400, 100, 60, 60],
+    ]);
+    s.editor.select([...s.rects]);
+    expect(cornerTargets(s.editor)).toHaveLength(2);
+    const select = s.editor.tools.get('select')!;
+    const target = cornerTargets(s.editor)[0]!;
+    const start = widgetScreen(s.editor, target, target.widgets[0]!);
+    select.onPointerDown!(pointer(start), s.editor);
+    select.onPointerMove!(pointer({ x: start.x + 20, y: start.y + 20 }), s.editor);
+    select.onPointerUp!(pointer({ x: start.x + 20, y: start.y + 20 }, { down: false }), s.editor);
+    const rect = (i: number) => s.store.get(s.rects[i]!) as RectNode;
+    expect(rect(0).cornerRadius).toBe(20);
+    expect(rect(1).cornerRadius).toBe(20);
+    // 再往里拖：大的到 45，小的（60 × 60）最多 30
+    select.onPointerDown!(
+      pointer(widgetScreen(s.editor, cornerTargets(s.editor)[0]!, cornerTargets(s.editor)[0]!.widgets[0]!)),
+      s.editor,
+    );
+    const from = widgetScreen(s.editor, cornerTargets(s.editor)[0]!, cornerTargets(s.editor)[0]!.widgets[0]!);
+    select.onPointerMove!(pointer({ x: from.x + 25, y: from.y + 25 }), s.editor);
+    select.onPointerUp!(pointer({ x: from.x + 25, y: from.y + 25 }, { down: false }), s.editor);
+    expect([rect(0).cornerRadius, rect(1).cornerRadius]).toEqual([45, 30]);
+    s.store.undo();
+    // 一步撤销，两个一起回去
+    s.store.undo();
+    expect([rect(0).cornerRadius, rect(1).cornerRadius]).toEqual([0, 0]);
+
+    // 按住 Alt：只改点到的那一个角
+    const again = widgetScreen(s.editor, cornerTargets(s.editor)[1]!, cornerTargets(s.editor)[1]!.widgets[0]!);
+    select.onPointerDown!(pointer(again, { alt: true }), s.editor);
+    select.onPointerMove!(pointer({ x: again.x + 10, y: again.y + 10 }, { alt: true }), s.editor);
+    select.onPointerUp!(pointer({ x: again.x + 10, y: again.y + 10 }, { alt: true, down: false }), s.editor);
+    expect(rect(1).cornerRadii).toEqual([10, 0, 0, 0]);
+    expect(rect(0).cornerRadius).toBe(0);
+    expect(rect(0).cornerRadii).toBeUndefined();
   });
 
   it('拖控件四个角一起变；按住 Alt 只改这一个；一步撤销', () => {

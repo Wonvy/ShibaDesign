@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { slides, translation, worldTransform, type FrameNode, type SceneNode } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
-import { cornerTarget } from '../src';
+import { cornerTarget, widgetScreen } from '../src';
 import { canvasKit, pointer, scene, type Scene } from './helpers';
 
 let ck: CanvasKit;
@@ -154,6 +154,20 @@ describe('画框的圆角', () => {
     s.store.transact('r', (tx) => tx.update(frame, { cornerRadius: 12 }));
     s.editor.commands.run('arrange.scale', 50);
     expect((s.store.get(frame) as FrameNode).cornerRadius).toBeCloseTo(6, 9);
+  });
+
+  it('拖画框的圆角控件改圆角（以前只认矩形和路径，画框的控件拖不动）', () => {
+    const s = scene(ck);
+    const frame = addFrame(s);
+    s.editor.setTool('select');
+    s.editor.select([frame]);
+    const target = cornerTarget(s.editor)!;
+    const start = widgetScreen(s.editor, target, target.widgets[0]!);
+    const select = s.editor.tools.get('select')!;
+    select.onPointerDown!(pointer(start), s.editor);
+    select.onPointerMove!(pointer({ x: start.x + 16, y: start.y + 16 }), s.editor);
+    select.onPointerUp!(pointer({ x: start.x + 16, y: start.y + 16 }, { down: false }), s.editor);
+    expect((s.store.get(frame) as FrameNode).cornerRadius).toBe(16);
   });
 });
 

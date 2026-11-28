@@ -1,5 +1,6 @@
 import {
   hasBoxCorners,
+  maxRectRadius,
   hasLiveAppearance,
   isEnterable,
   applyToPoint,
@@ -27,6 +28,7 @@ import { pruneAnimations, setAnimationPath } from '../commands/animation';
 import { cloneNodes } from '../commands/edit';
 import {
   cornerPatch,
+  cornerTargets,
   hitCornerWidget,
   nextCornerStyle,
   radiusFromDrag,
@@ -156,10 +158,12 @@ type Drag =
       distance: number;
       key: string;
     }
-  // 拖圆角控件：所有的角一起，或者（按着 Alt）只改这一个
+  // 拖圆角控件：所有的角一起（选中了好几个时它们的角也一起），或者（按着 Alt）只改这一个
   | {
       kind: 'corner';
       id: NodeId;
+      /** 一起改的其他对象（不按 Alt 时，选中的别的能加圆角的对象） */
+      others: NodeId[];
       target: CornerTarget;
       widget: CornerWidget;
       startLocal: Point;
@@ -341,6 +345,11 @@ export function createSelectTool(): Tool {
           drag = {
             kind: 'corner',
             id: corner.target.node.id,
+            others: e.alt
+              ? []
+              : cornerTargets(editor)
+                  .map((t) => t.node.id)
+                  .filter((id) => id !== corner.target.node.id),
             target: corner.target,
             widget: corner.widget,
             startLocal: local,
@@ -606,10 +615,23 @@ export function createSelectTool(): Tool {
         drag.at = { x: e.x, y: e.y };
         const radius = radiusFromDrag(drag.widget, drag.widget.radius, drag.startLocal, local);
         drag.radius = radius;
-        const node = store.get(drag.id);
-        if (node?.type !== 'rect' && node?.type !== 'path') return;
-        const patch = cornerPatch(node, drag.widget.key, radius, drag.single);
-        store.transact('corner radius', (tx) => tx.update(node.id, patch), { mergeKey: drag.key });
+        const single = drag.single;
+        const key = drag.widget.key;
+        const ids = [drag.id, ...drag.others];
+        store.transact(
+          'corner radius',
+          (tx) => {
+            for (const id of ids) {
+              const node = store.get(id);
+              // 矩形、画框按角，路径按锚点；画框以前漏了，控件显示了却拖不动
+              if (!node || (!hasBoxCorners(node) && node.type !== 'path')) continue;
+              // 一起改的别的矩形可能小一些：按它自己能放下的最大半径夹住
+              const own = hasBoxCorners(node) ? Math.min(radius, maxRectRadius(node.size[0], node.size[1])) : radius;
+              tx.update(id, cornerPatch(node, key, own, single));
+            }
+          },
+          { mergeKey: drag.key },
+        );
         return;
       }
 

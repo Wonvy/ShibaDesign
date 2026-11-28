@@ -19,8 +19,9 @@ import {
 import type { Editor } from './editor';
 
 /**
- * 画布上的圆角控件（像 Illustrator 的"实时转角"）：只选中一个矩形或者带尖角的路径、而且它在屏幕上够大时，
- * 每个能加圆角的角里面有一个小圆点。拖它所有的角一起变，按住 Alt 只改这一个角；Alt 单击换圆角样式。
+ * 画布上的圆角控件（像 Illustrator 的"实时转角"）：选中的矩形、画框、带尖角的路径在屏幕上够大时，
+ * 每个能加圆角的角里面有一个小圆点。拖它所有的角一起变，选中了好几个时它们的角也一起变（各自不超过自己能放下的最大半径）；
+ * 按住 Alt 只改这一个角；Alt 单击换圆角样式。
  */
 
 /** 控件的半径、点中的范围，屏幕像素 */
@@ -30,6 +31,8 @@ const WIDGET_HIT = 7;
 const WIDGET_OFFSET = 14;
 /** 对象在屏幕上的短边小于这个时不显示控件 */
 const MIN_SCREEN_SIZE = 40;
+/** 选中的对象太多时不显示控件，满屏的小圆点没法用 */
+const MAX_TARGETS = 30;
 
 export interface CornerWidget {
   /** 矩形是第几个角（0 左上、1 右上、2 右下、3 左下）；路径是 [子路径, 锚点] 拼成的字符串 */
@@ -55,19 +58,27 @@ const unit = (x: number, y: number): Point => {
   return l > 1e-12 ? { x: x / l, y: y / l } : { x: 0, y: 0 };
 };
 
-/** 现在能不能显示圆角控件；能的话返回节点和每个角 */
-export function cornerTarget(editor: Editor): CornerTarget | null {
-  if (editor.getState().tool !== 'select' || editor.fillEditing) return null;
+/** 选中的对象里能显示圆角控件的那些，每个连同它的每个角 */
+export function cornerTargets(editor: Editor): CornerTarget[] {
+  if (editor.getState().tool !== 'select' || editor.fillEditing) return [];
   const nodes = editor.selectedNodes();
-  if (nodes.length !== 1) return null;
-  const node = nodes[0]!;
-  if (node.locked || isInstance(node) || (!hasBoxCorners(node) && node.type !== 'path')) return null;
-  const world = worldTransform(editor.store, node.id);
-  const scale = Math.sqrt(Math.abs(world[0] * world[3] - world[1] * world[2])) * editor.camera.zoom;
-  const [w, h] = node.size;
-  if (Math.min(w, h) * scale < MIN_SCREEN_SIZE) return null;
-  const widgets = hasBoxCorners(node) ? rectWidgets(node) : pathWidgets(node);
-  return widgets.length > 0 ? { node, world, widgets } : null;
+  if (nodes.length > MAX_TARGETS) return [];
+  const out: CornerTarget[] = [];
+  for (const node of nodes) {
+    if (node.locked || isInstance(node) || (!hasBoxCorners(node) && node.type !== 'path')) continue;
+    const world = worldTransform(editor.store, node.id);
+    const scale = Math.sqrt(Math.abs(world[0] * world[3] - world[1] * world[2])) * editor.camera.zoom;
+    const [w, h] = node.size;
+    if (Math.min(w, h) * scale < MIN_SCREEN_SIZE) continue;
+    const widgets = hasBoxCorners(node) ? rectWidgets(node) : pathWidgets(node);
+    if (widgets.length > 0) out.push({ node, world, widgets });
+  }
+  return out;
+}
+
+/** 第一个能显示圆角控件的选中对象（只选了一个时就是它） */
+export function cornerTarget(editor: Editor): CornerTarget | null {
+  return cornerTargets(editor)[0] ?? null;
 }
 
 function rectWidgets(node: RectNode | FrameNode): CornerWidget[] {
@@ -136,11 +147,12 @@ export function hitCornerWidget(
   x: number,
   y: number,
 ): { target: CornerTarget; widget: CornerWidget } | null {
-  const target = cornerTarget(editor);
-  if (!target) return null;
-  for (const widget of target.widgets) {
-    const p = widgetScreen(editor, target, widget);
-    if (Math.hypot(x - p.x, y - p.y) <= WIDGET_HIT) return { target, widget };
+  // 后选中的画在上面，先看它们
+  for (const target of cornerTargets(editor).reverse()) {
+    for (const widget of target.widgets) {
+      const p = widgetScreen(editor, target, widget);
+      if (Math.hypot(x - p.x, y - p.y) <= WIDGET_HIT) return { target, widget };
+    }
   }
   return null;
 }
@@ -195,20 +207,27 @@ export function toNodeLocal(target: CornerTarget, world: Point): Point | null {
 }
 
 /** 画控件：白底主题色描边的小圆点；到了最大半径的画成参考线的颜色 */
-export function drawCornerWidgets(ctx: CanvasRenderingContext2D, editor: Editor, active: string | null): void {
-  const target = cornerTarget(editor);
-  if (!target) return;
+export function drawCornerWidgets(
+  ctx: CanvasRenderingContext2D,
+  editor: Editor,
+  active: { id: string; key: string } | null,
+): void {
+  const targets = cornerTargets(editor);
+  if (targets.length === 0) return;
   ctx.save();
   ctx.lineWidth = 1.5;
-  for (const widget of target.widgets) {
-    const p = widgetScreen(editor, target, widget);
-    const atMax = widget.max > 0 && widget.radius >= widget.max - 0.5;
-    ctx.fillStyle = active === widget.key ? editor.theme.accent : editor.theme.handleFill;
-    ctx.strokeStyle = atMax ? (editor.theme.snap ?? '#e8338a') : editor.theme.accent;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, WIDGET_RADIUS, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+  for (const target of targets) {
+    for (const widget of target.widgets) {
+      const p = widgetScreen(editor, target, widget);
+      const atMax = widget.max > 0 && widget.radius >= widget.max - 0.5;
+      const on = active !== null && active.id === target.node.id && active.key === widget.key;
+      ctx.fillStyle = on ? editor.theme.accent : editor.theme.handleFill;
+      ctx.strokeStyle = atMax ? (editor.theme.snap ?? '#e8338a') : editor.theme.accent;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, WIDGET_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
