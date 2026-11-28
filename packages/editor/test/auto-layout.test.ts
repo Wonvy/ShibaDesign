@@ -150,18 +150,25 @@ describe('加自动布局', () => {
 });
 
 describe('在自动布局里拖动', () => {
-  it('拖子对象越过旁边的：调整顺序；拖动中画框暂停排列，松手后排回去；一步撤销', () => {
+  it('拖子对象越过旁边的：拖动中旁边的实时让出位置，松手后排进空位；一步撤销', () => {
     const s = wrapped();
     const select = s.editor.tools.get('select')!;
     s.editor.select([s.rects[1]!]);
     // 第一个（0..60）的中心是世界坐标 (130, 115)，往右拖过第二个的中心（230）
     select.onPointerDown!(pointer({ x: 130, y: 115 }), s.editor);
-    select.onPointerMove!(pointer({ x: 180, y: 115 }), s.editor);
+    select.onPointerMove!(pointer({ x: 140, y: 115 }), s.editor);
+    // 刚开始拖：空位在它原来的位置，别的不动
+    expect(s.editor.layoutDrag).toMatchObject({ target: s.frame, position: 0, size: [60, 30] });
+    expect(pos(s, s.rects[2]!)).toEqual([105, 0]);
     select.onPointerMove!(pointer({ x: 240, y: 115 }, { mod: true }), s.editor);
-    expect(s.editor.layoutPaused.has(s.frame)).toBe(true);
+    // 拖的跟着鼠标走；第二个已经让到最前面，空位挪到它后面，第三个不动，画框大小不变
     expect(pos(s, s.rects[1]!)).toEqual([110, 0]);
+    expect(s.editor.layoutDrag).toMatchObject({ target: s.frame, position: 1 });
+    expect(pos(s, s.rects[2]!)).toEqual([0, 0]);
+    expect(pos(s, s.rects[0]!)).toEqual([200, 0]);
+    expect(frameOf(s, s.frame).size).toEqual([240, 40]);
     select.onPointerUp!(pointer({ x: 240, y: 115 }, { mod: true, down: false }), s.editor);
-    expect(s.editor.layoutPaused.size).toBe(0);
+    expect(s.editor.layoutDrag).toBeNull();
     expect(s.store.children(s.frame).map((n) => n.id)).toEqual([s.rects[2], s.rects[1], s.rects[0]]);
     expect(pos(s, s.rects[2]!)).toEqual([0, 0]);
     expect(pos(s, s.rects[1]!)).toEqual([95, 0]);
@@ -192,20 +199,44 @@ describe('在自动布局里拖动', () => {
     // 拖到第一个和第二个之间（画框在 100,100；第一个 0..60，第二个 105..155）
     select.onPointerDown!(pointer({ x: 110, y: 410 }), s.editor);
     select.onPointerMove!(pointer({ x: 150, y: 300 }), s.editor);
+    expect(s.editor.layoutDrag).toMatchObject({ target: null });
     select.onPointerMove!(pointer({ x: 190, y: 115 }, { mod: true }), s.editor);
+    // 拖动中画框里就让出了 20 宽的空位：第二个往后挪了 20 + 45，包住内容的画框跟着变宽
+    expect(s.editor.layoutDrag).toMatchObject({ target: s.frame, position: 1, size: [20, 20] });
+    expect(pos(s, s.rects[2]!)).toEqual([170, 0]);
+    expect(frameOf(s, s.frame).size[0]).toBe(305);
     select.onPointerUp!(pointer({ x: 190, y: 115 }, { mod: true, down: false }), s.editor);
     expect(s.store.get(extra)?.parent).toBe(s.frame);
     expect(s.store.children(s.frame).map((n) => n.id)).toEqual([s.rects[1], extra, s.rects[2], s.rects[0]]);
     expect(pos(s, extra)).toEqual([105, 0]);
     expect(pos(s, s.rects[2]!)).toEqual([170, 0]);
 
-    // 再拖出去
+    // 再拖出去：拖出画框时空位就收起来了
     select.onPointerDown!(pointer({ x: 210, y: 110 }), s.editor);
     select.onPointerMove!(pointer({ x: 210, y: 300 }), s.editor);
     select.onPointerMove!(pointer({ x: 210, y: 450 }, { mod: true }), s.editor);
+    expect(pos(s, s.rects[2]!)).toEqual([105, 0]);
     select.onPointerUp!(pointer({ x: 210, y: 450 }, { mod: true, down: false }), s.editor);
     expect(s.store.get(extra)?.parent).toBe(s.board);
     expect(pos(s, s.rects[2]!)).toEqual([105, 0]);
+  });
+});
+
+describe('拖动中按 Esc', () => {
+  it('取消：让过位置的都回到原处，预览清掉，撤销历史里没有这一步', () => {
+    const s = wrapped();
+    const select = s.editor.tools.get('select')!;
+    const before = s.store.history().labels.length;
+    s.editor.select([s.rects[1]!]);
+    select.onPointerDown!(pointer({ x: 130, y: 115 }), s.editor);
+    select.onPointerMove!(pointer({ x: 180, y: 115 }), s.editor);
+    select.onPointerMove!(pointer({ x: 240, y: 115 }, { mod: true }), s.editor);
+    expect(pos(s, s.rects[2]!)).toEqual([0, 0]);
+    select.onCancel!(s.editor);
+    expect(s.editor.layoutDrag).toBeNull();
+    expect(pos(s, s.rects[1]!)).toEqual([0, 0]);
+    expect(pos(s, s.rects[2]!)).toEqual([105, 0]);
+    expect(s.store.history().labels).toHaveLength(before);
   });
 });
 

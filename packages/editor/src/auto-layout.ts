@@ -91,12 +91,17 @@ function pinUserSizes(tx: Transaction, userPatches: readonly Patch[]): void {
   }
 }
 
+/** 拖动中留出来的空位在排列里的 id（不是真的节点，排出来的位置不写回去） */
+const PREVIEW_SLOT = '\u0000preview-slot';
+
 /** 排一个画框。返回它的大小有没有变（变了的话外层的自动布局画框也要排） */
 export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): boolean {
   const { store } = editor;
   const frame = tx.get(frameId);
-  if (!isLayoutFrame(frame) || editor.layoutPaused.has(frameId)) return false;
-  const children = layoutOrder(store, frameId);
+  if (!isLayoutFrame(frame)) return false;
+  // 拖动中：拖的东西跟着鼠标走，不参与排列
+  const drag = editor.layoutDrag;
+  const children = layoutOrder(store, frameId).filter((child) => !drag?.moving.has(child.id));
   const textWidth = (node: TextNode): number => editor.textLayouts.get(node).width;
   const items: LayoutItem[] = children.map((child) => {
     const box = boxOf(editor, child);
@@ -108,6 +113,11 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
       limits: child.layoutLimits,
     };
   });
+  // 拖动中鼠标在这个画框上：在要插进去的位置留一个和拖的东西一样大的空位
+  if (drag && drag.target === frameId) {
+    const at = Math.max(0, Math.min(items.length, drag.position));
+    items.splice(at, 0, { id: PREVIEW_SLOT, width: drag.size[0], height: drag.size[1], sizing: DEFAULT_ITEM_SIZING });
+  }
   // 宽度变了的文字重新量高度
   const measure = (item: LayoutItem, width: number): number => {
     const node = tx.get(item.id);
@@ -215,7 +225,14 @@ export function layoutInsertion(
   frameId: NodeId,
   world: Point,
   moving: ReadonlySet<NodeId>,
-): { index: string; bar: [Point, Point]; before: NodeId | null; after: NodeId | null } | null {
+): {
+  index: string;
+  bar: [Point, Point];
+  before: NodeId | null;
+  after: NodeId | null;
+  /** 在排列顺序（不算 moving）里的第几个，拖动中的预览空位放在这里 */
+  position: number;
+} | null {
   const { store } = editor;
   const frame = store.get(frameId);
   if (!isLayoutFrame(frame)) return null;
@@ -250,7 +267,7 @@ export function layoutInsertion(
         { x: left, y: at },
         { x: frame.size[0] - right, y: at },
       ];
-  return { index, bar, before: before?.id ?? null, after: after?.id ?? null };
+  return { index, bar, before: before?.id ?? null, after: after?.id ?? null, position: i };
 }
 
 /** 是不是自动布局画框（给别的模块用） */

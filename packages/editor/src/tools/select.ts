@@ -12,6 +12,7 @@ import {
   rectFromPoints,
   rectsIntersect,
   topLevelOnly,
+  transformRect,
   worldTransform,
   type GradientFill,
   type ImageFill,
@@ -50,7 +51,7 @@ import {
 import { drawPill, formatNumber } from '../overlay-guides';
 import { snapMove, snapPoint, type SnapTargets } from '../snap';
 import type { PointerInfo } from '../types';
-import type { Editor } from '../editor';
+import type { Editor, LayoutDragPreview } from '../editor';
 import { dragGradientPoint, imageRect, panImage, zoomImage, type GradientPoint } from '../fill-handles';
 import { dragMotionPoint, hitMotionHandle, toPathPoint, type MotionPart, type MotionPathView } from '../motion-handles';
 import { reparentByPosition, translateFromOriginals } from '../ops';
@@ -95,8 +96,11 @@ type Drag =
       /** 吸附用：开始时选区的外框和候选 */
       bounds: Rect | null;
       targets: SnapTargets | null;
-      /** 拖的是自动布局画框里的东西：这些画框拖动中暂停排列，松手后按位置调整顺序再排 */
-      paused: NodeId[];
+      /**
+       * 拖动中碰过的自动布局画框（拖的东西原来所在的、鼠标经过的）：拖动中它们按预览排（见 Editor.layoutDrag），
+       * 松手后按位置调整顺序再排一遍。拖的东西都不参与自动布局时是 null，不做预览
+       */
+      touched: Set<NodeId> | null;
     }
   // base 是框选开始时保留的选区（按着 Shift 时），before 是按下鼠标之前的选区，取消时换回去；
   // deep：按着 ⌘ 框选，选的是编组里面的成员
@@ -501,16 +505,17 @@ export function createSelectTool(): Tool {
       if (drag.kind === 'pending') {
         if (Math.hypot(e.x - drag.x, e.y - drag.y) < DRAG_THRESHOLD) return;
         const ids = topLevelOnly(store, editor.selection);
-        const paused = [
-          ...new Set(
-            ids.flatMap((id) => {
-              const node = store.get(id);
-              const parent = node?.parent ? store.get(node.parent) : undefined;
-              return node && !node.layoutIgnore && hasAutoLayout(parent) ? [parent!.id] : [];
-            }),
-          ),
-        ];
-        paused.forEach((id) => editor.layoutPaused.add(id));
+        // 拖的东西里有参与自动布局的：拖动中按预览排（拖的东西跟着鼠标走，别的让出空位）
+        const flows = ids.some((id) => !store.get(id)?.layoutIgnore);
+        const touched = flows
+          ? new Set(
+              ids.flatMap((id) => {
+                const node = store.get(id);
+                const parent = node?.parent ? store.get(node.parent) : undefined;
+                return hasAutoLayout(parent) ? [parent!.id] : [];
+              }),
+            )
+          : null;
         drag = {
           kind: 'move',
           world: drag.world,
@@ -521,8 +526,10 @@ export function createSelectTool(): Tool {
           copies: null,
           bounds: editor.selectionBounds(),
           targets: editor.snapTargets(ids),
-          paused,
+          touched,
         };
+        // 一开始空位就在它原来的位置上，别的东西不动
+        if (touched) editor.layoutDrag = layoutPreview(editor, new Set(ids), null);
       }
 
       if (drag.kind === 'move') {
@@ -575,6 +582,7 @@ export function createSelectTool(): Tool {
         }
         const moving = move.copies ? copyOriginals(originals, move.copies) : originals;
         store.transact('move', (tx) => translateFromOriginals(tx, store, moving, dx, dy), { mergeKey: key });
+        if (move.touched) updateLayoutPreview(editor, move.touched, new Set(moving.keys()), key);
         return;
       }
 
@@ -722,7 +730,7 @@ export function createSelectTool(): Tool {
       drag = null;
       editor.setSnapFeedback(null);
       if (!cancelled) return;
-      if (cancelled.kind === 'move') cancelled.paused.forEach((id) => editor.layoutPaused.delete(id));
+      if (cancelled.kind === 'move') editor.layoutDrag = null;
       if (cancelled.kind === 'marquee') editor.select(cancelled.before);
       else if ('key' in cancelled) editor.store.abandon(cancelled.key);
       if (cancelled.kind === 'move' && cancelled.copies) editor.select([...cancelled.originals.keys()]);
@@ -763,13 +771,13 @@ export function createSelectTool(): Tool {
       }
       if (finished.kind === 'move') {
         const moved = finished.copies ? [...finished.copies.values()] : [...finished.originals.keys()];
-        finished.paused.forEach((id) => editor.layoutPaused.delete(id));
+        editor.layoutDrag = null;
         editor.store.transact(
           'move',
           (tx) => {
             reparentByPosition(editor, tx, moved);
-            // 暂停过的自动布局画框按新的顺序排回去（东西拖出去了的也要把空位收起来）
-            layoutFrames(editor, tx, finished.paused);
+            // 拖动中按预览排过的自动布局画框按新的顺序排回去（东西拖出去了的也要把空位收起来）
+            layoutFrames(editor, tx, finished.touched ?? []);
             // 对象被拖到别的幻灯片上之后，它在原来那一页的动画就没有意义了
             pruneAnimations(tx, editor.store);
           },
@@ -834,10 +842,6 @@ export function createSelectTool(): Tool {
         drawLinkDrag(ctx, editor, drag.from, drag.to, drag.target);
         return;
       }
-      if (drag?.kind === 'move') {
-        drawInsertionBar(ctx, editor, drag.copies ? [...drag.copies.values()] : [...drag.originals.keys()]);
-        return;
-      }
       if (drag?.kind === 'corner' && drag.moved) {
         drawPill(ctx, `R ${formatNumber(drag.radius)}`, drag.at.x + 22, drag.at.y + 18, editor.theme.accent);
         return;
@@ -865,29 +869,45 @@ export function createSelectTool(): Tool {
   };
 }
 
-/** 拖进自动布局画框时，在要插进去的空隙里画一条插入条 */
-function drawInsertionBar(ctx: CanvasRenderingContext2D, editor: Editor, ids: readonly NodeId[]): void {
+/**
+ * 拖动中自动布局的预览：鼠标（拖的东西的中心）在哪个自动布局画框上、排在第几个，空位多大。
+ * 拖的东西都不参与自动布局（`layoutIgnore`）时不留空位
+ */
+function layoutPreview(
+  editor: Editor,
+  moving: ReadonlySet<NodeId>,
+  previous: LayoutDragPreview | null,
+): LayoutDragPreview {
+  const { store } = editor;
   const bounds = editor.selectionBounds();
-  if (!bounds || ids.length === 0) return;
-  const moving = new Set(ids);
+  const flowing = [...moving].map((id) => store.get(id)).filter((n) => n && !n.layoutIgnore) as SceneNode[];
+  if (!bounds || flowing.length === 0) return { moving, target: null, position: 0, size: [0, 0] };
   const center = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };
   const target = editor.containerAt(center, moving);
   const slot = layoutInsertion(editor, target.id, center, moving);
-  if (!slot) return;
-  const world = worldTransform(editor.store, target.id);
-  const [a, b] = slot.bar.map((p) => {
-    const [x, y] = applyToPoint(world, p.x, p.y);
-    return editor.worldToScreen(x, y);
-  });
-  ctx.save();
-  ctx.strokeStyle = editor.theme.accent;
-  ctx.lineWidth = 2;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(a!.x, a!.y);
-  ctx.lineTo(b!.x, b!.y);
-  ctx.stroke();
-  ctx.restore();
+  if (!slot) return { moving, target: null, position: 0, size: previous?.size ?? [0, 0] };
+  // 空位的大小：拖一个东西时是它在父坐标里的外框，拖好几个时是选区的大小（世界坐标，画框没缩放时一样）
+  const size: [number, number] =
+    flowing.length === 1
+      ? (() => {
+          const node = flowing[0]!;
+          const box = transformRect(node.transform, editor.geometry.localBounds(node));
+          return [box.w, box.h];
+        })()
+      : [bounds.w, bounds.h];
+  return { moving, target: target.id, position: slot.position, size };
+}
+
+/** 每一帧：预览变了（换了画框、换了位置、Alt 换成了副本）就把碰过的画框按新的预览重新排，和拖动合成一步撤销 */
+function updateLayoutPreview(editor: Editor, touched: Set<NodeId>, moving: ReadonlySet<NodeId>, key: string): void {
+  const previous = editor.layoutDrag;
+  const next = layoutPreview(editor, moving, previous);
+  const sameMoving =
+    previous !== null && previous.moving.size === moving.size && [...moving].every((id) => previous.moving.has(id));
+  if (sameMoving && previous.target === next.target && previous.position === next.position) return;
+  editor.layoutDrag = next;
+  if (next.target) touched.add(next.target);
+  editor.store.transact('move', (tx) => layoutFrames(editor, tx, touched), { mergeKey: key });
 }
 
 /** 缩放时吸附拖动的那条边：拖右边的控制柄只吸 x，拖角吸两个方向；按着 ⌘ 时不吸 */

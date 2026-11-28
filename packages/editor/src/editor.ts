@@ -134,8 +134,12 @@ export class Editor {
   private hoverId: NodeId | null = null;
   /** 标尺和辅助线的操作，见 guides.ts */
   readonly guides: GuideController = new GuideController(this);
-  /** 暂时不排的自动布局画框：在里面拖子对象调整顺序时，拖动中不让整理器把它拽回去 */
-  readonly layoutPaused = new Set<NodeId>();
+  /**
+   * 拖动中的自动布局预览：正在拖的东西（moving）不参与排列，跟着鼠标走；target 画框排列的第 position 个位置
+   * 留一个 size 大的空位，其余的照常排，所以拖动时别的子对象实时让出位置、拖出去时空位收起来。
+   * 选择工具在拖动开始时设、松手和取消时清掉；不拖的时候是 null
+   */
+  layoutDrag: LayoutDragPreview | null = null;
   /** 界面层设置：双击辅助线时调用（弹出输入位置的对话框） */
   guideEditHandler: ((guide: { container: NodeId; id: string }) => void) | null = null;
   private snapFeedbackValue: { lines: readonly GuideLine[]; spacing: readonly SpacingMark[] } | null = null;
@@ -1337,6 +1341,17 @@ export class Editor {
     this.geometry.dispose();
     this.listeners.clear();
   }
+}
+
+/** 拖动中的自动布局预览，见 Editor.layoutDrag */
+export interface LayoutDragPreview {
+  moving: ReadonlySet<NodeId>;
+  /** 空位留在哪个自动布局画框里；鼠标不在自动布局画框上时 null */
+  target: NodeId | null;
+  /** 空位在排列顺序里的第几个（不算正在拖的） */
+  position: number;
+  /** 空位的宽高（拖的东西在画框坐标里的大小） */
+  size: readonly [number, number];
 }
 
 /** 对齐基准只在选了两个以上、而且它在选区里时有效 */
