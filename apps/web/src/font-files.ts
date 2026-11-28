@@ -11,6 +11,8 @@ const files = import.meta.glob<string>(
   [
     '../../../node_modules/@fontsource/{inter,arimo,tinos,cousine}/files/*-{400,700}-{normal,italic}.woff',
     '../../../node_modules/@fontsource/{noto-sans-sc,noto-serif-sc}/files/*-{400,700}-normal.woff',
+    '../../../node_modules/@fontsource/noto-sans-symbols-2/files/*-400-normal.woff',
+    '../../../node_modules/@fontsource/noto-emoji/files/*-{400,700}-normal.woff',
     '!**/*-chinese-simplified-*',
   ],
   { query: '?url', import: 'default', eager: true },

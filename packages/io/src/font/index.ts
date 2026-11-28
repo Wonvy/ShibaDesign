@@ -10,3 +10,4 @@ export {
 } from './sfnt';
 export { toWoff } from './woff';
 export { GlyphOutlines } from './glyf';
+export { CffOutlines } from './cff';

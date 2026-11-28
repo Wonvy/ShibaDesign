@@ -97,6 +97,8 @@ export class FontManager {
   private notifyQueued = false;
   private _epoch = 0;
 
+  private fallbacks: string[] = [];
+
   constructor(private readonly ck: CanvasKit) {
     this.provider = ck.TypefaceFontProvider.Make();
   }
@@ -147,7 +149,20 @@ export class FontManager {
   }
 
   familyNames(): string[] {
-    return [...this.families.keys()];
+    return [...this.families.keys()].filter((name) => !this.fallbacks.includes(name));
+  }
+
+  /**
+   * 后备字体：每段文字都在自己的西文、中文字体后面接上这几个家族，那两个里没有的字（符号、表情）由它们来画，
+   * 不至于画成方框。按顺序优先。它们不出现在字体菜单里
+   */
+  setFallbacks(names: readonly string[]): void {
+    this.fallbacks = [...names];
+  }
+
+  /** 一串家族接上后备字体（已经在里面的不重复） */
+  private withFallbacks(families: readonly string[]): string[] {
+    return [...families, ...this.fallbacks.filter((name) => !families.includes(name))];
   }
 
   /** 某个家族有哪些字重可选 */
@@ -222,7 +237,7 @@ export class FontManager {
    */
   loadedFaces(families: readonly string[], weight: number, italic = false): LoadedFace[] {
     const out: LoadedFace[] = [];
-    for (const name of families) {
+    for (const name of this.withFallbacks(families)) {
       for (const chunk of this.families.get(name)?.chunks ?? []) {
         const face = this.loadedFace(chunk.skFamily, weight, italic);
         if (face) out.push(face);
@@ -254,7 +269,7 @@ export class FontManager {
       chunks.push(chunk);
     };
 
-    for (const name of families) {
+    for (const name of this.withFallbacks(families)) {
       const family = this.families.get(name);
       if (!family) continue;
       // 没声明区间的字体文件不知道到底覆盖哪些字符：总是带上它，但不把任何字符算作"已解决"，

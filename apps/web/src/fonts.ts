@@ -3,6 +3,8 @@ import cousineRanges from '@fontsource/cousine/unicode.json';
 import interRanges from '@fontsource/inter/unicode.json';
 import notoRanges from '@fontsource/noto-sans-sc/unicode.json';
 import notoSerifRanges from '@fontsource/noto-serif-sc/unicode.json';
+import emojiRanges from '@fontsource/noto-emoji/unicode.json';
+import symbolsRanges from '@fontsource/noto-sans-symbols-2/unicode.json';
 import tinosRanges from '@fontsource/tinos/unicode.json';
 import type { FontChoices } from '@shiba/io';
 import { parseUnicodeRange, type FontFaceSource, type FontManager } from '@shiba/renderer';
@@ -47,6 +49,17 @@ const tinosFiles = import.meta.glob<string>(
 );
 const cousineFiles = import.meta.glob<string>(
   '../../../node_modules/@fontsource/cousine/files/cousine-*-{400,700}-{normal,italic}.woff2',
+  { query: '?url', import: 'default', eager: true },
+);
+
+// 后备字体：符号（箭头、几何形状、打勾、星号这类）和表情。表情用单色的 Noto Emoji：彩色的 Noto Color Emoji
+// 是 COLRv1 格式，我们用的 CanvasKit 画不出颜色（实测只画出黑色的底形），单色的跟着文字颜色走，导出时也能照常嵌入
+const symbolsFiles = import.meta.glob<string>(
+  '../../../node_modules/@fontsource/noto-sans-symbols-2/files/noto-sans-symbols-2-*-400-normal.woff2',
+  { query: '?url', import: 'default', eager: true },
+);
+const emojiFiles = import.meta.glob<string>(
+  '../../../node_modules/@fontsource/noto-emoji/files/noto-emoji-*-{400,700}-normal.woff2',
   { query: '?url', import: 'default', eager: true },
 );
 
@@ -108,4 +121,13 @@ export function registerFonts(fonts: FontManager): void {
   fonts.addFamily({ name: 'Arimo', faces: buildFaces('arimo', arimoRanges, arimoFiles) });
   fonts.addFamily({ name: 'Tinos', faces: buildFaces('tinos', tinosRanges, tinosFiles) });
   fonts.addFamily({ name: 'Cousine', faces: buildFaces('cousine', cousineRanges, cousineFiles) });
+  fonts.addFamily({
+    name: 'Noto Sans Symbols 2',
+    faces: buildFaces('noto-sans-symbols-2', symbolsRanges, symbolsFiles),
+  });
+  fonts.addFamily({ name: 'Noto Emoji', faces: buildFaces('noto-emoji', emojiRanges, emojiFiles) });
+  fonts.setFallbacks(FALLBACK_FONTS);
 }
+
+/** 后备字体的家族名，见 FontManager.setFallbacks */
+export const FALLBACK_FONTS = ['Noto Sans Symbols 2', 'Noto Emoji'];

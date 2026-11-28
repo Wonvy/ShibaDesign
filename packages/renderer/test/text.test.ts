@@ -785,3 +785,36 @@ describe('标点挤压、行首禁则、悬挂缩进', () => {
     expect(layouts.caretRect(short, 0).x).toBe(0);
   });
 });
+
+describe('后备字体（符号、表情）', () => {
+  it('西文、中文字体里没有的字由后备字体画：盲文、箭头、表情都找得到字形；后备字体不出现在字体菜单里', async () => {
+    const env = setup();
+    env.fonts.addFamily({
+      name: 'Noto Sans Symbols 2',
+      faces: fontsourceFaces('@fontsource/noto-sans-symbols-2', 'noto-sans-symbols-2', env.loaded),
+    });
+    env.fonts.addFamily({
+      name: 'Noto Emoji',
+      faces: fontsourceFaces('@fontsource/noto-emoji', 'noto-emoji', env.loaded),
+    });
+    // 盲文和补充箭头只在符号字体里有，表情只在表情字体里有
+    const text = 'A⠿🠖😀中';
+    const without = addText(env.store, text);
+    await env.fonts.ensure(FAMILIES, text, 400);
+    // 没设后备字体时这三个字找不到字形
+    expect(env.layouts.get(without).blocks[0]!.paragraph.unresolvedCodepoints().length).toBe(3);
+
+    env.fonts.setFallbacks(['Noto Sans Symbols 2', 'Noto Emoji']);
+    env.layouts.clear();
+    await env.fonts.ensure(FAMILIES, text, 400);
+    const withFallbacks = addText(env.store, text);
+    const layout = env.layouts.get(withFallbacks);
+    expect(layout.pending).toBe(false);
+    expect(layout.blocks[0]!.paragraph.unresolvedCodepoints()).toEqual([]);
+    expect(env.loaded.some((name) => name.startsWith('noto-sans-symbols-2-'))).toBe(true);
+    expect(env.loaded.some((name) => name.startsWith('noto-emoji-'))).toBe(true);
+    // 认字体文件（导出时用）也带上后备字体
+    expect(env.fonts.loadedFaces(FAMILIES, 400).some((face) => face.family === 'Noto Emoji')).toBe(true);
+    expect(env.fonts.familyNames()).toEqual(['Inter', 'Noto Sans SC']);
+  });
+});

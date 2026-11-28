@@ -1,3 +1,4 @@
+import { CffOutlines } from './cff';
 import { FontFormatError, type SfntFont } from './sfnt';
 
 /**
@@ -6,7 +7,8 @@ import { FontFormatError, type SfntFont } from './sfnt';
  *
  * 返回的路径以字号为 1 个单位、y 向上，编码同导入器的路径数据（0 移动、1 直线、3 二次曲线、4 闭合），
  * 和从 PDF 导入的字形库是同一种格式。
- * 字体按不可信输入处理：数据越界时抛 FontFormatError；CFF 轮廓的字体（OpenType/CFF）不支持，同样抛错。
+ * 字体按不可信输入处理：数据越界时抛 FontFormatError。CFF 轮廓的字体（OpenType/CFF，.otf 常见的那种）交给
+ * cff.ts 读，曲线是三次的（路径数据里的 2）。
  */
 export class GlyphOutlines {
   private readonly view: DataView;
@@ -14,10 +16,18 @@ export class GlyphOutlines {
   private readonly glyf: { offset: number; length: number };
   private readonly loca: { offset: number; length: number };
   private readonly longLoca: boolean;
+  /** CFF 轮廓的字体由它读 */
+  private readonly cff: CffOutlines | null = null;
 
   constructor(private readonly font: SfntFont) {
-    if (font.outlines !== 'truetype') throw new FontFormatError('only TrueType outlines are supported');
     const { bytes, tables } = font;
+    if (font.outlines === 'cff') {
+      this.cff = new CffOutlines(font);
+      this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      this.glyf = this.loca = { offset: 0, length: 0 };
+      this.longLoca = false;
+      return;
+    }
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.glyf = tables.get('glyf')!;
     this.loca = tables.get('loca')!;
@@ -27,6 +37,7 @@ export class GlyphOutlines {
 
   /** 一个字形的轮廓；编号超出范围时是空的 */
   get(glyph: number): number[] {
+    if (this.cff) return this.cff.get(glyph);
     let outline = this.cache.get(glyph);
     if (!outline) {
       const points: Contour[] = [];
