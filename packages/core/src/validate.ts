@@ -301,6 +301,9 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.spans !== undefined && !isSpans(node.spans, (node.text as string).length)) fail('spans');
       if (node.paragraphs !== undefined && !isParagraphs(node.paragraphs, node.text as string)) fail('paragraphs');
       if (node.autoSpace !== undefined && typeof node.autoSpace !== 'boolean') fail('autoSpace');
+      if (node.squeezePunctuation !== undefined && typeof node.squeezePunctuation !== 'boolean') {
+        fail('squeezePunctuation');
+      }
       if (node.appearance !== undefined && !isAppearance(node.appearance)) fail('appearance');
       if (
         node.fillGradient !== undefined &&
@@ -472,8 +475,11 @@ function isParagraphs(value: unknown, text: string): boolean {
         if (v !== null && !(LIST_KINDS as readonly unknown[]).includes(v)) return false;
       } else if (key === 'level') {
         if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > MAX_LIST_LEVEL) return false;
-      } else if (['spaceBefore', 'spaceAfter', 'indent', 'indentRight', 'firstLine'].includes(key)) {
+      } else if (['spaceBefore', 'spaceAfter', 'indent', 'indentRight'].includes(key)) {
         if (!isFiniteNumber(v) || (v as number) < 0 || (v as number) > 10_000) return false;
+      } else if (key === 'firstLine') {
+        // 负的是悬挂缩进
+        if (!isFiniteNumber(v) || Math.abs(v as number) > 10_000) return false;
       } else if (key === 'lineHeight') {
         if (!isFiniteNumber(v) || (v as number) < MIN_LINE_HEIGHT || (v as number) > MAX_LINE_HEIGHT) return false;
       } else if (key === 'listStart') {

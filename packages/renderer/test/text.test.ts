@@ -727,3 +727,61 @@ describe('上标、下标', () => {
     expect(layouts.get(all).scripts).toHaveLength(1);
   });
 });
+
+describe('标点挤压、行首禁则、悬挂缩进', () => {
+  it('标点挤压：连着的两个全角标点挤掉半个字，标点本身不动、后面的字往前挪；没打开时不挤', async () => {
+    const { store, fonts, layouts } = setup();
+    const plain = addText(store, '国。「国');
+    const squeezed = addText(store, '国。「国', { squeezePunctuation: true });
+    await fonts.ensure(FAMILIES, '国。「国', 400);
+    const xs = (n: TextNode) => [0, 1, 2, 3, 4].map((i) => Math.round(layouts.caretRect(n, i).x));
+    expect(xs(plain)).toEqual([0, 40, 80, 120, 160]);
+    expect(xs(squeezed)).toEqual([0, 40, 60, 100, 140]);
+  });
+
+  it('挤压的标点落在行尾时不挤（下一行开头的标点前面本来就没有空白）', async () => {
+    const { store, fonts, layouts } = setup();
+    const node = addText(store, '一二三。「四', { squeezePunctuation: true, sizing: 'fixed', size: [160, 0] });
+    await fonts.ensure(FAMILIES, node.text, 400);
+    const layout = layouts.get(node);
+    expect(layout.lines.map((l) => l.startIndex)).toEqual([0, 4]);
+    // 第一行四个字整整 160，句号没有被挤
+    expect(Math.round(layout.lines[0]!.width)).toBe(160);
+  });
+
+  it('行首禁则：间隔号、波浪号不会排到行首，前一个字跟着它到下一行', async () => {
+    const { store, fonts, layouts } = setup();
+    const dot = addText(store, '一二三四五·六', { sizing: 'fixed', size: [200, 0] });
+    const wave = addText(store, '一二三四五～六', { sizing: 'fixed', size: [200, 0] });
+    await fonts.ensure(FAMILIES, '一二三四五·～六', 400);
+    expect(layouts.get(dot).lines.map((l) => l.startIndex)).toEqual([0, 4]);
+    expect(layouts.get(wave).lines.map((l) => l.startIndex)).toEqual([0, 4]);
+    // 加了看不见的连接符，光标位置照常：第二行开头在"五"前面
+    expect(layouts.caretRect(dot, 4).x).toBe(0);
+    expect(layouts.caretRect(dot, 6).x).toBeGreaterThan(layouts.caretRect(dot, 5).x);
+  });
+
+  it('悬挂缩进：第一行往左伸出去到左缩进减首行缩进，其余几行在左缩进处；交界处的光标在第二行开头', async () => {
+    const { store, fonts, layouts } = setup();
+    const text = '一二三四五六七八九十甲乙丙丁戊';
+    const node = addText(store, text, {
+      sizing: 'fixed',
+      size: [300, 0],
+      paragraphs: [{ indent: 80, firstLine: -80 }],
+    });
+    await fonts.ensure(FAMILIES, text, 400);
+    const layout = layouts.get(node);
+    // 第一行从 0 开始、宽 300（七个字放得下），其余几行从 80 开始、宽 220（五个字）
+    expect(layout.lines.map((l) => l.startIndex)).toEqual([0, 7, 12]);
+    expect(layouts.caretRect(node, 0).x).toBe(0);
+    expect(layouts.caretRect(node, 7).x).toBeCloseTo(80, 0);
+    expect(layouts.caretRect(node, 7).y).toBeCloseTo(layout.lineTops[1]!, 0);
+    expect(layouts.caretRect(node, 12).x).toBeCloseTo(80, 0);
+    // 点第二行的开头附近得到第二行的位置
+    expect(layouts.offsetAt(node, 85, layout.lineTops[1]! + 10)).toBe(7);
+    // 段落只有一行时整段往左伸出去
+    const short = addText(store, '短句', { paragraphs: [{ indent: 80, firstLine: -80 }] });
+    await fonts.ensure(FAMILIES, '短句', 400);
+    expect(layouts.caretRect(short, 0).x).toBe(0);
+  });
+});

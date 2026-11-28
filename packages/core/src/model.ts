@@ -485,6 +485,8 @@ export interface TextNode extends BaseNode {
   textStyle?: string;
   /** 中英文之间自动加空隙（汉字和西文字母、数字之间留四分之一个字宽）。省略表示不加。见 autospace.ts */
   autoSpace?: boolean;
+  /** 标点挤压：连着的两个全角标点（"。」""，「"）挤掉半个字。省略表示不挤。见 cjk-punctuation.ts */
+  squeezePunctuation?: boolean;
 }
 
 /**

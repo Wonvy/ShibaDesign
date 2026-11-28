@@ -140,7 +140,8 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
       label={labelKey ? t(labelKey) : ''}
       value={paragraph.style[key]}
       mixed={paragraph.mixed.has(key)}
-      min={0}
+      // 首行缩进可以是负的：悬挂缩进，第一行往左伸出去（不超过左缩进）
+      min={key === 'firstLine' ? -10000 : 0}
       max={10000}
       disabled={disabled}
       onCommit={(v) => editor.commands.run('text.paragraph', { patch: { [key]: v } })}
@@ -510,6 +511,14 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
             >
               {t('text.firstLineTwo')}
             </button>
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              title={t('text.hangingHint')}
+              onClick={() => setParagraphs({ indent: style.fontSize * 2, firstLine: -style.fontSize * 2 })}
+            >
+              {t('text.hanging')}
+            </button>
           </div>
         </div>
       )}
@@ -560,6 +569,21 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
               }
             />
             {t('text.autoSpace')}
+          </label>
+        </div>
+      </div>
+      <div className="prop-row">
+        <span className="prop-label" />
+        <div className="prop-controls">
+          <label className="check-row" title={t('text.squeezeHint')}>
+            <input
+              type="checkbox"
+              checked={nodes.every((n) => n.type !== 'text' || n.squeezePunctuation === true)}
+              onChange={(event) =>
+                update('text squeeze', () => ({ squeezePunctuation: event.target.checked ? true : undefined }))
+              }
+            />
+            {t('text.squeeze')}
           </label>
         </div>
       </div>

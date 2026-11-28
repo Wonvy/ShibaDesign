@@ -2,6 +2,9 @@ import type { Canvas, CanvasKit, Font, FontWeight, LineMetrics, Paint, Paragraph
 import {
   AUTO_SPACE_EM,
   SCRIPT_SCALE,
+  SQUEEZE_EM,
+  noBreakBefore,
+  squeezeIndices,
   autoSpaceGaps,
   baseCharacterStyle,
   scriptShift,
@@ -161,6 +164,7 @@ interface Entry {
   spans: readonly TextSpan[] | undefined;
   paragraphs: TextNode['paragraphs'];
   autoSpace: boolean;
+  squeeze: boolean;
   epoch: number;
 }
 
@@ -206,7 +210,8 @@ export class TextLayouts {
       cached.fill === node.fill &&
       cached.spans === node.spans &&
       cached.paragraphs === node.paragraphs &&
-      cached.autoSpace === (node.autoSpace === true)
+      cached.autoSpace === (node.autoSpace === true) &&
+      cached.squeeze === (node.squeezePunctuation === true)
     ) {
       return cached.layout;
     }
@@ -223,6 +228,7 @@ export class TextLayouts {
       spans: node.spans,
       paragraphs: node.paragraphs,
       autoSpace: node.autoSpace === true,
+      squeeze: node.squeezePunctuation === true,
       epoch: this.fonts.epoch,
     });
     return layout;
@@ -401,15 +407,21 @@ export class TextLayouts {
       }
     }
 
+    // 标点挤压：连着的两个全角标点里前一个的位置；行首禁则：要在前面放连接符（U+2060）的位置
+    const squeezable = node.squeezePunctuation ? squeezeIndices(node.text) : [];
+    const joins = noBreakBefore(node.text);
+
     /**
-     * 排一段的段落（还没定宽度）。skip 里的空隙不放（正好在那里折行的）。
-     * 返回段落、首行缩进占位符的个数、空隙占位符在排版引擎里的位置和它们在文字里的位置
+     * 排一段的段落（还没定宽度）。skip 里的空隙不放、noSqueeze 里的标点不挤（正好在那里折行的）。
+     * 返回段落、首行缩进占位符的个数、所有不是文字的位置（占位符、连接符，在排版引擎里的位置）、
+     * 空隙占位符在排版引擎里和文字里的位置、挤了哪些标点
      */
     const buildParagraph = (
       range: { start: number; end: number },
       paragraphStyle: (typeof styles)[number],
       geometry: ReturnType<typeof paragraphGeometry>,
       skip: ReadonlySet<number>,
+      noSqueeze: ReadonlySet<number>,
     ) => {
       const builder = ck.ParagraphBuilder.MakeFromFontProvider(
         new ck.ParagraphStyle({
@@ -420,17 +432,24 @@ export class TextLayouts {
         fonts.provider,
       );
       let shift = 0;
-      if (geometry.firstLine > 0) {
+      if (geometry.firstLine > 0 && range.start === paragraphStart(range.start)) {
         // 首行缩进：段首放一个这么宽、不占高度的占位符
         builder.addPlaceholder(geometry.firstLine, 0, ck.PlaceholderAlignment.Baseline, ck.TextBaseline.Alphabetic, 0);
         shift = 1;
       }
       const gapEngine: number[] = [];
       const gapText: number[] = [];
-      const cuts = [...gapWidths.keys()].filter((at) => at > range.start && at < range.end && !skip.has(at));
+      const extras: number[] = [];
+      const inside = (at: number): boolean => at > range.start && at < range.end;
+      const cuts = [...gapWidths.keys()].filter((at) => inside(at) && !skip.has(at));
       const cutSet = new Set(cuts);
+      const joinSet = new Set(joins.filter(inside));
+      const squeezed = squeezable.filter((at) => at >= range.start && at + 1 < range.end && !noSqueeze.has(at));
+      const squeezeSet = new Set(squeezed);
+      // 样式要断开的地方：空隙、连接符、挤压的标点（单独成一段，前后都断）
+      const breaks = new Set([...cutSet, ...joinSet, ...squeezed, ...squeezed.map((at) => at + 1)]);
       let engine = shift;
-      if (node.spans || cuts.length > 0) {
+      if (node.spans || breaks.size > 0) {
         // 按样式分段，再在空隙处切开、放占位符
         const pieces = node.spans ? runs : [{ start: 0, end: node.text.length, style: base }];
         for (const run of pieces) {
@@ -448,14 +467,25 @@ export class TextLayouts {
               );
               gapEngine.push(engine);
               gapText.push(at);
+              extras.push(engine);
               engine += 1;
             }
             let next = at + 1;
-            while (next < to && !cutSet.has(next)) next++;
+            while (next < to && !breaks.has(next)) next++;
             const text = node.text.slice(at, next);
+            let style = run.style;
+            // 挤压：这个标点的字距减半个字，后面的字往前挪（字本身不动，见 architecture.md 的"标点挤压"）
+            if (squeezeSet.has(at))
+              style = { ...style, letterSpacing: style.letterSpacing - SQUEEZE_EM * style.fontSize };
             builder.pushStyle(
-              new ck.TextStyle(this.skTextStyle(run.style, resolve(run.style, text), paragraphStyle.lineHeight)),
+              new ck.TextStyle(this.skTextStyle(style, resolve(style, text), paragraphStyle.lineHeight)),
             );
+            // 行首禁则：这个字前面放一个不可断的连接符（不占宽度），排版引擎就不会在它前面折行
+            if (joinSet.has(at)) {
+              builder.addText('\u2060');
+              extras.push(engine);
+              engine += 1;
+            }
             builder.addText(text);
             builder.pop();
             engine += text.length;
@@ -470,14 +500,67 @@ export class TextLayouts {
       if (range.end === range.start) builder.addText('\u200b');
       const paragraph = builder.build();
       builder.delete();
-      return { paragraph, shift, gaps: gapEngine, gapText };
+      return { paragraph, shift, gaps: extras, gapEngine, gapText, squeezed };
+    };
+
+    /** 文字位置所在的那一段的开头 */
+    const paragraphStart = (offset: number): number => node.text.lastIndexOf('\n', offset - 1) + 1;
+
+    /**
+     * 排一块（一段，或者悬挂缩进时一段的第一行、其余几行）：按 width 排，再把正好在折行处的空隙、挤压去掉重排
+     * （折行处本来就不需要空隙；挤压的标点落在行首会被排版引擎往左推、落在行尾时和下一行的标点之间也没什么可挤的）。
+     * 去掉以后宽度刚好够、又排回同一行的就不加了：放回去又会在这里折行
+     */
+    const layoutPiece = (
+      range: { start: number; end: number },
+      paragraphStyle: (typeof styles)[number],
+      geometry: ReturnType<typeof paragraphGeometry>,
+      width: number,
+      prebuilt: ReturnType<typeof buildParagraph> | null,
+    ) => {
+      let built = prebuilt ?? buildParagraph(range, paragraphStyle, geometry, new Set(), new Set());
+      const skip = new Set<number>();
+      const noSqueeze = new Set<number>();
+      for (let round = 0; round < 3; round++) {
+        built.paragraph.layout(width);
+        let changed = false;
+        const at = (engineIndex: number): number =>
+          toText({ start: range.start, end: range.end, shift: built.shift, gaps: built.gaps }, engineIndex);
+        for (const line of built.paragraph.getLineMetrics()) {
+          if (line.lineNumber > 0) {
+            const k = built.gapEngine.findIndex((gap) => gap === line.startIndex || gap === line.startIndex - 1);
+            if (k >= 0 && !skip.has(built.gapText[k]!)) {
+              skip.add(built.gapText[k]!);
+              changed = true;
+            }
+          }
+          // 挤压的标点在行首，或者是一行的最后一个字
+          for (const pos of built.squeezed) {
+            const start = at(line.startIndex);
+            const last = at(line.endExcludingWhitespaces) - 1;
+            if ((line.lineNumber > 0 && pos === start) || pos === last) {
+              if (!noSqueeze.has(pos)) {
+                noSqueeze.add(pos);
+                changed = true;
+              }
+            }
+          }
+        }
+        if (!changed) break;
+        built.paragraph.delete();
+        built = buildParagraph(range, paragraphStyle, geometry, skip, noSqueeze);
+      }
+      built.paragraph.layout(width);
+      return built;
     };
 
     const drafts = ranges.map((range, i) => {
       const paragraphStyle = styles[i]!;
       const geometry = paragraphGeometry(paragraphStyle, style.fontSize);
-      const built = buildParagraph(range, paragraphStyle, geometry, new Set());
-      return { ...built, range, style: paragraphStyle, geometry, markerText: markers[i] ?? null };
+      const built = buildParagraph(range, paragraphStyle, geometry, new Set(), new Set());
+      // 悬挂缩进（负的首行缩进）：第一行往左伸出去这么多，但不超出文本框的左边
+      const hang = geometry.firstLine < 0 ? Math.min(-geometry.firstLine, geometry.left) : 0;
+      return { built, range, style: paragraphStyle, geometry, hang, markerText: markers[i] ?? null };
     });
 
     let width: number;
@@ -487,8 +570,11 @@ export class TextLayouts {
       // 先用极大的宽度排一次量出最宽的一段，再按这个宽度重排，这样居中和右对齐才有意义
       let widest = 0;
       for (const draft of drafts) {
-        draft.paragraph.layout(AUTO_LAYOUT_WIDTH);
-        widest = Math.max(widest, draft.geometry.left + draft.paragraph.getLongestLine() + draft.geometry.right);
+        draft.built.paragraph.layout(AUTO_LAYOUT_WIDTH);
+        widest = Math.max(
+          widest,
+          draft.geometry.left - draft.hang + draft.built.paragraph.getLongestLine() + draft.geometry.right,
+        );
       }
       width = Math.ceil(widest) + 1;
     }
@@ -499,66 +585,102 @@ export class TextLayouts {
     const lineHeights: number[] = [];
     let y = 0;
     drafts.forEach((draft, i) => {
-      const blockWidth = Math.max(1, width - draft.geometry.left - draft.geometry.right);
-      draft.paragraph.layout(blockWidth);
-      // 正好在中英文空隙处折行：空隙会留在行尾（居中、右对齐时这一行偏一点）或者跑到下一行的行首（多出一块缩进）。
-      // 折行处本来就不需要空隙，去掉这几处重排一次。去掉以后宽度刚好够、两个字又排回同一行的（差不到一个空隙），
-      // 就不加这处空隙了：放回去又会在这里折行
-      const broken = new Set<number>();
-      for (const line of draft.paragraph.getLineMetrics()) {
-        if (line.lineNumber === 0) continue;
-        const k = draft.gaps.findIndex((gap) => gap === line.startIndex || gap === line.startIndex - 1);
-        if (k >= 0) broken.add(draft.gapText[k]!);
-      }
-      if (broken.size > 0) {
-        draft.paragraph.delete();
-        Object.assign(draft, buildParagraph(draft.range, draft.style, draft.geometry, broken));
-        draft.paragraph.layout(blockWidth);
-      }
-      if (i > 0) y += drafts[i - 1]!.style.spaceAfter + draft.style.spaceBefore;
-      const height = draft.paragraph.getHeight();
-      const metrics = draft.paragraph.getLineMetrics();
-      const block: TextBlock = {
-        paragraph: draft.paragraph,
-        x: draft.geometry.left,
-        y,
-        width: blockWidth,
-        height,
-        start: draft.range.start,
-        end: draft.range.end,
-        shift: draft.shift,
-        gaps: draft.gaps,
-        style: draft.style,
-        marker: null,
-        lines: metrics,
-        firstLine: lines.length,
+      const { geometry, hang } = draft;
+      const blockWidth = Math.max(1, width - geometry.left - geometry.right);
+      // 一段排成一块；悬挂缩进时第一行单独一块（往左伸出去、宽出这么多），其余几行一块。
+      // 排版引擎不支持每行不同的缩进，只能拆开排：先按第一行的宽度排一次找出第一行在哪里断
+      type Piece = {
+        built: ReturnType<typeof buildParagraph>;
+        range: { start: number; end: number };
+        x: number;
+        width: number;
       };
-      // 行高被强制成一样时每行等分这一段的高度；否则按各行自己的高度（排版引擎给的是取整过的，按总高度缩放回去）
-      const raw = metrics.map((line) => (forced ? 1 : Math.max(1, line.height)));
-      const total = raw.reduce((sum, h) => sum + h, 0) || 1;
-      let top = y;
-      metrics.forEach((line, k) => {
-        const h = (raw[k]! / total) * height;
-        const map = (index: number): number => toText(block, index);
-        lines.push({
-          ...line,
-          lineNumber: lines.length,
-          startIndex: map(line.startIndex),
-          endIndex: map(line.endIndex),
-          endExcludingWhitespaces: map(line.endExcludingWhitespaces),
-          endIncludingNewline: map(line.endIncludingNewline),
-          baseline: line.baseline + y,
-          left: line.left + block.x,
-        });
-        lineTops.push(top);
-        lineHeights.push(h);
-        top += h;
-      });
-      if (draft.markerText && draft.geometry.markerRight !== null) {
-        block.marker = this.marker(node, block, draft.markerText, draft.geometry.markerRight, base, resolve);
+      let pieces: Piece[];
+      if (hang > 0 && draft.range.end > draft.range.start) {
+        const first = layoutPiece(draft.range, draft.style, geometry, blockWidth + hang, draft.built);
+        const metrics = first.paragraph.getLineMetrics();
+        if (metrics.length > 1) {
+          const cut = toText(
+            { start: draft.range.start, end: draft.range.end, shift: first.shift, gaps: first.gaps },
+            metrics[0]!.endIndex,
+          );
+          first.paragraph.delete();
+          const head = { start: draft.range.start, end: cut };
+          const rest = { start: cut, end: draft.range.end };
+          pieces = [
+            {
+              built: layoutPiece(head, draft.style, geometry, blockWidth + hang, null),
+              range: head,
+              x: geometry.left - hang,
+              width: blockWidth + hang,
+            },
+            {
+              built: layoutPiece(rest, draft.style, geometry, blockWidth, null),
+              range: rest,
+              x: geometry.left,
+              width: blockWidth,
+            },
+          ];
+        } else {
+          pieces = [{ built: first, range: draft.range, x: geometry.left - hang, width: blockWidth + hang }];
+        }
+      } else {
+        pieces = [
+          {
+            built: layoutPiece(draft.range, draft.style, geometry, blockWidth, draft.built),
+            range: draft.range,
+            x: geometry.left,
+            width: blockWidth,
+          },
+        ];
       }
-      blocks.push(block);
-      y += height;
+      pieces.forEach((piece, k) => {
+        if (k === 0 && i > 0) y += drafts[i - 1]!.style.spaceAfter + draft.style.spaceBefore;
+        const { built } = piece;
+        const height = built.paragraph.getHeight();
+        const metrics = built.paragraph.getLineMetrics();
+        const block: TextBlock = {
+          paragraph: built.paragraph,
+          x: piece.x,
+          y,
+          width: piece.width,
+          height,
+          start: piece.range.start,
+          end: piece.range.end,
+          shift: built.shift,
+          gaps: built.gaps,
+          style: draft.style,
+          marker: null,
+          lines: metrics,
+          firstLine: lines.length,
+        };
+        // 行高被强制成一样时每行等分这一块的高度；否则按各行自己的高度（排版引擎给的是取整过的，按总高度缩放回去）
+        const raw = metrics.map((line) => (forced ? 1 : Math.max(1, line.height)));
+        const total = raw.reduce((sum, h) => sum + h, 0) || 1;
+        let top = y;
+        metrics.forEach((line, n) => {
+          const h = (raw[n]! / total) * height;
+          const map = (index: number): number => toText(block, index);
+          lines.push({
+            ...line,
+            lineNumber: lines.length,
+            startIndex: map(line.startIndex),
+            endIndex: map(line.endIndex),
+            endExcludingWhitespaces: map(line.endExcludingWhitespaces),
+            endIncludingNewline: map(line.endIncludingNewline),
+            baseline: line.baseline + y,
+            left: line.left + block.x,
+          });
+          lineTops.push(top);
+          lineHeights.push(h);
+          top += h;
+        });
+        if (k === 0 && draft.markerText && geometry.markerRight !== null) {
+          block.marker = this.marker(node, block, draft.markerText, geometry.markerRight, base, resolve);
+        }
+        blocks.push(block);
+        y += height;
+      });
     });
     const scripts = runs.some((run) => run.style.script !== 'normal') ? this.scriptRuns(node, blocks) : [];
     return { blocks, width, height: y, lines, lineTops, lineHeights, pending, scripts };
@@ -685,7 +807,11 @@ export function toText(block: Pick<TextBlock, 'start' | 'end' | 'shift' | 'gaps'
 
 /** 字符位置所在的那一段：范围包含它的（段末算这一段）；超出时是最后一段 */
 function blockAt(blocks: readonly TextBlock[], offset: number): TextBlock {
-  for (const block of blocks) if (offset <= block.end) return block;
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!;
+    // 悬挂缩进把一段拆成两块，交界处的位置算在后一块（第二行）的开头，和同一块里折行处的光标一样
+    if (offset < block.end || (offset === block.end && blocks[i + 1]?.start !== offset)) return block;
+  }
   return blocks[blocks.length - 1]!;
 }
 

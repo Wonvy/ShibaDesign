@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   listMarkers,
+  noBreakBefore,
   normalizeParagraphs,
   paragraphGeometry,
   paragraphIndexAt,
   paragraphRanges,
-  paragraphStyles,
   paragraphsAfterEdit,
+  paragraphStyles,
   rangeParagraphStyle,
   setParagraphStyle,
+  squeezeIndices,
   validateDocument,
   type ParagraphStyle,
   type TextNode,
@@ -230,3 +232,28 @@ function common() {
     locked: false,
   };
 }
+
+describe('中文标点的排版规矩', () => {
+  it('挤压：靠左的标点后面跟着标点、两个靠右的连着；空括号、弯引号不挤', () => {
+    expect(squeezeIndices('好。」')).toEqual([1]);
+    expect(squeezeIndices('说，「好」。')).toEqual([1, 4]);
+    expect(squeezeIndices('（「')).toEqual([0]);
+    expect(squeezeIndices('「」')).toEqual([]);
+    expect(squeezeIndices('。“')).toEqual([]);
+  });
+
+  it('行首禁则：间隔号、波浪号、长音、小假名前面放连接符；段首不用', () => {
+    expect(noBreakBefore('约翰·史密斯')).toEqual([2]);
+    expect(noBreakBefore('·开头\n～也是')).toEqual([]);
+    expect(noBreakBefore('ちょっと')).toEqual([1, 2]);
+  });
+
+  it('首行缩进可以是负的（悬挂缩进），夹在 ±10000 以内', () => {
+    expect(
+      normalizeParagraphs([{ firstLine: -40 }], 1, { align: 'left', style: { lineHeight: 1.4 } } as never),
+    ).toEqual([{ firstLine: -40 }]);
+    expect(
+      normalizeParagraphs([{ firstLine: -1e9 }], 1, { align: 'left', style: { lineHeight: 1.4 } } as never),
+    ).toEqual([{ firstLine: -10000 }]);
+  });
+});

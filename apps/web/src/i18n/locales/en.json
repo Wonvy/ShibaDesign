@@ -325,7 +325,11 @@
       "bulletMissing": "The current fonts have no “{{bullet}}”, so it shows as a box; pick another bullet or a font that has it",
       "bulletAuto": "By level ({{bullets}})",
       "superscript": "Superscript",
-      "subscript": "Subscript"
+      "subscript": "Subscript",
+      "squeeze": "Squeeze punctuation",
+      "squeezeHint": "Remove half an em of space between two adjacent full-width punctuation marks (such as \"。」\")",
+      "hanging": "Hanging indent",
+      "hangingHint": "First line at the margin, other lines indented two ems (left indent 2 em, first line −2 em)"
     },
     "file": {
       "menu": "File",
@@ -1414,7 +1418,8 @@
       "spacing": "Spacing",
       "divide": "Divide",
       "trim": "Trim",
-      "text_color": "Text color"
+      "text_color": "Text color",
+      "text_squeeze": "Squeeze punctuation"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

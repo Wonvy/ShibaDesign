@@ -325,7 +325,11 @@
       "bulletMissing": "现在的字体里没有「{{bullet}}」，会显示成方框；换一个符号，或者换成有这个字的字体",
       "bulletAuto": "按层级（{{bullets}}）",
       "superscript": "上标",
-      "subscript": "下标"
+      "subscript": "下标",
+      "squeeze": "标点挤压",
+      "squeezeHint": "连着的两个全角标点（比如\"。」\"\"，「\"）挤掉半个字的空白",
+      "hanging": "悬挂缩进",
+      "hangingHint": "第一行顶格，其余几行缩进两个字（左缩进两个字、首行缩进负两个字）"
     },
     "file": {
       "menu": "文件",
@@ -1414,7 +1418,8 @@
       "spacing": "间距",
       "divide": "分割",
       "trim": "修边",
-      "text_color": "文字颜色"
+      "text_color": "文字颜色",
+      "text_squeeze": "标点挤压"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

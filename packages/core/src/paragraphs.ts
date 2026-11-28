@@ -249,6 +249,9 @@ function cleanValue(key: Key, value: unknown): unknown {
       return value === null ? null : clampStart(value as number);
     case 'bullet':
       return cleanBullet(value as string | null);
+    case 'firstLine':
+      // 负的是悬挂缩进：第一行往左伸出去，见渲染器的排版
+      return typeof value === 'number' && Number.isFinite(value) ? Math.min(10_000, Math.max(-10_000, value)) : 0;
     default:
       return typeof value === 'number' ? clampLength(value) : value;
   }

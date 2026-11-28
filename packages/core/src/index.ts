@@ -12,6 +12,7 @@ export * from './text-appearance';
 export * from './text-spans';
 export * from './text-clipboard';
 export * from './autospace';
+export * from './cjk-punctuation';
 export * from './paragraphs';
 export * from './stroke';
 export * from './gradient';
