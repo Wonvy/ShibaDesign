@@ -1053,6 +1053,9 @@
       "typography": "Text",
       "copy": "Copy CSS",
       "copied": "Copied",
+      "clickToCopy": "Click to copy",
+      "copiedValue": "Copied: {{value}}",
+      "copyFailed": "Couldn't copy: the browser didn't allow writing to the clipboard",
       "css": "CSS"
     },
     "export": {

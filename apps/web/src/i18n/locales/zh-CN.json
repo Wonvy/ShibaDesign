@@ -1053,6 +1053,9 @@
       "typography": "文字",
       "copy": "复制 CSS",
       "copied": "已复制",
+      "clickToCopy": "点一下复制",
+      "copiedValue": "已复制：{{value}}",
+      "copyFailed": "复制失败：浏览器没有允许写剪贴板",
       "css": "CSS"
     },
     "export": {
