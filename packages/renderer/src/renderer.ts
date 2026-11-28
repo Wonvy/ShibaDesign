@@ -29,7 +29,7 @@ import { adjustmentMatrix } from './adjust';
 import { lookPlan, makeLookShader } from './image-look';
 import type { GeometryCache } from './geometry';
 import { drawGradient, makeGradientShader } from './gradient';
-import { makeImageShader, type ImageCache } from './images';
+import { makeImageShader, placeImage, type ImageCache } from './images';
 import { arrowPaths } from './arrows';
 import { buildEffectFilter, type EffectPart } from './effects';
 import {
@@ -53,7 +53,19 @@ export interface FrameOptions {
   background: Color;
   /** 只绘制这些节点及其后代。幻灯片视图里就是当前画板 */
   roots: readonly NodeId[];
+  /** 半透明地画出被裁掉的部分，见 Ghost */
+  ghost?: Ghost | null;
 }
+
+/**
+ * 正在调整的东西被裁掉的部分，半透明地叠在画面上面，看得出整张图片、整个内容有多大（Figma 的做法）：
+ * - image：在画布上调整图片填充时，整张图片在形状外面的部分
+ * - masked：选中蒙版组里的内容时，它在蒙版外面的部分（按蒙版的轮廓算，透明度、亮度蒙版也一样）
+ */
+export type Ghost = { kind: 'image'; id: NodeId } | { kind: 'masked'; id: NodeId };
+
+/** 被裁掉的部分画多深 */
+const GHOST_ALPHA = 0.3;
 
 export interface FrameStats {
   /** 实际绘制的节点数（被视口裁掉的不算） */
@@ -159,9 +171,72 @@ export class Renderer {
       });
     }
 
+    if (options.ghost) this.drawGhost(canvas, options.ghost);
+
     canvas.restore();
     surface.flush();
     this.stats = { drawn: this.drawn, ms: performance.now() - start, cached: cached !== null };
+  }
+
+  /**
+   * 画被裁掉的部分（叠在场景上面，只画在裁剪范围外面，半透明），见 Ghost。
+   * canvas 已经换到世界坐标（render 里相机变换之后）；公开出来是为了测试能画在一张位图上看结果
+   */
+  drawGhost(canvas: Canvas, ghost: Ghost): void {
+    const { ck } = this;
+    const node = this.store.get(ghost.id);
+    if (!node?.visible) return;
+    const layer = new ck.Paint();
+    layer.setAlphaf(GHOST_ALPHA);
+    if (ghost.kind === 'image') {
+      const fill = 'fill' in node ? node.fill : null;
+      const image = fill?.type === 'image' ? this.images?.get(fill.assetId) : null;
+      if (fill?.type === 'image' && image) {
+        const bounds = this.geometry.localBounds(node);
+        const place = placeImage(image.width(), image.height(), bounds, fill);
+        const builder = new ck.PathBuilder();
+        builder.addRect(ck.XYWHRect(place.tx, place.ty, image.width() * place.sx, image.height() * place.sy));
+        const whole = builder.detach();
+        builder.delete();
+        canvas.save();
+        canvas.concat(toSkMatrix(worldTransform(this.store, node.id)));
+        canvas.clipPath(this.geometry.outlineOf(node), ck.ClipOp.Difference, true);
+        canvas.saveLayer(layer);
+        // 整张图片：用画填充的同一个函数（调色、滤镜都一样），只是画的范围换成整张图片
+        drawImageFill(fill, image, {
+          ck,
+          canvas,
+          outline: whole,
+          paint: this.paint,
+          opacity: 1,
+          blendMode: ck.BlendMode.SrcOver,
+          images: this.images,
+          bounds: () => bounds,
+        });
+        canvas.restore();
+        canvas.restore();
+        whole.delete();
+      }
+    } else {
+      const group = node.parent ? this.store.get(node.parent) : undefined;
+      const mask = group ? maskParts(this.store, group).mask : null;
+      if (group && mask?.visible && mask.id !== node.id) {
+        const groupWorld = worldTransform(this.store, group.id);
+        const builder = new ck.PathBuilder(this.geometry.outlineOf(mask));
+        builder.transform(toSkMatrix(mask.transform));
+        const maskOutline = builder.detach();
+        builder.delete();
+        canvas.save();
+        canvas.concat(toSkMatrix(groupWorld));
+        canvas.clipPath(maskOutline, ck.ClipOp.Difference, true);
+        canvas.saveLayer(layer);
+        this.drawNode(canvas, node, groupWorld, null);
+        canvas.restore();
+        canvas.restore();
+        maskOutline.delete();
+      }
+    }
+    layer.delete();
   }
 
   private drawRoots(canvas: Canvas, roots: readonly NodeId[], viewport: Rect | null): void {

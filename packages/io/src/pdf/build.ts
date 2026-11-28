@@ -439,7 +439,20 @@ export class PdfDocumentBuilder {
     const take = (draft: Draft | null, softMask: PdfSoftMask | undefined): void => {
       const cut = this.cut;
       this.cut = null;
-      if (draft) entries.push({ draft, cut, softMask: softMask ?? null });
+      if (!draft) return;
+      // 内侧、外侧描边紧跟在同一个形状的填充后面：合成一个既有填充又有描边的对象（导出时是分开写的）
+      const previous = entries[entries.length - 1];
+      if (
+        previous &&
+        mergesStroke(previous.draft, draft) &&
+        !cut &&
+        !previous.cut &&
+        previous.softMask === (softMask ?? null)
+      ) {
+        previous.draft = { ...previous.draft, stroke: (draft as { stroke: Stroke }).stroke } as Draft;
+        return;
+      }
+      entries.push({ draft, cut, softMask: softMask ?? null });
     };
     // 连续的几行文字先攒起来，一起拼成段落
     let lines: PdfTextItem[] = [];
@@ -609,10 +622,17 @@ export class PdfDocumentBuilder {
     if (!isFiniteData(data)) return null;
     const rough = controlBounds(data);
     if (!rough) return null;
-    const stroke = toStroke(item.stroke);
+    let stroke = toStroke(item.stroke);
     let fillRule = rule;
 
-    const { clip } = item;
+    let { clip } = item;
+    // 内侧、外侧描边的写法（我们自己导出的就是这样）：两倍宽的描边按自己的形状裁（内侧），或者按"一大块减去自己"裁（外侧）。
+    // 还原成一条按内侧、外侧画的描边，不套蒙版组
+    const align = stroke && !item.fill && item.kind === 'path' ? strokeAlignFromClip(data, clip) : null;
+    if (stroke && align) {
+      stroke = { ...stroke, width: round(stroke.width / 2), align };
+      clip = null;
+    }
     const verdict = this.clipVerdict(clip, grow(rough, stroke ? stroke.width / 2 : 0));
     if (verdict === 'outside') return null;
     if (verdict === 'cut' && clip) {
@@ -1021,4 +1041,66 @@ export class PdfDocumentBuilder {
     const meta = await this.assets.add(bytes, { mime: 'image/png', width: image.width, height: image.height });
     return meta.id;
   }
+}
+
+/**
+ * 两倍宽的描边裁成内侧、外侧的那种写法：裁剪就是这条路径自己时是内侧；裁剪是"一个盖住它的矩形加上这条路径"、
+ * 按奇偶规则（矩形减去路径）时是外侧。别的裁剪返回 null
+ */
+function strokeAlignFromClip(data: PathData, clip: PdfClip | null): 'inside' | 'outside' | null {
+  if (!clip || clip.shapes) return null;
+  // 矩形的裁剪只记成正好的包围盒（不带 shape）：路径是同一个横平竖直的矩形时也是内侧
+  const box = clip.exact && !clip.shape ? asAxisRect(data) : null;
+  if (
+    box &&
+    [box.x0 - clip.x0, box.y0 - clip.y0, box.x1 - clip.x1, box.y1 - clip.y1].every((d) => Math.abs(d) < 1e-3)
+  ) {
+    return 'inside';
+  }
+  const shape = clip.shape;
+  if (!shape) return null;
+  if (sameData(shape.data, data)) return 'inside';
+  // 外侧：开头是一个矩形（移动、三条直线、闭合，13 个数），后面正好是这条路径，矩形包住了路径
+  const head = 13;
+  if (shape.fillRule !== 'evenodd' || shape.data.length !== data.length + head) return null;
+  const rect = shape.data.slice(0, head);
+  if (rect[0] !== MOVE || rect[3] !== LINE || rect[6] !== LINE || rect[9] !== LINE || rect[12] !== CLOSE) return null;
+  if (!sameData(shape.data.slice(head), data)) return null;
+  const xs = [rect[1]!, rect[4]!, rect[7]!, rect[10]!];
+  const ys = [rect[2]!, rect[5]!, rect[8]!, rect[11]!];
+  const bounds = controlBounds(data);
+  if (!bounds) return null;
+  return Math.min(...xs) <= bounds.x0 &&
+    Math.max(...xs) >= bounds.x1 &&
+    Math.min(...ys) <= bounds.y0 &&
+    Math.max(...ys) >= bounds.y1
+    ? 'outside'
+    : null;
+}
+
+/** 两段路径数据一样（数差不到千分之一） */
+function sameData(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i]! - b[i]!) > 1e-3) return false;
+  return true;
+}
+
+/**
+ * 后一个是不是前一个的内侧、外侧描边：前一个只有填充、后一个只有内侧或外侧的描边，两个是同一种形状、位置大小和几何都一样
+ */
+function mergesStroke(previous: Draft, next: Draft): boolean {
+  if (previous.type !== next.type) return false;
+  const a = previous as Draft & { fill?: unknown; stroke?: Stroke | null };
+  const b = next as Draft & { fill?: unknown; stroke?: Stroke | null };
+  if (!a.fill || a.stroke || b.fill || !b.stroke?.align || b.stroke.align === 'center') return false;
+  const shape = (d: Draft): string =>
+    JSON.stringify([
+      d.transform,
+      d.size,
+      (d as { subpaths?: unknown }).subpaths,
+      (d as { cornerRadius?: unknown }).cornerRadius,
+      (d as { cornerRadii?: unknown }).cornerRadii,
+      d.blendMode,
+    ]);
+  return shape(previous) === shape(next);
 }

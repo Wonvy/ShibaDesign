@@ -10,6 +10,7 @@ import {
   invert,
   isDescendantOf,
   isEnterable,
+  maskParts,
   isInstanceCopy,
   hasShapeStyle,
   imageHistogram,
@@ -52,6 +53,7 @@ import {
   type Camera,
   type EffectPart,
   type FrameStats,
+  type Ghost,
 } from '@shiba/renderer';
 import type { PdfExportContext, PdfExportOptions } from '@shiba/renderer/pdf';
 import type { SvgExportOptions, SvgLayers } from '@shiba/renderer/svg';
@@ -104,6 +106,9 @@ export interface EditorOptions {
  * 编辑器内核。持有文档、相机、选区和当前工具，不依赖任何界面框架。
  * 具体功能都通过三张注册表接入：nodeTypes（节点类型）、tools（工具）、commands（命令）。
  */
+/** 在蒙版组里点在蒙版轮廓线上选中蒙版时的容差，屏幕像素 */
+const MASK_OUTLINE_HIT = 5;
+
 export class Editor {
   readonly ck: CanvasKit;
   readonly store: DocStore;
@@ -324,6 +329,21 @@ export class Editor {
   setKeyObject(id: NodeId | null): void {
     const next = validKey(id, this.state.selection);
     if (next !== this.state.keyObject) this.setState({ keyObject: next });
+  }
+
+  /**
+   * 要半透明画出被裁掉部分的东西（见渲染器的 Ghost）：在画布上调整图片时是那张图片；
+   * 只选中了蒙版组里的一个内容（不是蒙版本身）时是它在蒙版外面的部分
+   */
+  ghostTarget(): Ghost | null {
+    const editing = this.state.fillEditing;
+    if (editing?.kind === 'image') return { kind: 'image', id: editing.id };
+    const nodes = this.selectedNodes();
+    const only = nodes.length === 1 ? nodes[0]! : null;
+    const parent = only?.parent ? this.store.get(only.parent) : undefined;
+    if (!only || parent?.type !== 'group' || !parent.mask) return null;
+    const { mask } = maskParts(this.store, parent);
+    return mask?.visible && mask.id !== only.id ? { kind: 'masked', id: only.id } : null;
   }
 
   /** 直接选择工具在画的时候报选中了几个锚点，见 EditorState.pickedAnchors。只通知界面，不另外请求重画 */
@@ -623,6 +643,15 @@ export class Editor {
     // 已经进入的布尔组：命中测试只认整个布尔组的结果，换成里面鼠标下的那个运算对象（可能一层层套着）。
     // 减去顶层时上面那个形状落在被减掉的地方，结果上点不中，所以点空了（或者只点到画板）时也在进入的布尔组里找
     let target: SceneNode | null = hit && hit.type !== 'artboard' ? hit : null;
+    // 已经进入的蒙版组：蒙版本身点不中（画面上看不见它），但点在它的轮廓线上（选中内容时画成虚线）时选中蒙版，可以挪它
+    for (const id of entered) {
+      const group = this.store.get(id);
+      const mask = group?.type === 'group' && group.mask ? maskParts(this.store, group).mask : null;
+      if (mask?.visible && !mask.locked && this.nearOutline(mask, world, MASK_OUTLINE_HIT / this.camera.zoom)) {
+        target = mask;
+        break;
+      }
+    }
     if (!target) {
       for (const id of entered) {
         const inner = this.store.get(id)?.type === 'boolean' ? this.pickInBoolean(world, id) : null;
@@ -932,6 +961,21 @@ export class Editor {
     return [hit, ...ancestors(this.store, hit.id)].find((n) => n.parent === containerId) ?? null;
   }
 
+  /** 世界坐标里的一点离节点的轮廓线不到 tolerance（世界单位）*/
+  private nearOutline(node: SceneNode, world: Point, tolerance: number): boolean {
+    const m = worldTransform(this.store, node.id);
+    const inverse = invert(m);
+    if (!inverse) return false;
+    const [x, y] = applyToPoint(inverse, world.x, world.y);
+    // 容差换到节点自己的坐标里（节点可能缩放过）
+    const scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1;
+    const band = this.geometry.outlineOf(node).makeStroked({ width: (tolerance * 2) / scale });
+    if (!band) return false;
+    const hit = band.contains(x, y);
+    band.delete();
+    return hit;
+  }
+
   /**
    * 布尔组里鼠标下面的那个运算对象（从上往下找，按它自己的形状算，被减掉、没画出来的部分也点得中）。
    * 布尔组的子节点不单独画，命中测试只认整个布尔组，所以单独一个个查
@@ -1129,7 +1173,11 @@ export class Editor {
     if (!this.renderer || !this.overlay) return;
     // 缩放比例每帧最多通知界面一次（见 applyZoom）；这一帧已经在画了，不再请求重画
     if (this.state.zoom !== this.camera.zoom) this.publish({ zoom: this.camera.zoom });
-    this.renderer.render(this.camera, { background: this.theme.background, roots: this.roots() });
+    this.renderer.render(this.camera, {
+      background: this.theme.background,
+      roots: this.roots(),
+      ghost: this.ghostTarget(),
+    });
     this.overlay.draw();
   }
 

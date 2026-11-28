@@ -11,7 +11,7 @@ import {
 } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
 import { playableSlides } from '../src';
-import { canvasKit, scene } from './helpers';
+import { canvasKit, pointer, scene } from './helpers';
 
 let ck: CanvasKit;
 beforeAll(async () => {
@@ -111,5 +111,53 @@ describe('幻灯片条里拖动、隐藏', () => {
     const data = s.store.toJSON() as unknown as { nodes: Record<string, { deck: Record<string, unknown> }> };
     data.nodes[b]!.deck.skip = 'yes';
     expect(() => validateDocument(data)).toThrow();
+  });
+});
+
+describe('在画布上选中蒙版', () => {
+  /** 一个大方块被一个小方块蒙住（小方块在上面当蒙版） */
+  function masked() {
+    const s = scene(ck, [
+      [100, 100, 300, 200],
+      [200, 150, 100, 100],
+    ]);
+    s.editor.select([...s.rects]);
+    s.editor.commands.run('mask.create');
+    const group = s.editor.selection[0]!;
+    return { s, group, content: s.rects[0]!, mask: s.rects[1]! };
+  }
+
+  it('进入蒙版组后点在蒙版的轮廓线上选中蒙版，拖它挪的是蒙版；点里面还是内容', () => {
+    const { s, content, mask } = masked();
+    const select = s.editor.tool;
+    const click = (x: number, y: number) => {
+      select.onPointerDown!(pointer({ x, y }), s.editor);
+      select.onPointerUp!(pointer({ x, y }, { down: false }), s.editor);
+    };
+    // 先选中内容（进入蒙版组）
+    s.editor.select([content]);
+    expect(s.editor.ghostTarget()).toEqual({ kind: 'masked', id: content });
+    // 蒙版的左边在 x = 200：点在线上（差 3 像素）选中蒙版
+    click(203, 200);
+    expect(s.editor.selection).toEqual([mask]);
+    // 选中的是蒙版本身时不用半透明画
+    expect(s.editor.ghostTarget()).toBeNull();
+    select.onPointerDown!(pointer({ x: 203, y: 200 }), s.editor);
+    select.onPointerMove!(pointer({ x: 213, y: 200 }), s.editor);
+    select.onPointerMove!(pointer({ x: 253, y: 200 }), s.editor);
+    select.onPointerUp!(pointer({ x: 253, y: 200 }, { down: false }), s.editor);
+    expect(s.store.get(mask)!.transform[4]).toBe(250);
+    expect(s.store.get(content)!.transform[4]).toBe(100);
+    // 点在蒙版里面的空处：选中内容
+    click(270, 210);
+    expect(s.editor.selection).toEqual([content]);
+  });
+
+  it('没进入蒙版组时点轮廓线选中的是整个蒙版组', () => {
+    const { s, group } = masked();
+    s.editor.clearSelection();
+    s.editor.tool.onPointerDown!(pointer({ x: 203, y: 200 }), s.editor);
+    s.editor.tool.onPointerUp!(pointer({ x: 203, y: 200 }, { down: false }), s.editor);
+    expect(s.editor.selection).toEqual([group]);
   });
 });

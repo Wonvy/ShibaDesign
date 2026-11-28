@@ -56,7 +56,6 @@ import { bakeImage, bakePlan } from './bake';
 import { placeImage } from './images';
 import { clipsChildren, isPlainShape, type NodeTypeDef, type ShapeParts } from './node-types';
 import { toPathData } from './path-data';
-import { strokeOutline } from './path-ops';
 import type { PdfExportContext } from './pdf';
 import type { LoadedFace } from './text/fonts';
 import { appendRunGlyphs } from './text/outline';
@@ -579,6 +578,23 @@ class SvgExporter {
     return id;
   }
 
+  /** 外侧描边用的蒙版：一大块白色（盖住整个描边能伸到的范围）上挖掉形状（黑色），返回它的 id */
+  private outsideMask(node: SceneNode, geometry: { tag: string; attrs: Attrs }, pad: number): string {
+    const box = this.context.geometry.localBounds(node);
+    const x = box.x - pad;
+    const y = box.y - pad;
+    const width = box.w + pad * 2;
+    const height = box.h + pad * 2;
+    const id = this.id('m');
+    this.defs.push(
+      svgEl('mask', { id, maskUnits: 'userSpaceOnUse', x, y, width, height }, [
+        svgEl('rect', { x, y, width, height, fill: '#ffffff' }),
+        svgEl(geometry.tag, { ...geometry.attrs, fill: '#000000' }),
+      ]),
+    );
+    return id;
+  }
+
   // ───────────── 形状 ─────────────
 
   /**
@@ -640,35 +656,27 @@ class SvgExporter {
         }
       : {};
 
-    // 内侧、外侧的描边：SVG 的描边只能居中，填充照常，描边那一圈算成形状另画一条按描边颜色填充的路径
+    // 内侧、外侧的描边：SVG 的描边只能居中。和画布上一样描两倍宽，再裁掉不要的那一半：内侧按形状裁（clip-path），
+    // 外侧用蒙版挖掉形状里面（mask）。这样在设计软件里打开还是一条描边，不是一块形状。
+    // 渐变描边也一样（stroke 是渐变的引用）
     const align = stroke ? strokeAlignOf(node) : 'center';
     if (stroke && align !== 'center') {
-      const { ck } = this.context;
       const out: SvgElement[] = [];
       if (fill?.type === 'image') out.push(...this.imageFill(node, fill, geometry));
       else if (fill)
         out.push(
           svgEl(geometry.tag, { ...geometry.attrs, ...this.fillAttrs(fill, this.context.geometry.localBounds(node)) }),
         );
-      const region = strokeOutline(ck, this.context.geometry.outlineOf(node), stroke, align);
-      if (region) {
-        const data = toPathData(ck, region);
-        const evenOdd = region.getFillType() === ck.FillType.EvenOdd;
-        region.delete();
-        if (data.length > 0) {
-          out.push(
-            svgEl('path', {
-              d: svgPath(data),
-              'fill-rule': evenOdd ? 'evenodd' : null,
-              fill: svgColor(stroke.color),
-              'fill-opacity': svgOpacity(stroke.color.a),
-            }),
-          );
-        }
+      const doubled = { ...geometry.attrs, fill: 'none', ...strokeAttrs, 'stroke-width': stroke.width * 2 };
+      if (align === 'inside') {
+        const clip = this.clipPath(node, null);
+        if (clip) out.push(svgEl('g', { 'clip-path': `url(#${clip})` }, [svgEl(geometry.tag, doubled)]));
+        return out;
       }
+      const mask = this.outsideMask(node, geometry, stroke.width * 2);
+      out.push(svgEl('g', { mask: `url(#${mask})` }, [svgEl(geometry.tag, doubled)]));
       return out;
     }
-
     // 开放路径两头有箭头：填充照常，描的是缩短过的线，箭头另画一条按描边颜色填充的路径
     const arrows = stroke ? arrowPaths(this.context.ck, node) : null;
     if (arrows && stroke) {

@@ -1007,3 +1007,40 @@ describe('导出 PDF：渐变文字和渐变描边', () => {
     expect(node.transform[4] + fill.end.x * node.size[0]).toBeCloseTo(240, 0);
   });
 });
+
+describe('导出 PDF：内侧、外侧描边', () => {
+  it('写成两倍宽的描边加裁剪，读回来还是一个对象：填充照旧、描边是原来的宽度和位置', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 40, 40],
+        size: [120, 80],
+        cornerRadius: 0,
+        fill: solid(rgba(1, 0, 0)),
+        stroke: { color: rgba(0, 0, 1), width: 6, align: 'inside' },
+      }),
+    );
+    env.add(
+      createNode('ellipse', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 220, 40],
+        size: [120, 80],
+        fill: solid(rgba(0, 1, 0)),
+        stroke: { color: rgba(0, 0, 0), width: 8, align: 'outside', dash: [10, 4] },
+      }),
+    );
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+    expect(back.items).toHaveLength(2);
+    const [rect, ellipse] = back.items as Extract<SceneNode, { type: 'rect' | 'ellipse' }>[];
+    expect(rect!.type).toBe('rect');
+    expect(rect!.fill).toEqual(solid(rgba(1, 0, 0)));
+    expect(rect!.stroke).toMatchObject({ color: rgba(0, 0, 1), width: 6, align: 'inside' });
+    expect(rect!.size).toEqual([120, 80]);
+    expect(ellipse!.type).toBe('ellipse');
+    expect(ellipse!.stroke).toMatchObject({ width: 8, align: 'outside' });
+    // 虚线也是按两倍宽的描边写的：间隔照原样
+    expect(ellipse!.stroke!.dash).toEqual([10, 4]);
+  });
+});

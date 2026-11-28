@@ -570,14 +570,33 @@ class PdfExporter {
         );
       }
     } else if (stroke && align !== 'center') {
-      // 内侧、外侧的描边：PDF 的描边只能居中，把描边那一圈算成形状再填色（和画布上画出来的一样）
-      const { ck } = this.c;
-      const region = strokeOutline(ck, this.c.geometry.outlineOf(node), stroke, align);
-      if (region) {
-        const evenOdd = region.getFillType() === ck.FillType.EvenOdd;
-        this.fillPath(content, { data: toPathData(ck, region), evenOdd }, stroke.color, paint);
-        region.delete();
-      }
+      // 内侧、外侧的描边：PDF 的描边只能居中。和画布上一样描两倍宽，再裁掉不要的那一半：内侧按形状裁，
+      // 外侧按"一大块减去形状"（奇偶规则）裁。读回来还是一条描边（导入时认得这种写法，见 io 的 build.ts）
+      const box = this.c.geometry.localBounds(node);
+      const pad = stroke.width * 2 + 1;
+      const big = [
+        0,
+        box.x - pad,
+        box.y - pad,
+        1,
+        box.x + box.w + pad,
+        box.y - pad,
+        1,
+        box.x + box.w + pad,
+        box.y + box.h + pad,
+        1,
+        box.x - pad,
+        box.y + box.h + pad,
+        4,
+      ];
+      content.save();
+      this.clipTo(content, align === 'inside' ? outline : { data: [...big, ...outline.data], evenOdd: true });
+      const state = this.state(1, stroke.color.a * paint.opacity, paint.blend);
+      if (state) content.graphicsState(state);
+      content.strokeColor(stroke.color);
+      strokeStyle(content, { ...stroke, width: stroke.width * 2 });
+      content.path(outline.data).stroke();
+      content.restore();
     } else if (stroke) {
       content.save();
       const state = this.state(1, stroke.color.a * paint.opacity, paint.blend);

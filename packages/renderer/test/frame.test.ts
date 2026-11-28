@@ -147,3 +147,65 @@ describe('在画布上取色', () => {
     expect(at(plain, 121.6, 40, 2)).toEqual([0, 0, 255, 255]);
   });
 });
+
+describe('被裁掉的部分半透明地画出来', () => {
+  it('蒙版组里的内容：蒙版外面的部分按 30% 画，蒙版里面不画（场景本身已经画了）', () => {
+    const store = DocStore.create();
+    const registry = registerBuiltinNodeTypes(new NodeTypeRegistry());
+    const geometry = new GeometryCache(ck, store, registry);
+    const renderer = new Renderer(
+      ck,
+      {} as HTMLCanvasElement,
+      store,
+      registry,
+      geometry,
+      new ImageCache(ck, new AssetStore()),
+    );
+    const ids = store.transact('scene', (tx) => {
+      const group = tx.create(createNode('group', { parent: store.root.id, index: 'a0', seq: 1, mask: 'shape' }));
+      const content = tx.create(
+        createNode('rect', {
+          parent: group.id,
+          index: 'a0',
+          seq: 1,
+          size: [200, 100],
+          cornerRadius: 0,
+          fill: solid(rgba(1, 0, 0)),
+          stroke: null,
+        }),
+      );
+      // 最上面那个是蒙版：中间一块 80 × 40
+      tx.create(
+        createNode('rect', {
+          parent: group.id,
+          index: 'a1',
+          seq: 2,
+          transform: translation(60, 30),
+          size: [80, 40],
+          cornerRadius: 0,
+          fill: solid(rgba(0, 0, 0)),
+          stroke: null,
+        }),
+      );
+      return { content: content.id };
+    });
+    const surface = ck.MakeSurface(200, 100)!;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.TRANSPARENT);
+    renderer.drawGhost(canvas, { kind: 'masked', id: ids.content });
+    const pixels = canvas.readPixels(0, 0, {
+      width: 200,
+      height: 100,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    })!;
+    surface.delete();
+    const alpha = (x: number, y: number) => pixels[(y * 200 + x) * 4 + 3];
+    // 蒙版外面：30% 的红
+    expect(Math.abs(alpha(10, 10)! - 77)).toBeLessThan(3);
+    expect(pixels[(10 * 200 + 10) * 4]).toBe(255);
+    // 蒙版里面：不画
+    expect(alpha(100, 50)).toBe(0);
+  });
+});

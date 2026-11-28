@@ -328,3 +328,35 @@ describe('蒙版', () => {
     expect(pixel(bitmap, 80, 50)[3]).toBe(0);
   });
 });
+
+describe('调整图片时被裁掉的部分', () => {
+  it('整张图片在形状外面的部分按 30% 画，形状里面不画（场景本身已经画了）', async () => {
+    const { store, renderer, meta } = await setup();
+    // 40 × 20 的图片按"填满"（cover）放进 20 × 20 的方块：左右各伸出去 10，左边一半红、右边一半蓝
+    const node = addShape(store, 'rect', [20, 20], meta.id, 'cover');
+    const surface = ck.MakeSurface(40, 20)!;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.TRANSPARENT);
+    // 往右挪 10，伸到左边的那一截也在位图里
+    canvas.translate(10, 0);
+    renderer.drawGhost(canvas, { kind: 'image', id: node.id });
+    const data = canvas.readPixels(0, 0, {
+      width: 40,
+      height: 20,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    })!;
+    surface.delete();
+    const at = (x: number, y: number) => [...data.slice((y * 40 + x) * 4, (y * 40 + x) * 4 + 4)];
+    // 左边伸出去的（红）和右边伸出去的（蓝）都是 30% 不透明
+    const [lr, , , la] = at(4, 10);
+    const [, , rb, ra] = at(35, 10);
+    expect(lr).toBe(255);
+    expect(rb).toBe(255);
+    expect(Math.abs(la! - 77)).toBeLessThan(3);
+    expect(Math.abs(ra! - 77)).toBeLessThan(3);
+    // 形状里面不画
+    expect(at(20, 10)[3]).toBe(0);
+  });
+});

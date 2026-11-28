@@ -280,7 +280,7 @@ describe('导出 SVG', () => {
     });
   });
 
-  it('内侧、外侧的描边写成一块按描边颜色填充的形状，填充照常', async () => {
+  it('外侧描边：描两倍宽、用蒙版挖掉形状里面；内侧描边：描两倍宽、按形状裁剪；填充照常', async () => {
     const env = setup();
     env.add(
       createNode('rect', {
@@ -291,18 +291,31 @@ describe('导出 SVG', () => {
         stroke: { color: rgba(0, 0, 1, 0.5), width: 4, align: 'outside' },
       }),
     );
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 200, 0],
+        size: [100, 60],
+        cornerRadius: 0,
+        fill: null,
+        stroke: { color: rgba(0, 1, 0), width: 6, align: 'inside' },
+      }),
+    );
     const svg = await exportBoard(env);
-    expect(svg).not.toContain('stroke-width');
-    const filled = elements(svg, 'rect').concat(elements(svg, 'path'));
-    expect(filled.some((e) => e.fill === '#ff0000')).toBe(true);
-    const band = elements(svg, 'path').find((e) => e.fill === '#0000ff')!;
-    expect(band['fill-opacity']).toBe('0.5');
-    // 外侧 4 宽：外圈伸到 -4 和 104
-    const xs = band
-      .d!.match(/-?[\d.]+/g)!
-      .map(Number)
-      .filter((_, i) => i % 2 === 0);
-    expect([Math.min(...xs), Math.max(...xs)]).toEqual([-4, 104]);
+    const rects = elements(svg, 'rect');
+    expect(rects.some((e) => e.fill === '#ff0000' && !('stroke' in e))).toBe(true);
+    // 外侧：两倍宽的描边，放在用蒙版遮的 <g> 里；蒙版是一大块白色挖掉一个黑色的形状
+    const outer = rects.find((e) => e.stroke === '#0000ff')!;
+    expect(outer).toMatchObject({ fill: 'none', 'stroke-width': '8', 'stroke-opacity': '0.5' });
+    const [mask] = elements(svg, 'mask');
+    expect(mask).toMatchObject({ maskUnits: 'userSpaceOnUse' });
+    expect(rects.filter((e) => e.fill === '#000000')).toHaveLength(1);
+    expect(elements(svg, 'g').some((g) => g.mask === `url(#${mask!.id})`)).toBe(true);
+    // 内侧：两倍宽的描边，按形状裁剪
+    const inner = rects.find((e) => e.stroke === '#00ff00')!;
+    expect(inner).toMatchObject({ fill: 'none', 'stroke-width': '12' });
+    const clip = elements(svg, 'clipPath')[0]!;
+    expect(elements(svg, 'g').some((g) => g['clip-path'] === `url(#${clip.id})`)).toBe(true);
   });
 
   it('编组的不透明度写在 <g> 上（先合成再整体变淡），只有一个对象时不多包一层', async () => {
