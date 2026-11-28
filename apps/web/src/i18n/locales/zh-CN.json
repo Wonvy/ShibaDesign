@@ -70,6 +70,8 @@
       "history": "历史"
     },
     "slide": {
+      "addBlank": "新建空白的一页",
+      "addWithLayout": "按版式新建…",
       "add": "新建幻灯片",
       "duplicate": "复制幻灯片",
       "delete": "删除幻灯片",
@@ -762,8 +764,9 @@
     },
     "layout": {
       "heading": "选择版式",
+      "autoLayout": "自动布局",
       "blank": "空白",
-      "title": "自动布局",
+      "title": "标题页",
       "titleContent": "标题和正文",
       "twoColumns": "两栏",
       "imageText": "图文",

@@ -3459,3 +3459,14 @@ button.template-card:hover,
 .anim-item.drop-after {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
+
+/* 分体按钮：主按钮直接做，旁边的小箭头弹菜单 */
+.split-button {
+  display: flex;
+  align-items: center;
+}
+
+.split-button > .menu > .menu-trigger {
+  width: 16px;
+  padding: 0;
+}

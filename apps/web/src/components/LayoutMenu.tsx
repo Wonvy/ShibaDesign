@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { ChevronDown, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LAYOUT_SLOTS, slideLayouts, type LayoutTexts } from '@shiba/core';
@@ -56,8 +56,8 @@ function LayoutSketch({ id }: { id: string }): ReactNode {
 }
 
 /**
- * 新建幻灯片：选一个版式（标题页、标题和正文、两栏……）。新的一页沿用当前页的大小和背景，
- * 占位文字用当前的语言，文档里有带用途的样式（模板里定好的）时用它们
+ * 新建幻灯片（分体按钮）：点"+"直接在当前页后面新建空白的一页；点旁边的小箭头选一个版式（标题页、标题和正文、两栏……）。
+ * 新的一页沿用当前页的大小和背景，占位文字用当前的语言，文档里有带用途的样式（模板里定好的）时用它们
  */
 export function LayoutMenu(): ReactNode {
   const editor = useEditor();
@@ -66,30 +66,46 @@ export function LayoutMenu(): ReactNode {
     Object.fromEntries(LAYOUT_SLOTS.map((slot) => [slot, t(`layoutText.${slot}`)])) as LayoutTexts;
 
   return (
-    // 左栏会裁掉超出它的部分，所以菜单往下展开、宽度不超过左栏
-    <Menu label={t('slide.add')} trigger={<Plus size={15} />} align="right" popoverClassName="layout-popover">
-      {(close) => (
-        <div className="layout-menu" role="group" aria-label={t('layout.heading')}>
-          <p className="menu-hint">{t('layout.heading')}</p>
-          <div className="layout-grid">
-            {slideLayouts().map((layout) => (
-              <button
-                key={layout.id}
-                type="button"
-                className="layout-option"
-                role="menuitem"
-                onClick={() => {
-                  close();
-                  editor.commands.run('artboard.add', { layout: layout.id, texts: texts() });
-                }}
-              >
-                <LayoutSketch id={layout.id} />
-                <span>{t(`layout.${layout.id}`, { defaultValue: layout.id })}</span>
-              </button>
-            ))}
+    <div className="split-button">
+      <button
+        type="button"
+        className="menu-trigger"
+        title={t('slide.addBlank')}
+        aria-label={t('slide.addBlank')}
+        onClick={() => editor.commands.run('artboard.add', { layout: 'blank', texts: texts() })}
+      >
+        <Plus size={15} />
+      </button>
+      {/* 左栏会裁掉超出它的部分，所以菜单往下展开、宽度不超过左栏 */}
+      <Menu
+        label={t('slide.addWithLayout')}
+        trigger={<ChevronDown size={12} />}
+        align="right"
+        popoverClassName="layout-popover"
+      >
+        {(close) => (
+          <div className="layout-menu" role="group" aria-label={t('layout.heading')}>
+            <p className="menu-hint">{t('layout.heading')}</p>
+            <div className="layout-grid">
+              {slideLayouts().map((layout) => (
+                <button
+                  key={layout.id}
+                  type="button"
+                  className="layout-option"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    editor.commands.run('artboard.add', { layout: layout.id, texts: texts() });
+                  }}
+                >
+                  <LayoutSketch id={layout.id} />
+                  <span>{t(`layout.${layout.id}`, { defaultValue: layout.id })}</span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
-    </Menu>
+        )}
+      </Menu>
+    </div>
   );
 }

@@ -33,7 +33,7 @@ export function FramePanel({ editor, nodes }: PanelProps): ReactNode {
         {t('prop.clipContent')}
       </label>
       <div className="layout-row layout-toggle">
-        <span className="prop-label">{t('layout.title')}</span>
+        <span className="prop-label">{t('layout.autoLayout')}</span>
         {allLayout ? (
           <IconButton title={t('frame.removeAutoLayout')} onClick={() => editor.commands.run('frame.removeAutoLayout')}>
             <Minus size={14} />

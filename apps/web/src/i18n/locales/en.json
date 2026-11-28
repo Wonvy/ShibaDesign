@@ -70,6 +70,8 @@
       "history": "History"
     },
     "slide": {
+      "addBlank": "New blank slide",
+      "addWithLayout": "New slide with layout…",
       "add": "New slide",
       "duplicate": "Duplicate slide",
       "delete": "Delete slide",
@@ -762,8 +764,9 @@
     },
     "layout": {
       "heading": "Choose a layout",
+      "autoLayout": "Auto layout",
       "blank": "Blank",
-      "title": "Auto layout",
+      "title": "Title",
       "titleContent": "Title and content",
       "twoColumns": "Two columns",
       "imageText": "Image and text",
