@@ -27,7 +27,7 @@ import {
   type ArtboardNode,
   type AutoLayout,
 } from '@shiba/core';
-import { hasAutoLayout, layoutFrames, layoutInsertion } from '../auto-layout';
+import { flowSequence, hasAutoLayout, layoutFrames, layoutInsertion } from '../auto-layout';
 import { pruneAnimations, setAnimationPath } from '../commands/animation';
 import { cloneNodes } from '../commands/edit';
 import {
@@ -881,21 +881,17 @@ function layoutPreview(
   const { store } = editor;
   const bounds = editor.selectionBounds();
   const flowing = [...moving].map((id) => store.get(id)).filter((n) => n && !n.layoutIgnore) as SceneNode[];
-  if (!bounds || flowing.length === 0) return { moving, target: null, position: 0, size: [0, 0] };
+  if (!bounds || flowing.length === 0) return { moving, target: null, position: 0, sizes: [] };
   const center = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };
   const target = editor.containerAt(center, moving);
   const slot = layoutInsertion(editor, target.id, center, moving);
-  if (!slot) return { moving, target: null, position: 0, size: previous?.size ?? [0, 0] };
-  // 空位的大小：拖一个东西时是它在父坐标里的外框，拖好几个时是选区的大小（世界坐标，画框没缩放时一样）
-  const size: [number, number] =
-    flowing.length === 1
-      ? (() => {
-          const node = flowing[0]!;
-          const box = transformRect(node.transform, editor.geometry.localBounds(node));
-          return [box.w, box.h];
-        })()
-      : [bounds.w, bounds.h];
-  return { moving, target: target.id, position: slot.position, size };
+  if (!slot) return { moving, target: null, position: 0, sizes: previous?.sizes ?? [] };
+  // 空位：拖的每个东西一个（它在父坐标里的外框），按松手后排的先后挨着放
+  const sizes = flowSequence(editor, target.id, flowing).map((node): [number, number] => {
+    const box = transformRect(node.transform, editor.geometry.localBounds(node));
+    return [box.w, box.h];
+  });
+  return { moving, target: target.id, position: slot.position, sizes };
 }
 
 /** 每一帧：预览变了（换了画框、换了位置、Alt 换成了副本）就把碰过的画框按新的预览重新排，和拖动合成一步撤销 */

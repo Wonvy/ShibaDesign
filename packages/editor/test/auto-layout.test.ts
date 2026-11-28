@@ -158,7 +158,7 @@ describe('在自动布局里拖动', () => {
     select.onPointerDown!(pointer({ x: 130, y: 115 }), s.editor);
     select.onPointerMove!(pointer({ x: 140, y: 115 }), s.editor);
     // 刚开始拖：空位在它原来的位置，别的不动
-    expect(s.editor.layoutDrag).toMatchObject({ target: s.frame, position: 0, size: [60, 30] });
+    expect(s.editor.layoutDrag).toMatchObject({ target: s.frame, position: 0, sizes: [[60, 30]] });
     expect(pos(s, s.rects[2]!)).toEqual([105, 0]);
     select.onPointerMove!(pointer({ x: 240, y: 115 }, { mod: true }), s.editor);
     // 拖的跟着鼠标走；第二个已经让到最前面，空位挪到它后面，第三个不动，画框大小不变
@@ -202,7 +202,7 @@ describe('在自动布局里拖动', () => {
     expect(s.editor.layoutDrag).toMatchObject({ target: null });
     select.onPointerMove!(pointer({ x: 190, y: 115 }, { mod: true }), s.editor);
     // 拖动中画框里就让出了 20 宽的空位：第二个往后挪了 20 + 45，包住内容的画框跟着变宽
-    expect(s.editor.layoutDrag).toMatchObject({ target: s.frame, position: 1, size: [20, 20] });
+    expect(s.editor.layoutDrag).toMatchObject({ target: s.frame, position: 1, sizes: [[20, 20]] });
     expect(pos(s, s.rects[2]!)).toEqual([170, 0]);
     expect(frameOf(s, s.frame).size[0]).toBe(305);
     select.onPointerUp!(pointer({ x: 190, y: 115 }, { mod: true, down: false }), s.editor);
@@ -219,6 +219,77 @@ describe('在自动布局里拖动', () => {
     select.onPointerUp!(pointer({ x: 210, y: 450 }, { mod: true, down: false }), s.editor);
     expect(s.store.get(extra)?.parent).toBe(s.board);
     expect(pos(s, s.rects[2]!)).toEqual([105, 0]);
+  });
+});
+
+describe('好几个一起拖', () => {
+  it('选中第一个和第三个拖到最后：拖动中留两个挨着的空位，松手后按原来的先后挨着排在最后；一步撤销', () => {
+    const s = wrapped();
+    // 现在的顺序：rects[1]（0..60）、rects[2]（105..155）、rects[0]（200..240），画框在 (100, 100)
+    const [b, c, a] = [s.rects[1]!, s.rects[2]!, s.rects[0]!];
+    const select = s.editor.tools.get('select')!;
+    s.editor.select([b, a]);
+    // 按在 rects[1] 上（已经选中）开始拖：两个空位先留在最前面，rects[2] 被挤到后面（中线在世界 315）。
+    // 一起往右拖 100：整体（世界 200..440）的中心 320 越过它，空位换到它后面
+    select.onPointerDown!(pointer({ x: 130, y: 115 }), s.editor);
+    select.onPointerMove!(pointer({ x: 180, y: 115 }), s.editor);
+    expect(s.editor.layoutDrag).toMatchObject({ position: 0 });
+    expect(pos(s, c)).toEqual([190, 0]);
+    select.onPointerMove!(pointer({ x: 230, y: 115 }, { mod: true }), s.editor);
+    expect(s.editor.layoutDrag).toMatchObject({
+      target: s.frame,
+      position: 1,
+      sizes: [
+        [60, 30],
+        [40, 40],
+      ],
+    });
+    // 剩下的 rects[2] 挪到最前面，后面留出两个空位
+    expect(pos(s, c)).toEqual([0, 0]);
+    select.onPointerUp!(pointer({ x: 230, y: 115 }, { mod: true, down: false }), s.editor);
+    expect(layoutOrder(s.store, s.frame).map((n) => n.id)).toEqual([c, b, a]);
+    expect(pos(s, c)).toEqual([0, 0]);
+    expect(pos(s, b)).toEqual([95, 0]);
+    expect(pos(s, a)).toEqual([200, 0]);
+    s.store.undo();
+    expect(layoutOrder(s.store, s.frame).map((n) => n.id)).toEqual([b, c, a]);
+  });
+
+  it('从外面一起拖进来：按从左到右的先后挨着插在一个位置', () => {
+    const s = wrapped();
+    const extras = [0, 1].map(
+      (i) =>
+        s.store.transact('extra', (tx) =>
+          tx.create(
+            createNode('rect', {
+              parent: s.board,
+              index: `z${i}`,
+              seq: 20 + i,
+              transform: translation(100 + i * 40, 400),
+              size: [20, 20],
+              cornerRadius: 0,
+              fill: solid(rgba(0, 1, 0)),
+              stroke: null,
+            }),
+          ),
+        ).id,
+    );
+    s.store.sealHistory();
+    const select = s.editor.tools.get('select')!;
+    s.editor.select(extras);
+    // 整体（100..160）中心 130；拖到画框里第一个和第二个之间（世界 x 180 附近）
+    select.onPointerDown!(pointer({ x: 110, y: 410 }), s.editor);
+    select.onPointerMove!(pointer({ x: 150, y: 300 }), s.editor);
+    select.onPointerMove!(pointer({ x: 160, y: 115 }, { mod: true }), s.editor);
+    select.onPointerUp!(pointer({ x: 160, y: 115 }, { mod: true, down: false }), s.editor);
+    expect(layoutOrder(s.store, s.frame).map((n) => n.id)).toEqual([
+      s.rects[1],
+      extras[0],
+      extras[1],
+      s.rects[2],
+      s.rects[0],
+    ]);
+    expect(s.store.get(extras[0]!)?.parent).toBe(s.frame);
   });
 });
 

@@ -1350,8 +1350,8 @@ export interface LayoutDragPreview {
   target: NodeId | null;
   /** 空位在排列顺序里的第几个（不算正在拖的） */
   position: number;
-  /** 空位的宽高（拖的东西在画框坐标里的大小） */
-  size: readonly [number, number];
+  /** 一个个空位的宽高，按插进去的先后（拖的东西在画框坐标里的大小，拖好几个时每个一个） */
+  sizes: readonly (readonly [number, number])[];
 }
 
 /** 对齐基准只在选了两个以上、而且它在选区里时有效 */

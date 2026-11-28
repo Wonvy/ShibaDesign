@@ -116,7 +116,14 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
   // 拖动中鼠标在这个画框上：在要插进去的位置留一个和拖的东西一样大的空位
   if (drag && drag.target === frameId) {
     const at = Math.max(0, Math.min(items.length, drag.position));
-    items.splice(at, 0, { id: PREVIEW_SLOT, width: drag.size[0], height: drag.size[1], sizing: DEFAULT_ITEM_SIZING });
+    // 拖好几个时按插进去的先后一个挨一个留空位
+    const slots = drag.sizes.map(([width, height], i): LayoutItem => ({
+      id: `${PREVIEW_SLOT}${i}`,
+      width,
+      height,
+      sizing: DEFAULT_ITEM_SIZING,
+    }));
+    items.splice(at, 0, ...slots);
   }
   // 宽度变了的文字重新量高度
   const measure = (item: LayoutItem, width: number): number => {
@@ -268,6 +275,20 @@ export function layoutInsertion(
         { x: frame.size[0] - right, y: at },
       ];
   return { index, bar, before: before?.id ?? null, after: after?.id ?? null, position: i };
+}
+
+/**
+ * 好几个东西一起放进自动布局画框时排的先后：按它们现在的中心沿画框排列的方向从前往后（横排按 x，竖排按 y），
+ * 原来在同一个自动布局里的就是原来的先后
+ */
+export function flowSequence(editor: Editor, frameId: NodeId, nodes: readonly SceneNode[]): SceneNode[] {
+  const frame = editor.store.get(frameId);
+  const horizontal = !isLayoutFrame(frame) || frame.layout.direction === 'horizontal';
+  const key = (node: SceneNode): number => {
+    const b = editor.geometry.worldBounds(node);
+    return horizontal ? b.x + b.w / 2 : b.y + b.h / 2;
+  };
+  return [...nodes].sort((a, b) => key(a) - key(b));
 }
 
 /** 是不是自动布局画框（给别的模块用） */
