@@ -387,3 +387,57 @@ describe('编组', () => {
     expect(editor.commands.canRun('group.create')).toBe(false);
   });
 });
+
+describe('缩放拖过对边时翻转', () => {
+  const box = { x: 0, y: 0, w: 200, h: 100 };
+
+  it('允许翻转时，盒子的宽高变成负的：x 是原来左边到的位置，x + w 是原来右边到的位置', () => {
+    // 拖右边到左边再往左 50
+    expect(resizeBounds(box, 'e', { x: -50, y: 0 }, false, false, true)).toEqual({ x: 0, y: 0, w: -50, h: 100 });
+    // 拖左边越过右边
+    expect(resizeBounds(box, 'w', { x: 260, y: 0 }, false, false, true)).toEqual({ x: 260, y: 0, w: -60, h: 100 });
+    // 按住比例拖右下角过左上角：两个方向都翻
+    const both = resizeBounds(box, 'se', { x: -100, y: -10 }, true, false, true);
+    expect([both.w, both.h]).toEqual([-100, -50]);
+    // 不允许翻转：在对边处停住（宽至少 1）
+    expect(resizeBounds(box, 'e', { x: -50, y: 0 }, false)).toEqual({ x: 0, y: 0, w: 1, h: 100 });
+    // 从中心缩放也能翻
+    expect(resizeBounds(box, 'e', { x: 60, y: 0 }, false, true, true)).toEqual({ x: 140, y: 0, w: -80, h: 100 });
+  });
+
+  it('单个对象：沿自己的方向镜像，落在翻过去的位置；拖回来恢复', () => {
+    const { editor, store, board } = setup();
+    const rect = addRect(store, board.id, 100, 100, 200, 100);
+    const local = { x: 0, y: 0, w: 200, h: 100 };
+    const originals = captureOriginals(store, [rect.id]);
+    store.transact('resize', (tx) =>
+      resizeLocal(tx, store, originals, rect.id, local, resizeBounds(local, 'e', { x: -80, y: 0 }, false, false, true)),
+    );
+    const b = bounds(editor, rect.id);
+    // 板子在 (1000, 500)：原来左边在 1100，翻过去以后占 1020 到 1100
+    expectRect(b, { x: 1020, y: 600, w: 80, h: 100 });
+    expect(store.require(rect.id).transform[0]).toBeLessThan(0);
+    expect(store.require(rect.id).size).toEqual([80, 100]);
+    // 原来的右上角（本地 (w, 0)）现在在左边
+    expectPoint(worldPoint(store, rect.id, 80, 0), { x: 1020, y: 600 });
+    store.transact('resize', (tx) =>
+      resizeLocal(tx, store, originals, rect.id, local, resizeBounds(local, 'e', { x: 300, y: 0 }, false, false, true)),
+    );
+    expect(store.require(rect.id).transform).toEqual(translation(100, 100));
+    expect(store.require(rect.id).size).toEqual([300, 100]);
+  });
+
+  it('多选：整组在世界坐标里镜像', () => {
+    const { editor, store, board } = setup();
+    const a = addRect(store, board.id, 0, 0, 100, 100);
+    const b = addRect(store, board.id, 200, 0, 100, 100);
+    const ids = [a.id, b.id];
+    const from = { x: 1000, y: 500, w: 300, h: 100 };
+    const originals = captureOriginals(store, ids);
+    const to = resizeBounds(from, 'e', { x: 700, y: 500 }, false, false, true);
+    store.transact('resize', (tx) => resizeInWorld(tx, store, originals, ids, from, to));
+    // 翻过去后宽 300：从 700 到 1000，a 在右边、b 在左边
+    expectRect(bounds(editor, a.id), { x: 900, y: 500, w: 100, h: 100 });
+    expectRect(bounds(editor, b.id), { x: 700, y: 500, w: 100, h: 100 });
+  });
+});

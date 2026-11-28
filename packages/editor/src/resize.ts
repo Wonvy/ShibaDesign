@@ -62,52 +62,81 @@ export function handleCursor(handle: Handle, frameAngle = 0): string {
   return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][((step % 4) + 4) % 4]!;
 }
 
-/** 拖动某个控制柄到 pointer 后的新矩形。不允许翻转，最小 1 像素 */
+/**
+ * 拖控制柄改大小：从 start 变成什么样。keepAspect 时按住比例（只对四个角），fromCenter 时中心不动。
+ * flip 为 true 时可以拖过对边：返回的盒子宽（高）是负的，表示翻过去了——x 是原来左边到的位置，x + w 是原来右边到的位置
+ * （y、h 同理），调用方据此把对象镜像（见 resizeLocal、resizeInWorld）。flip 为 false 时在对边处停住
+ */
 export function resizeBounds(
   start: Rect,
   handle: Handle,
   pointer: Point,
   keepAspect: boolean,
   fromCenter = false,
+  flip = false,
 ): Rect {
-  if (fromCenter) return resizeFromCenter(start, handle, pointer, keepAspect);
-  let left = start.x;
-  let top = start.y;
-  let right = start.x + start.w;
-  let bottom = start.y + start.h;
-  if (handle.includes('w')) left = Math.min(pointer.x, right - MIN_SIZE);
-  if (handle.includes('e')) right = Math.max(pointer.x, left + MIN_SIZE);
-  if (handle.includes('n')) top = Math.min(pointer.y, bottom - MIN_SIZE);
-  if (handle.includes('s')) bottom = Math.max(pointer.y, top + MIN_SIZE);
+  if (fromCenter) return resizeFromCenter(start, handle, pointer, keepAspect, flip);
+  // 每个方向：不动的那条边，和被拖的边到它的距离（按控制柄的方向算，拖过对边时是负的）
+  const horizontal = handle.includes('e') ? 'e' : handle.includes('w') ? 'w' : null;
+  const vertical = handle.includes('s') ? 's' : handle.includes('n') ? 'n' : null;
+  const clampExtent = (extent: number): number =>
+    flip ? (Math.abs(extent) < MIN_SIZE ? (extent < 0 ? -MIN_SIZE : MIN_SIZE) : extent) : Math.max(MIN_SIZE, extent);
+  let ex = start.w;
+  let ey = start.h;
+  if (horizontal === 'e') ex = clampExtent(pointer.x - start.x);
+  if (horizontal === 'w') ex = clampExtent(start.x + start.w - pointer.x);
+  if (vertical === 's') ey = clampExtent(pointer.y - start.y);
+  if (vertical === 'n') ey = clampExtent(start.y + start.h - pointer.y);
 
-  if (keepAspect && handle.length === 2 && start.w > 0 && start.h > 0) {
-    const scale = Math.max((right - left) / start.w, (bottom - top) / start.h);
-    const w = start.w * scale;
-    const h = start.h * scale;
-    if (handle.includes('w')) left = right - w;
-    else right = left + w;
-    if (handle.includes('n')) top = bottom - h;
-    else bottom = top + h;
+  if (keepAspect && horizontal && vertical && start.w > 0 && start.h > 0) {
+    const scale = Math.max(Math.abs(ex) / start.w, Math.abs(ey) / start.h);
+    ex = Math.sign(ex) * start.w * scale;
+    ey = Math.sign(ey) * start.h * scale;
   }
-  return { x: left, y: top, w: right - left, h: bottom - top };
+  // 拖右边时左边不动；拖左边时右边不动（原来的左边到了 右边 - ex）
+  const x = horizontal === 'w' ? start.x + start.w - ex : start.x;
+  const y = vertical === 'n' ? start.y + start.h - ey : start.y;
+  return { x, y, w: ex, h: ey };
 }
 
-/** 按住 Alt 缩放：中心不动，拖动的边和对边一起往外或往里 */
-function resizeFromCenter(start: Rect, handle: Handle, pointer: Point, keepAspect: boolean): Rect {
+/** 按住 Alt 缩放：中心不动，拖动的边和对边一起往外或往里（flip 时同样可以拖过中心翻过去） */
+function resizeFromCenter(start: Rect, handle: Handle, pointer: Point, keepAspect: boolean, flip: boolean): Rect {
   const cx = start.x + start.w / 2;
   const cy = start.y + start.h / 2;
+  const clampHalf = (half: number): number =>
+    flip
+      ? Math.abs(half) < MIN_SIZE / 2
+        ? (half < 0 ? -MIN_SIZE : MIN_SIZE) / 2
+        : half
+      : Math.max(MIN_SIZE / 2, half);
   let halfW = start.w / 2;
   let halfH = start.h / 2;
-  if (handle.includes('e')) halfW = Math.max(MIN_SIZE / 2, pointer.x - cx);
-  if (handle.includes('w')) halfW = Math.max(MIN_SIZE / 2, cx - pointer.x);
-  if (handle.includes('s')) halfH = Math.max(MIN_SIZE / 2, pointer.y - cy);
-  if (handle.includes('n')) halfH = Math.max(MIN_SIZE / 2, cy - pointer.y);
+  if (handle.includes('e')) halfW = clampHalf(pointer.x - cx);
+  if (handle.includes('w')) halfW = clampHalf(cx - pointer.x);
+  if (handle.includes('s')) halfH = clampHalf(pointer.y - cy);
+  if (handle.includes('n')) halfH = clampHalf(cy - pointer.y);
   if (keepAspect && handle.length === 2 && start.w > 0 && start.h > 0) {
-    const scale = Math.max(halfW / (start.w / 2), halfH / (start.h / 2));
-    halfW = (start.w / 2) * scale;
-    halfH = (start.h / 2) * scale;
+    const scale = Math.max(Math.abs(halfW) / (start.w / 2), Math.abs(halfH) / (start.h / 2));
+    halfW = Math.sign(halfW) * (start.w / 2) * scale;
+    halfH = Math.sign(halfH) * (start.h / 2) * scale;
   }
   return { x: cx - halfW, y: cy - halfH, w: halfW * 2, h: halfH * 2 };
+}
+
+/** 宽高是负的（拖过对边了）时，换成正的盒子，并说明哪个方向翻了 */
+function normalizeBox(box: Rect): { box: Rect; flipX: boolean; flipY: boolean } {
+  const flipX = box.w < 0;
+  const flipY = box.h < 0;
+  return {
+    box: {
+      x: flipX ? box.x + box.w : box.x,
+      y: flipY ? box.y + box.h : box.y,
+      w: Math.abs(box.w),
+      h: Math.abs(box.h),
+    },
+    flipX,
+    flipY,
+  };
 }
 
 /**
@@ -151,14 +180,22 @@ export function resizeLocal(
 ): void {
   const orig = originals.get(id);
   if (!orig) return;
+  // 拖过对边：先按翻过去之后的正盒子缩放，再在这个盒子里镜像
+  const { box, flipX, flipY: flippedY } = normalizeBox(newBox);
   // 文本的高度由排版决定，上下方向拖不动
-  const target = orig.type === 'text' ? { ...newBox, y: oldBox.y, h: oldBox.h } : newBox;
+  const target = orig.type === 'text' ? { ...box, y: oldBox.y, h: oldBox.h } : box;
+  const flipY = flippedY && orig.type !== 'text';
   const sx = oldBox.w > 0 ? target.w / oldBox.w : 1;
   const sy = oldBox.h > 0 ? target.h / oldBox.h : 1;
   // 内容相对节点原点缩放后，盒子的左上角会落在 oldBox.x * sx，再平移到 newBox.x
   const dx = target.x - oldBox.x * sx;
   const dy = target.y - oldBox.y * sy;
-  tx.update(id, { transform: multiply(orig.transform, translation(dx, dy)) });
+  const mirror =
+    flipX || flipY
+      ? around(scaling(flipX ? -1 : 1, flipY ? -1 : 1), target.x + target.w / 2, target.y + target.h / 2)
+      : null;
+  const local = translation(dx, dy);
+  tx.update(id, { transform: multiply(orig.transform, mirror ? multiply(mirror, local) : local) });
   scaleContent(tx, store, originals, id, sx, sy, mode);
 }
 
@@ -173,9 +210,12 @@ export function resizeInWorld(
   originals: ReadonlyMap<NodeId, SceneNode>,
   ids: readonly NodeId[],
   from: Rect,
-  to: Rect,
+  signedTo: Rect,
   mode: ContentMode = 'constraints',
 ): void {
+  // 拖过对边：先按翻过去之后的正盒子缩放，最后整组在这个盒子里镜像
+  const { box, flipX, flipY } = normalizeBox(signedTo);
+  const to = box;
   const sx = from.w > 0 ? to.w / from.w : 1;
   const sy = from.h > 0 ? to.h / from.h : 1;
   for (const id of ids) {
@@ -190,6 +230,11 @@ export function resizeInWorld(
     tx.update(id, { transform: [t[0], t[1], t[2], t[3], px, py] });
     const [fx, fy] = localFactors(world, sx, sy);
     scaleContent(tx, store, originals, id, fx, fy, mode);
+  }
+  if (flipX || flipY) {
+    const current = new Map(ids.flatMap((id) => (tx.get(id) ? [[id, tx.get(id)!] as const] : [])));
+    const mirror = around(scaling(flipX ? -1 : 1, flipY ? -1 : 1), to.x + to.w / 2, to.y + to.h / 2);
+    applyInWorld(tx, store, current, ids, mirror);
   }
 }
 

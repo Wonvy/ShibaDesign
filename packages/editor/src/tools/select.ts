@@ -582,7 +582,9 @@ export function createSelectTool(): Tool {
         const { id, box, originals, key } = drag;
         const pointer = snapResizePointer(editor, drag.targets, drag.handle, e);
         const [lx, ly] = applyToPoint(drag.toLocal, pointer.x, pointer.y);
-        const next = resizeBounds(box, drag.handle, { x: lx, y: ly }, e.shift, e.alt);
+        // 拖过对边时翻转（画板不翻，在对边停住）
+        const flip = store.get(id)?.type !== 'artboard';
+        const next = resizeBounds(box, drag.handle, { x: lx, y: ly }, e.shift, e.alt, flip);
         // 按住 ⌘：画框、画板里的东西不按约束跟着变
         const mode = e.mod ? 'fixed' : 'constraints';
         store.transact('resize', (tx) => resizeLocal(tx, store, originals, id, box, next, mode), { mergeKey: key });
@@ -592,7 +594,8 @@ export function createSelectTool(): Tool {
       if (drag.kind === 'resize-world') {
         const { ids, originals, from, key } = drag;
         const pointer = snapResizePointer(editor, drag.targets, drag.handle, e);
-        const to = resizeBounds(from, drag.handle, pointer, e.shift, e.alt);
+        const flip = ids.every((id) => store.get(id)?.type !== 'artboard');
+        const to = resizeBounds(from, drag.handle, pointer, e.shift, e.alt, flip);
         const mode = e.mod ? 'fixed' : 'constraints';
         store.transact('resize', (tx) => resizeInWorld(tx, store, originals, ids, from, to, mode), {
           mergeKey: key,
