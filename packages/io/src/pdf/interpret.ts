@@ -1,6 +1,9 @@
 import {
   BLEND_MODES,
+  DEFAULT_MITER_LIMIT,
   IDENTITY,
+  MAX_MITER_LIMIT,
+  MIN_MITER_LIMIT,
   gradientColorAt,
   multiply,
   parseHex,
@@ -107,6 +110,8 @@ interface State {
   /** 端点 0 平头、1 圆头、2 方头；拐角 0 尖角、1 圆角、2 斜角 */
   lineCap: number;
   lineJoin: number;
+  /** 尖角的斜接限制，PDF 的默认值是 10 */
+  miterLimit: number;
   softMask: boolean;
   /** 软蒙版画出来的内容。只有"一个灰度渐变"这种能还原成渐变透明度的蒙版才用得上 */
   mask: PdfSoftMask | null;
@@ -323,6 +328,7 @@ function sameStroke(a: PdfStroke | null, b: PdfStroke | null): boolean {
     Math.abs(a.width - b.width) < 1e-4 &&
     a.cap === b.cap &&
     a.join === b.join &&
+    (a.miterLimit ?? DEFAULT_MITER_LIMIT) === (b.miterLimit ?? DEFAULT_MITER_LIMIT) &&
     dashA.length === dashB.length &&
     dashA.every((v, i) => Math.abs(v - dashB[i]!) < 1e-4) &&
     Math.abs((a.dashOffset ?? 0) - (b.dashOffset ?? 0)) < 1e-4
@@ -391,6 +397,7 @@ class Interpreter {
       dashPhase: 0,
       lineCap: 0,
       lineJoin: 0,
+      miterLimit: 10,
       softMask: false,
       mask: null,
       clip: null,
@@ -452,6 +459,7 @@ class Interpreter {
     on('setDash', (a) => this.setDash(a[0], a[1]));
     on('setLineCap', (a) => (this.state.lineCap = Number(a[0]) || 0));
     on('setLineJoin', (a) => (this.state.lineJoin = Number(a[0]) || 0));
+    on('setMiterLimit', (a) => (this.state.miterLimit = Number(a[0]) || 10));
     on('setGState', (a) => this.setGState(a[0]));
 
     on('setFillRGBColor', (a) => (this.state.fill = colorPaint(a[0])));
@@ -626,6 +634,7 @@ class Interpreter {
         s.mask = value ? this.lastMask : null;
       } else if (key === 'D') this.setDash(value?.[0], value?.[1]);
       else if (key === 'LC') s.lineCap = Number(value) || 0;
+      else if (key === 'ML') s.miterLimit = Number(value) || 10;
       else if (key === 'LJ') s.lineJoin = Number(value) || 0;
       else if (key === 'Font') this.setFont(value?.[0], value?.[1]);
     }
@@ -736,7 +745,7 @@ class Interpreter {
   }
 
   private strokeStyle(): PdfStroke | null {
-    const { stroke, strokeAlpha, lineWidth, ctm, dash, dashPhase, lineCap, lineJoin } = this.state;
+    const { stroke, strokeAlpha, lineWidth, ctm, dash, dashPhase, lineCap, lineJoin, miterLimit } = this.state;
     if (strokeAlpha <= 0 || stroke.kind === 'none') return null;
     if (stroke.kind === 'pattern') {
       this.issues.patterns++;
@@ -753,6 +762,10 @@ class Interpreter {
       ...(dash.length > 0 ? { dash: dash.map((v) => v * scale), dashOffset: dashPhase * scale } : {}),
       ...(lineCap === 1 || lineCap === 2 ? { cap: lineCap === 1 ? ('round' as const) : ('square' as const) } : {}),
       ...(lineJoin === 1 || lineJoin === 2 ? { join: lineJoin === 1 ? ('round' as const) : ('bevel' as const) } : {}),
+      // 尖角时记下斜接限制（PDF 的默认值 10 和我们的默认 4 不一样，原样带上才画得一样）；夹在能设的范围里
+      ...(lineJoin !== 1 && lineJoin !== 2 && miterLimit !== DEFAULT_MITER_LIMIT
+        ? { miterLimit: Math.min(MAX_MITER_LIMIT, Math.max(MIN_MITER_LIMIT, miterLimit)) }
+        : {}),
     };
   }
 

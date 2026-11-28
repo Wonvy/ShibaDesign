@@ -192,6 +192,11 @@ export interface Stroke {
   dashOffset?: number;
   cap?: StrokeCap;
   join?: StrokeJoin;
+  /**
+   * 尖角的斜接限制：拐角尖出去的长度超过线宽的这么多倍时改成斜角。省略是 4（Skia、SVG 的默认值；PDF 的默认值是 10，
+   * 打开 PDF 时照原文件的值写进来）。只对尖角拐角起作用。见 stroke.ts 的 miterLimitOf
+   */
+  miterLimit?: number;
   /** 描边的位置：居中、内侧、外侧。省略是居中。开放路径总是居中，见 stroke.ts 的 strokeAlignOf */
   align?: StrokeAlign;
   /** 描边颜色链接的颜色样式，和 SolidFill.colorStyle 一样 */

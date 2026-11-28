@@ -13,6 +13,19 @@ export const STROKE_JOINS = ['miter', 'round', 'bevel'] as const;
 /** 拐角：miter 尖角、round 圆角、bevel 斜角 */
 export type StrokeJoin = (typeof STROKE_JOINS)[number];
 
+/** 斜接限制的默认值（Skia、SVG 的默认值）和能设的范围（PDF 要求不小于 1） */
+export const DEFAULT_MITER_LIMIT = 4;
+export const MIN_MITER_LIMIT = 1;
+export const MAX_MITER_LIMIT = 100;
+
+/** 实际用的斜接限制：没设或者不在范围里时是默认的 4 */
+export function miterLimitOf(stroke: Pick<Stroke, 'miterLimit'>): number {
+  const limit = stroke.miterLimit;
+  return typeof limit === 'number' && limit >= MIN_MITER_LIMIT && limit <= MAX_MITER_LIMIT
+    ? limit
+    : DEFAULT_MITER_LIMIT;
+}
+
 export const STROKE_ALIGNS = ['center', 'inside', 'outside'] as const;
 /** 描边的位置：center 压在轮廓线上（两边各一半）、inside 全在形状里面、outside 全在外面 */
 export type StrokeAlign = (typeof STROKE_ALIGNS)[number];

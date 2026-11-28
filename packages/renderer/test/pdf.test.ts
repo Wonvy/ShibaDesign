@@ -889,3 +889,33 @@ describe('导出 PDF：画板以外的对象', () => {
     expect(views).toEqual([[0, 0, 400, 300]]);
   });
 });
+
+describe('导出 PDF：斜接限制', () => {
+  it('写进 PDF，读回来还是它；默认的 4 读回来不写（省略就是 4）', async () => {
+    const env = setup();
+    const add = (x: number, miterLimit?: number) =>
+      env.add(
+        createNode('rect', {
+          ...env.on(),
+          transform: [1, 0, 0, 1, x, 40],
+          size: [60, 60],
+          cornerRadius: 0,
+          fill: null,
+          stroke: { color: rgba(0, 0, 0), width: 4, ...(miterLimit ? { miterLimit } : {}) },
+        }),
+      );
+    add(40, 10);
+    add(200);
+    const { bytes, ops } = await exportAndOpen(env);
+    const limits = ops.fnArray.flatMap((fn, i) => (fn === pdfjs.OPS.setMiterLimit ? [ops.argsArray[i]![0]] : []));
+    expect(limits).toContain(10);
+    expect(limits).toContain(4);
+    const back = await reimport(bytes);
+    // 只有描边的矩形读回来是矩形或者路径，按位置排
+    const strokes = back.items
+      .filter((n) => 'stroke' in n && n.stroke)
+      .sort((a, b) => a.transform[4] - b.transform[4])
+      .map((n) => ('stroke' in n ? n.stroke : null));
+    expect(strokes.map((s) => s?.miterLimit)).toEqual([10, undefined]);
+  });
+});

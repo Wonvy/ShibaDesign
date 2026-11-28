@@ -204,7 +204,9 @@
       "constraint_scale": "按比例",
       "constraint_top": "靠上",
       "constraint_bottom": "靠下",
-      "constraint_topBottom": "上下"
+      "constraint_topBottom": "上下",
+      "miterLimit": "斜接限制",
+      "miterLimitShort": "限制"
     },
     "blend": {
       "normal": "正常",
@@ -589,7 +591,8 @@
       "distance": "距离",
       "distanceHint": "正数往外扩，放在原形状下面；负数往里缩，放在原形状上面",
       "apply": "确定",
-      "cancel": "取消"
+      "cancel": "取消",
+      "offsetCap": "端点（没闭合的路径）"
     },
     "mask": {
       "create": "创建蒙版",

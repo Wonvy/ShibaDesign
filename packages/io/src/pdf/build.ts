@@ -204,6 +204,7 @@ function toStroke(stroke: PdfPathItem['stroke']): Stroke | null {
     ...(stroke.dash && stroke.dashOffset ? { dashOffset: round(stroke.dashOffset) } : {}),
     ...(stroke.cap ? { cap: stroke.cap } : {}),
     ...(stroke.join ? { join: stroke.join } : {}),
+    ...(stroke.miterLimit !== undefined ? { miterLimit: round(stroke.miterLimit) } : {}),
   };
 }
 

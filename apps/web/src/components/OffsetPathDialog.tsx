@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { STROKE_JOINS, type StrokeJoin } from '@shiba/core';
+import { STROKE_CAPS, STROKE_JOINS, type StrokeCap, type StrokeJoin } from '@shiba/core';
 import type { OffsetPathArgs } from '@shiba/editor';
 import { useEditor } from '../editor/context';
 import { Dialog } from '../ui/Dialog';
@@ -13,6 +13,11 @@ const JOIN_LABELS: Record<StrokeJoin, string> = {
   round: 'prop.joinRound',
   bevel: 'prop.joinBevel',
 };
+const CAP_LABELS: Record<StrokeCap, string> = {
+  butt: 'prop.capButt',
+  round: 'prop.capRound',
+  square: 'prop.capSquare',
+};
 
 function load(): OffsetPathArgs {
   try {
@@ -22,6 +27,7 @@ function load(): OffsetPathArgs {
       distance:
         typeof distance === 'number' && Number.isFinite(distance) && distance !== 0 ? distance : DEFAULTS.distance,
       join: STROKE_JOINS.includes(saved?.join as StrokeJoin) ? (saved!.join as StrokeJoin) : DEFAULTS.join,
+      ...(STROKE_CAPS.includes(saved?.cap as StrokeCap) ? { cap: saved!.cap as StrokeCap } : {}),
     };
   } catch {
     return DEFAULTS;
@@ -50,6 +56,15 @@ export function OffsetPathDialog(props: { onClose: () => void }): ReactNode {
   const valid = Number.isFinite(args.distance) && args.distance !== 0;
   // 打开时选中的对象：预览出来的新路径不改选区，但还是记下来，免得预览改了选区后对着预览再偏移
   const [targets] = useState(() => [...editor.selection]);
+  // 选中的里面有没闭合的钢笔路径时才有"端点"一项（闭合的形状外扩时没有端点）
+  const [hasOpen] = useState(() =>
+    targets.some((id) => {
+      const node = editor.store.get(id);
+      return node?.type === 'path' && node.subpaths.some((sub) => !sub.closed);
+    }),
+  );
+  /** 没选过端点时按以前的做法：圆角拐角用圆头，别的用平头 */
+  const cap: StrokeCap = args.cap ?? (args.join === 'round' ? 'round' : 'butt');
   const [previewKey] = useState(() => editor.newMergeKey('offset preview'));
 
   useEffect(() => {
@@ -111,6 +126,48 @@ export function OffsetPathDialog(props: { onClose: () => void }): ReactNode {
           ))}
         </div>
       </fieldset>
+      {hasOpen && (
+        <fieldset className="dialog-field">
+          <legend>{t('path.offsetCap')}</legend>
+          <div className="segmented segmented-small" role="radiogroup" aria-label={t('path.offsetCap')}>
+            {STROKE_CAPS.map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={cap === option}
+                className={cap === option ? 'is-active' : ''}
+                onClick={() => setArgs((a) => ({ ...a, cap: option }))}
+              >
+                {t(CAP_LABELS[option])}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
     </Dialog>
   );
+}
+
+let open = false;
+const listeners = new Set<() => void>();
+
+/**
+ * 打开或关掉偏移路径的对话框。路径面板的按钮、对象菜单（和命令面板）里的"偏移路径…"都走这里，
+ * 对话框由 App 里的 OffsetPathDialogHost 画（以前菜单里直接执行命令，没给距离，点了会出错）
+ */
+export function openOffsetPathDialog(next: boolean): void {
+  open = next;
+  for (const listener of [...listeners]) listener();
+}
+
+export function OffsetPathDialogHost(): ReactNode {
+  const shown = useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => open,
+  );
+  return shown ? <OffsetPathDialog onClose={() => openOffsetPathDialog(false)} /> : null;
 }

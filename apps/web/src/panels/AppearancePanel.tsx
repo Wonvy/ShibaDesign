@@ -5,6 +5,9 @@ import {
   BLEND_MODES,
   IMAGE_FITS,
   STROKE_ALIGNS,
+  DEFAULT_MITER_LIMIT,
+  MAX_MITER_LIMIT,
+  MIN_MITER_LIMIT,
   STROKE_CAPS,
   STROKE_JOINS,
   dashKind,
@@ -24,6 +27,7 @@ import {
   type StrokeJoin,
   ARROW_HEADS,
   type ArrowHead,
+  miterLimitOf,
 } from '@shiba/core';
 import { DEFAULT_FILL, DEFAULT_STROKE, type Editor } from '@shiba/editor';
 import { useEditorState } from '../editor/context';
@@ -510,6 +514,22 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {stroke && (stroke.join ?? 'miter') === 'miter' && (
+        <div className="prop-row">
+          <span className="prop-label">{t('prop.miterLimit')}</span>
+          <div className="prop-controls field-grid">
+            <NumberField
+              label={t('prop.miterLimitShort')}
+              value={miterLimitOf(stroke)}
+              min={MIN_MITER_LIMIT}
+              max={MAX_MITER_LIMIT}
+              suffix="×"
+              onCommit={(v) => patchStroke({ miterLimit: v === DEFAULT_MITER_LIMIT ? undefined : v })}
+            />
           </div>
         </div>
       )}

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { createNode, dashKind, dashPattern, dashPreset, rgba, strokeAlignOf, validateDocument } from '../src';
+import {
+  createNode,
+  dashKind,
+  dashPattern,
+  dashPreset,
+  miterLimitOf,
+  rgba,
+  strokeAlignOf,
+  validateDocument,
+} from '../src';
 
 describe('描边的虚线', () => {
   it('奇数个长度重复一遍；空的、全是 0 的、有负数的当作实线', () => {
@@ -55,5 +64,36 @@ describe('描边的位置', () => {
     expect(() => validateDocument(doc('outside'))).not.toThrow();
     expect(() => validateDocument(doc(undefined))).not.toThrow();
     expect(() => validateDocument(doc('middle'))).toThrow();
+  });
+});
+
+describe('斜接限制', () => {
+  it('没设、不在 1 到 100 之间时按默认的 4', () => {
+    expect(miterLimitOf({})).toBe(4);
+    expect(miterLimitOf({ miterLimit: 10 })).toBe(10);
+    expect(miterLimitOf({ miterLimit: 0.5 })).toBe(4);
+    expect(miterLimitOf({ miterLimit: 1000 })).toBe(4);
+  });
+
+  it('文件校验：1 到 100 之间的数可以，别的不认', () => {
+    const doc = (miterLimit: unknown) => {
+      const page = createNode('page', { parent: null, index: 'a0', seq: 1 });
+      const rect = createNode('rect', {
+        parent: page.id,
+        index: 'a0',
+        seq: 1,
+        size: [10, 10],
+        cornerRadius: 0,
+        fill: null,
+        stroke: { color: rgba(0, 0, 0), width: 1, ...(miterLimit === undefined ? {} : { miterLimit }) } as never,
+      });
+      return { version: 1, rootId: page.id, nodes: { [page.id]: page, [rect.id]: rect } };
+    };
+    expect(() => validateDocument(doc(undefined))).not.toThrow();
+    expect(() => validateDocument(doc(10))).not.toThrow();
+    expect(() => validateDocument(doc(1))).not.toThrow();
+    expect(() => validateDocument(doc(0.5))).toThrow();
+    expect(() => validateDocument(doc(101))).toThrow();
+    expect(() => validateDocument(doc('10'))).toThrow();
   });
 });

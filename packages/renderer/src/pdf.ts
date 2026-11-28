@@ -2,6 +2,7 @@ import type { CanvasKit, Image } from 'canvaskit-wasm';
 import { arrowPaths } from './arrows';
 import type { EffectPart } from './effects';
 import {
+  miterLimitOf,
   activeEffects,
   dashPattern,
   gradientGeometry,
@@ -103,8 +104,6 @@ export interface PdfExportOptions {
 
 /** PDF 阅读器能处理的页面边长上限（200 英寸）；更大的页面整体缩小，再用 UserUnit 告诉阅读器实际大小 */
 const MAX_PAGE_SIDE = 14_400;
-/** Skia 描边的默认斜接限制是 4，PDF 默认是 10，要写明 */
-const MITER_LIMIT = 4;
 const MISSING_IMAGE_COLOR: Color = { r: 0.82, g: 0.83, b: 0.85, a: 1 };
 
 const BLEND_NAMES: Record<BlendMode, string> = {
@@ -1053,9 +1052,9 @@ function stopFunction(stops: readonly GradientStop[], channels: (color: Color) =
   };
 }
 
-/** 描边的线宽、斜接限制、端点、拐角、虚线。默认值（平头、尖角、实线）不写 */
+/** 描边的线宽、斜接限制、端点、拐角、虚线。斜接限制总是写（我们的默认是 4，PDF 的默认是 10）；平头、尖角、实线不写 */
 function strokeStyle(content: ContentStream, stroke: Stroke): void {
-  content.lineWidth(stroke.width).miterLimit(MITER_LIMIT);
+  content.lineWidth(stroke.width).miterLimit(miterLimitOf(stroke));
   if (stroke.cap === 'round' || stroke.cap === 'square') content.lineCap(stroke.cap === 'round' ? 1 : 2);
   if (stroke.join === 'round' || stroke.join === 'bevel') content.lineJoin(stroke.join === 'round' ? 1 : 2);
   const dash = dashPattern(stroke);

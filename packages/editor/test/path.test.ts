@@ -348,6 +348,33 @@ describe('偏移路径', () => {
     expect(outline.contains(corner - 1, corner - 1)).toBe(false);
   });
 
+  it('没闭合的路径外扩时按选的端点：方头两头各伸出偏移的距离，不选时平头', () => {
+    const env = setup();
+    const corner = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
+    const line = env.add(
+      createNode('path', {
+        ...on(env.store, env.board.id),
+        transform: translation(100, 100),
+        size: [200, 0],
+        subpaths: [{ closed: false, anchors: [corner(0, 0), corner(200, 0)] }],
+        fillRule: 'nonzero',
+        fill: null,
+        stroke: { color: rgba(0, 0, 0), width: 2 },
+      }),
+    );
+    const width = (cap?: 'square') => {
+      env.editor.select([line.id]);
+      expect(env.editor.commands.canRun('path.offset', { distance: 10, join: 'miter', cap })).toBe(true);
+      env.editor.commands.run('path.offset', { distance: 10, join: 'miter', cap });
+      return Math.round(env.editor.geometry.worldBounds(env.store.get(env.editor.selection[0]!)!).w);
+    };
+    expect(width()).toBe(200);
+    expect(width('square')).toBe(220);
+    expect(env.editor.commands.canRun('path.offset', { distance: 10, join: 'miter', cap: 'pointy' as never })).toBe(
+      false,
+    );
+  });
+
   it('缩没了的形状什么都不生成', () => {
     const { editor, store, rect } = rectSetup();
     const count = store.size;

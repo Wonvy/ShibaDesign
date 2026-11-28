@@ -7,7 +7,10 @@ import {
   NodeTypeRegistry,
   Renderer,
   loadCanvasKit,
+  offsetOutline,
   registerBuiltinNodeTypes,
+  strokeBounds,
+  strokeOutline,
   type CanvasKit,
 } from '../src';
 
@@ -134,5 +137,106 @@ describe('箭头', () => {
     // 三角箭头半宽 11，伸到 x = 211；起点的圆半径 7.9，伸到 y = -7.9
     expect(arrow.x + arrow.w).toBeGreaterThan(plain.x + plain.w + 5);
     expect(arrow.y).toBeLessThan(plain.y - 4);
+  });
+});
+
+describe('斜接限制', () => {
+  const corner = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
+  // 很尖的 V：两边夹角的一半 tan = 10 / 80，尖角伸出去约 8 倍线宽的一半
+  const vee = [corner(40, 130), corner(50, 50), corner(60, 130)];
+
+  /** 画这个 V（线宽 10），返回 (50, y) 那一点画没画上 */
+  function painted(miterLimit: number | undefined, y: number): boolean {
+    const store = DocStore.create();
+    const registry = registerBuiltinNodeTypes(new NodeTypeRegistry());
+    const geometry = new GeometryCache(ck, store, registry);
+    const renderer = new Renderer(
+      ck,
+      {} as HTMLCanvasElement,
+      store,
+      registry,
+      geometry,
+      new ImageCache(ck, new AssetStore()),
+    );
+    // 画到位图时按节点的外框裁，放一个透明的大矩形把范围撑开
+    const group = store.transact('group', (tx) =>
+      tx.create(createNode('group', { parent: store.root.id, index: 'a0', seq: 1 })),
+    );
+    store.transact('frame', (tx) =>
+      tx.create(
+        createNode('rect', {
+          parent: group.id,
+          index: 'a0',
+          seq: 1,
+          size: [100, 140],
+          cornerRadius: 0,
+          fill: null,
+          stroke: null,
+        }),
+      ),
+    );
+    store.transact('vee', (tx) =>
+      tx.create(
+        createNode('path', {
+          parent: group.id,
+          index: 'a1',
+          seq: 1,
+          size: [100, 140],
+          subpaths: [{ closed: false, anchors: vee }],
+          fillRule: 'nonzero',
+          fill: null,
+          stroke: { color: rgba(0, 0, 0), width: 10, ...(miterLimit ? { miterLimit } : {}) },
+        }),
+      ),
+    );
+    const bitmap = renderer.renderToBitmap(group.id, 100, 140)!;
+    return bitmap.data[(y * bitmap.width + 50) * 4 + 3]! > 128;
+  }
+
+  it('默认的 4 时尖角改成斜角；设成 10 时尖出去', () => {
+    // 斜角的那条边在 y ≈ 49.4（两边描边外侧在顶点处的两点连线），下面画上了、上面没有
+    expect(painted(undefined, 52)).toBe(true);
+    expect(painted(undefined, 47)).toBe(false);
+    expect(painted(undefined, 30)).toBe(false);
+    expect(painted(10, 47)).toBe(true);
+    expect(painted(10, 30)).toBe(true);
+    expect(painted(10, 15)).toBe(true);
+  });
+
+  it('轮廓化描边和描边的范围也按它算', () => {
+    const path = ck.Path.MakeFromSVGString('M40 130L50 50L60 130')!;
+    const top = (limit?: number) => {
+      const stroke = { color: rgba(0, 0, 0), width: 10, ...(limit ? { miterLimit: limit } : {}) };
+      const outline = strokeOutline(ck, path, stroke)!;
+      const result = [outline.computeTightBounds()[1]!, strokeBounds(ck, path, stroke)!.y];
+      outline.delete();
+      return result.map((v) => Math.round(v));
+    };
+    // 斜角时顶上在 50 上面一点；尖出去时到 50 - 5 × 8.06 ≈ 10
+    expect(top()[0]).toBeGreaterThan(45);
+    expect(top(10)).toEqual([10, 10]);
+    path.delete();
+  });
+});
+
+describe('偏移路径的端点', () => {
+  it('没闭合的路径外扩：平头到端点为止，圆头是半圆，方头伸出去；不给时按拐角（以前的做法）', () => {
+    const line = ck.Path.MakeFromSVGString('M0 0L100 0')!;
+    const out = (cap?: 'butt' | 'round' | 'square', join: 'miter' | 'round' = 'miter') => {
+      const p = offsetOutline(ck, line, 10, join, cap)!;
+      const result = {
+        bounds: [...p.computeTightBounds()].map((v) => Math.round(v)),
+        corner: p.contains(-9, -9),
+        side: p.contains(-5, 0),
+      };
+      p.delete();
+      return result;
+    };
+    expect(out('butt')).toEqual({ bounds: [0, -10, 100, 10], corner: false, side: false });
+    expect(out('round')).toEqual({ bounds: [-10, -10, 110, 10], corner: false, side: true });
+    expect(out('square')).toEqual({ bounds: [-10, -10, 110, 10], corner: true, side: true });
+    expect(out(undefined)).toEqual(out('butt'));
+    expect(out(undefined, 'round')).toEqual(out('round', 'round'));
+    line.delete();
   });
 });

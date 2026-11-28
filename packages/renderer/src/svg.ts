@@ -1,6 +1,8 @@
 import type { Image } from 'canvaskit-wasm';
 import { arrowPaths } from './arrows';
 import {
+  miterLimitOf,
+  DEFAULT_MITER_LIMIT,
   activeEffects,
   knockoutBoost,
   blurSigma,
@@ -615,6 +617,11 @@ class SvgExporter {
           'stroke-width': stroke.width,
           'stroke-linecap': stroke.cap && stroke.cap !== 'butt' ? stroke.cap : null,
           'stroke-linejoin': stroke.join && stroke.join !== 'miter' ? stroke.join : null,
+          // SVG 的默认斜接限制也是 4，只在尖角、不是默认值时写
+          'stroke-miterlimit':
+            (stroke.join ?? 'miter') === 'miter' && miterLimitOf(stroke) !== DEFAULT_MITER_LIMIT
+              ? miterLimitOf(stroke)
+              : null,
           'stroke-dasharray': dash ? dash.map(svgNumber).join(' ') : null,
           'stroke-dashoffset': dash && stroke.dashOffset ? stroke.dashOffset : null,
         }

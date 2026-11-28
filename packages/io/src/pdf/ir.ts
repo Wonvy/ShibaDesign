@@ -69,6 +69,8 @@ export interface PdfStroke {
   dashOffset?: number;
   cap?: 'round' | 'square';
   join?: 'round' | 'bevel';
+  /** 尖角的斜接限制；省略是 4（和文档的默认一样） */
+  miterLimit?: number;
 }
 
 /**

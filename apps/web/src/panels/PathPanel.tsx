@@ -1,9 +1,9 @@
 import { SquareDashed, SquareSquare, TypeOutline, type LucideIcon } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { hasShapeStyle } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
-import { OffsetPathDialog } from '../components/OffsetPathDialog';
+import { openOffsetPathDialog } from '../components/OffsetPathDialog';
 import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
 
@@ -31,7 +31,6 @@ async function outlineText(editor: Editor, failed: string): Promise<void> {
  */
 export function PathPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
-  const [offsetOpen, setOffsetOpen] = useState(false);
   const hasText = nodes.some((n) => n.type === 'text');
   const hasShape = nodes.some(hasShapeStyle);
 
@@ -62,9 +61,8 @@ export function PathPanel({ editor, nodes }: PanelProps): ReactNode {
         )}
       {hasShape &&
         button(t('path.offset'), SquareSquare, t('path.offsetHint'), editor.commands.canRun('path.offset'), () =>
-          setOffsetOpen(true),
+          openOffsetPathDialog(true),
         )}
-      {offsetOpen && <OffsetPathDialog onClose={() => setOffsetOpen(false)} />}
     </div>
   );
 }

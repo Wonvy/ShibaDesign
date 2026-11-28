@@ -1,11 +1,14 @@
-import type { CanvasKit, Path, StrokeCap, StrokeJoin as SkStrokeJoin } from 'canvaskit-wasm';
+import type { CanvasKit, Path, StrokeCap as SkStrokeCap, StrokeJoin as SkStrokeJoin } from 'canvaskit-wasm';
 import {
+  DEFAULT_MITER_LIMIT,
   dashPattern,
+  miterLimitOf,
   toSubpaths,
   type PathNode,
   type Rect,
   type Stroke,
   type StrokeAlign,
+  type StrokeCap,
   type StrokeJoin,
   type Subpath,
 } from '@shiba/core';
@@ -16,8 +19,6 @@ import { toPathData } from './path-data';
  * 编辑器的"轮廓化描边""偏移路径""文字转轮廓"都靠这里，结果是普通的钢笔路径，之后可以随便改。
  */
 
-/** Skia 描边的默认斜接限制。画布上画描边用的就是它，转出来的轮廓也要一样 */
-const MITER_LIMIT = 4;
 /**
  * 描边、偏移的精度。Skia 把曲线的偏移线近似成一段段二次曲线，这个数越大分得越细；
  * 1 是按"一个单位一个像素"给的精度，转出来的路径会被放大看，多给一些
@@ -136,7 +137,7 @@ export function dashPath(ck: CanvasKit, path: Path, intervals: readonly number[]
   return out;
 }
 
-function skCap(ck: CanvasKit, cap: Stroke['cap']): StrokeCap {
+function skCap(ck: CanvasKit, cap: Stroke['cap']): SkStrokeCap {
   return cap === 'round' ? ck.StrokeCap.Round : cap === 'square' ? ck.StrokeCap.Square : ck.StrokeCap.Butt;
 }
 
@@ -170,7 +171,7 @@ export function strokeOutline(ck: CanvasKit, path: Path, stroke: Stroke, align: 
   try {
     const stroked = source.makeStroked({
       width: stroke.width,
-      miter_limit: MITER_LIMIT,
+      miter_limit: miterLimitOf(stroke),
       precision: STROKE_PRECISION,
       cap: skCap(ck, stroke.cap),
       join: skJoin(ck, stroke.join),
@@ -198,7 +199,7 @@ export function strokeBounds(ck: CanvasKit, path: Path, stroke: Stroke, align: S
   if (!(stroke.width > 0) || align === 'inside') return null;
   const stroked = path.makeStroked({
     width: align === 'outside' ? stroke.width * 2 : stroke.width,
-    miter_limit: MITER_LIMIT,
+    miter_limit: miterLimitOf(stroke),
     cap: skCap(ck, stroke.cap),
     join: skJoin(ck, stroke.join),
   });
@@ -209,17 +210,24 @@ export function strokeBounds(ck: CanvasKit, path: Path, stroke: Stroke, align: S
 }
 
 /**
- * 偏移路径：distance 为正时往外扩，为负时往里缩，拐角按 join 处理（尖角的斜接限制同描边）。
+ * 偏移路径：distance 为正时往外扩，为负时往里缩，拐角按 join 处理（尖角的斜接限制是默认的 4）。
  * 做法是用 2 倍距离的描边和原来的形状合并（外扩）或者相减（内缩）。没闭合的路径按填充时的样子（首尾连起来）算面积，
- * 外扩时两头是平的（圆角时是圆的）。算不出来或者缩没了时返回 null。返回的路径由调用方 delete
+ * 外扩时两头按 cap：平头到端点为止、圆头是半圆、方头伸出偏移的距离；不给时圆角拐角用圆头，别的用平头（以前的做法）。
+ * 算不出来或者缩没了时返回 null。返回的路径由调用方 delete
  */
-export function offsetOutline(ck: CanvasKit, path: Path, distance: number, join: StrokeJoin): Path | null {
+export function offsetOutline(
+  ck: CanvasKit,
+  path: Path,
+  distance: number,
+  join: StrokeJoin,
+  cap?: StrokeCap,
+): Path | null {
   if (!Number.isFinite(distance) || distance === 0) return null;
   const band = path.makeStroked({
     width: Math.abs(distance) * 2,
-    miter_limit: MITER_LIMIT,
+    miter_limit: DEFAULT_MITER_LIMIT,
     precision: STROKE_PRECISION,
-    cap: join === 'round' ? ck.StrokeCap.Round : ck.StrokeCap.Butt,
+    cap: skCap(ck, cap ?? (join === 'round' ? 'round' : 'butt')),
     join: skJoin(ck, join),
   });
   if (!band) return null;

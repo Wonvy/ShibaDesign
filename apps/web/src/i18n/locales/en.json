@@ -204,7 +204,9 @@
       "constraint_scale": "Scale",
       "constraint_top": "Top",
       "constraint_bottom": "Bottom",
-      "constraint_topBottom": "Top & bottom"
+      "constraint_topBottom": "Top & bottom",
+      "miterLimit": "Miter limit",
+      "miterLimitShort": "Limit"
     },
     "blend": {
       "normal": "Normal",
@@ -589,7 +591,8 @@
       "distance": "Distance",
       "distanceHint": "Positive grows the shape and goes below it; negative shrinks it and goes above it",
       "apply": "Apply",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "offsetCap": "Ends (open paths)"
     },
     "mask": {
       "create": "Create mask",

@@ -1,5 +1,7 @@
 import type { Canvas, CanvasKit, GrDirectContext, Image, Paint, PathEffect, SkPicture, Surface } from 'canvaskit-wasm';
 import {
+  miterLimitOf,
+  DEFAULT_MITER_LIMIT,
   IDENTITY,
   activeEffects,
   blurSigma,
@@ -594,6 +596,7 @@ function drawShape(node: SceneNode, ctx: DrawContext, parts: ShapeParts = 'all')
     }
     paint.setStrokeCap(ck.StrokeCap.Butt);
     paint.setStrokeJoin(ck.StrokeJoin.Miter);
+    paint.setStrokeMiter(DEFAULT_MITER_LIMIT);
   }
 }
 
@@ -605,6 +608,7 @@ export function applyStrokeStyle(ck: CanvasKit, paint: Paint, stroke: Stroke): P
   paint.setStrokeJoin(
     stroke.join === 'round' ? ck.StrokeJoin.Round : stroke.join === 'bevel' ? ck.StrokeJoin.Bevel : ck.StrokeJoin.Miter,
   );
+  paint.setStrokeMiter(miterLimitOf(stroke));
   const dash = dashPattern(stroke);
   if (!dash) return null;
   const effect = ck.PathEffect.MakeDash(dash, stroke.dashOffset ?? 0);

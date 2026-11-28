@@ -10,6 +10,7 @@ import { GuideDialog } from './components/GuideDialog';
 import { persistViewOptions } from './storage/view';
 import { CommandPalette } from './menus/CommandPalette';
 import { ContextMenuHost } from './menus/ContextMenuHost';
+import { OffsetPathDialogHost } from './components/OffsetPathDialog';
 import { installMenus } from './menus/install';
 import { useOverlay } from './menus/overlays';
 import { ShortcutSheet } from './menus/ShortcutSheet';
@@ -65,6 +66,7 @@ function Workspace(): ReactNode {
       <DockHost />
       <Toasts />
       <ContextMenuHost />
+      <OffsetPathDialogHost />
       <GuideDialog />
       {overlay === 'palette' && <CommandPalette />}
       {overlay === 'shortcuts' && <ShortcutSheet />}

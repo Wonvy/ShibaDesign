@@ -1,6 +1,7 @@
 import type { Path } from 'canvaskit-wasm';
 import {
   IDENTITY,
+  STROKE_CAPS,
   STROKE_JOINS,
   createId,
   createNode,
@@ -21,6 +22,7 @@ import {
   type NodeId,
   type PathNode,
   type SceneNode,
+  type StrokeCap,
   type StrokeJoin,
   type TextNode,
   type Transaction,
@@ -193,6 +195,8 @@ export interface OffsetPathArgs {
   distance: number;
   /** 拐角 */
   join: StrokeJoin;
+  /** 没闭合的路径外扩时两头的样子；省略时圆角拐角用圆头、别的用平头（以前的做法） */
+  cap?: StrokeCap;
   /** 对哪些对象做；省略时是选中的 */
   ids?: readonly NodeId[];
   /**
@@ -210,14 +214,21 @@ export const offsetPath: Command<OffsetPathArgs> = {
   id: 'path.offset',
   enabled: (editor, args) =>
     (args?.ids ? shapesOf(editor, args.ids) : shapes(editor)).length > 0 &&
-    (!args || (Number.isFinite(args.distance) && args.distance !== 0 && STROKE_JOINS.includes(args.join))),
-  run(editor, { distance, join, ids, preview }) {
+    (!args ||
+      (Number.isFinite(args.distance) &&
+        args.distance !== 0 &&
+        STROKE_JOINS.includes(args.join) &&
+        (args.cap === undefined || STROKE_CAPS.includes(args.cap)))),
+  run(editor, args) {
+    // 没给距离（比如从别处直接执行了命令）时什么都不做；菜单里的"偏移路径…"打开对话框
+    if (!args) return;
+    const { distance, join, cap, ids, preview } = args;
     const { ck, store } = editor;
     const created: NodeId[] = [];
     const plans: { node: SceneNode; path: PathNode }[] = [];
     const targets = ids ? shapesOf(editor, ids) : shapes(editor);
     for (const node of targets) {
-      const outline = offsetOutline(ck, editor.geometry.outlineOf(node), distance, join);
+      const outline = offsetOutline(ck, editor.geometry.outlineOf(node), distance, join, cap);
       if (!outline) continue;
       const path = pathNode(editor, outline, node.transform, { fill: node.fill, stroke: node.stroke });
       outline.delete();

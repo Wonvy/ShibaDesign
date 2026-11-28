@@ -25,6 +25,7 @@ import { i18n } from '../i18n';
 import { historyName } from '../history';
 import { displayName } from '../names';
 import { openFileDialog } from '../components/FileMenu';
+import { openOffsetPathDialog } from '../components/OffsetPathDialog';
 import { slidesForMenu } from '../components/SlideStrip';
 import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
 import type { ViewToggle } from '@shiba/editor';
@@ -186,7 +187,7 @@ function structureItems(ctx: MenuContext): MenuEntry[] {
       : []),
     sub('path', 'panel.path', () => [
       cmd('path.outlineStroke'),
-      cmd('path.offset'),
+      cmd('path.offset', undefined, { run: () => openOffsetPathDialog(true) }),
       cmd('text.outline'),
       cmd('path.flatten'),
     ]),

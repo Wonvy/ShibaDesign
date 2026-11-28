@@ -933,3 +933,24 @@ describe('导出 SVG：效果', () => {
     expect(elements(svg, 'feMergeNode').map((n) => n['in'])).toEqual(['e0k', 'SourceGraphic']);
   });
 });
+
+describe('导出 SVG：斜接限制', () => {
+  it('尖角、不是默认的 4 时写 stroke-miterlimit；默认的、圆角的不写', async () => {
+    const env = setup();
+    const add = (miterLimit: number | undefined, join?: 'round') =>
+      env.add(
+        createNode('rect', {
+          ...env.on(),
+          size: [50, 50],
+          cornerRadius: 0,
+          fill: null,
+          stroke: { color: rgba(0, 0, 0), width: 2, ...(miterLimit ? { miterLimit } : {}), ...(join ? { join } : {}) },
+        }),
+      );
+    add(10);
+    add(undefined);
+    add(10, 'round');
+    const rects = elements(await exportBoard(env), 'rect').slice(1);
+    expect(rects.map((r) => r['stroke-miterlimit'])).toEqual(['10', undefined, undefined]);
+  });
+});
