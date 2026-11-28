@@ -1,10 +1,9 @@
 import { Check, Copy } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
   cssColor,
-  cssText,
   findColorStyle,
   rotationOf,
   worldTransform,
@@ -13,7 +12,7 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
-import { cssOf, selectionCss } from '../inspect';
+import { CODE_LANGUAGES, codeLinesOf, selectionCode, type CodeLanguage } from '../inspect';
 import { displayName } from '../names';
 import { toast } from '../ui/toast';
 
@@ -42,12 +41,18 @@ function copyText(text: string, t: TFunction): void {
 }
 
 /** 点一下就复制的一项（检查面板里的数值、颜色、CSS 的每一行） */
-function CopyValue(props: { text: string; className?: string; children?: ReactNode }): ReactNode {
+function CopyValue(props: {
+  text: string;
+  className?: string;
+  style?: CSSProperties;
+  children?: ReactNode;
+}): ReactNode {
   const { t } = useTranslation();
   return (
     <button
       type="button"
       className={`inspect-value${props.className ? ` ${props.className}` : ''}`}
+      style={props.style}
       title={t('inspect.clickToCopy')}
       onClick={() => copyText(props.text, t)}
     >
@@ -57,6 +62,18 @@ function CopyValue(props: { text: string; className?: string; children?: ReactNo
 }
 
 const round = (v: number) => Math.round(v * 100) / 100 || 0;
+
+const LANGUAGE_KEY = 'shiba.inspectLanguage';
+
+/** 上次选的写法（记在浏览器里） */
+function savedLanguage(): CodeLanguage {
+  try {
+    const value = localStorage.getItem(LANGUAGE_KEY);
+    return (CODE_LANGUAGES as readonly string[]).includes(value ?? '') ? (value as CodeLanguage) : 'css';
+  } catch {
+    return 'css';
+  }
+}
 
 /**
  * 检查（只读，交付给开发看）：选中对象的尺寸、位置（相对所在画板）、旋转、颜色、文字，以及写成 CSS 的样子，一键复制。
@@ -68,10 +85,19 @@ export function InspectPanel(): ReactNode {
   const nodes = useSelectedNodes();
   useEditorState((s) => s.docVersion);
   const [copied, setCopied] = useState(false);
+  const [language, setLanguage] = useState<CodeLanguage>(savedLanguage);
   if (nodes.length === 0) return <p className="empty-note dock-empty">{t('inspect.empty')}</p>;
 
+  const chooseLanguage = (next: CodeLanguage): void => {
+    setLanguage(next);
+    try {
+      localStorage.setItem(LANGUAGE_KEY, next);
+    } catch {
+      // 隐私模式下存不了
+    }
+  };
   const copy = (): void => {
-    void navigator.clipboard.writeText(selectionCss(editor)).then(() => {
+    void navigator.clipboard.writeText(selectionCode(editor, language)).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
     });
@@ -79,16 +105,35 @@ export function InspectPanel(): ReactNode {
   const copyButton = (
     <button type="button" className="text-btn inspect-copy" onClick={copy}>
       {copied ? <Check size={14} /> : <Copy size={14} />}
-      {t(copied ? 'inspect.copied' : 'inspect.copy')}
+      {t(copied ? 'inspect.copied' : 'inspect.copyCode')}
     </button>
+  );
+  const languageSwitch = (
+    <div className="segmented segmented-small" role="radiogroup" aria-label={t('inspect.language')}>
+      {CODE_LANGUAGES.map((lang) => (
+        <button
+          key={lang}
+          type="button"
+          role="radio"
+          aria-checked={language === lang}
+          className={language === lang ? 'is-active' : ''}
+          onClick={() => chooseLanguage(lang)}
+        >
+          {t(`inspect.lang_${lang}`)}
+        </button>
+      ))}
+    </div>
   );
 
   if (nodes.length > 1) {
     return (
       <div className="inspect">
         <p className="panel-hint">{t('inspect.many', { count: nodes.length })}</p>
-        {copyButton}
-        <pre className="inspect-code">{selectionCss(editor)}</pre>
+        <div className="inspect-head">
+          {languageSwitch}
+          {copyButton}
+        </div>
+        <pre className="inspect-code">{selectionCode(editor, language)}</pre>
       </div>
     );
   }
@@ -101,7 +146,7 @@ export function InspectPanel(): ReactNode {
   const local = editor.geometry.localBounds(node);
   const degrees = round((rotationOf(world) * 180) / Math.PI);
   const colors = colorsOf(editor.store, node);
-  const css = cssOf(editor, node);
+  const code = codeLinesOf(editor, node, language);
   const size = { w: round(local.w), h: round(local.h) };
   const position = { x: round(bounds.x - origin.x), y: round(bounds.y - origin.y) };
 
@@ -152,14 +197,25 @@ export function InspectPanel(): ReactNode {
         )}
       </dl>
       <div className="inspect-head">
-        <span>{t('inspect.css')}</span>
+        {languageSwitch}
         {copyButton}
       </div>
-      {/* CSS 的每一行也能点一下单独复制 */}
+      {/* 代码的每一行也能点一下单独复制（去掉行首的缩进） */}
       <pre className="inspect-code">
-        {css.map((d) => (
-          <CopyValue key={d.property} text={cssText([d])} className="inspect-line" />
-        ))}
+        {code.map((line, i) => {
+          // 行首的缩进换成左边距，折行的部分再多缩两格：长行折下来时还对得齐，不会把缩进的空格单独折成一行
+          const indent = line.length - line.trimStart().length;
+          return (
+            <CopyValue
+              key={i}
+              text={line.trim()}
+              className="inspect-line"
+              style={{ paddingLeft: `calc(${indent + 2}ch + 3px)`, textIndent: '-2ch' }}
+            >
+              {line.trim() || ' '}
+            </CopyValue>
+          );
+        })}
       </pre>
     </div>
   );

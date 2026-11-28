@@ -3262,7 +3262,7 @@ button.template-card:hover,
 }
 
 .inspect-line {
-  display: flex;
+  display: block;
   width: 100%;
   white-space: pre-wrap;
 }
@@ -3311,7 +3311,12 @@ button.template-card:hover,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   color: var(--text-dim);
+}
+
+.inspect-copy {
+  white-space: nowrap;
 }
 
 .inspect-copy {
@@ -3330,7 +3335,8 @@ button.template-card:hover,
   font-size: 11px;
   line-height: 1.6;
   white-space: pre-wrap;
-  word-break: break-all;
+  /* 优先在空格处换行，一个词实在太长才从中间断开（以前一律按字母断，代码读着费劲） */
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
