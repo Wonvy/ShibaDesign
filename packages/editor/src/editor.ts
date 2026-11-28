@@ -1170,16 +1170,16 @@ export class Editor {
   }
 
   /**
-   * 把一组画板导出成矢量 PDF，每个画板一页。见渲染器的 pdf.ts。
+   * 把一组对象导出成矢量 PDF，一个一页：画板按自己的大小，别的对象按画出来的范围。见渲染器的 pdf.ts。
    * 字体要先加载完，排版结果才是最终的；嵌进 PDF 的字体文件在导出时另取。
    */
-  async exportPdf(artboards: readonly NodeId[], options: PdfExportOptions = {}): Promise<Uint8Array> {
+  async exportPdf(roots: readonly NodeId[], options: PdfExportOptions = {}): Promise<Uint8Array> {
     // 导出器只在这里用到，用到时才加载
     const [{ exportPdf }] = await Promise.all([
       import('@shiba/renderer/pdf'),
-      ...artboards.map((id) => this.fontsReady(id)),
+      ...roots.map((id) => this.fontsReady(id)),
     ]);
-    return exportPdf(this.exportContext(), artboards, options);
+    return exportPdf(this.exportContext(), roots, options);
   }
 
   /** 把一个画板导出成 SVG 文件的内容。见渲染器的 svg.ts */

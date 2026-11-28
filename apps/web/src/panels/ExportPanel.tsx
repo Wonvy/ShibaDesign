@@ -8,14 +8,14 @@ import type { PanelProps } from './registry';
 
 /**
  * 导出设置：一个对象上记几条"导出成什么"（倍率、格式、后缀），存进文档；"导出"按钮马上按这几条导出选中的对象，
- * 文件菜单的"导出全部"导出文档里所有设置了的。几个对象一起选中时显示第一个的，改了统一成这一套。PDF 只对画板
+ * 文件菜单的"导出全部"导出文档里所有设置了的。几个对象一起选中时显示第一个的，改了统一成这一套。PDF 对画板
+ * 按画板的大小开页，对别的对象按它画出来的范围开页
  */
 export function ExportPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const first = nodes[0];
   if (!first) return null;
   const settings = first.exports ?? [];
-  const boardsOnly = nodes.every((n) => n.type === 'artboard');
   const write = (next: readonly ExportSetting[]): void => {
     editor.updateSelection('export settings', () => ({ exports: next.length > 0 ? next : undefined }));
     editor.store.sealHistory();
@@ -62,7 +62,7 @@ export function ExportPanel({ editor, nodes }: PanelProps): ReactNode {
             value={setting.format}
             onChange={(event) => update(index, { format: event.target.value as ExportSetting['format'] })}
           >
-            {EXPORT_FORMATS.filter((f) => f !== 'pdf' || boardsOnly || setting.format === 'pdf').map((format) => (
+            {EXPORT_FORMATS.map((format) => (
               <option key={format} value={format}>
                 {format.toUpperCase()}
               </option>

@@ -784,3 +784,108 @@ describe('导出 PDF：效果', () => {
     expect((blurred as { fill: { type: string } }).fill.type).toBe('image');
   });
 });
+
+describe('导出 PDF：画板以外的对象', () => {
+  /** 导出几个对象（每个一页），读回第一页 */
+  async function exportNodes(env: Env, ids: string[]) {
+    for (const id of ids) {
+      const node = env.store.get(id);
+      if (node?.type === 'text') await ensureTextFonts(env.fonts, node);
+    }
+    await Promise.resolve();
+    const bytes = await exportPdf(env.context, ids, { title: '对象' });
+    const task = pdfjs.getDocument({ data: bytes.slice(), standardFontDataUrl: environment.standardFontDataUrl });
+    const doc = await task.promise;
+    const views: number[][] = [];
+    for (let i = 1; i <= doc.numPages; i++) views.push((await doc.getPage(i)).view);
+    const content = await (await doc.getPage(1)).getTextContent();
+    const textContent = content.items.map((item) => ('str' in item ? item.str : '')).join('');
+    await task.destroy();
+    return { bytes, views, textContent };
+  }
+
+  it('画布上的形状按画出来的范围（含描边）开一页，形状挪到页面左上角', async () => {
+    const env = setup();
+    const rect = env.add(
+      createNode('rect', {
+        ...env.on(env.store.root.id),
+        transform: [1, 0, 0, 1, 500, 700],
+        size: [100, 60],
+        cornerRadius: 0,
+        fill: solid(rgba(1, 0, 0)),
+        stroke: { color: rgba(0, 0, 1), width: 4 },
+      }),
+    );
+    const { bytes, views } = await exportNodes(env, [rect.id]);
+    // 居中的 4 宽描边往外伸 2
+    expect(views).toEqual([[0, 0, 104, 64]]);
+    const back = await reimport(bytes);
+    expect(back.board.size).toEqual([104, 64]);
+    expect(back.items[0]).toMatchObject({
+      type: 'rect',
+      transform: [1, 0, 0, 1, 2, 2],
+      size: [100, 60],
+      fill: solid(rgba(1, 0, 0)),
+    });
+  });
+
+  it('编组里转了角度的对象带着上层的变换：页面是转过以后的外接框', async () => {
+    const env = setup();
+    const group = env.add(createNode('group', { ...env.on(), transform: [2, 0, 0, 2, 30, 40] }));
+    const c = Math.SQRT1_2;
+    const rect = env.add(
+      createNode('rect', {
+        ...env.on(group.id),
+        transform: [c, c, -c, c, 10, 10],
+        size: [50, 50],
+        cornerRadius: 0,
+        fill: solid(rgba(0, 0.5, 0)),
+        stroke: null,
+      }),
+    );
+    const { bytes, views } = await exportNodes(env, [rect.id]);
+    // 50 的方块转 45° 后外接框边长 50√2，编组放大两倍
+    const side = 100 * Math.SQRT2;
+    expect(views[0]![2]).toBeCloseTo(side, 3);
+    expect(views[0]![3]).toBeCloseTo(side, 3);
+    const back = await reimport(bytes);
+    const [shape] = back.items;
+    // 读回来的方块四个角都落在页面的边上（PDF 里的数字只写到小数点后几位，差 0.001 左右）
+    const corners = [
+      [0, 0],
+      [shape!.size[0], 0],
+      [0, shape!.size[1]],
+      [shape!.size[0], shape!.size[1]],
+    ].map(([x, y]) => {
+      const t = shape!.transform;
+      return [t[0] * x! + t[2] * y! + t[4], t[1] * x! + t[3] * y! + t[5]];
+    });
+    expect(Math.min(...corners.map((p) => p[0]!))).toBeCloseTo(0, 2);
+    expect(Math.max(...corners.map((p) => p[0]!))).toBeCloseTo(side, 2);
+    expect(Math.min(...corners.map((p) => p[1]!))).toBeCloseTo(0, 2);
+    expect(Math.max(...corners.map((p) => p[1]!))).toBeCloseTo(side, 2);
+  });
+
+  it('文字单独导出还是真正的文字；画板和别的对象一起导出时一个一页', async () => {
+    const env = setup();
+    const label = text(env, '单独导出 Hello', {
+      parent: env.store.root.id,
+      index: env.store.indexOnTop(env.store.root.id),
+    });
+    const { textContent, views } = await exportNodes(env, [label.id, env.board.id]);
+    expect(textContent).toBe('单独导出 Hello');
+    expect(views).toHaveLength(2);
+    expect(views[1]).toEqual([0, 0, 400, 300]);
+    // 文字的页面是排版出来的大小
+    const bounds = env.geometry.drawnBounds(label);
+    expect(views[0]![2]).toBeCloseTo(bounds.w, 3);
+    expect(views[0]![3]).toBeCloseTo(bounds.h, 3);
+  });
+
+  it('什么都没画出来的对象（空编组）不出页', async () => {
+    const env = setup();
+    const group = env.add(createNode('group', { ...env.on() }));
+    const { views } = await exportNodes(env, [group.id, env.board.id]);
+    expect(views).toEqual([[0, 0, 400, 300]]);
+  });
+});

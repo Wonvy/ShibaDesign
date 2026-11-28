@@ -12,6 +12,10 @@ import {
   invert,
   maskParts,
   multiply,
+  transformRect,
+  translation,
+  worldTransform,
+  IDENTITY,
   type ArtboardNode,
   type AssetStore,
   type BlendMode,
@@ -128,15 +132,18 @@ interface Paint {
   blend: BlendMode;
 }
 
-/** 导出一组画板，返回 PDF 文件的字节 */
+/**
+ * 导出一组对象，一个一页，返回 PDF 文件的字节。画板按自己的大小；别的对象按画出来的范围（含描边、阴影、模糊）
+ * 开一页，页面透明（阅读器一般显示成白底）
+ */
 export async function exportPdf(
   context: PdfExportContext,
-  artboards: readonly NodeId[],
+  roots: readonly NodeId[],
   options: PdfExportOptions = {},
 ): Promise<Uint8Array> {
   const exporter = new PdfExporter(context);
   try {
-    return await exporter.run(artboards, options);
+    return await exporter.run(roots, options);
   } finally {
     exporter.dispose();
   }
@@ -166,16 +173,19 @@ class PdfExporter {
     this.shaper = new TextShaper(c.ck, c.layouts, c.fonts, c.appearances);
   }
 
-  async run(artboards: readonly NodeId[], options: PdfExportOptions): Promise<Uint8Array> {
+  async run(roots: readonly NodeId[], options: PdfExportOptions): Promise<Uint8Array> {
     const { writer } = this;
-    const boards = artboards
+    const nodes = roots
       .map((id) => this.c.store.get(id))
-      .filter((node): node is ArtboardNode => node?.type === 'artboard');
-    await this.prepareText(boards);
+      .filter((node): node is SceneNode => !!node && node.type !== 'page');
+    await this.prepareText(nodes);
 
     const pagesRef = writer.alloc();
     const pageRefs: PdfRef[] = [];
-    for (const board of boards) pageRefs.push(this.page(board, pagesRef));
+    for (const node of nodes) {
+      const ref = node.type === 'artboard' ? this.page(node, pagesRef) : this.objectPage(node, pagesRef);
+      if (ref) pageRefs.push(ref);
+    }
 
     for (const { ref, font } of this.embedded.values()) font.write(writer, ref);
     for (const fonts of this.outlineFonts.values()) for (const { ref, font } of fonts) font.write(writer, ref);
@@ -210,6 +220,40 @@ class PdfExporter {
     // PDF 的 y 轴向上，原点在左下角；翻过来以后就和文档坐标一样了
     content.transform([1 / unit, 0, 0, -1 / unit, 0, height / unit]);
     this.drawNode(content, board, [1, 0, 0, 1, 0, 0], [0, 0, width, height], [1, 0, 0, 1, 0, 0]);
+    const contents = this.writer.stream({}, content.toBytes());
+    return this.writer.add({
+      Type: pdfName('Page'),
+      Parent: parent,
+      MediaBox: [0, 0, width / unit, height / unit],
+      UserUnit: unit > 1 ? unit : undefined,
+      Resources: this.resourcesRef,
+      Contents: contents,
+      Group: this.transparent
+        ? { Type: pdfName('Group'), S: pdfName('Transparency'), CS: pdfName('DeviceRGB') }
+        : undefined,
+    });
+  }
+
+  /**
+   * 不是画板的对象单独一页：页面是它画出来的范围（世界坐标的外接框，含描边、阴影、模糊），
+   * 它的世界变换挪到页面左上角，页面上其余的地方透明。范围是空的（看不见的、什么都没画的）不出页
+   */
+  private objectPage(node: SceneNode, parent: PdfRef): PdfRef | null {
+    const world = worldTransform(this.c.store, node.id);
+    const parentWorld = node.parent ? worldTransform(this.c.store, node.parent) : IDENTITY;
+    const bounds = transformRect(world, this.c.geometry.drawnBounds(node));
+    if (!(bounds.w > 0 && bounds.h > 0)) return null;
+    const { w: width, h: height } = bounds;
+    const unit = Math.max(1, Math.max(width, height) / MAX_PAGE_SIDE);
+    const content = new ContentStream();
+    this.transparent = false;
+    content.transform([1 / unit, 0, 0, -1 / unit, 0, height / unit]);
+    // 父节点坐标 → 页面坐标：先按父节点的世界变换换到世界坐标，再把范围的左上角挪到原点
+    const parentToPage = multiply(translation(-bounds.x, -bounds.y), parentWorld);
+    content.save();
+    content.transform(parentToPage);
+    this.drawNode(content, node, node.transform, [0, 0, width, height], parentToPage);
+    content.restore();
     const contents = this.writer.stream({}, content.toBytes());
     return this.writer.add({
       Type: pdfName('Page'),
@@ -706,7 +750,7 @@ class PdfExporter {
    * 先把要写的文字都排好版，认出每段字用的是哪个字体文件，再把这些字体文件的可嵌入版本取来。
    * 取字体文件是异步的，所以放在写页面之前一次做完。
    */
-  private async prepareText(boards: readonly ArtboardNode[]): Promise<void> {
+  private async prepareText(boards: readonly SceneNode[]): Promise<void> {
     const needed = new Map<string, LoadedFace>();
     const visit = (node: SceneNode): void => {
       if (!node.visible) return;

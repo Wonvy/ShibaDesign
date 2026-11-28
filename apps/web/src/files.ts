@@ -658,7 +658,7 @@ export async function exportOriginalImage(editor: Editor, node: SceneNode): Prom
   );
 }
 
-/** 一条导出设置导出成的文件内容；做不成（比如不是画板却要 PDF）时返回 null */
+/** 一条导出设置导出成的文件内容；做不成时返回 null。PDF 也可以是画板以外的对象（按画出来的范围开一页） */
 async function renderExport(editor: Editor, node: SceneNode, setting: ExportSetting): Promise<Uint8Array | null> {
   const title = displayName(node, t);
   switch (setting.format) {
@@ -676,7 +676,7 @@ async function renderExport(editor: Editor, node: SceneNode, setting: ExportSett
       return new TextEncoder().encode(svg);
     }
     case 'pdf':
-      return node.type === 'artboard' ? editor.exportPdf([node.id], { title }) : null;
+      return editor.exportPdf([node.id], { title });
   }
 }
 
