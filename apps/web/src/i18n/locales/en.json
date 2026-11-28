@@ -382,6 +382,9 @@
       "release": "Ungroup"
     },
     "transform": {
+      "scaleContent": "Contents",
+      "scaleWhole": "Scale all",
+      "scaleByConstraints": "Constraints",
       "rotate90": "Rotate 90° clockwise",
       "flipH": "Flip horizontal",
       "flipV": "Flip vertical"
@@ -841,6 +844,7 @@
       "copiedCss": "CSS copied"
     },
     "menu": {
+      "scaleByConstraints": "Scale frames by constraints",
       "menu": "Menu",
       "file": "File",
       "edit": "Edit",

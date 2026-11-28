@@ -235,3 +235,41 @@ describe('画框的补充', () => {
     expect(s.editor.containerAt({ x: 500, y: 300 }, new Set([group])).id).toBe(s.board);
   });
 });
+
+describe('等比缩放画框时按约束变', () => {
+  it('打开以后：画框自己的大小、描边、圆角按比例变，里面的东西按约束跟着走、自己的大小和描边不变', () => {
+    const s = scene(ck);
+    const frame = addFrame(s);
+    s.store.transact('style', (tx) =>
+      tx.update(frame, { stroke: { color: { r: 0, g: 0, b: 0, a: 1 }, width: 2 }, cornerRadius: 8 }),
+    );
+    s.editor.setTool('rect');
+    drag(s, { x: 450, y: 250 }, { x: 500, y: 300 });
+    const rect = s.editor.selection[0]!;
+    s.store.transact('rect', (tx) =>
+      tx.update(rect, {
+        stroke: { color: { r: 0, g: 0, b: 0, a: 1 }, width: 3 },
+        constraints: { h: 'right', v: 'top' },
+      }),
+    );
+    s.store.sealHistory();
+    s.editor.setView({ scaleByConstraints: true });
+    s.editor.select([frame]);
+    s.editor.commands.run('arrange.scale', 200);
+    const f = s.store.get(frame) as FrameNode;
+    expect(f.size).toEqual([600, 400]);
+    expect(f.stroke?.width).toBe(4);
+    expect(f.cornerRadius).toBe(16);
+    const r = s.store.get(rect) as SceneNode & { stroke: { width: number } };
+    // 靠右：到画框右边的距离（300 - 100 = 200）保持不变，大小、描边不变
+    expect(r.size).toEqual([50, 50]);
+    expect(r.stroke.width).toBe(3);
+    expect(r.transform[4]).toBe(600 - 200 - 50);
+
+    // 关掉以后照旧整体按比例
+    s.store.undo();
+    s.editor.setView({ scaleByConstraints: false });
+    s.editor.commands.run('arrange.scale', 200);
+    expect((s.store.get(rect) as SceneNode).size).toEqual([100, 100]);
+  });
+});

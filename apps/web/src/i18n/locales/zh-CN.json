@@ -382,6 +382,9 @@
       "release": "取消编组"
     },
     "transform": {
+      "scaleContent": "内容",
+      "scaleWhole": "整体缩放",
+      "scaleByConstraints": "按约束",
       "rotate90": "顺时针旋转 90°",
       "flipH": "水平翻转",
       "flipV": "垂直翻转"
@@ -841,6 +844,7 @@
       "copiedCss": "已复制 CSS"
     },
     "menu": {
+      "scaleByConstraints": "等比缩放画框时按约束变",
       "menu": "菜单",
       "file": "文件",
       "edit": "编辑",

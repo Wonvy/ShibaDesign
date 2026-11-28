@@ -7,6 +7,7 @@ import { IconButton, NumberField } from '../ui/controls';
 import { ConstraintFields, constrainable } from './ConstraintFields';
 import { ItemLayoutFields, inAutoLayout } from './LayoutFields';
 import { CornerFields, roundable } from './CornerFields';
+import { useEditorState } from '../editor/context';
 import type { PanelProps } from './registry';
 
 /** 翻转图标：一条虚线对称轴，两侧各一个三角形 */
@@ -46,6 +47,9 @@ function tidyAngle(radians: number): number {
 export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const { store } = editor;
+  // 用缩放工具（K）时：画框里的东西整体缩放还是按约束变
+  const tool = useEditorState((st) => st.tool);
+  const byConstraints = useEditorState((st) => st.view.scaleByConstraints);
   const bounds = editor.selectionBounds();
   const frame = editor.selectionFrame();
   if (!bounds || !frame) return null;
@@ -115,6 +119,31 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
           />
         )}
       </div>
+      {tool === 'scale' && nodes.some((n) => n.type === 'frame') && (
+        <div className="appearance">
+          <div className="prop-row">
+            <span className="prop-label">{t('transform.scaleContent')}</span>
+            <div className="prop-controls">
+              <div className="segmented segmented-small" role="radiogroup" aria-label={t('transform.scaleContent')}>
+                {[false, true].map((on) => (
+                  <button
+                    key={String(on)}
+                    type="button"
+                    role="radio"
+                    aria-checked={byConstraints === on}
+                    className={byConstraints === on ? 'is-active' : ''}
+                    onClick={() => {
+                      if (byConstraints !== on) editor.commands.run('view.toggle', 'scaleByConstraints');
+                    }}
+                  >
+                    {t(on ? 'transform.scaleByConstraints' : 'transform.scaleWhole')}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {corners && <CornerFields editor={editor} nodes={corners} />}
       {inAutoLayout(editor, nodes) && <ItemLayoutFields editor={editor} nodes={nodes} />}
       {/* 自动布局里的东西不按约束放（不参与排列的除外） */}

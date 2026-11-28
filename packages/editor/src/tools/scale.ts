@@ -99,7 +99,17 @@ export function createScaleTool(): Tool {
       const { store } = editor;
       store.transact(
         'scale',
-        (tx) => scaleUniform(tx, store, current.originals, current.ids, current.from, current.pivot, k),
+        (tx) =>
+          scaleUniform(
+            tx,
+            store,
+            current.originals,
+            current.ids,
+            current.from,
+            current.pivot,
+            k,
+            editor.view.scaleByConstraints,
+          ),
         { mergeKey: current.key },
       );
     },

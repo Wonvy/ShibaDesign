@@ -56,7 +56,9 @@ export const scaleSelection: Command<number> = {
     if (!from || ids.length === 0) return;
     const originals = captureOriginals(store, ids, (node) => editor.textLayouts.get(node).width);
     const pivot = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
-    store.transact('scale', (tx) => scaleUniform(tx, store, originals, ids, from, pivot, percent / 100));
+    store.transact('scale', (tx) =>
+      scaleUniform(tx, store, originals, ids, from, pivot, percent / 100, editor.view.scaleByConstraints),
+    );
     store.sealHistory();
   },
 };

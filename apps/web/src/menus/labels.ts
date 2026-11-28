@@ -141,6 +141,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'view.toggle|"snapPixels"': 'menu.snapPixels',
   'view.toggle|"alignToContainer"': 'align.toContainerOff',
   'view.toggle|"alignVisual"': 'align.visualOff',
+  'view.toggle|"scaleByConstraints"': 'menu.scaleByConstraints',
   'view.toggle|"marqueeContain"': 'menu.marqueeContain',
   'image.pick': 'image.place',
   'guides.clearAll': 'menu.clearGuides',

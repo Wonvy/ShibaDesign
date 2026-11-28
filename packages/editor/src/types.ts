@@ -58,6 +58,11 @@ export interface ViewOptions {
   alignVisual: boolean;
   /** 框选时对象整个在框里才选（否则框到一部分就选） */
   marqueeContain: boolean;
+  /**
+   * 等比缩放（K、"等比缩放"命令）画框、画板时，里面的东西按约束跟着变（自己的描边、字号不变），
+   * 而不是整体按比例缩放
+   */
+  scaleByConstraints: boolean;
 }
 
 export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
@@ -73,6 +78,7 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   alignToContainer: false,
   alignVisual: false,
   marqueeContain: false,
+  scaleByConstraints: false,
 };
 
 /** 正在编辑的文字。属性面板按它显示和修改选中那几个字的样式 */

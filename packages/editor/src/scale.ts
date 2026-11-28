@@ -85,7 +85,11 @@ function scaleParagraph(p: ParagraphOverride, k: number): ParagraphOverride {
   return out;
 }
 
-/** 把一组节点以 pivot 为中心等比缩放 k 倍（几何和参数一起）。originals 来自 captureOriginals */
+/**
+ * 把一组节点以 pivot 为中心等比缩放 k 倍（几何和参数一起）。originals 来自 captureOriginals。
+ * byConstraints：画框、画板里面的东西不整体缩放，按约束跟着变（`resizeInWorld` 的 constraints），
+ * 它们自己的描边、圆角、字号也不缩放；画框、画板本身和编组里的东西照常按比例变
+ */
 export function scaleUniform(
   tx: Transaction,
   store: DocStore,
@@ -94,6 +98,7 @@ export function scaleUniform(
   from: Rect,
   pivot: Point,
   k: number,
+  byConstraints = false,
 ): void {
   const to = {
     x: pivot.x + (from.x - pivot.x) * k,
@@ -101,8 +106,22 @@ export function scaleUniform(
     w: from.w * k,
     h: from.h * k,
   };
-  resizeInWorld(tx, store, originals, ids, from, to, 'scale');
+  resizeInWorld(tx, store, originals, ids, from, to, byConstraints ? 'constraints' : 'scale');
+  const roots = new Set(ids);
+  /** 按约束时：在选中的对象里、隔着一层画框或画板的东西不缩放参数 */
+  const insideContainer = (id: NodeId): boolean => {
+    if (roots.has(id)) return false;
+    for (let node = store.get(id); node?.parent;) {
+      const parent = store.get(node.parent);
+      if (!parent) return false;
+      if (parent.type === 'frame' || parent.type === 'artboard') return true;
+      if (roots.has(parent.id)) return false;
+      node = parent;
+    }
+    return false;
+  };
   for (const [id, original] of originals) {
+    if (byConstraints && insideContainer(id)) continue;
     const current = tx.get(id);
     if (!current) continue;
     const patch = scaledParams(current, original, k);
