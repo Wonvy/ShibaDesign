@@ -68,6 +68,11 @@ import type { FillEditing } from './fill-handles';
 
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 64;
+/**
+ * 平滑缩放的时间常数，毫秒：每过这么久，离目标还差的缩放（按对数算）剩下 1/e。
+ * 50 毫秒时大约 100 毫秒走完八成多、150 毫秒走完九成五，跟手又不跳
+ */
+const ZOOM_SMOOTHING_MS = 50;
 const FIT_PADDING = 48;
 
 export interface SelectionFrame {
@@ -140,6 +145,8 @@ export class Editor {
   private input: InputController | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private frame = 0;
+  /** 平滑缩放的动画，见 smoothZoomAt */
+  private zoomAnimation: { target: number; x: number; y: number; frame: number; last: number } | null = null;
   private autoFit = true;
   private mountedElements: HTMLElement[] = [];
   private mountContainer: HTMLElement | null = null;
@@ -218,9 +225,14 @@ export class Editor {
   };
 
   private setState(patch: Partial<EditorState>): void {
+    this.publish(patch);
+    this.requestRender();
+  }
+
+  /** 改状态并通知界面，不另外请求重画（已经在画这一帧的时候用） */
+  private publish(patch: Partial<EditorState>): void {
     this.state = { ...this.state, ...patch };
     for (const listener of [...this.listeners]) listener();
-    this.requestRender();
   }
 
   private onDocumentChange(): void {
@@ -472,13 +484,69 @@ export class Editor {
     this.requestRender();
   }
 
-  /** 以屏幕上的某个点为中心缩放 */
+  /** 以屏幕上的某个点为中心缩放，立刻到位（触控板捏合、按钮、快捷键用） */
   zoomAt(screenX: number, screenY: number, factor: number): void {
+    this.stopZoomAnimation();
+    this.applyZoom(screenX, screenY, factor);
+  }
+
+  /**
+   * 以屏幕上的某个点为中心平滑缩放（鼠标滚轮用）：不是一下跳过去，而是在接下来的几帧里按指数缓动走到目标。
+   * 动画进行中又来了一格，目标接着乘上去，中心换成新的鼠标位置，所以连续滚几格是一段连贯的缩放
+   */
+  smoothZoomAt(screenX: number, screenY: number, factor: number): void {
+    const running = this.zoomAnimation;
+    const base = running?.target ?? this.camera.zoom;
+    const target = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, base * factor));
+    if (running) {
+      running.target = target;
+      running.x = screenX;
+      running.y = screenY;
+      return;
+    }
+    if (typeof requestAnimationFrame !== 'function') {
+      this.applyZoom(screenX, screenY, target / this.camera.zoom);
+      return;
+    }
+    // 第一帧按一帧的时长算，按下滚轮的这一帧就开始动
+    const animation = { target, x: screenX, y: screenY, frame: 0, last: performance.now() - 16 };
+    this.zoomAnimation = animation;
+    const step = (now: number): void => {
+      if (this.zoomAnimation !== animation) return;
+      const dt = Math.min(100, Math.max(0, now - animation.last));
+      animation.last = now;
+      const current = Math.log(this.camera.zoom);
+      const goal = Math.log(animation.target);
+      const next =
+        Math.abs(goal - current) < 0.002 ? goal : current + (goal - current) * (1 - Math.exp(-dt / ZOOM_SMOOTHING_MS));
+      this.applyZoom(animation.x, animation.y, Math.exp(next - current));
+      if (next === goal) {
+        this.zoomAnimation = null;
+        return;
+      }
+      animation.frame = requestAnimationFrame(step);
+    };
+    animation.frame = requestAnimationFrame(step);
+  }
+
+  /** 平滑缩放的动画进行中时停下（别的操作要直接设相机了） */
+  private stopZoomAnimation(): void {
+    if (!this.zoomAnimation) return;
+    cancelAnimationFrame(this.zoomAnimation.frame);
+    this.zoomAnimation = null;
+  }
+
+  /**
+   * 改相机的缩放。界面上显示的缩放比例（state.zoom）不在这里通知，而是在画这一帧时同步一次：
+   * 滚轮、捏合一秒能来上百个事件，每个都通知界面的话，顶栏这些订阅了状态的组件要跟着重画上百次
+   */
+  private applyZoom(screenX: number, screenY: number, factor: number): void {
     const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.camera.zoom * factor));
     const world = this.screenToWorld(screenX, screenY);
     this.autoFit = false;
     this.camera = { zoom, x: screenX - world.x * zoom, y: screenY - world.y * zoom };
-    this.setState({ zoom });
+    if (this.renderer) this.requestRender();
+    else this.setState({ zoom });
   }
 
   zoomBy(factor: number): void {
@@ -487,6 +555,7 @@ export class Editor {
 
   /** 让一个世界坐标矩形正好显示在视口里；不传时显示当前视图的全部内容 */
   zoomToFit(target?: Rect): void {
+    this.stopZoomAnimation();
     const rect = target ?? this.contentBounds();
     this.autoFit = target === undefined;
     if (!rect || rect.w <= 0 || rect.h <= 0 || this.viewport.width === 0) {
@@ -837,6 +906,7 @@ export class Editor {
       this.zoomToFit(bounds);
       return;
     }
+    this.stopZoomAnimation();
     const { zoom } = this.camera;
     this.autoFit = false;
     this.camera = {
@@ -979,6 +1049,8 @@ export class Editor {
 
   private renderNow(): void {
     if (!this.renderer || !this.overlay) return;
+    // 缩放比例每帧最多通知界面一次（见 applyZoom）；这一帧已经在画了，不再请求重画
+    if (this.state.zoom !== this.camera.zoom) this.publish({ zoom: this.camera.zoom });
     this.renderer.render(this.camera, { background: this.theme.background, roots: this.roots() });
     this.overlay.draw();
   }
@@ -1193,6 +1265,7 @@ export class Editor {
   }
 
   dispose(): void {
+    this.stopZoomAnimation();
     this.unmount();
     this.offscreen?.dispose();
     this.offscreen = null;

@@ -229,9 +229,11 @@ export class InputController {
     event.preventDefault();
     const rect = this.element.getBoundingClientRect();
     if (event.ctrlKey || event.metaKey) {
-      // 触控板双指捏合在浏览器里表现为 ctrl + 滚轮
-      const factor = Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : 0.01));
-      this.editor.zoomAt(event.clientX - rect.left, event.clientY - rect.top, factor);
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const zoom = wheelZoom(event);
+      if (zoom.smooth) this.editor.smoothZoomAt(x, y, zoom.factor);
+      else this.editor.zoomAt(x, y, zoom.factor);
     } else {
       const unit = event.deltaMode === 1 ? 16 : 1;
       this.editor.panBy(-event.deltaX * unit, -event.deltaY * unit);
@@ -310,4 +312,27 @@ function isModifier(key: string): boolean {
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+}
+
+/** 鼠标滚轮一格放大多少倍（Figma、Illustrator 差不多是这个量） */
+export const WHEEL_ZOOM_STEP = 1.2;
+/** 按像素算的滚动量超过这么多就当成鼠标滚轮的一格（触控板捏合每个事件只有零点几到十来个像素） */
+const WHEEL_NOTCH_THRESHOLD = 40;
+
+/**
+ * 按住 ⌘ / Ctrl 滚动时缩放多少、要不要平滑过渡：
+ * - 触控板双指捏合在浏览器里也是 Ctrl + 滚轮，每个事件的量小而密：按量直接缩放，跟手（以前就是这样）；
+ * - 鼠标滚轮一格的量大（按像素是几十到一百多，按行是三行左右）：以前按量算，一格就放大 2.7 倍、一下跳过去。
+ *   现在按格数算，每格 1.2 倍，一次最多算 4 格（快速甩滚轮时不至于一下飞出去），交给编辑器平滑过渡
+ */
+export function wheelZoom(event: Pick<WheelEvent, 'deltaY' | 'deltaMode'>): { factor: number; smooth: boolean } {
+  const { deltaY, deltaMode } = event;
+  if (deltaY === 0) return { factor: 1, smooth: false };
+  if (deltaMode === 0 && Math.abs(deltaY) < WHEEL_NOTCH_THRESHOLD) {
+    return { factor: Math.exp(-deltaY * 0.01), smooth: false };
+  }
+  // 按行（Firefox 一格三行）、按页（一格一页），或者按像素（一格大约 100）
+  const notches = deltaMode === 1 ? Math.abs(deltaY) / 3 : deltaMode === 2 ? Math.abs(deltaY) : Math.abs(deltaY) / 100;
+  const count = Math.min(4, Math.max(0.5, notches));
+  return { factor: Math.pow(WHEEL_ZOOM_STEP, -Math.sign(deltaY) * count), smooth: true };
 }
