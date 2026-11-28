@@ -98,6 +98,22 @@ describe('效果', () => {
     expect(pixel(55, 55)).toEqual([255, 255, 255]);
   });
 
+  it('只在对象外面显示：对象下面的投影按对象的透明度挖掉，外面的照常', () => {
+    // 50% 白色的矩形、正下方扩 6 的黑色投影：不挖时矩形里透出半透明的黑影（白底上 191），
+    // 挖掉以后矩形里只剩白底上的半透明白，还是白
+    const effect = shadow({ x: 0, y: 0, spread: 6 });
+    const plain = render([effect], { fill: [1, 1, 1, 0.5] });
+    const cut = render([{ ...effect, knockout: true } as Effect], { fill: [1, 1, 1, 0.5] });
+    expect(plain.pixel(100, 100)[0]).toBeCloseTo(191, -1);
+    expect(cut.pixel(100, 100)).toEqual([255, 255, 255]);
+    // 矩形外面扩出来的阴影挖不挖一样（投影按对象的透明度生成，50% 的填充投出来的影也是 50%）
+    expect(cut.pixel(58, 100)).toEqual(plain.pixel(58, 100));
+    expect(cut.pixel(144, 100)).toEqual(plain.pixel(144, 100));
+    expect(cut.pixel(144, 100)[0]).toBeLessThan(140);
+    // 不透明的对象挖不挖看起来一样
+    expect(render([{ ...effect, knockout: true } as Effect]).pixel(100, 100)).toEqual([255, 0, 0]);
+  });
+
   it('投影的扩展让阴影变大，模糊让边缘变软', () => {
     const spread = render([shadow({ x: 0, y: 0, spread: 6 })]);
     expect(spread.pixel(144, 100)).toEqual([0, 0, 0]);

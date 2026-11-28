@@ -17,6 +17,11 @@ export interface ShadowEffect {
   y: number;
   blur: number;
   spread: number;
+  /**
+   * 只在对象外面显示（只对投影）：对象下面的那部分投影挖掉，填充半透明时阴影不从里面透出来，
+   * 和 CSS 的 box-shadow 一样。省略表示不挖。挖的范围见 knockoutBoost
+   */
+  knockout?: boolean;
   /** 暂时关掉（面板里的眼睛）。省略表示打开 */
   hidden?: boolean;
 }
@@ -30,6 +35,22 @@ export interface BlurEffect {
 export type Effect = ShadowEffect | BlurEffect;
 
 export const MAX_EFFECTS = 16;
+
+/**
+ * 挖投影时把对象画出来的透明度放大几倍：投影是按对象的透明度生成的，填充 50% 时下面的投影也只有 50%，
+ * 再按同样的透明度挖只能挖掉一半。所以按填充色的透明度放大回去（纯色是 1 / 透明度，渐变按最透明的色标），
+ * 实心填充的形状就是按几何形状整个挖掉，边缘的抗锯齿也还在。图片、没有填充的按原样挖（1）。最多放大 255 倍
+ */
+export function knockoutBoost(node: SceneNode): number {
+  const fill = 'fill' in node ? node.fill : null;
+  let alpha = 1;
+  if (fill?.type === 'solid') alpha = fill.color.a;
+  else if (fill?.type === 'gradient') {
+    const visible = fill.stops.map((s) => s.color.a).filter((a) => a > 0);
+    if (visible.length > 0) alpha = Math.min(...visible);
+  }
+  return alpha > 0 ? Math.min(255, 1 / alpha) : 1;
+}
 
 /** 模糊半径 → 高斯模糊的标准差 */
 export function blurSigma(radius: number): number {
@@ -91,6 +112,7 @@ export function isEffectList(value: unknown): boolean {
     if (typeof item !== 'object' || item === null) return false;
     const e = item as Record<string, unknown>;
     if (e.hidden !== undefined && typeof e.hidden !== 'boolean') return false;
+    if (e.knockout !== undefined && (typeof e.knockout !== 'boolean' || e.type !== 'dropShadow')) return false;
     if (e.type === 'dropShadow' || e.type === 'innerShadow') {
       return isColor(e.color) && finite(e.x) && finite(e.y) && finite(e.blur) && e.blur >= 0 && finite(e.spread);
     }

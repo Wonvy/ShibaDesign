@@ -18,7 +18,15 @@ export interface EffectFilter {
   dispose(): void;
 }
 
-export function buildEffectFilter(ck: CanvasKit, effects: readonly Effect[], part: EffectPart): EffectFilter | null {
+/**
+ * @param knockoutBoost 挖投影（只在对象外面显示）时把对象的透明度放大几倍，见 core 的 knockoutBoost
+ */
+export function buildEffectFilter(
+  ck: CanvasKit,
+  effects: readonly Effect[],
+  part: EffectPart,
+  knockoutBoost = 1,
+): EffectFilter | null {
   const made: ImageFilter[] = [];
   const keep = <T extends ImageFilter>(f: T): T => {
     made.push(f);
@@ -38,7 +46,16 @@ export function buildEffectFilter(ck: CanvasKit, effects: readonly Effect[], par
           ? keep(ck.ImageFilter.MakeErode(-e.spread, -e.spread, null))
           : null;
     const { r, g, b, a } = e.color;
-    return keep(ck.ImageFilter.MakeDropShadowOnly(e.x, e.y, sigma, sigma, ck.Color4f(r, g, b, a), shaped));
+    const shadow = keep(ck.ImageFilter.MakeDropShadowOnly(e.x, e.y, sigma, sigma, ck.Color4f(r, g, b, a), shaped));
+    if (!e.knockout) return shadow;
+    // 只在对象外面显示：按对象本身（层里的内容）的透明度把下面的投影挖掉，透明度先按填充放大回去
+    let cutter: ImageFilter | null = null;
+    if (knockoutBoost > 1) {
+      const boost = ck.ColorFilter.MakeMatrix([1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, knockoutBoost, 0]);
+      cutter = keep(ck.ImageFilter.MakeColorFilter(boost, null));
+      boost.delete();
+    }
+    return keep(ck.ImageFilter.MakeBlend(ck.BlendMode.DstOut, shadow, cutter));
   };
 
   const inner = (e: ShadowEffect): ImageFilter => {

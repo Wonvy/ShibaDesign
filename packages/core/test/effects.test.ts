@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   DocStore,
   activeEffects,
+  knockoutBoost,
+  isEffectList,
   blurSigma,
   createNode,
   defaultEffect,
   effectOutset,
-  isEffectList,
   validateDocument,
 } from '../src';
 
@@ -83,5 +84,34 @@ describe('效果', () => {
     expect(() => validateDocument(good)).not.toThrow();
     const bad = { ...good, nodes: { ...good.nodes, [rect.id]: { ...rect, effects: [{ type: 'dropShadow' }] } } };
     expect(() => validateDocument(bad)).toThrow();
+  });
+});
+
+describe('挖投影时放大的倍数', () => {
+  it('纯色按透明度放大回去，渐变按最透明的色标，没有填充、图片、完全透明的按原样', () => {
+    const rect = (fill: unknown) => ({ type: 'rect', fill }) as unknown as Parameters<typeof knockoutBoost>[0];
+    expect(knockoutBoost(rect({ type: 'solid', color: { r: 1, g: 1, b: 1, a: 0.5 } }))).toBe(2);
+    expect(knockoutBoost(rect({ type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } }))).toBe(1);
+    expect(knockoutBoost(rect({ type: 'solid', color: { r: 1, g: 1, b: 1, a: 0 } }))).toBe(1);
+    expect(
+      knockoutBoost(
+        rect({
+          type: 'gradient',
+          stops: [
+            { offset: 0, color: { r: 0, g: 0, b: 0, a: 0 } },
+            { offset: 1, color: { r: 0, g: 0, b: 0, a: 0.25 } },
+          ],
+        }),
+      ),
+    ).toBe(4);
+    expect(knockoutBoost(rect(null))).toBe(1);
+    expect(knockoutBoost(rect({ type: 'image', assetId: 'x', fit: 'cover' }))).toBe(1);
+  });
+
+  it('文件校验：knockout 只能是布尔值、只给投影', () => {
+    const base = { type: 'dropShadow', color: { r: 0, g: 0, b: 0, a: 1 }, x: 0, y: 0, blur: 0, spread: 0 };
+    expect(isEffectList([{ ...base, knockout: true }])).toBe(true);
+    expect(isEffectList([{ ...base, knockout: 'yes' }])).toBe(false);
+    expect(isEffectList([{ ...base, type: 'innerShadow', knockout: true }])).toBe(false);
   });
 });

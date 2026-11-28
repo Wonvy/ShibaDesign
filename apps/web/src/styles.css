@@ -3096,6 +3096,21 @@ button.template-card:hover,
   min-width: 0;
 }
 
+.effect-grip {
+  flex: none;
+  display: inline-flex;
+  color: var(--text-dim);
+  cursor: grab;
+}
+
+.effect.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.effect.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
 .effect-color {
   display: grid;
   grid-template-columns: 1fr 72px;

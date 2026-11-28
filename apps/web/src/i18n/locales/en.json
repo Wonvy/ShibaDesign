@@ -1009,6 +1009,9 @@
       "removeAutoLayout": "Remove auto layout"
     },
     "effects": {
+      "drag": "Drag to reorder (later shadows draw over earlier ones)",
+      "knockout": "Only show outside the object",
+      "knockoutHint": "Cut the shadow out under the object so it doesn't show through when the object is translucent (like CSS box-shadow)",
       "dropShadow": "Drop shadow",
       "innerShadow": "Inner shadow",
       "layerBlur": "Layer blur",

@@ -2,6 +2,7 @@ import type { Image } from 'canvaskit-wasm';
 import { arrowPaths } from './arrows';
 import {
   activeEffects,
+  knockoutBoost,
   blurSigma,
   IDENTITY,
   dashPattern,
@@ -456,6 +457,20 @@ class SvgExporter {
       if (e.type === 'innerShadow') {
         steps.push(svgEl('feComposite', { in: colored, in2: 'SourceAlpha', operator: 'in', result: key }));
         above.push(key);
+      } else if (e.knockout) {
+        // 只在对象外面显示：挖掉对象下面的部分；对象的透明度先按填充放大回去（见 core 的 knockoutBoost）
+        const boost = knockoutBoost(node);
+        let cutter = 'SourceAlpha';
+        if (boost > 1) {
+          cutter = `${key}m`;
+          steps.push(
+            svgEl('feComponentTransfer', { in: 'SourceAlpha', result: cutter }, [
+              svgEl('feFuncA', { type: 'linear', slope: svgNumber(boost) }),
+            ]),
+          );
+        }
+        steps.push(svgEl('feComposite', { in: key, in2: cutter, operator: 'out', result: `${key}k` }));
+        below.push(`${key}k`);
       } else below.push(key);
     });
     const merged = [...below, 'SourceGraphic', ...above];

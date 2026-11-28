@@ -1,5 +1,5 @@
-import { Eye, EyeOff, Minus, Plus } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Eye, EyeOff, GripVertical, Minus, Plus } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EFFECT_TYPES, defaultEffect, isShadow, type Effect, type EffectType, type SceneNode } from '@shiba/core';
 import { ColorField, IconButton, NumberField } from '../ui/controls';
@@ -13,6 +13,59 @@ function targetsOf(nodes: readonly SceneNode[]): SceneNode[] {
 /** 几个对象的效果是不是一样（只比较内容） */
 function sameEffects(a: readonly Effect[] | undefined, b: readonly Effect[] | undefined): boolean {
   return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+}
+
+/** 拖动中的那一项（同一时刻只会拖一个） */
+let dragging: number | null = null;
+
+/**
+ * 效果列表的一项，可以拖动排序（按住左边的握把拖，也可以拖整块）：拖到一项上面时按鼠标在上半还是下半画出插入线。
+ * 顺序有意义：后面的投影盖在前面的投影上面
+ */
+function EffectRow(props: {
+  index: number;
+  count: number;
+  onMove: (from: number, to: number) => void;
+  children: ReactNode;
+}): ReactNode {
+  const [drop, setDrop] = useState<'before' | 'after' | null>(null);
+  const { index } = props;
+  return (
+    <div
+      className={`effect${drop ? ` drop-${drop}` : ''}`}
+      draggable={props.count > 1}
+      onDragStart={(event) => {
+        // 在输入框、下拉框里按下时是选文字、选项，不是拖动
+        const target = event.target as HTMLElement;
+        if (target.closest('input, select, button') && !target.closest('.effect-grip')) {
+          event.preventDefault();
+          return;
+        }
+        dragging = index;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(index));
+      }}
+      onDragOver={(event) => {
+        if (dragging === null) return;
+        event.preventDefault();
+        const box = event.currentTarget.getBoundingClientRect();
+        setDrop(event.clientY > box.top + box.height / 2 ? 'after' : 'before');
+      }}
+      onDragLeave={() => setDrop(null)}
+      onDrop={(event) => {
+        event.preventDefault();
+        if (dragging !== null && drop) props.onMove(dragging, index + (drop === 'after' ? 1 : 0));
+        dragging = null;
+        setDrop(null);
+      }}
+      onDragEnd={() => {
+        dragging = null;
+        setDrop(null);
+      }}
+    >
+      {props.children}
+    </div>
+  );
 }
 
 /**
@@ -54,12 +107,25 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
     commit(index, next);
   };
 
+  /** 拖到第几个前面（拖动排序）；拖完把那一项挪过去，一步撤销 */
+  const moveTo = (from: number, to: number): void => {
+    if (to === from || to === from + 1) return;
+    const list = [...effects];
+    const [moved] = list.splice(from, 1);
+    list.splice(to > from ? to - 1 : to, 0, moved!);
+    write(list);
+    seal();
+  };
+
   return (
     <div className="effects">
       {mixed && <p className="panel-hint">{t('effects.mixed')}</p>}
       {effects.map((effect, index) => (
-        <div className="effect" key={index}>
+        <EffectRow key={index} index={index} count={effects.length} onMove={moveTo}>
           <div className="effect-head">
+            <span className="effect-grip" title={t('effects.drag')} aria-hidden="true">
+              <GripVertical size={14} />
+            </span>
             <select
               className="select"
               aria-label={t('effects.type')}
@@ -112,6 +178,18 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
                   onCommit={(v) => commit(index, { ...effect, spread: v })}
                 />
               </div>
+              {effect.type === 'dropShadow' && (
+                <label className="check-row" title={t('effects.knockoutHint')}>
+                  <input
+                    type="checkbox"
+                    checked={effect.knockout === true}
+                    onChange={(event) =>
+                      commit(index, { ...effect, knockout: event.target.checked ? true : undefined })
+                    }
+                  />
+                  {t('effects.knockout')}
+                </label>
+              )}
             </>
           ) : (
             <div className="field-grid">
@@ -123,7 +201,7 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
               />
             </div>
           )}
-        </div>
+        </EffectRow>
       ))}
       <button
         type="button"

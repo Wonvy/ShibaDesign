@@ -6,6 +6,7 @@ import {
   dashPattern,
   effectOutset,
   hasShapeStyle,
+  knockoutBoost,
   strokeAlignOf,
   invert,
   maskParts,
@@ -413,7 +414,8 @@ export class Renderer {
     // 背景模糊：先把对象轮廓里、已经画好的下面的东西模糊掉
     const backdrop = isolated ? undefined : effects.find((e) => e.type === 'backgroundBlur');
     if (backdrop?.type === 'backgroundBlur' && backdrop.radius > 0) this.blurBackdrop(canvas, node, backdrop.radius);
-    const effectFilter = effects.length > 0 ? buildEffectFilter(ck, effects, isolated ?? 'all') : null;
+    const effectFilter =
+      effects.length > 0 ? buildEffectFilter(ck, effects, isolated ?? 'all', knockoutBoost(node)) : null;
 
     const special = opacity < 1 || blendMode !== 'normal';
     const { mask, contents } = maskParts(this.store, node);

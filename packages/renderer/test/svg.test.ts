@@ -912,4 +912,24 @@ describe('导出 SVG：效果', () => {
     expect(blurs.at(-1)).toMatchObject({ in: 'merged', stdDeviation: '3' });
     expect(svg).not.toContain('#00ff00');
   });
+
+  it('只在对象外面显示的投影：再用 SourceAlpha 挖一次，合起来用挖过的', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 40, 40],
+        size: [100, 60],
+        cornerRadius: 0,
+        fill: solid(rgba(1, 0, 0, 0.5)),
+        stroke: null,
+        effects: [{ type: 'dropShadow', color: rgba(0, 0, 0, 1), x: 0, y: 4, blur: 4, spread: 0, knockout: true }],
+      }),
+    );
+    const svg = await exportBoard(env);
+    // 填充 50%：对象的透明度先放大两倍再挖
+    expect(elements(svg, 'feFuncA').at(-1)).toMatchObject({ type: 'linear', slope: '2' });
+    expect(elements(svg, 'feComposite').at(-1)).toMatchObject({ in: 'e0', in2: 'e0m', operator: 'out' });
+    expect(elements(svg, 'feMergeNode').map((n) => n['in'])).toEqual(['e0k', 'SourceGraphic']);
+  });
 });

@@ -1009,6 +1009,9 @@
       "removeAutoLayout": "去掉自动布局"
     },
     "effects": {
+      "drag": "拖动调整顺序（后面的投影盖在前面的上面）",
+      "knockout": "只在对象外面显示",
+      "knockoutHint": "挖掉对象下面的阴影：对象半透明时阴影不会从里面透出来（和 CSS 的 box-shadow 一样）",
       "dropShadow": "投影",
       "innerShadow": "内阴影",
       "layerBlur": "图层模糊",
