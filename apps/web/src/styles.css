@@ -678,15 +678,24 @@ button {
 }
 
 .layer-rename,
-.color-hex {
+.color-hex,
+.bullet-input {
   padding: 0 8px;
   border-radius: 6px;
   background: var(--panel-2);
 }
 
 .layer-rename:focus,
-.color-hex:focus {
+.color-hex:focus,
+.bullet-input:focus {
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* 项目符号旁边自己输入的小框：放得下几个字就够了 */
+.bullet-input {
+  flex: none;
+  width: 72px;
+  margin-left: 6px;
 }
 
 /* 标签列按最长的文字自适应：不同语言的标签长短差别很大，不能写死宽度 */

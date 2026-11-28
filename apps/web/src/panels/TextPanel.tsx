@@ -18,6 +18,8 @@ import { useTranslation } from 'react-i18next';
 import {
   BULLET_CHOICES,
   DEFAULT_BULLETS,
+  MAX_BULLET_LENGTH,
+  cleanBullet,
   MAX_LINE_HEIGHT,
   MAX_LIST_LEVEL,
   MAX_LIST_START,
@@ -127,6 +129,12 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
   // 选区第一段实际排到的编号（没设起始编号时是接着数出来的），起始编号框里显示它
   const firstIndex = paragraphIndexAt(first.text, target ? Math.min(target.start, target.end) : 0);
   const shownNumber = listKind === 'number' ? (listNumbers(paragraphStyles(first))[firstIndex] ?? 1) : 1;
+  // 自己输入的符号字体里可能没有（会画成方框）：排好以后看列表符号有没有找不到字形的字
+  const layout = listKind === 'bullet' && paragraph.style.bullet ? editor.textLayouts.get(first) : null;
+  const bulletMissing =
+    layout !== null &&
+    !layout.pending &&
+    (layout.blocks[firstIndex]?.marker?.paragraph.unresolvedCodepoints().length ?? 0) > 0;
   const bullets =
     paragraph.style.bullet && !BULLET_CHOICES.includes(paragraph.style.bullet)
       ? [...BULLET_CHOICES, paragraph.style.bullet]
@@ -351,9 +359,30 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
                 </option>
               ))}
             </select>
+            <input
+              key={paragraph.style.bullet ?? ''}
+              className="field-input bullet-input"
+              aria-label={t('text.bulletCustom')}
+              title={t('text.bulletCustomHint')}
+              placeholder={t('text.bulletCustom')}
+              maxLength={MAX_BULLET_LENGTH}
+              defaultValue={paragraph.mixed.has('bullet') ? '' : (paragraph.style.bullet ?? '')}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+              }}
+              onBlur={(event) => {
+                // 输入框里回车、离开时提交；不把焦点交回文字（回车会被当成换行打进去）
+                const value = cleanBullet(event.currentTarget.value);
+                if (value !== paragraph.style.bullet) {
+                  editor.commands.run('text.paragraph', { patch: { bullet: value } });
+                }
+              }}
+            />
           </div>
         </div>
       )}
+
+      {bulletMissing && <p className="menu-hint">{t('text.bulletMissing', { bullet: paragraph.style.bullet })}</p>}
 
       <div className="prop-row">
         <span className="prop-label">{t('text.indent')}</span>

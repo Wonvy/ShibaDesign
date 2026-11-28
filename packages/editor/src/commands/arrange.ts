@@ -6,7 +6,9 @@ import {
   keyBetween,
   sortByZOrder,
   topLevelOnly,
+  transformRect,
   unionRects,
+  worldTransform,
   type AlignMode,
   type Box,
   type Delta,
@@ -23,8 +25,17 @@ function targets(editor: Editor): SceneNode[] {
   return topLevelOnly(editor.store, editor.selection).map((id) => editor.store.require(id));
 }
 
+/**
+ * 对齐、分布用的外框（世界坐标）：默认是几何外框；视图选项"按视觉边界"打开时是画出来的范围，
+ * 描边、投影、模糊都算，粗描边的两个形状对齐时看得见的边缘才对得齐
+ */
 function boxesOf(editor: Editor, nodes: readonly SceneNode[]): Box[] {
-  return nodes.map((node) => ({ id: node.id, ...editor.geometry.worldBounds(node) }));
+  return nodes.map((node) => ({
+    id: node.id,
+    ...(editor.view.alignVisual
+      ? transformRect(worldTransform(editor.store, node.id), editor.geometry.drawnBounds(node))
+      : editor.geometry.worldBounds(node)),
+  }));
 }
 
 /** 对象所在的画框或画板（往上找最近的一个） */

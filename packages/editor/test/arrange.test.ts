@@ -73,3 +73,25 @@ describe('对齐基准', () => {
     expect(s.editor.commands.canRun('arrange.keyObject', null)).toBe(false);
   });
 });
+
+describe('按视觉边界对齐', () => {
+  it('打开后按画出来的范围对齐：描边粗细不同的两个形状，看得见的左边对齐', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 100],
+      [300, 300, 100, 100],
+    ]);
+    // 第二个的描边 20 宽（居中，往外伸 10）
+    s.store.transact('stroke', (tx) =>
+      tx.update(s.rects[1]!, { stroke: { color: { r: 0, g: 0, b: 0, a: 1 }, width: 20 } }),
+    );
+    s.editor.select([...s.rects]);
+    s.editor.commands.run('arrange.align', 'left');
+    // 几何外框对齐：两个都在 100
+    expect([x(s, 0), x(s, 1)]).toEqual([100, 100]);
+    s.editor.setView({ alignVisual: true });
+    s.editor.commands.run('arrange.align', 'left');
+    // 看得见的左边：第一个没有描边，在 100；第二个的描边往外伸 10，要挪到 110
+    const visible = (i: number) => s.editor.geometry.drawnBounds(s.store.get(s.rects[i]!)!).x + x(s, i);
+    expect(visible(0)).toBeCloseTo(visible(1), 6);
+  });
+});

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { STROKE_JOINS, type StrokeJoin } from '@shiba/core';
 import type { OffsetPathArgs } from '@shiba/editor';
@@ -36,15 +36,31 @@ function save(args: OffsetPathArgs): void {
   }
 }
 
-/** 偏移路径的选项：距离（正数外扩、负数内缩）和拐角 */
+/**
+ * 偏移路径的选项：距离（正数外扩、负数内缩）和拐角。
+ * 边改边在画布上预览：每次改了先撤回上一次的预览再做一次（同一个合并键，不进撤销历史）；
+ * 取消时撤回预览，确定时撤回预览再正式做一次（一步撤销，选中新路径）
+ */
 export function OffsetPathDialog(props: { onClose: () => void }): ReactNode {
   const editor = useEditor();
   const { t } = useTranslation();
-  const { onClose } = props;
   const [args, setArgs] = useState<OffsetPathArgs>(load);
   // 输入框里的草稿：可以暂时是空的或者是负号
   const [draft, setDraft] = useState(String(args.distance));
   const valid = Number.isFinite(args.distance) && args.distance !== 0;
+  // 打开时选中的对象：预览出来的新路径不改选区，但还是记下来，免得预览改了选区后对着预览再偏移
+  const [targets] = useState(() => [...editor.selection]);
+  const [previewKey] = useState(() => editor.newMergeKey('offset preview'));
+
+  useEffect(() => {
+    editor.store.abandon(previewKey);
+    if (valid) editor.commands.run('path.offset', { ...args, ids: targets, preview: previewKey });
+  }, [editor, args, valid, targets, previewKey]);
+
+  const onClose = (): void => {
+    editor.store.abandon(previewKey);
+    props.onClose();
+  };
 
   return (
     <Dialog
@@ -56,7 +72,7 @@ export function OffsetPathDialog(props: { onClose: () => void }): ReactNode {
         if (!valid) return;
         save(args);
         onClose();
-        editor.commands.run('path.offset', args);
+        editor.commands.run('path.offset', { ...args, ids: targets });
       }}
     >
       <label className="dialog-row">

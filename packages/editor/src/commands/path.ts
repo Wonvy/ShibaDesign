@@ -44,6 +44,17 @@ function shapes(editor: Editor): Extract<SceneNode, { stroke: unknown }>[] {
   });
 }
 
+/** 给定的这些对象里能做路径运算的（同 shapes 的规则） */
+function shapesOf(editor: Editor, ids: readonly NodeId[]): Extract<SceneNode, { stroke: unknown }>[] {
+  return ids
+    .map((id) => editor.store.get(id))
+    .filter((node): node is Extract<SceneNode, { stroke: unknown }> => {
+      if (!node || !hasShapeStyle(node) || node.locked || isInstanceCopy(node)) return false;
+      const parent = node.parent ? editor.store.get(node.parent) : undefined;
+      return parent?.type !== 'boolean';
+    });
+}
+
 function strokedShapes(editor: Editor): Extract<SceneNode, { stroke: unknown }>[] {
   return shapes(editor).filter((node) => node.stroke !== null && node.stroke.width > 0);
 }
@@ -170,6 +181,13 @@ export interface OffsetPathArgs {
   distance: number;
   /** 拐角 */
   join: StrokeJoin;
+  /** 对哪些对象做；省略时是选中的 */
+  ids?: readonly NodeId[];
+  /**
+   * 预览：给一个合并键时，结果用这个合并键写进去、不封口、不改选区，调用方可以用 store.abandon 撤回
+   * （对话框里边改边看，改了就撤回上一次的再做一次，取消时撤回）
+   */
+  preview?: string;
 }
 
 /**
@@ -179,13 +197,14 @@ export interface OffsetPathArgs {
 export const offsetPath: Command<OffsetPathArgs> = {
   id: 'path.offset',
   enabled: (editor, args) =>
-    shapes(editor).length > 0 &&
+    (args?.ids ? shapesOf(editor, args.ids) : shapes(editor)).length > 0 &&
     (!args || (Number.isFinite(args.distance) && args.distance !== 0 && STROKE_JOINS.includes(args.join))),
-  run(editor, { distance, join }) {
+  run(editor, { distance, join, ids, preview }) {
     const { ck, store } = editor;
     const created: NodeId[] = [];
     const plans: { node: SceneNode; path: PathNode }[] = [];
-    for (const node of shapes(editor)) {
+    const targets = ids ? shapesOf(editor, ids) : shapes(editor);
+    for (const node of targets) {
       const outline = offsetOutline(ck, editor.geometry.outlineOf(node), distance, join);
       if (!outline) continue;
       const path = pathNode(editor, outline, node.transform, { fill: node.fill, stroke: node.stroke });
@@ -194,26 +213,31 @@ export const offsetPath: Command<OffsetPathArgs> = {
     }
     if (plans.length === 0) return;
 
-    store.transact('offset path', (tx) => {
-      for (const { node, path } of plans) {
-        if (!node.parent) continue;
-        const siblings = store.children(node.parent);
-        const at = siblings.findIndex((s) => s.id === node.id);
-        const index =
-          distance > 0
-            ? keyBetween(siblings[at - 1]?.index ?? null, node.index)
-            : keyBetween(node.index, siblings[at + 1]?.index ?? null);
-        tx.create({
-          ...path,
-          parent: node.parent,
-          index,
-          seq: nextSeq(store, 'path'),
-          opacity: node.opacity,
-          blendMode: node.blendMode,
-        });
-        created.push(path.id);
-      }
-    });
+    store.transact(
+      'offset path',
+      (tx) => {
+        for (const { node, path } of plans) {
+          if (!node.parent) continue;
+          const siblings = store.children(node.parent);
+          const at = siblings.findIndex((s) => s.id === node.id);
+          const index =
+            distance > 0
+              ? keyBetween(siblings[at - 1]?.index ?? null, node.index)
+              : keyBetween(node.index, siblings[at + 1]?.index ?? null);
+          tx.create({
+            ...path,
+            parent: node.parent,
+            index,
+            seq: nextSeq(store, 'path'),
+            opacity: node.opacity,
+            blendMode: node.blendMode,
+          });
+          created.push(path.id);
+        }
+      },
+      preview ? { mergeKey: preview } : undefined,
+    );
+    if (preview) return;
     store.sealHistory();
     editor.select(created);
   },

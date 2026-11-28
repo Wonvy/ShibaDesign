@@ -104,6 +104,8 @@
       "keyObjectClearShort": "Clear",
       "keyObjectIs": "Key object: {{name}} (stays put; others align to it)",
       "keyObjectHint": "⌥-click one of the selected objects to make it the key object",
+      "visualOff": "Aligning by geometric bounds; click to align by visible bounds (including stroke and shadows)",
+      "visualOn": "Aligning by visible bounds (including stroke and shadows); click to use geometric bounds",
       "toContainerOn": "Aligning to the containing frame or artboard; click to align to the selection"
     },
     "distribute": {
@@ -306,6 +308,9 @@
       "listContinue": "Continue",
       "listContinueHint": "Continue numbering from the previous item",
       "bulletChar": "Bullet",
+      "bulletCustom": "Custom",
+      "bulletCustomHint": "Type any one to eight characters as the bullet and press Enter; clear it to use the default for the level",
+      "bulletMissing": "The current fonts have no “{{bullet}}”, so it shows as a box; pick another bullet or a font that has it",
       "bulletAuto": "By level ({{bullets}})"
     },
     "file": {

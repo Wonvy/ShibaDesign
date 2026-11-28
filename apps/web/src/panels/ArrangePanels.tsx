@@ -19,6 +19,7 @@ import {
   SquaresIntersect,
   SquaresSubtract,
   SquaresUnite,
+  SquareDashed,
   Ungroup,
   type LucideIcon,
 } from 'lucide-react';
@@ -63,6 +64,7 @@ const BOOLEAN: { op: BooleanOp; icon: LucideIcon }[] = [
 export function AlignPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const toContainer = useEditorState((s) => s.view.alignToContainer);
+  const visual = useEditorState((s) => s.view.alignVisual);
   const keyId = useEditorState((s) => s.keyObject);
   const key = keyId ? editor.store.get(keyId) : undefined;
   return (
@@ -96,6 +98,13 @@ export function AlignPanel({ editor, nodes }: PanelProps): ReactNode {
           onClick={() => editor.commands.run('view.toggle', 'alignToContainer')}
         >
           <Frame size={16} />
+        </IconButton>
+        <IconButton
+          title={t(visual ? 'align.visualOn' : 'align.visualOff')}
+          active={visual}
+          onClick={() => editor.commands.run('view.toggle', 'alignVisual')}
+        >
+          <SquareDashed size={16} />
         </IconButton>
       </div>
       {key ? (

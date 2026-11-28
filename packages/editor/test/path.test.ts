@@ -461,3 +461,28 @@ describe('文字转轮廓', () => {
     expect(store.get(text.id)).toBe(text);
   });
 });
+
+describe('偏移路径的预览', () => {
+  it('带合并键做预览：不改选区、可以撤回；撤回后正式做一次是一步撤销', async () => {
+    const { canvasKit, scene } = await import('./helpers');
+    const s = scene(await canvasKit(), [[100, 100, 100, 100]]);
+    s.editor.select([s.rects[0]!]);
+    const before = [...s.store.all()].length;
+    const key = s.editor.newMergeKey('offset preview');
+    s.editor.commands.run('path.offset', { distance: 10, join: 'miter', ids: [s.rects[0]!], preview: key });
+    expect([...s.store.all()].length).toBe(before + 1);
+    expect(s.editor.selection).toEqual([s.rects[0]]);
+    // 改了距离：撤回上一次的预览再做
+    expect(s.store.abandon(key)).toBe(true);
+    s.editor.commands.run('path.offset', { distance: 20, join: 'round', ids: [s.rects[0]!], preview: key });
+    expect([...s.store.all()].length).toBe(before + 1);
+    // 确定：撤回预览，正式做
+    s.store.abandon(key);
+    expect([...s.store.all()].length).toBe(before);
+    s.editor.commands.run('path.offset', { distance: 20, join: 'round', ids: [s.rects[0]!] });
+    expect([...s.store.all()].length).toBe(before + 1);
+    expect(s.editor.selection).not.toEqual([s.rects[0]]);
+    s.store.undo();
+    expect([...s.store.all()].length).toBe(before);
+  });
+});

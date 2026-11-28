@@ -104,6 +104,8 @@
       "keyObjectClearShort": "取消",
       "keyObjectIs": "对齐基准：{{name}}（它不动，别的向它对齐）",
       "keyObjectHint": "⌥ 单击选中的某一个，设为对齐基准",
+      "visualOff": "对齐按几何外框；点一下改成按看得见的范围（连同描边、投影）",
+      "visualOn": "对齐按看得见的范围（连同描边、投影）；点一下改回按几何外框",
       "toContainerOn": "多选时对齐到所在的画框或画板；点一下改回对齐到选区"
     },
     "distribute": {
@@ -306,6 +308,9 @@
       "listContinue": "接着编号",
       "listContinueHint": "不另起编号，接着上一项往下数",
       "bulletChar": "符号",
+      "bulletCustom": "自己输入",
+      "bulletCustomHint": "输入任意一到八个字当项目符号，回车确定；清空就按层级用默认的",
+      "bulletMissing": "现在的字体里没有「{{bullet}}」，会显示成方框；换一个符号，或者换成有这个字的字体",
       "bulletAuto": "按层级（{{bullets}}）"
     },
     "file": {

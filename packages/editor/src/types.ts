@@ -54,6 +54,8 @@ export interface ViewOptions {
   snapPixels: boolean;
   /** 多选对齐时对齐到所在的画框或画板，而不是选区整体 */
   alignToContainer: boolean;
+  /** 对齐、分布时按看得见的范围算（连同描边、投影、模糊），而不是几何外框（Illustrator 的"使用预览边界"） */
+  alignVisual: boolean;
   /** 框选时对象整个在框里才选（否则框到一部分就选） */
   marqueeContain: boolean;
 }
@@ -69,6 +71,7 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   snapGuides: true,
   snapPixels: false,
   alignToContainer: false,
+  alignVisual: false,
   marqueeContain: false,
 };
 
