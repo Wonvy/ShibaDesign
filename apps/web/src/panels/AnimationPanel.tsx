@@ -209,6 +209,16 @@ export function AnimationList(props: {
                     </div>
                   </div>
                 )}
+                {def?.kind === 'motion' && (
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={animation.orient === true}
+                      onChange={(e) => update(animation.id, { orient: e.target.checked ? true : undefined })}
+                    />
+                    {t('animation.orient')}
+                  </label>
+                )}
                 {def?.kind === 'motion' && <p className="menu-hint anim-hint">{t('animation.pathHint')}</p>}
                 <div className="button-row anim-actions">
                   <IconButton

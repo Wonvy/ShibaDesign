@@ -6,6 +6,7 @@ import {
   getEffect,
   motionPathEnds,
   motionPathLength,
+  pathAngles,
   reverseMotionPath,
   sampleMotionPath,
   scheduleAnimations,
@@ -113,8 +114,66 @@ describe('动作路径的动画', () => {
   });
 });
 
+describe('沿路径转向', () => {
+  const rotation = (frame: Record<string, string | number>): number =>
+    parseFloat(/rotate\((-?[\d.]+)deg\)/.exec(String(frame.transform))![1]!);
+
+  it('直线不转；圆形转一整圈（起点处是 0°，越转越多，不会从 179° 跳回 -179°）', () => {
+    const straight = getEffect('motion.line')!.build({
+      box: { x: 0, y: 0, w: 10, h: 10 },
+      slide: SLIDE,
+      direction: 'left',
+      path: line(100, 50),
+      orient: true,
+    });
+    expect(straight.fx!.every((f) => rotation(f) === 0)).toBe(true);
+    expect(straight.fx!.map((f) => f.offset)).toEqual(straight.move!.map((f) => f.offset));
+
+    const circle = getEffect('motion.circle')!.build({
+      box: { x: 0, y: 0, w: 10, h: 10 },
+      slide: SLIDE,
+      direction: 'left',
+      path: MOTION_PRESETS.circle(SLIDE),
+      orient: true,
+    });
+    const angles = circle.fx!.map(rotation);
+    expect(angles[0]).toBe(0);
+    expect(Math.abs(angles[angles.length - 1]!)).toBeGreaterThan(330);
+    for (let i = 1; i < angles.length; i++) expect(Math.abs(angles[i]! - angles[i - 1]!)).toBeLessThan(45);
+  });
+
+  it('不勾时没有旋转；排进播放步骤时带上旋转；文件里只能是布尔值', () => {
+    const plain = getEffect('motion.arc')!.build({
+      box: { x: 0, y: 0, w: 10, h: 10 },
+      slide: SLIDE,
+      direction: 'left',
+      path: MOTION_PRESETS.arc(SLIDE),
+    });
+    expect(plain.fx).toBeUndefined();
+    const { steps } = scheduleAnimations(
+      [animation({ effect: 'motion.arc', path: MOTION_PRESETS.arc(SLIDE), orient: true })],
+      {
+        slide: SLIDE,
+        boxes,
+      },
+    );
+    expect(steps[1]![0]!.fx!.length).toBe(steps[1]![0]!.move!.length);
+  });
+
+  it('pathAngles：方向算不出来的点沿用相邻的', () => {
+    expect(
+      pathAngles([
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 10, y: 0 },
+        { x: 10, y: 10 },
+      ]),
+    ).toEqual([0, 0, 45, 90]);
+  });
+});
+
 describe('文档校验', () => {
-  function documentWith(path: unknown) {
+  function documentWith(path: unknown, extra: Record<string, unknown> = {}) {
     const store = DocStore.create();
     store.transact('board', (tx) =>
       tx.create(
@@ -132,7 +191,7 @@ describe('文档校验', () => {
     const board = Object.values(data.nodes).find((n) => (n as { type: string }).type === 'artboard') as {
       deck: Record<string, unknown>;
     };
-    board.deck.animations = [{ ...animation({}), path }];
+    board.deck.animations = [{ ...animation({}), path, ...extra }];
     return data;
   }
 
@@ -141,6 +200,8 @@ describe('文档校验', () => {
     expect(() => validateDocument(documentWith(undefined))).not.toThrow();
     expect(() => validateDocument(documentWith({ closed: false, anchors: [{ x: 'a' }] }))).toThrow(/badNode/);
     expect(() => validateDocument(documentWith([1, 2]))).toThrow(/badNode/);
+    expect(() => validateDocument(documentWith(line(10, 0), { orient: true }))).not.toThrow();
+    expect(() => validateDocument(documentWith(line(10, 0), { orient: 'yes' }))).toThrow(/badNode/);
   });
 });
 

@@ -398,6 +398,7 @@ function isDeck(value: unknown): boolean {
         typeof a.start === 'string' &&
         isFiniteNumber(a.duration) &&
         isFiniteNumber(a.delay) &&
+        (a.orient === undefined || typeof a.orient === 'boolean') &&
         (a.path === undefined ||
           (isSubpath(a.path) && (a.path as { anchors: unknown[] }).anchors.length <= MAX_MOTION_ANCHORS)),
     )

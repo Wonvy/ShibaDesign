@@ -40,6 +40,10 @@ export interface SlideAnimation {
    * 同一个对象有好几条动作路径时，后一条从前一条的终点接着走（见 scheduleAnimations）。只有动作路径效果用它
    */
   path?: Subpath;
+  /**
+   * 沿路径转向：对象跟着路径的方向转，起点处是它本来的角度，路径拐多少它就转多少。只对动作路径有用，省略表示不转
+   */
+  orient?: boolean;
 }
 
 export const TRANSITION_EFFECTS = ['none', 'fade', 'push', 'zoom', 'smooth'] as const;
@@ -69,6 +73,8 @@ export interface EffectContext {
   direction: Direction;
   /** 这条动画的动作路径 */
   path?: Subpath;
+  /** 动作路径：沿路径转向 */
+  orient?: boolean;
 }
 
 export interface EffectFrames {
@@ -252,16 +258,57 @@ registerEffect({
 /** 坐标保留两位小数，导出的网页里关键帧不会是一长串数字 */
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
-/** 沿路径按弧长等分取点，排成 translate 关键帧。路径没有长度时停在起点 */
+/**
+ * 沿路径按弧长等分取点，排成 translate 关键帧。路径没有长度时停在起点。
+ * 沿路径转向时再按每个点的切线方向排一组旋转关键帧（offset 和平移的一一对应，两组用同一个缓动，播放时同步）
+ */
 function motionFrames(ctx: EffectContext): EffectFrames {
   const points = ctx.path ? sampleMotionPath(ctx.path) : [];
   if (points.length === 0) return { easing: EASE_IN_OUT };
   if (points.length === 1) points.push(points[0]!);
   const n = points.length - 1;
-  return {
+  const frames: EffectFrames = {
     move: points.map((p, i) => ({ translate: px(round2(p.x), round2(p.y)), offset: i / n })),
     easing: EASE_IN_OUT,
   };
+  if (ctx.orient) {
+    const angles = pathAngles(points);
+    frames.fx = angles.map((a, i) => ({
+      transform: `rotate(${Math.round((a - angles[0]!) * 10) / 10}deg)`,
+      offset: i / n,
+    }));
+  }
+  return frames;
+}
+
+/**
+ * 每个点处路径的方向（度）：用前后两个点的连线（两头用相邻的点），连续的角度不会从 179° 跳到 -179°，
+ * 转了一圈就是 360°。两个点重合、方向算不出来时沿用前一个
+ */
+export function pathAngles(points: readonly Point[]): number[] {
+  const out: number[] = [];
+  let last: number | null = null;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[Math.max(0, i - 1)]!;
+    const b = points[Math.min(points.length - 1, i + 1)]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    let angle: number = Math.hypot(dx, dy) > 1e-9 ? (Math.atan2(dy, dx) * 180) / Math.PI : (last ?? 0);
+    if (last !== null) {
+      while (angle - last > 180) angle -= 360;
+      while (angle - last < -180) angle += 360;
+    }
+    out.push(angle);
+    last = angle;
+  }
+  // 开头几个点算不出方向时，用后面第一个算得出的
+  const first = out.findIndex((_, i) => {
+    const a = points[Math.max(0, i - 1)]!;
+    const b = points[Math.min(points.length - 1, i + 1)]!;
+    return Math.hypot(b.x - a.x, b.y - a.y) > 1e-9;
+  });
+  if (first > 0) for (let i = 0; i < first; i++) out[i] = out[first]!;
+  return out;
 }
 
 for (const id of ['line', 'arc', 'circle'] as const) {
@@ -349,6 +396,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
       slide: input.slide,
       direction: animation.direction ?? 'left',
       path: animation.path,
+      orient: animation.orient,
     });
     if (def.kind === 'motion' && animation.path) {
       const { end } = motionPathEnds(animation.path);
