@@ -2,7 +2,7 @@ import { Clapperboard } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tracksOf, type KeyframeTracks, type NodeId, type SlideAnimation } from '@shiba/core';
-import { positionInSpan, writeTracks } from '@shiba/editor';
+import { expressionContextOf, patchAnimation, positionInSpan, writeTracks } from '@shiba/editor';
 import { showPanel } from '../dock/store';
 import { useEditor, useEditorState } from '../editor/context';
 import { FULL_TRACK, KeyEditor, TrackRows, type KeySelection } from './KeyframeTracks';
@@ -26,6 +26,8 @@ export function KeyframeTimeline(props: { slideId: NodeId; animation: SlideAnima
   const span = editor.animationScene()?.timeline.spans.get(animation.id);
   const time = editor.animationTime;
   const playhead = span && time?.slideId === slideId ? positionInSpan(span, time.time) : null;
+  const slide = editor.store.get(slideId);
+  const context = slide?.type === 'artboard' ? expressionContextOf(editor, slide, animation) : undefined;
   return (
     <div className="keyframes">
       <TrackRows
@@ -36,6 +38,13 @@ export function KeyframeTimeline(props: { slideId: NodeId; animation: SlideAnima
         onChange={change}
         playhead={playhead}
         duration={animation.duration}
+        expressions={animation.expressions}
+        onExpressions={(expressions) =>
+          patchAnimation(editor, slideId, animation.id, {
+            expressions: Object.keys(expressions).length > 0 ? expressions : undefined,
+          })
+        }
+        context={context}
       />
       <div className="kf-scale" aria-hidden="true">
         <span>0s</span>

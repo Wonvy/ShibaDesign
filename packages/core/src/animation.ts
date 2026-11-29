@@ -1,4 +1,12 @@
-import { trackFrames, tracksOf, type KeyframeEasing, type KeyframeTracks } from './keyframe-tracks';
+import {
+  easingCss,
+  trackFrames,
+  tracksOf,
+  type KeyEasing,
+  type KeyframeEasing,
+  type KeyframeExpressions,
+  type KeyframeTracks,
+} from './keyframe-tracks';
 import type { NodeId, Subpath } from './model';
 import { MOTION_PRESETS, motionPathEnds, sampleMotionPath } from './motion';
 import type { Point, Rect } from './rect';
@@ -73,6 +81,13 @@ export interface SlideAnimation {
    * 在界面上改过关键帧以后存成它
    */
   tracks?: KeyframeTracks;
+  /** 属性的表达式（After Effects 式）："关键帧"效果用，见 keyframe-expression.ts。省略表示没有 */
+  expressions?: KeyframeExpressions;
+  /**
+   * 速度曲线：整条动画按这条曲线走（预设的或者贝塞尔曲线），代替效果自带的缓动。关键帧动画是给整串关键帧再套一层
+   * （先慢后快地走完所有关键帧）。省略表示用效果自带的
+   */
+  easing?: KeyEasing;
 }
 
 /** 以前的关键帧（#52，现在读的时候换成轨道，见 tracksOf）：都是相对对象原来的样子，省略的是不变 */
@@ -222,6 +237,12 @@ export interface EffectContext {
   tracks?: KeyframeTracks;
   /** 这条动画播一遍的时长，毫秒（关键帧效果按它决定取点的密度） */
   duration?: number;
+  /** 关键帧效果：属性的表达式 */
+  expressions?: KeyframeExpressions;
+  /** 关键帧效果：这条动画的 id（表达式随机数的种子） */
+  id?: string;
+  /** 对象在这一页上的层序（最上面是 1）和这一页一共几层（表达式的 index、thisComp.numLayers） */
+  layer?: { index: number; count: number };
 }
 
 export interface EffectFrames {
@@ -421,9 +442,28 @@ registerEffect({
   },
   build(ctx) {
     const tracks = tracksOf({ tracks: ctx.tracks, keyframes: ctx.keyframes });
-    return { ...trackFrames(tracks, ctx.duration ?? 1000), easing: 'linear' };
+    const frames = trackFrames(tracks, ctx.duration ?? 1000, {
+      expressions: ctx.expressions,
+      context: {
+        seed: ctx.id ?? '',
+        index: ctx.layer?.index ?? 1,
+        layer: { width: ctx.box.w, height: ctx.box.h },
+        comp: { width: ctx.slide.width, height: ctx.slide.height, numLayers: ctx.layer?.count ?? 1 },
+      },
+    });
+    return { ...frames, easing: 'linear' };
   },
 });
+
+/**
+ * 效果自带的缓动（CSS 的写法）：界面上"速度曲线"选"效果自带"时画给人看。瞬间完成的、不认识的效果返回 null
+ */
+export function effectEasing(effect: string): string | null {
+  const def = getEffect(effect);
+  if (!def || def.instant) return null;
+  return def.build({ box: { x: 0, y: 0, w: 100, h: 100 }, slide: { width: 1000, height: 1000 }, direction: 'left' })
+    .easing;
+}
 
 // ───────────── 动作路径 ─────────────
 
@@ -560,6 +600,8 @@ export interface ScheduleInput {
   boxes: ReadonlyMap<NodeId, Rect>;
   /** 拆开的文本对象的各部分，按先后排好。没有的对象不拆（textUnit 当作没设） */
   parts?: ReadonlyMap<NodeId, readonly TextPartBox[]>;
+  /** 每个对象在这一页上的层序（最上面是 1）和一共几层，关键帧的表达式用（index、thisComp.numLayers）。省略时都当 1 */
+  layers?: { index: ReadonlyMap<NodeId, number>; count: number };
 }
 
 /**
@@ -630,8 +672,14 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         orient: animation.orient,
         ...(animation.keyframes ? { keyframes: animation.keyframes } : {}),
         ...(animation.tracks ? { tracks: animation.tracks } : {}),
+        ...(animation.expressions ? { expressions: animation.expressions } : {}),
+        id: animation.id,
+        layer: { index: input.layers?.index.get(animation.target) ?? 1, count: input.layers?.count ?? 1 },
         duration,
       });
+    // 速度曲线：设了就代替效果自带的缓动
+    const curve = (frames: EffectFrames): string =>
+      animation.easing !== undefined && !def.instant ? easingCss(animation.easing) : frames.easing;
     if (def.kind === 'motion' && animation.path) {
       const { end } = motionPathEnds(animation.path);
       moved.set(animation.target, { x: offset.x + end.x, y: offset.y + end.y });
@@ -678,7 +726,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
             part: part.id,
             ...(together ? { group: together } : {}),
             start: at,
-            easing: frames.easing,
+            easing: curve(frames),
             fx: frames.fx,
             move: shiftMove(frames.move, offset),
             ...timing,
@@ -691,7 +739,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         source: animation.id,
         target: animation.target,
         start,
-        easing: frames.easing,
+        easing: curve(frames),
         fx: frames.fx,
         move: shiftMove(frames.move, offset),
         ...timing,

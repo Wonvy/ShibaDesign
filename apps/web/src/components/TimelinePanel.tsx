@@ -1,10 +1,24 @@
 import { ChevronDown, ChevronRight, Pause, Play, SkipBack, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { KEYFRAMES_EFFECT, getEffect, tracksOf, type AnimationSpan, type KeyframeTracks } from '@shiba/core';
-import { keyframeTarget, slideAnimationTimeline, writeTracks } from '@shiba/editor';
+import {
+  KEYFRAMES_EFFECT,
+  effectEasing,
+  getEffect,
+  tracksOf,
+  type AnimationSpan,
+  type KeyframeTracks,
+} from '@shiba/core';
+import {
+  expressionContextOf,
+  keyframeTarget,
+  patchAnimation,
+  slideAnimationTimeline,
+  writeTracks,
+} from '@shiba/editor';
 import { useEditor, useEditorState } from '../editor/context';
 import { displayName } from '../names';
+import { SpeedCurveField } from '../panels/EasingCurve';
 import { KeyEditor, TrackRows, type KeySelection, type TrackMap } from '../panels/KeyframeTracks';
 
 /** 左边名字那一列的宽度 */
@@ -39,6 +53,8 @@ export function TimelinePanel(): ReactNode {
   const deck = slide?.deck ?? null;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selectedKey, setSelectedKey] = useState<(KeySelection & { animation: string }) | null>(null);
+  /** 点了名字或条的那一条动画：右边改它的速度曲线（没选中关键帧时） */
+  const [picked, setPicked] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const frame = useRef(0);
   const lanes = useRef<HTMLDivElement>(null);
@@ -65,6 +81,7 @@ export function TimelinePanel(): ReactNode {
     cancelAnimationFrame(frame.current);
     setPlaying(false);
     setSelectedKey(null);
+    setPicked(null);
   }, [activeId]);
 
   if (!slide || !deck) return <p className="empty-note dock-empty">{t('timeline.notSlide')}</p>;
@@ -158,6 +175,8 @@ export function TimelinePanel(): ReactNode {
     editor.store.sealHistory();
   };
   const keyAnimation = selectedKey ? animations.find((a) => a.id === selectedKey.animation) : undefined;
+  const pickedAnimation = picked ? animations.find((a) => a.id === picked) : undefined;
+  const pickedTarget = pickedAnimation ? editor.store.get(pickedAnimation.target) : undefined;
 
   return (
     <div
@@ -268,6 +287,8 @@ export function TimelinePanel(): ReactNode {
                     onClick={() => {
                       if (target) editor.select([target.id]);
                       if (keyed) toggle();
+                      setPicked(animation.id);
+                      setSelectedKey(null);
                     }}
                   >
                     {keyed ? (
@@ -297,6 +318,8 @@ export function TimelinePanel(): ReactNode {
                         onClick={() => {
                           if (target) editor.select([target.id]);
                           if (keyed && !open) toggle();
+                          setPicked(animation.id);
+                          setSelectedKey(null);
                         }}
                       />
                     )}
@@ -315,6 +338,13 @@ export function TimelinePanel(): ReactNode {
                       }}
                       onChange={(tracks) => change(animation.id, tracks)}
                       duration={animation.duration}
+                      expressions={animation.expressions}
+                      onExpressions={(expressions) =>
+                        patchAnimation(editor, slide.id, animation.id, {
+                          expressions: Object.keys(expressions).length > 0 ? expressions : undefined,
+                        })
+                      }
+                      context={expressionContextOf(editor, slide, animation)}
                     />
                   </div>
                 )}
@@ -338,6 +368,23 @@ export function TimelinePanel(): ReactNode {
               onSelect={(sel) => setSelectedKey(sel ? { ...sel, animation: keyAnimation.id } : null)}
               onChange={(tracks) => change(keyAnimation.id, tracks)}
             />
+          ) : pickedAnimation ? (
+            <div className="tl-speed">
+              <p className="tl-side-title">
+                {t('timeline.speedOf', {
+                  name: pickedTarget ? displayName(pickedTarget, t) : t('animation.missing'),
+                  effect: t(`effect.${pickedAnimation.effect}`),
+                })}
+              </p>
+              {effectEasing(pickedAnimation.effect) === null ? (
+                <p className="menu-hint kf-empty">{t('timeline.instant')}</p>
+              ) : (
+                <SpeedCurveField
+                  animation={pickedAnimation}
+                  onChange={(easing) => patchAnimation(editor, slide.id, pickedAnimation.id, { easing })}
+                />
+              )}
+            </div>
           ) : (
             <p className="menu-hint kf-empty">{t('timeline.sideHint')}</p>
           )}

@@ -36,7 +36,7 @@ import {
   type TextUnit,
   type TransitionEffect,
 } from '@shiba/core';
-import { animationTargetOf, isAnimationTarget, setSlideNotes, type Editor } from '@shiba/editor';
+import { animationTargetOf, isAnimationTarget, patchAnimation, setSlideNotes, type Editor } from '@shiba/editor';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
 import { clicksOf, openAnimationPreview, previewStep } from '../present/AnimationPreview';
@@ -46,6 +46,7 @@ import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
 import { SoundFields } from './SoundFields';
 import { KeyframeTimeline } from './KeyframeTimeline';
+import { SpeedCurveField } from './EasingCurve';
 
 const seconds = (ms: number): number => Math.round(ms / 10) / 100;
 const millis = (s: number): number => Math.round(Math.max(0, s) * 1000);
@@ -231,6 +232,10 @@ export function AnimationList(props: {
                   </div>
                 </div>
                 {animation.effect === KEYFRAMES_EFFECT && <KeyframeTimeline slideId={slide.id} animation={animation} />}
+                <SpeedCurveField
+                  animation={animation}
+                  onChange={(easing) => patchAnimation(editor, slide.id, animation.id, { easing })}
+                />
                 {def?.directional && (
                   <div className="prop-row">
                     <span className="prop-label">{t('animation.direction')}</span>

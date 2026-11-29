@@ -2138,7 +2138,52 @@
       "click": "第 {{n}} 次单击",
       "expand": "展开每个属性的轨道",
       "collapse": "收起轨道",
-      "sideHint": "展开一条关键帧动画，选一个菱形在这里改"
+      "sideHint": "选一个关键帧改它的值和缓动，点一条动画改它的速度曲线",
+      "speedOf": "“{{name}}”的{{effect}}",
+      "instant": "瞬间完成的效果没有速度曲线"
+    },
+    "curve": {
+      "mode": "曲线的看法",
+      "value": "数值",
+      "speed": "速度",
+      "valueHint": "横向是时间，纵向是变化了多少",
+      "speedHint": "横向是时间，纵向是那一刻的速度（虚线是平均速度）。两头的手柄上下拖是这一头的速度，左右拖是影响（这一头的速度管多长一段）",
+      "valueGraph": "缓动曲线（数值）",
+      "speedGraph": "缓动曲线（速度）",
+      "speedValues": "起点 {{start}} 倍速、影响 {{startInfluence}}%；终点 {{end}} 倍速、影响 {{endInfluence}}%",
+      "speedCurve": "速度曲线",
+      "speedCurveHint": "整条动画按这条曲线走，代替效果自带的缓动；关键帧动画是给整串关键帧再套一层",
+      "effect": "效果自带"
+    },
+    "expression": {
+      "add": "加表达式（和 After Effects 一样，这个属性每一刻的值由表达式算）",
+      "edit": "表达式：点一下打开、收起",
+      "label": "{{property}}的表达式",
+      "placeholder": "比如 wiggle(2, 20)、loopOut(\"cycle\")、value + time * 90",
+      "ok": "表达式正常。离开输入框或按 ⌘↵ 生效，Esc 放弃；写错时属性照关键帧走",
+      "end": "结尾",
+      "snippets": "换成常用写法…",
+      "snippet": {
+        "wiggle": "随机抖动：wiggle(2, 20)",
+        "sine": "来回摆动：每秒一个来回，幅度 20",
+        "spin": "匀速转：每秒多 90",
+        "loopCycle": "关键帧循环：loopOut(\"cycle\")",
+        "loopPingpong": "关键帧往返：loopOut(\"pingpong\")",
+        "bounce": "弹一下，越弹越小",
+        "stagger": "按层序错开 0.1 秒",
+        "random": "每个对象一个随机值（不随时间变）"
+      },
+      "remove": "去掉表达式（照关键帧走）",
+      "errors": {
+        "tooLong": "表达式太长了",
+        "syntax": "第 {{at}} 个字附近写得不对（{{detail}}）",
+        "unknownName": "不认识“{{detail}}”",
+        "notFunction": "“{{detail}}”不是函数，不能这样调用",
+        "unknownMember": "没有“{{detail}}”这个属性",
+        "badArgument": "{{detail}} 的参数不对",
+        "notNumber": "算出来的不是一个数",
+        "tooComplex": "太复杂了（套得太深，或者算的步数太多）"
+      }
     }
   }
 }

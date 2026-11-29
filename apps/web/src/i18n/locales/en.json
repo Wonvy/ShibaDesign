@@ -2167,7 +2167,52 @@
       "click": "Click {{n}}",
       "expand": "Show a track for each property",
       "collapse": "Hide the tracks",
-      "sideHint": "Expand a Keyframes animation and pick a diamond to edit it here"
+      "sideHint": "Pick a keyframe to edit its value and easing, or click an animation to edit its speed curve",
+      "speedOf": "{{effect}} on “{{name}}”",
+      "instant": "Instant effects have no speed curve"
+    },
+    "curve": {
+      "mode": "Curve view",
+      "value": "Value",
+      "speed": "Speed",
+      "valueHint": "Across is time, up is how far it has changed",
+      "speedHint": "Across is time, up is the speed at that moment (the dashed line is the average speed). Drag a handle up or down to set the speed at that end, left or right to set its influence (how long that speed lasts)",
+      "valueGraph": "Easing curve (value)",
+      "speedGraph": "Easing curve (speed)",
+      "speedValues": "Start {{start}}× speed, {{startInfluence}}% influence; end {{end}}× speed, {{endInfluence}}% influence",
+      "speedCurve": "Speed curve",
+      "speedCurveHint": "The whole animation follows this curve instead of the effect's own easing; for Keyframes it retimes the whole run of keyframes",
+      "effect": "Effect default"
+    },
+    "expression": {
+      "add": "Add an expression (like After Effects: the expression works out this property's value at every moment)",
+      "edit": "Expression: click to show or hide",
+      "label": "Expression for {{property}}",
+      "placeholder": "e.g. wiggle(2, 20), loopOut(\"cycle\"), value + time * 90",
+      "ok": "Expression OK. It applies when you leave the box or press ⌘↵; Esc discards. If it has an error, the property follows its keyframes",
+      "end": "end of text",
+      "snippets": "Replace with a common one…",
+      "snippet": {
+        "wiggle": "Random wiggle: wiggle(2, 20)",
+        "sine": "Swing back and forth: once a second, 20 either way",
+        "spin": "Spin steadily: 90 more each second",
+        "loopCycle": "Loop the keyframes: loopOut(\"cycle\")",
+        "loopPingpong": "Ping-pong the keyframes: loopOut(\"pingpong\")",
+        "bounce": "Bounce and settle",
+        "stagger": "Stagger by layer order, 0.1 s apart",
+        "random": "A random value per object (constant over time)"
+      },
+      "remove": "Remove the expression (follow the keyframes)",
+      "errors": {
+        "tooLong": "The expression is too long",
+        "syntax": "Something's wrong near character {{at}} ({{detail}})",
+        "unknownName": "Unknown name “{{detail}}”",
+        "notFunction": "“{{detail}}” isn't a function and can't be called",
+        "unknownMember": "There's no property “{{detail}}”",
+        "badArgument": "Wrong arguments for {{detail}}",
+        "notNumber": "The result isn't a number",
+        "tooComplex": "Too complex (nested too deeply, or too many steps)"
+      }
     }
   }
 }

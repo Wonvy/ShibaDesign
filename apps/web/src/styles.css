@@ -4583,6 +4583,29 @@ button.template-card:hover,
   margin-top: 4px;
 }
 
+/*
+ * 关键帧的值、速度曲线这几行用和属性栏一样的两列（名字、控件）。.prop-row 是 display: contents，要在网格里才排得对；
+ * 属性栏的动画设置本身是网格，速度曲线直接并进去，别处（时间轴右边）自己排成网格
+ */
+.kf-key,
+.kf-speed {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: center;
+  padding: 0 8px;
+}
+
+.appearance .kf-speed {
+  display: contents;
+}
+
+.kf-key .kf-curve,
+.kf-speed .kf-curve {
+  grid-column: 1 / -1;
+  margin: 2px 0 6px;
+}
+
 .kf-empty {
   margin: 6px 8px;
 }
@@ -4643,6 +4666,152 @@ button.template-card:hover,
 
 .kf-open {
   margin: 2px 8px 6px;
+}
+
+/* 曲线的两种看法（数值、速度）切换 */
+.kf-curve-modes {
+  display: inline-flex;
+  grid-column: 1 / -1;
+  justify-self: start;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.kf-curve-modes button {
+  padding: 1px 10px;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.kf-curve-modes button.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.kf-curve-zero {
+  stroke: var(--text-dim);
+  stroke-width: 0.5;
+}
+
+.kf-curve-anchor {
+  fill: var(--text-dim);
+}
+
+/* 表达式（#199 之后）：轨道左边的"="、轨道上算出来的走向、下面的输入框 */
+.kf-expr-toggle {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 3px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 10px;
+  line-height: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.kf-expr-toggle.is-on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text, #fff);
+}
+
+.kf-label {
+  display: flex;
+  align-items: center;
+}
+
+.kf-label-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-spark {
+  position: absolute;
+  inset: 2px 0;
+  width: 100%;
+  height: calc(100% - 4px);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.kf-spark polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.25;
+  opacity: 0.75;
+}
+
+.kf-expr-row {
+  padding: 2px 8px 6px;
+}
+
+.kf-expr {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kf-expr-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  font:
+    11px / 1.45 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  resize: vertical;
+}
+
+.kf-expr-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.kf-expr-bar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+
+.kf-expr-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.kf-expr-status.is-error {
+  color: var(--danger);
+}
+
+.kf-expr-snippets {
+  flex: none;
+  max-width: 120px;
+}
+
+.tl-side-title {
+  margin: 8px 8px 0;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .kf-scale {

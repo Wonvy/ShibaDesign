@@ -42,6 +42,7 @@ import {
 } from './stroke';
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
 import { MAX_KEYFRAMES, MAX_REPEAT, UNTIL_CLICK } from './animation';
+import { MAX_EXPRESSION_LENGTH } from './keyframe-expression';
 import { KEYFRAME_EASINGS, MAX_TRACK_KEYS, TRACK_LIMITS, TRACK_PROPERTIES, isKeyEasing } from './keyframe-tracks';
 import { TEXT_UNITS } from './text-units';
 import { MAX_VARIABLE_NUMBER, NUMBER_TARGETS } from './variables';
@@ -475,6 +476,19 @@ function isKeyframeTracks(value: unknown): boolean {
   });
 }
 
+/** 属性的表达式：只认那几个属性，是字符串、不超长（写错了不算文件坏，播放时照关键帧走） */
+function isKeyframeExpressions(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    Object.entries(value).every(
+      ([property, source]) =>
+        (TRACK_PROPERTIES as readonly string[]).includes(property) &&
+        typeof source === 'string' &&
+        source.length <= MAX_EXPRESSION_LENGTH,
+    )
+  );
+}
+
 /** 模式最多几个 */
 const MAX_MODES = 20;
 
@@ -689,7 +703,9 @@ function isDeck(value: unknown): boolean {
         (a.path === undefined ||
           (isSubpath(a.path) && (a.path as { anchors: unknown[] }).anchors.length <= MAX_MOTION_ANCHORS)) &&
         (a.keyframes === undefined || isKeyframeList(a.keyframes)) &&
-        (a.tracks === undefined || isKeyframeTracks(a.tracks)),
+        (a.tracks === undefined || isKeyframeTracks(a.tracks)) &&
+        (a.expressions === undefined || isKeyframeExpressions(a.expressions)) &&
+        (a.easing === undefined || isKeyEasing(a.easing)),
     )
   );
 }

@@ -1,5 +1,5 @@
 import type { Keyframe, SlideSchedule } from './animation';
-import { bezierEase } from './keyframe-tracks';
+import { bezierEase, type BezierEasing } from './keyframe-tracks';
 import type { NodeId } from './model';
 
 /**
@@ -106,6 +106,18 @@ export function cssEasingFunction(css: string | undefined): (t: number) => numbe
     return (t) => (t >= 1 ? 1 : Math.min(1, Math.floor(t * n + (start ? 1 : 0)) / n));
   }
   return (t) => t;
+}
+
+/** CSS 的 easing 写法换成贝塞尔控制点（界面上画效果自带的速度曲线用）；steps 这类不是曲线的返回 null */
+export function cssEasingBezier(css: string | null | undefined): BezierEasing | null {
+  const value = (css ?? '').trim();
+  if (value === 'linear') return [0, 0, 1, 1];
+  const named = NAMED_EASING[value];
+  if (named) return named;
+  const bezier = /^cubic-bezier\(([^)]*)\)$/.exec(value);
+  if (!bezier) return null;
+  const p = bezier[1]!.split(',').map(Number);
+  return p.length === 4 && p.every(Number.isFinite) ? (p as unknown as BezierEasing) : null;
 }
 
 /** 平移、旋转缩放、不透明度三样分别看是哪条动画说了算 */

@@ -1,4 +1,5 @@
 import type { AnimationKeyframe } from './animation';
+import { MAX_EXPRESSION_LENGTH, expressionSeed, expressionValue, type ExpressionEnv } from './keyframe-expression';
 
 /**
  * 关键帧的属性轨道（#199）：每个属性（挪动的 X、Y，缩放的宽、高，旋转，不透明度）一条轨道，各有各的关键帧，
@@ -58,6 +59,85 @@ export type KeyframeTracks = { readonly [P in TrackProperty]?: readonly TrackKey
 
 /** 一条轨道最多几个关键帧 */
 export const MAX_TRACK_KEYS = 100;
+
+/**
+ * 属性的表达式（After Effects 式，见 keyframe-expression.ts）：有表达式的属性每一刻的值由它算，value 是那一刻关键帧的值。
+ * 没有关键帧的属性也能写（value 是原来的样子）
+ */
+export type KeyframeExpressions = { readonly [P in TrackProperty]?: string };
+
+/** 算表达式时要知道的这条动画、这个对象、这一页的情况 */
+export interface ExpressionContext {
+  /** 随机数、抖动的种子：用动画的 id，每次算出来一样 */
+  seed: string;
+  /** 对象在这一页上的层序，最上面是 1 */
+  index: number;
+  layer: { width: number; height: number };
+  comp: { width: number; height: number; numLayers: number };
+}
+
+const NO_CONTEXT: ExpressionContext = {
+  seed: '',
+  index: 1,
+  layer: { width: 0, height: 0 },
+  comp: { width: 0, height: 0, numLayers: 1 },
+};
+
+/** 真的要算的表达式：只认那几个属性、有内容、不超长的 */
+export function activeExpressions(expressions: KeyframeExpressions | undefined): KeyframeExpressions {
+  const out: { -readonly [P in TrackProperty]?: string } = {};
+  for (const property of TRACK_PROPERTIES) {
+    const source = expressions?.[property];
+    if (typeof source === 'string' && source.trim() !== '' && source.length <= MAX_EXPRESSION_LENGTH) {
+      out[property] = source;
+    }
+  }
+  return out;
+}
+
+/**
+ * 某个属性在某个位置（0–1）的值：有表达式时按表达式算（time 是这条动画开始以后的秒数，value 是这一刻关键帧的值），
+ * 表达式有错、算不出数时用关键帧的值
+ */
+export function trackPropertyValue(
+  tracks: KeyframeTracks,
+  expressions: KeyframeExpressions | undefined,
+  property: TrackProperty,
+  at: number,
+  duration: number,
+  context: ExpressionContext = NO_CONTEXT,
+): number {
+  const keys = tidyTrack(tracks[property]);
+  const rest = TRACK_REST[property];
+  const keyed = trackValueAt(keys, at, rest);
+  const source = expressions?.[property];
+  if (typeof source !== 'string' || source.trim() === '') return keyed;
+  return expressionValue(source, expressionEnv(keys, property, at, duration, context, keyed));
+}
+
+/** 表达式算某一刻时的环境 */
+export function expressionEnv(
+  keys: readonly TrackKey[],
+  property: TrackProperty,
+  at: number,
+  duration: number,
+  context: ExpressionContext,
+  keyed?: number,
+): ExpressionEnv {
+  const seconds = Math.max(0, duration) / 1000;
+  const rest = TRACK_REST[property];
+  return {
+    time: at * seconds,
+    value: keyed ?? trackValueAt(keys, at, rest),
+    valueAtTime: (t) => trackValueAt(keys, seconds > 0 ? t / seconds : 0, rest),
+    keys: keys.map((k) => ({ time: k.at * seconds, value: k.value })),
+    duration: seconds,
+    index: context.index,
+    layer: context.layer,
+    comp: context.comp,
+    seed: expressionSeed(`${context.seed}:${property}`),
+  };
+}
 /** 同一条轨道上两帧至少隔多远（按这条动画的比例），比这近的算同一帧 */
 export const MIN_KEY_GAP = 0.001;
 
@@ -332,13 +412,20 @@ const MAX_SAMPLES = 240;
 
 /**
  * 把轨道编成 Web Animations 的关键帧：缩放、旋转、不透明度作用在对象自己上（fx，以中心为原点），挪动是整体平移（move）。
+ * 有表达式的属性按表达式算（options.expressions，这时总是按下面第二种取点）。
  * - 各条轨道的关键帧都在同样的几个位置、每一段的缓动也一样时（以前的关键帧都是这样），一个关键帧编成一帧，
  *   缓动写在帧上，和以前一样；
  * - 对不齐时（每个属性各有各的关键帧、各有各的缓动），Web Animations 的一组关键帧只能有一种分段，就按时长每秒取 60 个点
  *   （至少 8、最多 240 个，加上每个关键帧的位置；定格的在跳之前多取一个点），点和点之间匀速，各属性按自己的缓动算准。
  * 都是相对对象原来的样子；没有挪动时不编平移的那一组
  */
-export function trackFrames(tracks: KeyframeTracks, duration: number): { fx: Frame[]; move?: Frame[] } {
+export function trackFrames(
+  tracks: KeyframeTracks,
+  duration: number,
+  options: { expressions?: KeyframeExpressions; context?: ExpressionContext } = {},
+): { fx: Frame[]; move?: Frame[] } {
+  const expressions = activeExpressions(options.expressions);
+  const scripted = Object.keys(expressions).length > 0;
   const tidy: { -readonly [P in TrackProperty]?: TrackKey[] } = {};
   for (const property of TRACK_PROPERTIES) {
     const keys = tidyTrack(tracks[property]);
@@ -351,10 +438,12 @@ export function trackFrames(tracks: KeyframeTracks, duration: number): { fx: Fra
 
   // 对得齐：每条轨道的关键帧正好在这几个位置上，同一段的缓动都一样
   const aligned =
+    !scripted &&
     present.every((p) => {
       const keys = tidy[p]!;
       return keys.length === times.length && keys.every((k, i) => Math.abs(k.at - times[i]!) < MIN_KEY_GAP);
-    }) && times.every((_, i) => present.every((p) => sameEasing(tidy[p]![i]!.easing, tidy[present[0]!]![i]!.easing)));
+    }) &&
+    times.every((_, i) => present.every((p) => sameEasing(tidy[p]![i]!.easing, tidy[present[0]!]![i]!.easing)));
 
   let points: { at: number; easing: string }[];
   if (aligned) {
@@ -380,7 +469,10 @@ export function trackFrames(tracks: KeyframeTracks, duration: number): { fx: Fra
     points = [...at].sort((a, b) => a - b).map((t) => ({ at: t, easing: 'linear' }));
   }
 
-  const value = (p: TrackProperty, at: number): number => trackValueAt(tidy[p], at, TRACK_REST[p]);
+  const value = (p: TrackProperty, at: number): number =>
+    expressions[p]
+      ? Math.min(1e6, Math.max(-1e6, trackPropertyValue(tidy, expressions, p, at, duration, options.context)))
+      : trackValueAt(tidy[p], at, TRACK_REST[p]);
   const fx = points.map(({ at, easing }) => {
     const sx = round(value('scaleX', at), 4);
     const sy = round(value('scaleY', at), 4);
@@ -391,7 +483,7 @@ export function trackFrames(tracks: KeyframeTracks, duration: number): { fx: Fra
       easing,
     };
   });
-  if (!tidy.x && !tidy.y) return { fx };
+  if (!tidy.x && !tidy.y && !expressions.x && !expressions.y) return { fx };
   const move = points.map(({ at, easing }) => ({
     offset: at,
     translate: `${round(value('x', at), 2)}px ${round(value('y', at), 2)}px`,

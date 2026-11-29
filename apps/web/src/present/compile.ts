@@ -29,7 +29,7 @@ import {
   type TextNode,
   type TextPartBox,
 } from '@shiba/core';
-import { animationTargetOf, playableSlides, textAnimationParts, type Editor } from '@shiba/editor';
+import { animationTargetOf, playableSlides, slideLayerOrder, textAnimationParts, type Editor } from '@shiba/editor';
 import { svgPath } from '@shiba/io';
 import type {
   PlayerBackdrop,
@@ -436,7 +436,12 @@ export async function compilePresentation(
     }
 
     const [width, height] = slide.size;
-    const schedule = scheduleAnimations(animations, { slide: { width, height }, boxes, parts });
+    const schedule = scheduleAnimations(animations, {
+      slide: { width, height },
+      boxes,
+      parts,
+      layers: slideLayerOrder(store, slide),
+    });
     /** 拆开的各部分在图层盒子里的外框 */
     const partBoxes = new Map<string, Rect>();
     for (const layer of layers) {

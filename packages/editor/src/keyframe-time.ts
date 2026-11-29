@@ -21,6 +21,7 @@ import {
   worldTransform,
   type AnimationSpan,
   type ArtboardNode,
+  type ExpressionContext,
   type KeyframeTracks,
   type LayerPose,
   type Matrix,
@@ -86,6 +87,43 @@ function animationBoxes(editor: Editor, slide: ArtboardNode): Map<NodeId, Rect> 
   return boxes;
 }
 
+/**
+ * 这一页上每个动画对象的层序（After Effects 的图层序号：最上面是 1）和一共几层，关键帧表达式的 index、thisComp.numLayers 用。
+ * 编组、画框里的对象按它所在的那个直接子对象算
+ */
+export function slideLayerOrder(
+  store: Editor['store'],
+  slide: ArtboardNode,
+): { index: Map<NodeId, number>; count: number } {
+  const children = store.children(slide.id);
+  const top = new Map(children.map((child, i) => [child.id, children.length - i]));
+  const index = new Map<NodeId, number>();
+  for (const animation of slide.deck?.animations ?? []) {
+    for (let node = store.get(animation.target); node; node = node.parent ? store.get(node.parent) : undefined) {
+      const at = top.get(node.id);
+      if (at !== undefined) {
+        index.set(animation.target, at);
+        break;
+      }
+    }
+  }
+  return { index, count: children.length };
+}
+
+/** 算表达式时这条动画的情况（层序、对象和这一页的大小），和排时间、编译时给的一样 */
+export function expressionContextOf(editor: Editor, slide: ArtboardNode, animation: SlideAnimation): ExpressionContext {
+  const order = slideLayerOrder(editor.store, slide);
+  const node = editor.store.get(animation.target);
+  const toSlide = node ? slideTransformOf(editor.store, node.id) : null;
+  const box = node && toSlide ? transformRect(toSlide, editor.geometry.localBounds(node)) : null;
+  return {
+    seed: animation.id,
+    index: order.index.get(animation.target) ?? 1,
+    layer: { width: box?.w ?? 0, height: box?.h ?? 0 },
+    comp: { width: slide.size[0], height: slide.size[1], numLayers: order.count },
+  };
+}
+
 /** 这一页排好的步骤和时间轴（文字不拆开，按整个对象播） */
 export function slideAnimationTimeline(
   editor: Editor,
@@ -94,6 +132,7 @@ export function slideAnimationTimeline(
   const schedule = scheduleAnimations(slide.deck?.animations ?? [], {
     slide: { width: slide.size[0], height: slide.size[1] },
     boxes: animationBoxes(editor, slide),
+    layers: slideLayerOrder(editor.store, slide),
   });
   return { schedule, timeline: slideTimeline(schedule) };
 }
@@ -275,6 +314,27 @@ export function writeTracks(
   editor.store.transact('keyframe', (tx) => tx.update(slideId, { deck: { ...slide.deck!, animations } }), {
     ...(mergeKey ? { mergeKey } : {}),
   });
+}
+
+/**
+ * 改一条动画的表达式、速度曲线这类字段，一步撤销；patch 里值是 undefined 的字段去掉（文档里不留空字段）
+ */
+export function patchAnimation(
+  editor: Editor,
+  slideId: NodeId,
+  animationId: string,
+  patch: Partial<Pick<SlideAnimation, 'expressions' | 'easing'>>,
+): void {
+  const slide = editor.store.get(slideId);
+  if (slide?.type !== 'artboard' || !slide.deck?.animations) return;
+  const animations = slide.deck.animations.map((a) => {
+    if (a.id !== animationId) return a;
+    const next: Record<string, unknown> = { ...a, ...patch };
+    for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
+    return next as unknown as SlideAnimation;
+  });
+  editor.store.transact('update animation', (tx) => tx.update(slideId, { deck: { ...slide.deck!, animations } }));
+  editor.store.sealHistory();
 }
 
 /** 世界坐标里的一段位移换成幻灯片坐标里的 */

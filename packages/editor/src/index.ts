@@ -37,9 +37,12 @@ export { scaleUniform, scaledParams } from './scale';
 export { fitCurve } from './curve-fit';
 export { MAX_TEXT_PARTS, textAnimationParts, textAnimationSplittable, type TextPart } from './text-parts';
 export {
+  expressionContextOf,
   keyframeTarget,
+  patchAnimation,
   positionInSpan,
   slideAnimationTimeline,
+  slideLayerOrder,
   writeTracks,
   type AnimationScene,
   type AnimationTime,
