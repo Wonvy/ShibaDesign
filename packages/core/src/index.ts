@@ -8,6 +8,7 @@ export * from './color';
 export * from './assets';
 export * from './validate';
 export * from './animation';
+export * from './text-units';
 export * from './text-appearance';
 export * from './text-spans';
 export * from './text-clipboard';

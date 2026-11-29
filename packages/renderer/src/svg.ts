@@ -146,8 +146,13 @@ export interface SvgLayer {
 export class SvgLayers {
   private constructor(private readonly exporter: SvgExporter) {}
 
-  static async create(context: SvgExportContext, nodes: readonly NodeId[]): Promise<SvgLayers> {
-    const exporter = new SvgExporter(context, 'text');
+  /** @param mode 文字写成文字（默认）还是轮廓（不要字体，可以当图片画到画布上，导出视频时用） */
+  static async create(
+    context: SvgExportContext,
+    nodes: readonly NodeId[],
+    mode: SvgTextMode = 'text',
+  ): Promise<SvgLayers> {
+    const exporter = new SvgExporter(context, mode);
     const roots = nodes.map((id) => context.store.get(id)).filter((node): node is SceneNode => !!node);
     await exporter.prepare(roots);
     return new SvgLayers(exporter);
@@ -157,6 +162,15 @@ export class SvgLayers {
   layer(id: NodeId): SvgLayer | null {
     const node = this.exporter.context.store.get(id);
     return node ? this.exporter.layer(node) : null;
+  }
+
+  /**
+   * 文本动画拆开的一部分：只写这个文本节点里 [start, end) 的字（连同各自的下划线、删除线），viewBox 是 box（节点本地坐标）。
+   * 按原文件字形显示的文字、只能画成图片的文字拆不了，返回 null
+   */
+  textPart(id: NodeId, start: number, end: number, box: Rect): string | null {
+    const node = this.exporter.context.store.get(id);
+    return node?.type === 'text' ? this.exporter.textPart(node, { start, end }, box) : null;
   }
 
   /** 所有图层用到的字体 */
@@ -207,6 +221,8 @@ class SvgExporter {
   private readonly italicFamilies = new Set<string>();
 
   // 以下是正在写的这一份 SVG 的状态
+  /** 只写文字里的这一段（文本动画拆开的一部分），null 表示全写 */
+  private range: { start: number; end: number } | null = null;
   private prefix = '';
   private counter = 0;
   private defs: SvgElement[] = [];
@@ -369,6 +385,33 @@ class SvgExporter {
       [...(this.defs.length > 0 ? [svgEl('defs', {}, this.defs)] : []), ...body],
     );
     return { svg: serializeSvg(root), box };
+  }
+
+  textPart(node: TextNode, range: { start: number; end: number }, box: Rect): string | null {
+    const shaped = this.shaped.get(node.id);
+    if (this.shaper.frozen(node) || !shaped || shaped === 'raster') return null;
+    this.begin(SVG_ID_PLACEHOLDER);
+    this.range = range;
+    let body: SvgElement[];
+    try {
+      body = this.node(node, IDENTITY, { blend: false, root: false });
+    } finally {
+      this.range = null;
+    }
+    const root = svgEl(
+      'svg',
+      {
+        xmlns: SVG_NS,
+        'xmlns:xlink': XLINK_NS,
+        viewBox: [box.x, box.y, box.w, box.h].map(svgNumber).join(' '),
+        width: '100%',
+        height: '100%',
+        preserveAspectRatio: 'none',
+        overflow: 'visible',
+      },
+      [...(this.defs.length > 0 ? [svgEl('defs', {}, this.defs)] : []), ...body],
+    );
+    return serializeSvg(root);
   }
 
   private begin(prefix: string): void {
@@ -947,7 +990,10 @@ class SvgExporter {
     const out: SvgElement[] = [];
     /** 写成一个 <text> 的各段字。一个文本节点是一个 <text>：选中、复制、搜索时是连着的一整段，在设计软件里也是一个文本对象 */
     const spans: SvgElement[] = [];
-    shaped.runs.forEach((run, index) => {
+    // 文本动画的一部分：只留这一段里的字
+    const range = this.range;
+    const runs = range ? shaped.runs.flatMap((run) => clipRun(run, range) ?? []) : shaped.runs;
+    runs.forEach((run, index) => {
       if (!run.color) return;
       if (this.mode === 'outline') {
         const path = this.outlineRun(run, run.color);
@@ -955,8 +1001,10 @@ class SvgExporter {
         return;
       }
       // 折行处的空格排版引擎不画，也不在任何一段字里；接在这段字的末尾写出来，复制、搜索时词才不会粘在一起
-      const next = shaped.runs[index + 1];
-      const trailing = next && next.start > run.stop ? visibleChars(node.text.slice(run.stop, next.start)) : [];
+      // （拆开的部分不管：部分的两头不会是空白）
+      const next = runs[index + 1];
+      const trailing =
+        !range && next && next.start > run.stop ? visibleChars(node.text.slice(run.stop, next.start)) : [];
       // 模拟的斜体（字体没有斜体文件，中文字体常见）：写成 font-style="italic"，浏览器同样把字形斜切四分之一，
       // 绕各自的基线，位置不变。只有一种情况不行：这个家族还用到了真正的斜体文件，浏览器会拿那个文件来画，
       // 这时斜切要写在 transform 里，而 <tspan> 上不能写变换，只能单独成一个 <text>
@@ -979,7 +1027,7 @@ class SvgExporter {
     });
     if (spans.length > 0) out.unshift(svgEl('text', TEXT_ATTRS, spans));
     // 下划线和删除线画在字的上面，和排版引擎一样
-    for (const run of shaped.runs) {
+    for (const run of runs) {
       if (!run.color) continue;
       for (const line of run.lines.map(decorationRect)) {
         out.push(
@@ -1325,6 +1373,46 @@ function maskRegion(context: SvgExportContext, mask: SceneNode): Rect {
   const pad = Math.max(own.w, own.h) * 0.25;
   const local = { x: own.x - pad, y: own.y - pad, w: own.w + pad * 2, h: own.h + pad * 2 };
   return transformRect(mask.transform, local);
+}
+
+/**
+ * 一段字里落在 [start, end) 里的字（文本动画拆开的一部分）：整段都在里面时原样返回，都不在时返回 null。
+ * 每个字形代表从哪个字符开始按 text 的长度往后数（几个字形合起来代表一个字时，后面几个跟着前一个）；
+ * 横排时下划线、删除线截到留下的字的范围，竖排、沿路径时只有整段都留下才画
+ */
+function clipRun(run: ShapedRun, range: { start: number; end: number }): ShapedRun | null {
+  if (run.stop <= range.start || run.start >= range.end) return null;
+  if (run.start >= range.start && run.stop <= range.end) return run;
+  const count = run.glyphs.length;
+  const owner: number[] = [];
+  let at = run.start;
+  for (let i = 0; i < count; i++) {
+    const text = run.text[i] ?? '';
+    owner.push(text.length === 0 && i > 0 ? owner[i - 1]! : at);
+    at += text.length;
+  }
+  const keep = (i: number): boolean => owner[i]! >= range.start && owner[i]! < range.end;
+  const kept = [...run.glyphs.keys()].filter(keep);
+  if (kept.length === 0) return null;
+  const first = kept[0]!;
+  const last = kept[kept.length - 1]!;
+  const picked = pickGlyphs(run, keep);
+  const x0 = run.positions[first * 2]!;
+  const x1 = last + 1 < count ? run.positions[(last + 1) * 2]! : run.end;
+  return {
+    ...picked,
+    start: Math.max(run.start, range.start),
+    stop: Math.min(run.stop, range.end),
+    end: x1,
+    endPoint: undefined,
+    lines: run.angles
+      ? []
+      : run.lines.flatMap((line) => {
+          const a = Math.max(line.x0, Math.min(x0, x1));
+          const b = Math.min(line.x1, Math.max(x0, x1));
+          return b > a ? [{ ...line, x0: a, x1: b }] : [];
+        }),
+  };
 }
 
 /** 一段字里挑出几个字（保留各自的位置和转角），画成路径时用 */

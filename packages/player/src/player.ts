@@ -3,6 +3,7 @@ import type {
   PlayerHandle,
   PlayerLayer,
   PlayerOptions,
+  PlayerPart,
   PlayerSlide,
   PlayerState,
   PlayerTransition,
@@ -21,6 +22,8 @@ import type {
  *   layer  把图层摆到幻灯片上的固定位置（"平滑"切换时补间的就是它）
  *   fx     以图层中心为原点的效果：缩放、旋转、透明度、裁剪
  * 这些元素都带着 data-shiba 标记（frame、slide、mover、layer、fx），图层内容带着 data-layer（图层 id）。
+ * 拆开播放的文字（PlayerLayer.parts）：fx 里是一个 parts 容器，每部分又是两层——part（这一部分的位置和平移、显示与隐藏）、
+ * pfx（以这一部分中心为原点的效果），内容带着 data-layer（部分的 id）。整个图层的动画照样作用于外面的三层。
  * 导出视频时按这些标记读出每一帧的画面（见 record.ts），所以改结构时两边要一起改。
  *
  * 平时按真实时间播放。options.manual 为 true 时时间不走，由 advance() 一点点推进，
@@ -36,6 +39,12 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     image: HTMLElement;
     /** 这一层的原型热区的容器（盖在所有图层上面，跟着这一层显示隐藏、移动）；没有热区时没有 */
     hot?: HTMLElement;
+    /** 拆开播放的文字的各部分；没拆时没有 */
+    parts?: Map<string, PartView>;
+  }
+  interface PartView {
+    mover: HTMLElement;
+    fx: HTMLElement;
   }
   interface SlideView {
     data: PlayerSlide;
@@ -49,6 +58,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     timer: number;
     animations: Animation[];
     done: boolean;
+    /** 一直重复到下一次前进：不算"正在播"，前进时停下 */
+    loop: boolean;
     begin(): void;
     end(): void;
   }
@@ -79,6 +90,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   let running: Running[] = [];
   let transition: { finish(): void } | null = null;
   let destroyed = false;
+  /** 自动翻页的定时器 */
+  let advanceTimer = 0;
 
   const matrixCss = (m: readonly number[]): string => `matrix(${m.join(',')})`;
   let contentCount = 0;
@@ -111,7 +124,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     if (manual) {
       animation.pause();
       animation.currentTime = 0;
-      clocked.push({ animation, start: clockNow, length: Number(timing.duration) || 0 });
+      const iterations = timing.iterations === undefined ? 1 : timing.iterations;
+      clocked.push({ animation, start: clockNow, length: (Number(timing.duration) || 0) * iterations });
     }
     return animation;
   }
@@ -156,21 +170,54 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
    * id 重复的话，裁剪、蒙版、渐变的引用会指到别的那份上（比如已经隐藏的上一页），内容就看不见了
    */
   function makeContent(layerData: PlayerLayer): HTMLElement {
-    if (layerData.svg) {
+    if (layerData.parts) return buildParts(layerData.parts).root;
+    return makeSingle(layerData.id, layerData.svg, layerData.src);
+  }
+
+  function makeSingle(id: string, svg: string | undefined, src: string | undefined): HTMLElement {
+    if (svg) {
       const content = doc.createElement('div');
-      content.innerHTML = layerData.svg.split('\u0001').join(`p${++contentCount}-`);
+      content.innerHTML = svg.split('\u0001').join(`p${++contentCount}-`);
       // 内联的 SVG：放大不糊，文字可以选中、复制，也能被网页的查找搜到
       content.style.cssText = 'position:absolute;inset:0;user-select:text;-webkit-user-select:text;cursor:default;';
-      content.dataset.layer = layerData.id;
+      content.dataset.layer = id;
       return content;
     }
     const img = doc.createElement('img');
-    img.src = layerData.src || '';
+    img.src = src || '';
     img.alt = '';
     img.draggable = false;
     img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;';
-    img.dataset.layer = layerData.id;
+    img.dataset.layer = id;
     return img;
+  }
+
+  /** 拆开播放的文字：每部分摆在图层盒子里自己的位置上，各自有平移（part）和效果（pfx）两层 */
+  function buildParts(parts: PlayerPart[]): { root: HTMLElement; views: Map<string, PartView> } {
+    const root = doc.createElement('div');
+    root.style.cssText = 'position:absolute;inset:0;';
+    root.dataset.shiba = 'parts';
+    const views = new Map<string, PartView>();
+    for (const part of parts) {
+      const mover = doc.createElement('div');
+      mover.style.cssText = `position:absolute;left:0;top:0;transform-origin:0 0;transform:translate(${part.x}px,${part.y}px);`;
+      if (part.hidden) mover.style.visibility = 'hidden';
+      mover.dataset.shiba = 'part';
+      const fx = doc.createElement('div');
+      fx.style.cssText = `position:absolute;left:0;top:0;width:${part.width}px;height:${part.height}px;transform-origin:50% 50%;`;
+      fx.dataset.shiba = 'pfx';
+      fx.appendChild(makeSingle(part.id, part.svg, part.src));
+      mover.appendChild(fx);
+      root.appendChild(mover);
+      views.set(part.id, { mover, fx });
+    }
+    return { root, views };
+  }
+
+  /** 内容的标识：平滑切换时靠它判断内容变没变 */
+  function contentKey(layerData: PlayerLayer): string {
+    if (layerData.parts) return layerData.parts.map((part) => part.svg || part.src || '').join('\u0002');
+    return layerData.svg || layerData.src || '';
   }
 
   function buildSlide(slide: PlayerSlide): SlideView {
@@ -194,12 +241,13 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       const fx = doc.createElement('div');
       fx.style.cssText = 'position:absolute;inset:0;transform-origin:50% 50%;';
       fx.dataset.shiba = 'fx';
-      const image = makeContent(layerData);
+      const built = layerData.parts ? buildParts(layerData.parts) : null;
+      const image = built ? built.root : makeContent(layerData);
       fx.appendChild(image);
       layer.appendChild(fx);
       mover.appendChild(layer);
       el.appendChild(mover);
-      layers.set(layerData.id, { data: layerData, mover, layer, fx, image });
+      layers.set(layerData.id, { data: layerData, mover, layer, fx, image, parts: built ? built.views : undefined });
     }
     // 原型的热区：透明的方块盖在所有图层上面，鼠标移上去变成手形，点它跳到别的页（不带 data-shiba，录视频时不读它）。
     // 跟着图层的热区放进这一层自己的透明容器：和图层一起显示隐藏、一起被动作路径挪动
@@ -234,7 +282,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   }
 
   function isBusy(): boolean {
-    return transition !== null || running.some((entry) => !entry.done);
+    return transition !== null || running.some((entry) => !entry.done && !entry.loop);
   }
 
   function state(): PlayerState {
@@ -250,37 +298,72 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   function notify(): void {
     counter.textContent = data.slides.length > 0 ? `${slideIndex + 1} / ${data.slides.length}` : '';
     if (options.onChange) options.onChange(state());
+    armAdvance();
+  }
+
+  // ───────────── 自动翻页 ─────────────
+
+  /**
+   * 这一页设了自动翻页、步骤都播完、没有在播的东西、后面还有页时，停一会儿自动前进。
+   * 虚拟时钟下（录视频）不自己翻，由录像那边按同样的时间翻
+   */
+  function armAdvance(): void {
+    if (manual || destroyed || !current || advanceTimer) return;
+    const after = current.data.advance;
+    if (typeof after !== 'number' || !(after >= 0)) return;
+    if (stepIndex + 1 < current.data.steps.length || isBusy() || slideIndex + 1 >= data.slides.length) return;
+    advanceTimer = later(() => {
+      advanceTimer = 0;
+      next();
+    }, after);
+  }
+
+  function cancelAdvance(): void {
+    if (!advanceTimer) return;
+    cancelLater(advanceTimer);
+    advanceTimer = 0;
   }
 
   // ───────────── 动画步骤 ─────────────
 
   function playStep(view: SlideView, index: number): void {
+    // 上一步里一直重复到这次前进的动画：停下
+    finishStep(true);
     const step: PlayerAnimation[] = view.data.steps[index] || [];
     running = [];
     for (const animation of step) {
       const target = view.layers.get(animation.layer);
       if (!target) continue;
+      // 作用于拆开的一部分文字：平移和显示隐藏在这部分的 part 上，效果在它的 pfx 上；热区只跟整个图层
+      const part = animation.part ? (target.parts ? target.parts.get(animation.part) : undefined) : undefined;
+      if (animation.part && !part) continue;
+      const moverEl = part ? part.mover : target.mover;
+      const fxEl = part ? part.fx : target.fx;
+      const hot = part ? undefined : target.hot;
+      const loop = !!animation.loop && animation.duration > 0;
       const entry: Running = {
         timer: 0,
         animations: [],
         done: false,
+        loop,
         begin() {
           entry.timer = 0;
           if (animation.show) {
-            target.mover.style.visibility = 'visible';
-            if (target.hot) target.hot.style.visibility = 'visible';
+            moverEl.style.visibility = 'visible';
+            if (hot) hot.style.visibility = 'visible';
           }
           const timing: KeyframeAnimationOptions = {
             duration: Math.max(1, animation.duration),
             easing: animation.easing,
             fill: 'forwards',
+            iterations: loop ? Infinity : Math.max(1, animation.iterations || 1),
           };
           if (animation.duration > 0) {
-            if (animation.fx) entry.animations.push(animate(target.fx, animation.fx as Keyframe[], timing));
+            if (animation.fx) entry.animations.push(animate(fxEl, animation.fx as Keyframe[], timing));
             if (animation.move) {
-              entry.animations.push(animate(target.mover, animation.move as Keyframe[], timing));
+              entry.animations.push(animate(moverEl, animation.move as Keyframe[], timing));
               // 热区跟着动作路径走
-              if (target.hot) entry.animations.push(animate(target.hot, animation.move as Keyframe[], timing));
+              if (hot) entry.animations.push(animate(hot, animation.move as Keyframe[], timing));
             }
           }
           if (entry.animations.length === 0) entry.end();
@@ -290,8 +373,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
           if (entry.done) return;
           entry.done = true;
           if (animation.hide) {
-            target.mover.style.visibility = 'hidden';
-            if (target.hot) target.hot.style.visibility = 'hidden';
+            moverEl.style.visibility = 'hidden';
+            if (hot) hot.style.visibility = 'hidden';
           }
           if (!isBusy()) notify();
         },
@@ -302,15 +385,30 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     }
   }
 
-  /** 把当前这一步直接播到结尾 */
-  function finishStep(): void {
+  /**
+   * 把当前这一步直接播到结尾。loops 为 true 时一直重复的动画也停下（停在播完一遍的样子），
+   * 否则让它们接着转（单击先把这一步其余的播完，再单击才前进）
+   */
+  function finishStep(loops: boolean): void {
     for (const entry of running) {
-      if (entry.done) continue;
+      if (entry.done || (entry.loop && !loops)) continue;
       if (entry.timer) {
         cancelLater(entry.timer);
         entry.begin();
       }
-      for (const animation of entry.animations) animation.finish();
+      for (const animation of entry.animations) {
+        if (!entry.loop) {
+          animation.finish();
+          continue;
+        }
+        // 无限重复的动画不能直接 finish：先改成只播一遍（已经播过一遍的话它就到头了），再 finish
+        try {
+          if (animation.effect) animation.effect.updateTiming({ iterations: 1 });
+          animation.finish();
+        } catch {
+          animation.cancel();
+        }
+      }
       entry.end();
     }
   }
@@ -376,7 +474,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         const start = [m[0] * sx, m[1] * sx, m[2] * sy, m[3] * sy, m[4], m[5]];
         play(view.layer, [{ transform: matrixCss(start) }, { transform: matrixCss(view.data.matrix) }]);
 
-        if ((source.data.svg || source.data.src) !== (view.data.svg || view.data.src)) {
+        if (contentKey(source.data) !== contentKey(view.data)) {
           // 内容也变了：旧内容盖在上面淡出，露出新内容
           const ghost = makeContent(source.data);
           view.fx.appendChild(ghost);
@@ -390,8 +488,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       // 新的一页上没有的对象：搬到新页的最下面，原地淡出
       for (const view of unmatched) {
         const ghost = view.mover.cloneNode(true) as HTMLElement;
-        // 复制出来的 SVG 和原来的 id 一样，换成一份新的
-        const copied = ghost.querySelector('[data-layer]');
+        // 复制出来的 SVG 和原来的 id 一样，换成一份新的（拆开的文字整个换掉）
+        const copied = ghost.querySelector('[data-shiba="parts"]') || ghost.querySelector('[data-layer]');
         if (copied) copied.replaceWith(makeContent(view.data));
         next.el.insertBefore(ghost, next.el.firstChild);
         play(ghost, [{ opacity: 1 }, { opacity: 0 }], 'ease');
@@ -422,8 +520,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   /** override：这次用的过渡效果（原型的热区可以指定），省略时用目标页自己的 */
   function showSlide(index: number, animated: boolean, override?: PlayerTransition): void {
     if (destroyed || index < 0 || index >= data.slides.length) return;
+    cancelAdvance();
     if (transition) transition.finish();
-    finishStep();
+    finishStep(true);
     running = [];
 
     const previous = current;
@@ -454,12 +553,13 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
 
   function next(): void {
     if (destroyed || !current) return;
+    cancelAdvance();
     if (transition) {
       transition.finish();
       return;
     }
-    if (running.some((entry) => !entry.done)) {
-      finishStep();
+    if (running.some((entry) => !entry.done && !entry.loop)) {
+      finishStep(false);
       return;
     }
     if (stepIndex + 1 < current.data.steps.length) {
@@ -537,6 +637,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     advance,
     destroy() {
       if (destroyed) return;
+      cancelAdvance();
       if (transition) transition.finish();
       for (const entry of running) {
         if (entry.timer) cancelLater(entry.timer);

@@ -1,5 +1,6 @@
 import {
   DEFAULT_ANIMATION_DURATION,
+  MAX_SLIDE_ADVANCE,
   ancestors,
   artboards,
   createId,
@@ -262,6 +263,22 @@ export const setTransition: Command<{ slideId: NodeId; transition: SlideTransiti
     const { transition: _previous, ...rest } = slide.deck!;
     editor.store.transact('set transition', (tx) =>
       tx.update(slide.id, { deck: transition.effect === 'none' ? rest : { ...rest, transition } }),
+    );
+    editor.store.sealHistory();
+  },
+};
+
+/** 自动翻页：这一页的动画都播完以后停多少毫秒翻到下一页；null 去掉（不自动翻页）。一步撤销 */
+export const setSlideAdvance: Command<{ slideId: NodeId; advance: number | null }> = {
+  id: 'slide.setAdvance',
+  run(editor, { slideId, advance }) {
+    const slide = slideById(editor.store, slideId);
+    if (!slide) return;
+    const { advance: _previous, ...rest } = slide.deck!;
+    const value = advance === null ? null : Math.round(Math.min(MAX_SLIDE_ADVANCE, Math.max(0, advance)));
+    if ((slide.deck!.advance ?? null) === value) return;
+    editor.store.transact('slide advance', (tx) =>
+      tx.update(slide.id, { deck: value === null ? rest : { ...rest, advance: value } }),
     );
     editor.store.sealHistory();
   },

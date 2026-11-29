@@ -738,6 +738,36 @@ describe('导出 SVG', () => {
     layers.dispose();
   });
 
+  it('文本动画的一部分：只写这一段里的字，下划线截到这几个字；写成轮廓时是路径', async () => {
+    const env = setup();
+    const plain = text(env, 'Hello world');
+    env.store.transact('u', (tx) => tx.update(plain.id, setCharacterStyle(plain, 0, 11, { underline: true })));
+    const node = env.store.get(plain.id) as TextNode;
+    await ensureTextFonts(env.fonts, node);
+    const layers = await SvgLayers.create(env.context, [node.id]);
+    const box = { x: -5, y: -5, w: 200, h: 40 };
+    const whole = layers.layer(node.id)!.svg;
+    const world = layers.textPart(node.id, 6, 11, box)!;
+    const hello = layers.textPart(node.id, 0, 5, box)!;
+    expect(texts(whole).join('')).toBe('Hello world');
+    expect(texts(world).join('')).toBe('world');
+    expect(texts(hello).join('')).toBe('Hello');
+    expect(world).toContain('viewBox="-5 -5 200 40"');
+    // 两部分的字位置不变（和整段里的一样），下划线各截一段、合起来不超过整段的
+    const xs = (svg: string) => elements(svg, 'tspan')[0]!.x!.split(' ').map(Number);
+    expect(xs(world)[0]).toBeCloseTo(xs(whole)[6]!, 3);
+    const lineWidth = (svg: string) => Number(elements(svg, 'rect')[0]!.width);
+    expect(lineWidth(world)).toBeLessThan(lineWidth(whole));
+    expect(lineWidth(world) + lineWidth(hello)).toBeLessThanOrEqual(lineWidth(whole) + 0.01);
+    layers.dispose();
+
+    const outline = await SvgLayers.create(env.context, [node.id], 'outline');
+    const part = outline.textPart(node.id, 6, 11, box)!;
+    expect(part).not.toContain('<text');
+    expect(elements(part, 'path').length).toBeGreaterThan(0);
+    outline.dispose();
+  });
+
   it('导出选中的对象：画面正好框住它们（描边留出余量），各自按在画布上的位置摆；父节点的不透明度不算', async () => {
     const env = setup();
     env.store.transact('move board', (tx) => tx.update(env.board.id, { transform: [1, 0, 0, 1, 500, 300] }));

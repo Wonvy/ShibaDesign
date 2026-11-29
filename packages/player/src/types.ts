@@ -27,14 +27,41 @@ export interface PlayerLayer {
   blend: string;
   /** 进入这一页时先不显示，等它的进入动画开始 */
   hidden: boolean;
+  /**
+   * 拆开播放的文字（文本动画）：图层的内容是这几部分，每部分有自己的位置、平移和效果，
+   * 整个图层的动画照样作用于整个图层。有它时不看 svg、src
+   */
+  parts?: PlayerPart[];
+}
+
+/** 图层里拆开的一部分文字 */
+export interface PlayerPart {
+  id: string;
+  /** 内容：一段 SVG 或者一张图片的地址，同 PlayerLayer */
+  svg?: string;
+  src?: string;
+  /** 这一部分在图层盒子里的位置和大小 */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 进入这一页时先不显示，等它的进入动画开始 */
+  hidden: boolean;
 }
 
 export interface PlayerAnimation {
   /** 作用的图层 id */
   layer: string;
+  /** 作用于图层里的哪一部分（PlayerPart.id）；省略表示整个图层 */
+  part?: string;
   /** 相对这一步开始的时刻，毫秒 */
   start: number;
+  /** 播一遍的时长 */
   duration: number;
+  /** 播几遍，省略表示一遍 */
+  iterations?: number;
+  /** 一直重复，直到下一次前进（不算"正在播"，前进时停在播完一遍的样子） */
+  loop?: boolean;
   easing: string;
   /** 作用在图层自身上的关键帧：缩放、旋转、透明度、裁剪 */
   fx?: PlayerKeyframe[];
@@ -85,6 +112,8 @@ export interface PlayerSlide {
   steps: PlayerAnimation[][];
   /** 进入这一页时的切换效果 */
   transition: PlayerTransition;
+  /** 自动翻页：这一页的步骤都播完以后停这么多毫秒自动前进；省略表示不自动翻页 */
+  advance?: number;
 }
 
 export interface PresentationData {

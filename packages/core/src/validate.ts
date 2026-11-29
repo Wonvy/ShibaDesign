@@ -11,6 +11,7 @@ import {
   BLEND_MODES,
   DOCUMENT_VERSION,
   EXTRA_BLEND_MODES,
+  MAX_SLIDE_ADVANCE,
   TEXT_ALIGNS,
   TEXT_SCRIPTS,
   type DocumentData,
@@ -33,6 +34,8 @@ import {
   STROKE_JOINS,
 } from './stroke';
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
+import { MAX_REPEAT, UNTIL_CLICK } from './animation';
+import { TEXT_UNITS } from './text-units';
 
 /**
  * 文档数据校验。文档可能来自用户打开的文件，是不可信输入：
@@ -426,8 +429,11 @@ function isPoint(value: unknown): boolean {
 
 function isDeck(value: unknown): boolean {
   if (!isObject(value) || typeof value.order !== 'string') return false;
-  const { transition, animations, notes, skip } = value;
+  const { transition, animations, notes, skip, advance } = value;
   if (skip !== undefined && typeof skip !== 'boolean') return false;
+  if (advance !== undefined && !(isFiniteNumber(advance) && advance >= 0 && advance <= MAX_SLIDE_ADVANCE)) {
+    return false;
+  }
   // 备注会显示在演讲者视图里：只能是文字，长度有上限
   if (notes !== undefined && (typeof notes !== 'string' || notes.length > MAX_TEXT_LENGTH)) return false;
   if (transition !== undefined) {
@@ -449,6 +455,11 @@ function isDeck(value: unknown): boolean {
         isFiniteNumber(a.duration) &&
         isFiniteNumber(a.delay) &&
         (a.orient === undefined || typeof a.orient === 'boolean') &&
+        (a.textUnit === undefined || (TEXT_UNITS as readonly unknown[]).includes(a.textUnit)) &&
+        (a.textDelay === undefined || (isFiniteNumber(a.textDelay) && a.textDelay >= 0)) &&
+        (a.repeat === undefined ||
+          a.repeat === UNTIL_CLICK ||
+          (Number.isInteger(a.repeat) && (a.repeat as number) >= 1 && (a.repeat as number) <= MAX_REPEAT)) &&
         (a.path === undefined ||
           (isSubpath(a.path) && (a.path as { anchors: unknown[] }).anchors.length <= MAX_MOTION_ANCHORS)),
     )

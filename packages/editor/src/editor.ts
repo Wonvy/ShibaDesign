@@ -57,7 +57,7 @@ import {
   type Ghost,
 } from '@shiba/renderer';
 import type { PdfExportContext, PdfExportOptions } from '@shiba/renderer/pdf';
-import type { SvgExportOptions, SvgLayers } from '@shiba/renderer/svg';
+import type { SvgExportOptions, SvgLayers, SvgTextMode } from '@shiba/renderer/svg';
 import type { TextOutlinePart } from '@shiba/renderer/text-outline';
 import { autoLayoutNormalizer, relayoutAll } from './auto-layout';
 import { replaceTextWithOutlines } from './commands/path';
@@ -1314,14 +1314,15 @@ export class Editor {
   }
 
   /**
-   * 把一批节点各自写成可以内联进网页的 SVG，网页播放器用它们当图层。用完要 dispose
+   * 把一批节点各自写成可以内联进网页的 SVG，网页播放器用它们当图层。用完要 dispose。
+   * mode 为 outline 时文字写成轮廓（不要字体，可以当图片画，导出视频时文本动画的各部分用它）
    */
-  async svgLayers(nodes: readonly NodeId[]): Promise<SvgLayers> {
+  async svgLayers(nodes: readonly NodeId[], mode: SvgTextMode = 'text'): Promise<SvgLayers> {
     const [{ SvgLayers }] = await Promise.all([
       import('@shiba/renderer/svg'),
       ...nodes.map((id) => this.fontsReady(id)),
     ]);
-    return this.withOriginals(() => SvgLayers.create(this.exportContext(), nodes));
+    return this.withOriginals(() => SvgLayers.create(this.exportContext(), nodes, mode));
   }
 
   /**

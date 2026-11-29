@@ -357,7 +357,15 @@ export interface SlideDeck {
   animations?: readonly SlideAnimation[];
   /** 隐藏幻灯片：演示、导出网页和视频时跳过，编辑时照常显示。省略表示不隐藏 */
   skip?: boolean;
+  /**
+   * 自动翻页：这一页的动画都播完以后，停这么多毫秒自动翻到下一页（导出视频时也是这一页停留的时间）。
+   * 单击才开始的动画照样要单击。省略表示不自动翻页（导出视频时用统一的停留时间）
+   */
+  advance?: number;
 }
+
+/** 自动翻页时间的上限，毫秒（一小时） */
+export const MAX_SLIDE_ADVANCE = 3600_000;
 
 export interface ArtboardNode extends BaseNode {
   type: 'artboard';

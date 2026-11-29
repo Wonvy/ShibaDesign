@@ -65,7 +65,7 @@ describe('效果库', () => {
 
 describe('时间安排', () => {
   it('没有动画时只有一个空的自动步骤', () => {
-    expect(schedule([])).toEqual({ steps: [[]], hiddenAtStart: [] });
+    expect(schedule([])).toEqual({ steps: [[]], hiddenAtStart: [], hiddenPartsAtStart: [] });
   });
 
   it('每个"单击时"开启新的一步', () => {

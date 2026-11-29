@@ -38,13 +38,15 @@ export async function renderVideo(
   const fit = Math.max(...visible.map((slide) => Math.min(width / slide.size[0], height / slide.size[1])));
   const scale = Math.min(4, Math.max(0.5, fit * 1.25));
   const compiled = await compilePresentation(editor, 'preview', '', { layers: 'png', scale });
-  const images = new Map<string, ImageBitmap>();
+  const images = new Map<string, CanvasImageSource>();
   try {
     for (const slide of compiled.data.slides) {
       for (const layer of slide.layers) {
-        if (!layer.src || images.has(layer.id)) continue;
-        const blob = await (await fetch(layer.src)).blob();
-        images.set(layer.id, await createImageBitmap(blob));
+        // 文本动画拆开的各部分也是图片（写成轮廓的 SVG）
+        for (const item of [layer, ...(layer.parts ?? [])]) {
+          if (!item.src || images.has(item.id)) continue;
+          images.set(item.id, await loadImage(item.src));
+        }
       }
     }
   } finally {
@@ -70,8 +72,23 @@ export async function renderVideo(
     const data = compiled.data;
     return settings.format === 'gif' ? await encodeGif(data, record) : await encodeMp4(data, record);
   } finally {
-    for (const image of images.values()) image.close();
+    for (const image of images.values()) if (image instanceof ImageBitmap) image.close();
   }
+}
+
+/**
+ * 图层的图片。PNG 解成 ImageBitmap；SVG（文本动画的部分）createImageBitmap 解不了，用 <img>：
+ * 画到画布上时浏览器按画的大小重新栅格化，放大也清楚
+ */
+async function loadImage(src: string): Promise<CanvasImageSource> {
+  if (src.startsWith('data:image/svg+xml')) {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    return image;
+  }
+  const blob = await (await fetch(src)).blob();
+  return createImageBitmap(blob);
 }
 
 // ───────────── MP4 ─────────────

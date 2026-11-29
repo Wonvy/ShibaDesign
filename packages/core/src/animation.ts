@@ -1,6 +1,7 @@
 import type { NodeId, Subpath } from './model';
 import { MOTION_PRESETS, motionPathEnds, sampleMotionPath } from './motion';
 import type { Point, Rect } from './rect';
+import type { TextUnit } from './text-units';
 
 /**
  * 幻灯片动画：数据模型、效果库、时间安排。
@@ -44,6 +45,65 @@ export interface SlideAnimation {
    * 沿路径转向：对象跟着路径的方向转，起点处是它本来的角度，路径拐多少它就转多少。只对动作路径有用，省略表示不转
    */
   orient?: boolean;
+  /**
+   * 文本动画：文字按段落、词或单个字拆开，一部分接一部分地播（每部分播同样的效果，开始时刻错开 textDelay）。
+   * 只对文本对象有用，动作路径不拆（整个对象沿路径走）。省略表示整体播放
+   */
+  textUnit?: TextUnit;
+  /** 文本动画相邻两部分开始的间隔，毫秒。省略时按单位取默认值（DEFAULT_TEXT_DELAY） */
+  textDelay?: number;
+  /**
+   * 重复：一共播几次（2 到 MAX_REPEAT），或者一直重复到下一次单击（UNTIL_CLICK，下一次单击时停在播完一遍的样子）。
+   * 省略表示播一次
+   */
+  repeat?: number | typeof UNTIL_CLICK;
+}
+
+/** 重复到下一次单击 */
+export const UNTIL_CLICK = 'untilClick';
+export const MAX_REPEAT = 100;
+/** 文本动画相邻两部分开始的默认间隔，毫秒 */
+export const DEFAULT_TEXT_DELAY: Readonly<Record<TextUnit, number>> = { paragraph: 300, word: 120, char: 50 };
+/** 文本动画间隔的上限，毫秒 */
+export const MAX_TEXT_DELAY = 10000;
+
+/** 一条动画按什么拆文字：设了单位、而且不是动作路径时才拆（对象是不是文本由调用方看） */
+export function textUnitOf(animation: SlideAnimation): TextUnit | null {
+  if (!animation.textUnit) return null;
+  return getEffect(animation.effect)?.kind === 'motion' ? null : animation.textUnit;
+}
+
+/** 文本动画相邻两部分开始的间隔，毫秒 */
+export function textDelayOf(animation: SlideAnimation, unit: TextUnit): number {
+  const delay = animation.textDelay;
+  return delay !== undefined && Number.isFinite(delay)
+    ? Math.min(MAX_TEXT_DELAY, Math.max(0, delay))
+    : DEFAULT_TEXT_DELAY[unit];
+}
+
+const UNIT_ORDER: readonly TextUnit[] = ['paragraph', 'word', 'char'];
+
+/**
+ * 一个对象的动画里最细的拆法：文字要拆到这么细，粗一些的动画把几部分合成一组一起播。没有要拆的动画时返回 null
+ */
+export function finestTextUnit(animations: readonly SlideAnimation[], target: NodeId): TextUnit | null {
+  let finest = -1;
+  for (const animation of animations) {
+    if (animation.target !== target) continue;
+    const unit = textUnitOf(animation);
+    if (unit) finest = Math.max(finest, UNIT_ORDER.indexOf(unit));
+  }
+  return finest >= 0 ? UNIT_ORDER[finest]! : null;
+}
+
+/** 一条动画播几遍：loop 表示一直重复到下一次单击（排时间时按一遍算） */
+export function repeatOf(animation: SlideAnimation): { iterations: number; loop: boolean } {
+  const { repeat } = animation;
+  if (repeat === UNTIL_CLICK) return { iterations: 1, loop: true };
+  if (typeof repeat === 'number' && Number.isFinite(repeat)) {
+    return { iterations: Math.min(MAX_REPEAT, Math.max(1, Math.round(repeat))), loop: false };
+  }
+  return { iterations: 1, loop: false };
 }
 
 export const TRANSITION_EFFECTS = ['none', 'fade', 'push', 'zoom', 'smooth'] as const;
@@ -334,9 +394,16 @@ function shiftMove(frames: Keyframe[] | undefined, by: Point): Keyframe[] | unde
 export interface ScheduledAnimation {
   /** 作用的对象 */
   target: NodeId;
+  /** 文本动画：作用于对象里的哪一部分（TextPartBox.id）。省略表示整个对象 */
+  part?: string;
   /** 相对这一步开始的时刻，毫秒 */
   start: number;
+  /** 播一遍的时长 */
   duration: number;
+  /** 播几遍，省略表示一遍 */
+  iterations?: number;
+  /** 一直重复到下一次单击 */
+  loop?: boolean;
   easing: string;
   fx?: Keyframe[];
   move?: Keyframe[];
@@ -354,12 +421,26 @@ export interface SlideSchedule {
   steps: ScheduledAnimation[][];
   /** 进入这一页时应该先藏起来的对象：它们的第一条动画是进入效果 */
   hiddenAtStart: NodeId[];
+  /** 进入这一页时应该先藏起来的文字部分：对象的第一条动画是拆开播的进入效果 */
+  hiddenPartsAtStart: string[];
+}
+
+/** 文本对象拆开后的一部分（按这个对象的动画里最细的单位拆，见 finestTextUnit） */
+export interface TextPartBox {
+  id: string;
+  /** 幻灯片坐标里的外接矩形 */
+  box: Rect;
+  /** 属于第几段、第几个词：按粗一些的单位播的动画，同一段、同一个词的几部分一起播 */
+  paragraph: number;
+  word: number;
 }
 
 export interface ScheduleInput {
   slide: { width: number; height: number };
   /** 这一页上每个可以做动画的对象在幻灯片坐标里的外接矩形。不在这里面的对象，对应的动画会被忽略 */
   boxes: ReadonlyMap<NodeId, Rect>;
+  /** 拆开的文本对象的各部分，按先后排好。没有的对象不拆（textUnit 当作没设） */
+  parts?: ReadonlyMap<NodeId, readonly TextPartBox[]>;
 }
 
 /**
@@ -396,6 +477,7 @@ export function animationStep(
 export function scheduleAnimations(animations: readonly SlideAnimation[], input: ScheduleInput): SlideSchedule {
   const steps: ScheduledAnimation[][] = [[]];
   const hiddenAtStart: NodeId[] = [];
+  const hiddenPartsAtStart: string[] = [];
   const seen = new Set<NodeId>();
   /** 每个对象被前面的动作路径挪了多远 */
   const moved = new Map<NodeId, Point>();
@@ -413,40 +495,91 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
     const base: number = !previous ? 0 : animation.start === 'afterPrevious' ? previous.end : previous.start;
     const start: number = base + Math.max(0, animation.delay);
     const duration = def.instant ? 0 : Math.max(0, animation.duration);
+    // 瞬间完成的效果重复没有意义
+    const { iterations, loop } = def.instant ? { iterations: 1, loop: false } : repeatOf(animation);
     const offset = moved.get(animation.target) ?? { x: 0, y: 0 };
-    const frames = def.build({
-      box: { ...box, x: box.x + offset.x, y: box.y + offset.y },
-      slide: input.slide,
-      direction: animation.direction ?? 'left',
-      path: animation.path,
-      orient: animation.orient,
-    });
+    const build = (rect: Rect): EffectFrames =>
+      def.build({
+        box: { ...rect, x: rect.x + offset.x, y: rect.y + offset.y },
+        slide: input.slide,
+        direction: animation.direction ?? 'left',
+        path: animation.path,
+        orient: animation.orient,
+      });
     if (def.kind === 'motion' && animation.path) {
       const { end } = motionPathEnds(animation.path);
       moved.set(animation.target, { x: offset.x + end.x, y: offset.y + end.y });
     }
-
-    steps[steps.length - 1]!.push({
-      target: animation.target,
-      start,
+    const timing = {
       duration,
-      easing: frames.easing,
-      fx: frames.fx,
-      move: shiftMove(frames.move, offset),
+      ...(iterations > 1 ? { iterations } : {}),
+      ...(loop ? { loop: true } : {}),
       show: def.kind === 'entrance',
       hide: def.kind === 'exit',
-    });
-    previous = { start, end: start + duration };
+    };
+
+    const unit = textUnitOf(animation);
+    const parts = unit ? input.parts?.get(animation.target) : undefined;
+    let last = start;
+    if (unit && parts && parts.length > 0) {
+      // 拆开播：同一组（同一段、同一个词，逐字时每部分自己一组）的几部分一起播，效果按这一组的外框算，组与组错开
+      const delay = textDelayOf(animation, unit);
+      const groups = new Map<number, TextPartBox[]>();
+      parts.forEach((part, index) => {
+        const key = unit === 'paragraph' ? part.paragraph : unit === 'word' ? part.word : index;
+        const group = groups.get(key);
+        if (group) group.push(part);
+        else groups.set(key, [part]);
+      });
+      [...groups.values()].forEach((group, index) => {
+        const frames = build(unionRects(group.map((part) => part.box)));
+        const at = start + index * delay;
+        last = at;
+        for (const part of group) {
+          steps[steps.length - 1]!.push({
+            target: animation.target,
+            part: part.id,
+            start: at,
+            easing: frames.easing,
+            fx: frames.fx,
+            move: shiftMove(frames.move, offset),
+            ...timing,
+          });
+        }
+      });
+    } else {
+      const frames = build(box);
+      steps[steps.length - 1]!.push({
+        target: animation.target,
+        start,
+        easing: frames.easing,
+        fx: frames.fx,
+        move: shiftMove(frames.move, offset),
+        ...timing,
+      });
+    }
+    previous = { start, end: last + duration * iterations };
 
     if (!seen.has(animation.target)) {
       seen.add(animation.target);
-      if (def.kind === 'entrance') hiddenAtStart.push(animation.target);
+      if (def.kind === 'entrance') {
+        if (unit && parts && parts.length > 0) hiddenPartsAtStart.push(...parts.map((part) => part.id));
+        else hiddenAtStart.push(animation.target);
+      }
     }
   }
-  return { steps, hiddenAtStart };
+  return { steps, hiddenAtStart, hiddenPartsAtStart };
+}
+
+function unionRects(rects: readonly Rect[]): Rect {
+  const x = Math.min(...rects.map((r) => r.x));
+  const y = Math.min(...rects.map((r) => r.y));
+  const right = Math.max(...rects.map((r) => r.x + r.w));
+  const bottom = Math.max(...rects.map((r) => r.y + r.h));
+  return { x, y, w: right - x, h: bottom - y };
 }
 
 /** 一步动画从开始到全部播完要多久，毫秒 */
 export function stepDuration(step: readonly ScheduledAnimation[]): number {
-  return step.reduce((max, a) => Math.max(max, a.start + a.duration), 0);
+  return step.reduce((max, a) => Math.max(max, a.start + a.duration * (a.iterations ?? 1)), 0);
 }

@@ -7,6 +7,7 @@ import {
   removeAnimation,
   reverseAnimationPath,
   setTransition,
+  setSlideAdvance,
   updateAnimation,
 } from './animation';
 import {
@@ -149,6 +150,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(moveAnimation)
     .register(copyAnimationTo)
     .register(setTransition)
+    .register(setSlideAdvance)
     .register(reverseAnimationPath)
     .register(drawAnimationPath)
     .register(outlineStroke)

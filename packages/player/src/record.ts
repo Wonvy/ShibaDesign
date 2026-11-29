@@ -9,7 +9,8 @@ import type { PresentationData } from './types';
  * 和演示时屏幕上的一模一样——再把图层的图片按这些值画到画布上。
  * 所以录出来的和演示时看到的是同一套动画、同一套页面切换，包括"平滑"切换的配对和交叉淡化。
  *
- * 单击才开始的动画自动接上：一步播完、等 clickDelay 之后播下一步；一页的动画都播完，停 dwell 再翻页。
+ * 单击才开始的动画自动接上：一步播完、等 clickDelay 之后播下一步；一页的动画都播完，停 dwell 再翻页
+ * （这一页设了自动翻页时停它设的时间）。一直重复到单击的动画不算在播，等着的时候接着转。
  */
 
 type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -21,7 +22,7 @@ export interface RecordOptions {
   height: number;
   /** 每秒多少帧 */
   fps: number;
-  /** 一页的动画都播完以后停多久再翻页，毫秒；最后一页停这么久后结束 */
+  /** 一页的动画都播完以后停多久再翻页，毫秒；最后一页停这么久后结束。设了自动翻页（PlayerSlide.advance）的页按它的 */
   dwell: number;
   /** "单击时"开始的动画：上一步播完以后等多久自动开始，毫秒 */
   clickDelay: number;
@@ -50,9 +51,14 @@ export function estimateDuration(data: PresentationData, options: { dwell: numbe
     if (index > 0 && slide.transition.effect !== 'none') total += Math.max(0, slide.transition.duration);
     slide.steps.forEach((step, k) => {
       if (k > 0) total += options.clickDelay;
-      total += Math.max(0, ...step.map((animation) => animation.start + animation.duration));
+      total += Math.max(
+        0,
+        ...step.map(
+          (animation) => animation.start + animation.duration * (animation.loop ? 1 : animation.iterations || 1),
+        ),
+      );
     });
-    total += options.dwell;
+    total += dwellOf(slide, options.dwell);
   });
   return total;
 }
@@ -102,7 +108,7 @@ export async function recordPresentation(
       else {
         idleSince ??= time;
         const more = state.step + 1 < state.steps;
-        const wait = more ? options.clickDelay : options.dwell;
+        const wait = more ? options.clickDelay : dwellOf(data.slides[state.slide], options.dwell);
         if (time - idleSince + 1e-6 >= wait) {
           if (!more && state.slide + 1 >= state.slides) break;
           player.next();
@@ -117,6 +123,12 @@ export async function recordPresentation(
     host.remove();
   }
   return { frames: index, duration: index * step };
+}
+
+/** 一页播完以后停多久：设了自动翻页的按它的，否则用统一的 */
+function dwellOf(slide: PresentationData['slides'][number] | undefined, dwell: number): number {
+  const advance = slide?.advance;
+  return typeof advance === 'number' && advance >= 0 ? advance : dwell;
 }
 
 function makeCanvas(width: number, height: number): FrameCanvas {
@@ -226,6 +238,7 @@ function drawLayer(
   if (clip && (clip.w <= 0 || clip.h <= 0)) return;
   const alpha = unit(moverStyle.opacity) * unit(fxStyle.opacity);
 
+  const blend = blendOperation(moverStyle.mixBlendMode);
   for (const content of fx.querySelectorAll<HTMLElement>(':scope > [data-layer]')) {
     const image = images.get(content.dataset.layer ?? '');
     if (!image) continue;
@@ -241,8 +254,51 @@ function drawLayer(
       ctx.clip();
     }
     ctx.globalAlpha = opacity;
-    ctx.globalCompositeOperation = blendOperation(moverStyle.mixBlendMode);
+    ctx.globalCompositeOperation = blend;
     ctx.drawImage(image, 0, 0, w, h);
+    ctx.restore();
+  }
+
+  // 拆开播放的文字：每部分在图层的变换之上再乘自己的位置、平移（part）和效果（pfx），
+  // 整个图层的裁剪（擦除）和这一部分自己的裁剪都要算上
+  const parts = fx.querySelector<HTMLElement>(':scope > [data-shiba="parts"]');
+  if (!parts) return;
+  const partsStyle = getComputedStyle(parts);
+  if (partsStyle.visibility === 'hidden') return;
+  const partsAlpha = alpha * unit(partsStyle.opacity);
+  for (const part of parts.querySelectorAll<HTMLElement>(':scope > [data-shiba="part"]')) {
+    const partStyle = getComputedStyle(part);
+    if (partStyle.visibility === 'hidden' || partStyle.display === 'none') continue;
+    const pfx = part.querySelector<HTMLElement>(':scope > [data-shiba="pfx"]');
+    const content = pfx?.querySelector<HTMLElement>(':scope > [data-layer]');
+    const image = content ? images.get(content.dataset.layer ?? '') : undefined;
+    if (!pfx || !content || !image) continue;
+    const pfxStyle = getComputedStyle(pfx);
+    const pw = parseFloat(pfxStyle.width) || 0;
+    const ph = parseFloat(pfxStyle.height) || 0;
+    if (pw <= 0 || ph <= 0) continue;
+    const partClip = insetRect(pfxStyle.clipPath, pw, ph);
+    if (partClip && (partClip.w <= 0 || partClip.h <= 0)) continue;
+    const opacity =
+      partsAlpha * unit(partStyle.opacity) * unit(pfxStyle.opacity) * unit(getComputedStyle(content).opacity);
+    if (opacity <= 0) continue;
+    const partMatrix = matrix.multiply(elementMatrix(partStyle)).multiply(elementMatrix(pfxStyle));
+    ctx.save();
+    if (clip) {
+      setTransform(ctx, matrix);
+      ctx.beginPath();
+      ctx.rect(clip.x, clip.y, clip.w, clip.h);
+      ctx.clip();
+    }
+    setTransform(ctx, partMatrix);
+    if (partClip) {
+      ctx.beginPath();
+      ctx.rect(partClip.x, partClip.y, partClip.w, partClip.h);
+      ctx.clip();
+    }
+    ctx.globalAlpha = opacity;
+    ctx.globalCompositeOperation = blend;
+    ctx.drawImage(image, 0, 0, pw, ph);
     ctx.restore();
   }
 }

@@ -37,3 +37,37 @@ describe('录视频的时长估计', () => {
     expect(estimateDuration(data, { dwell: 1000, clickDelay: 500 })).toBe(800 + 500 + 1300 + 1000 + 600 + 1000);
   });
 });
+
+describe('重复和自动翻页', () => {
+  it('重复几遍算进时长，一直重复到单击的按一遍；设了自动翻页的页按它停留', () => {
+    const data: PresentationData = {
+      title: '',
+      slides: [
+        {
+          width: 1280,
+          height: 720,
+          background: '#fff',
+          layers: [],
+          // 500ms 播 3 遍到 1500；一直重复的从 200 开始按一遍算到 600
+          steps: [
+            [
+              { ...animation(0, 500), iterations: 3 },
+              { ...animation(200, 400), loop: true },
+            ],
+          ],
+          transition: { effect: 'none', duration: 0 },
+          advance: 2500,
+        },
+        {
+          width: 1280,
+          height: 720,
+          background: '#fff',
+          layers: [],
+          steps: [[]],
+          transition: { effect: 'none', duration: 0 },
+        },
+      ],
+    };
+    expect(estimateDuration(data, { dwell: 1000, clickDelay: 500 })).toBe(1500 + 2500 + 1000);
+  });
+});

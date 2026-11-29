@@ -81,7 +81,10 @@
       "hasAnimation": "有动画",
       "hidden": "已隐藏，演示时跳过",
       "insertAfter": "在后面新建一页",
-      "picked": "选中了 {{count}} 页"
+      "picked": "选中了 {{count}} 页",
+      "advance": "自动翻页",
+      "seconds": "秒",
+      "advanceHint": "这一页的动画都播完以后，停这么久自动翻到下一页（单击才开始的动画照样要单击）。导出视频时这一页也停这么久。"
     },
     "layers": {
       "empty": "这里还没有对象",
@@ -581,7 +584,10 @@
       "orient": "沿路径转向",
       "pathHint": "选中这个对象时，画布上会显示它的动作路径（绿色是起点，红色是终点），拖动锚点和控制柄修改。播完停在终点，后面的动画从那里接着走。",
       "drawPathHint": "从对象现在的位置开始画路径（已经有动作路径时从最后一条的终点开始）：单击加点，按住拖动拉出曲线，回车或点最后一个点结束，Esc 取消",
-      "drawPathNeedsOne": "画自定义路径时只能选中一个对象"
+      "drawPathNeedsOne": "画自定义路径时只能选中一个对象",
+      "textUnit": "文字",
+      "textDelay": "间隔（秒）",
+      "repeat": "重复"
     },
     "transition": {
       "label": "切换效果",
@@ -1511,6 +1517,17 @@
       "join": "连接两个端点",
       "close": "闭合路径",
       "delete": "删除锚点"
+    },
+    "textUnit": {
+      "whole": "整体",
+      "paragraph": "按段落",
+      "word": "按词",
+      "char": "逐字"
+    },
+    "repeat": {
+      "none": "不重复",
+      "times": "{{count}} 次",
+      "untilClick": "直到下次单击"
     }
   }
 }

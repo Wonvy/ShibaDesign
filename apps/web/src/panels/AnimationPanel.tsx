@@ -7,15 +7,20 @@ import {
   CUSTOM_MOTION_EFFECT,
   DEFAULT_TRANSITION,
   DIRECTIONS,
+  MAX_REPEAT,
+  TEXT_UNITS,
   TRANSITION_EFFECTS,
+  UNTIL_CLICK,
   getEffect,
   listEffects,
+  textDelayOf,
   type AnimationStart,
   type ArtboardNode,
   type Direction,
   type NodeId,
   type SlideAnimation,
   type SlideTransition,
+  type TextUnit,
   type TransitionEffect,
 } from '@shiba/core';
 import { setSlideNotes, slideLayerOf, type Editor } from '@shiba/editor';
@@ -28,6 +33,16 @@ import type { PanelProps } from './registry';
 
 const seconds = (ms: number): number => Math.round(ms / 10) / 100;
 const millis = (s: number): number => Math.round(Math.max(0, s) * 1000);
+
+/** 重复次数的选项；"1" 是不重复 */
+const REPEAT_CHOICES = ['1', '2', '3', '4', '5', '10', UNTIL_CLICK] as const;
+
+/** 下拉框里的值 → 重复的设置（不重复时去掉字段） */
+function parseRepeat(value: string): SlideAnimation['repeat'] {
+  if (value === UNTIL_CLICK) return UNTIL_CLICK;
+  const n = Math.min(MAX_REPEAT, Math.max(1, Math.round(Number(value))));
+  return n > 1 ? n : undefined;
+}
 
 /**
  * 下拉框：选一个效果，给选中的对象加一条动画。效果列表直接来自效果注册表。
@@ -214,6 +229,74 @@ export function AnimationList(props: {
                     </div>
                   </div>
                 )}
+                {target?.type === 'text' && def && def.kind !== 'motion' && (
+                  <div className="prop-row">
+                    <span className="prop-label">{t('animation.textUnit')}</span>
+                    <div className="prop-controls">
+                      <select
+                        className="select"
+                        aria-label={t('animation.textUnit')}
+                        value={animation.textUnit ?? ''}
+                        onChange={(e) => {
+                          const unit = (e.target.value || undefined) as TextUnit | undefined;
+                          // 换单位时间隔回到这个单位的默认值
+                          update(animation.id, { textUnit: unit, textDelay: undefined });
+                        }}
+                      >
+                        <option value="">{t('textUnit.whole')}</option>
+                        {TEXT_UNITS.map((unit) => (
+                          <option key={unit} value={unit}>
+                            {t(`textUnit.${unit}`)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+                {target?.type === 'text' && def && def.kind !== 'motion' && animation.textUnit && (
+                  <div className="prop-row">
+                    <span className="prop-label">{t('animation.textDelay')}</span>
+                    <div className="prop-controls">
+                      <NumberField
+                        label=""
+                        value={seconds(textDelayOf(animation, animation.textUnit))}
+                        min={0}
+                        max={10}
+                        onCommit={(v) => update(animation.id, { textDelay: millis(v) })}
+                      />
+                    </div>
+                  </div>
+                )}
+                {def && !def.instant && (
+                  <div className="prop-row">
+                    <span className="prop-label">{t('animation.repeat')}</span>
+                    <div className="prop-controls">
+                      <select
+                        className="select"
+                        aria-label={t('animation.repeat')}
+                        value={String(animation.repeat ?? 1)}
+                        onChange={(e) => update(animation.id, { repeat: parseRepeat(e.target.value) })}
+                      >
+                        {/* 文件里存的次数不在常用的几个里时也列出来 */}
+                        {[
+                          ...REPEAT_CHOICES,
+                          ...(typeof animation.repeat === 'number' &&
+                          !(REPEAT_CHOICES as readonly string[]).includes(String(animation.repeat))
+                            ? [String(animation.repeat)]
+                            : []),
+                        ].map((choice) => (
+                          <option key={choice} value={choice}>
+                            {choice === UNTIL_CLICK
+                              ? t('repeat.untilClick')
+                              : choice === '1'
+                                ? t('repeat.none')
+                                : t('repeat.times', { count: Number(choice) })}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
                 {def?.kind === 'motion' && (
                   <label className="check-row">
                     <input
@@ -324,12 +407,19 @@ export function SlideNotes({ editor, slide }: { editor: Editor; slide: ArtboardN
   );
 }
 
-/** 没有选中任何对象时显示的幻灯片设置：这一页的切换效果、演讲者备注，以及完整的动画列表 */
+/** 刚打开自动翻页时停几秒 */
+const DEFAULT_ADVANCE = 5000;
+
+/** 没有选中任何对象时显示的幻灯片设置：这一页的切换效果、自动翻页、演讲者备注，以及完整的动画列表 */
 export function SlidePanel({ editor, slide }: { editor: Editor; slide: ArtboardNode }): ReactNode {
   const { t } = useTranslation();
   const transition = slide.deck?.transition ?? DEFAULT_TRANSITION;
   const set = (patch: Partial<SlideTransition>): void => {
     editor.commands.run('slide.setTransition', { slideId: slide.id, transition: { ...transition, ...patch } });
+  };
+  const advance = slide.deck?.advance;
+  const setAdvance = (value: number | null): void => {
+    editor.commands.run('slide.setAdvance', { slideId: slide.id, advance: value });
   };
 
   return (
@@ -389,6 +479,30 @@ export function SlidePanel({ editor, slide }: { editor: Editor; slide: ArtboardN
           )}
         </div>
         {transition.effect === 'smooth' && <p className="menu-hint smooth-hint">{t('transition.smoothHint')}</p>}
+        <div className="appearance slide-advance">
+          <div className="prop-row">
+            <span className="prop-label">{t('slide.advance')}</span>
+            <div className="prop-controls">
+              <input
+                type="checkbox"
+                className="advance-check"
+                aria-label={t('slide.advance')}
+                checked={advance !== undefined}
+                onChange={(e) => setAdvance(e.target.checked ? DEFAULT_ADVANCE : null)}
+              />
+              <NumberField
+                label=""
+                value={seconds(advance ?? DEFAULT_ADVANCE)}
+                min={0}
+                max={3600}
+                suffix={t('slide.seconds')}
+                disabled={advance === undefined}
+                onCommit={(v) => setAdvance(millis(v))}
+              />
+            </div>
+          </div>
+        </div>
+        <p className="menu-hint smooth-hint">{t('slide.advanceHint')}</p>
       </Section>
       <Section title={t('presenterView.notes')}>
         <SlideNotes key={slide.id} editor={editor} slide={slide} />

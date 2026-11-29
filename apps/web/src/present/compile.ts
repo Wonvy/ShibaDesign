@@ -1,25 +1,36 @@
 import {
   clickInteraction,
+  finestTextUnit,
+  invert,
   isSafeLinkUrl,
   multiply,
   scheduleAnimations,
-  slides,
   gradientCss,
   toCssColor,
   transformRect,
   translation,
+  type Keyframe,
+  type Matrix,
   type NodeId,
   type Rect,
   type SceneNode,
+  type SlideAnimation,
+  type TextNode,
+  type TextPartBox,
 } from '@shiba/core';
-import { playableSlides, type Editor } from '@shiba/editor';
-import type { PlayerLayer, PlayerLink, PlayerSlide, PresentationData } from '@shiba/player';
+import { playableSlides, textAnimationParts, type Editor } from '@shiba/editor';
+import type { PlayerLayer, PlayerLink, PlayerPart, PlayerSlide, PresentationData } from '@shiba/player';
+import type { SvgLayers } from '@shiba/renderer/svg';
 
 /**
  * 把文档里的幻灯片"编译"成播放器能直接播的数据：
  * 每一页上的每个对象写成一段 SVG（和导出 SVG 是同一套代码）：矢量，放大播放也清晰，文字是真正的文字，
  * 可以选中、复制、搜索；用到的字体做成子集，所有图层共用一份。写不成 SVG 的对象退回渲染成图片。
  * 动画列表排成带时刻和关键帧的步骤。
+ *
+ * 文本动画（按段落、词、逐字）：文本对象拆成几部分，放在同一个图层里（PlayerLayer.parts），每部分只写自己那几个字
+ * （SvgLayers.textPart）。导出视频时图层是图片，各部分写成轮廓的 SVG 当图片用（不要字体，能画到画布上）。
+ * 拆不了的文字（按原文件字形显示的、画成图片的、太长的）整体播放。
  */
 
 export interface CompiledPresentation {
@@ -135,6 +146,16 @@ export async function compilePresentation(
           ),
         );
 
+  // 要拆开播放的文本：图层是 SVG 时用同一份，是图片时另外写一份轮廓
+  const splitIds = visibleSlides.flatMap((slide) =>
+    store
+      .children(slide.id)
+      .filter((node) => node.visible && node.type === 'text' && finestTextUnit(slide.deck?.animations ?? [], node.id))
+      .map((node) => node.id),
+  );
+  const partsSvg: SvgLayers | null =
+    splitIds.length === 0 ? null : (svg ?? (await editor.svgLayers(splitIds, 'outline')));
+
   const compiled: PlayerSlide[] = [];
   const slideIds: NodeId[] = [];
   // 原型的热区指向第几页：按实际播放的页数
@@ -144,8 +165,21 @@ export async function compilePresentation(
     for (const slide of visibleSlides) {
       const layers: PlayerLayer[] = [];
       const boxes = new Map<NodeId, Rect>();
+      const animations = slide.deck?.animations ?? [];
+      const parts = new Map<NodeId, TextPartBox[]>();
+      /** 拆开的文本：本地坐标 → 幻灯片的变换的逆（只要线性部分），部分的平移要换到图层里 */
+      const inverses = new Map<NodeId, Matrix>();
       for (const node of store.children(slide.id)) {
         if (!node.visible) continue;
+        const split = node.type === 'text' && partsSvg ? splitText(editor, node, animations, partsSvg, options) : null;
+        if (split) {
+          layers.push(split.layer);
+          parts.set(node.id, split.boxes);
+          boxes.set(node.id, transformRect(node.transform, editor.geometry.localBounds(node)));
+          const inverse = invert(node.transform);
+          if (inverse) inverses.set(node.id, inverse);
+          continue;
+        }
         let content: { svg?: string; src?: string; box: Rect } | null = null;
         try {
           content = svg?.layer(node.id) ?? null;
@@ -175,9 +209,13 @@ export async function compilePresentation(
       }
 
       const [width, height] = slide.size;
-      const schedule = scheduleAnimations(slide.deck?.animations ?? [], { slide: { width, height }, boxes });
+      const schedule = scheduleAnimations(animations, { slide: { width, height }, boxes, parts });
       const hidden = new Set(schedule.hiddenAtStart);
-      for (const layer of layers) layer.hidden = hidden.has(layer.id);
+      const hiddenParts = new Set(schedule.hiddenPartsAtStart);
+      for (const layer of layers) {
+        layer.hidden = hidden.has(layer.id);
+        for (const part of layer.parts ?? []) part.hidden = hiddenParts.has(part.id);
+      }
 
       slideIds.push(slide.id);
       const links = prototypeLinks(editor, slide.id, slideIndex);
@@ -191,17 +229,109 @@ export async function compilePresentation(
             ? gradientCss(slide.fill, width, height)
             : toCssColor(slide.fill.color),
         layers,
-        steps: schedule.steps.map((step) => step.map(({ target, ...rest }) => ({ layer: target, ...rest }))),
+        steps: schedule.steps.map((step) =>
+          step.map(({ target, part, move, ...rest }) => {
+            // 部分的平移在图层里面做：幻灯片坐标里的位移换算到文本的本地坐标（文本转过、缩放过时方向才对）
+            const inverse = part ? inverses.get(target) : undefined;
+            return {
+              layer: target,
+              ...(part ? { part } : {}),
+              ...(move ? { move: inverse ? localMove(move, inverse) : move } : {}),
+              ...rest,
+            };
+          }),
+        ),
         transition: slide.deck?.transition ?? { effect: 'none', duration: 0 },
+        ...(slide.deck?.advance !== undefined ? { advance: slide.deck.advance } : {}),
       });
     }
     fonts = svg?.fontCss() ?? '';
   } finally {
     svg?.dispose();
+    if (partsSvg && partsSvg !== svg) partsSvg.dispose();
   }
   return {
     data: { title, slides: compiled, fonts: fonts || undefined },
     slideIds,
     dispose: () => urls.forEach((url) => URL.revokeObjectURL(url)),
   };
+}
+
+/**
+ * 把一个文本拆成文本动画要的几部分：按这一页的动画里最细的单位拆，每部分只写自己的字。
+ * 图层的盒子是各部分外框的并集；拆不了时返回 null（整体播放）
+ */
+function splitText(
+  editor: Editor,
+  node: TextNode,
+  animations: readonly SlideAnimation[],
+  svg: SvgLayers,
+  options: CompileOptions,
+): { layer: PlayerLayer; boxes: TextPartBox[] } | null {
+  const unit = finestTextUnit(animations, node.id);
+  const pieces = unit ? textAnimationParts(editor, node, unit) : null;
+  if (!pieces) return null;
+  const contents = pieces.map((piece) => svg.textPart(node.id, piece.start, piece.end, piece.box));
+  if (contents.some((content) => content === null)) return null;
+  const x = Math.min(...pieces.map((p) => p.box.x));
+  const y = Math.min(...pieces.map((p) => p.box.y));
+  const box = {
+    x,
+    y,
+    w: Math.max(...pieces.map((p) => p.box.x + p.box.w)) - x,
+    h: Math.max(...pieces.map((p) => p.box.y + p.box.h)) - y,
+  };
+  const scale = options.scale ?? SNAPSHOT_SCALE;
+  const parts: PlayerPart[] = pieces.map((piece, i) => {
+    const id = `${node.id}~${i}`;
+    const content = contents[i]!;
+    const common = {
+      id,
+      x: piece.box.x - box.x,
+      y: piece.box.y - box.y,
+      width: piece.box.w,
+      height: piece.box.h,
+      hidden: false,
+    };
+    if (options.layers !== 'png') return { ...common, svg: content };
+    // 当图片用：id 的占位符换成普通的字（单独一张图，不会和别的冲突），写明像素大小，画到画布上时按这个清晰度
+    const sized = content
+      .split('\u0001')
+      .join('p')
+      .replace('width="100%"', `width="${Math.ceil(piece.box.w * scale)}"`)
+      .replace('height="100%"', `height="${Math.ceil(piece.box.h * scale)}"`);
+    return { ...common, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sized)}` };
+  });
+  const m = multiply(node.transform, translation(box.x, box.y));
+  return {
+    layer: {
+      id: node.id,
+      key: node.lineageId,
+      width: box.w,
+      height: box.h,
+      matrix: [m[0], m[1], m[2], m[3], m[4], m[5]],
+      blend: node.blendMode,
+      hidden: false,
+      parts,
+    },
+    boxes: pieces.map((piece, i) => ({
+      id: parts[i]!.id,
+      box: transformRect(node.transform, piece.box),
+      paragraph: piece.paragraph,
+      word: piece.word,
+    })),
+  };
+}
+
+/** 平移关键帧里的位移（幻灯片坐标）换算到本地坐标：只用变换的线性部分 */
+function localMove(frames: readonly Keyframe[], inverse: Matrix): Keyframe[] {
+  return frames.map((frame) => {
+    const match = typeof frame.translate === 'string' ? /^(\S+)px (\S+)px$/.exec(frame.translate) : null;
+    if (!match) return frame;
+    const dx = Number(match[1]);
+    const dy = Number(match[2]);
+    const x = inverse[0] * dx + inverse[2] * dy;
+    const y = inverse[1] * dx + inverse[3] * dy;
+    return { ...frame, translate: `${Math.round(x * 100) / 100}px ${Math.round(y * 100) / 100}px` };
+  });
 }

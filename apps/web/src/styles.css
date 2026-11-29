@@ -991,6 +991,17 @@ button {
   margin: 8px 0 0;
 }
 
+/* 幻灯片面板的自动翻页：勾选框和秒数在一行 */
+.slide-advance {
+  margin-top: 8px;
+}
+
+.advance-check {
+  margin: 0 6px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+
 .frozen-hint,
 .text-scope {
   grid-column: 1 / -1;
