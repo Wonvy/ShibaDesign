@@ -13,6 +13,8 @@ export interface DockPanelDef {
   defaultPlace: { zone: ZoneId } | 'float';
   /** 浮动时的默认大小 */
   floatSize?: { w: number; h: number };
+  /** 停靠区收起成图标条时的图标；没给时用通用的面板图标 */
+  icon?: ComponentType<{ size?: number }>;
 }
 
 const panels = new Map<string, DockPanelDef>();

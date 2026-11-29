@@ -40,6 +40,14 @@ export interface SpacingMark {
   at: number;
 }
 
+/** 拖动时画在覆盖层上的吸附提示：参考线、间距标记，以及点吸附对上的点 */
+export interface SnapFeedback {
+  lines: readonly GuideLine[];
+  spacing: readonly SpacingMark[];
+  /** 吸到锚点、中点、路径上的点时，在那个点上画一个小方块 */
+  points?: readonly Point[];
+}
+
 export interface SnapResult {
   dx: number;
   dy: number;
@@ -291,6 +299,140 @@ export function snapPoint(
   if (xHit) lines.push(linesFor(targets, 'x', xHit.value, dot));
   if (yHit) lines.push(linesFor(targets, 'y', yHit.value, dot));
   return { point: { x, y }, lines };
+}
+
+/**
+ * 一个方向上吸一个值（缩放转过角度的对象时，吸它外接框正在动的那条边）：对上了返回要挪多少和参考线，
+ * moved 是挪过之后的外接框（画参考线用）
+ */
+export function snapValue(
+  targets: SnapTargets,
+  axis: 'x' | 'y',
+  value: number,
+  threshold: number,
+  moved: Rect,
+): { delta: number; line: GuideLine } | null {
+  const hit = snapAxis(axis === 'x' ? targets.xs : targets.ys, [value], threshold);
+  if (!hit) return null;
+  const shifted = axis === 'x' ? { ...moved, x: moved.x + hit.delta } : { ...moved, y: moved.y + hit.delta };
+  return { delta: hit.delta, line: linesFor(targets, axis, hit.value, shifted) };
+}
+
+/**
+ * 等尺寸：缩放时宽（axis 'x'）或高和附近某个对象的差在阈值以内，就吸成一样大。返回要加多少，
+ * 以及标记：正在缩放的对象和每个一样大的对象下面（右边）各画一段带数字的线，数字一样就看得出是一样大。
+ * moved 是缩放到 size + delta 之后的外框，offset 是标记离开对象多远（世界单位）
+ */
+export function snapSize(
+  targets: SnapTargets,
+  axis: 'x' | 'y',
+  size: number,
+  threshold: number,
+  moved: (delta: number) => Rect,
+  offset: number,
+): { delta: number; marks: SpacingMark[] } | null {
+  let best: number | null = null;
+  for (const rect of targets.boxes) {
+    const other = axis === 'x' ? rect.w : rect.h;
+    if (other <= 0) continue;
+    const delta = other - size;
+    if (Math.abs(delta) <= threshold && (best === null || Math.abs(delta) < Math.abs(best))) best = delta;
+  }
+  if (best === null) return null;
+  const target = size + best;
+  const same = targets.boxes.filter((rect) => Math.abs((axis === 'x' ? rect.w : rect.h) - target) < 0.01);
+  const mark = (rect: Rect): SpacingMark =>
+    axis === 'x'
+      ? { axis: 'x', start: rect.x, end: rect.x + rect.w, at: rect.y + rect.h + offset }
+      : { axis: 'y', start: rect.y, end: rect.y + rect.h, at: rect.x + rect.w + offset };
+  return { delta: best, marks: [mark(moved(best)), ...same.map(mark)] };
+}
+
+/** 一段三次贝塞尔曲线（世界坐标）：起点、两个控制点、终点。直线段的控制点和两头重合 */
+export interface Cubic {
+  a: Point;
+  c1: Point;
+  c2: Point;
+  b: Point;
+}
+
+/** 钢笔、直接选择工具的点吸附的候选：锚点、线段中点（point），以及路径本身（curves，吸到线上最近的点） */
+export interface PointTargets {
+  points: Point[];
+  curves: Cubic[];
+}
+
+function cubicAt(c: Cubic, t: number): Point {
+  const u = 1 - t;
+  const a = u * u * u;
+  const b = 3 * u * u * t;
+  const d = 3 * u * t * t;
+  const e = t * t * t;
+  return { x: a * c.a.x + b * c.c1.x + d * c.c2.x + e * c.b.x, y: a * c.a.y + b * c.c1.y + d * c.c2.y + e * c.b.y };
+}
+
+/** 曲线上离 p 最近的点：先粗取 24 个点，再在最近的那一小段里二分细找 */
+function nearestOnCubic(c: Cubic, p: Point): { point: Point; distance: number } {
+  const SAMPLES = 24;
+  const dist = (t: number): number => {
+    const q = cubicAt(c, t);
+    return Math.hypot(q.x - p.x, q.y - p.y);
+  };
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i <= SAMPLES; i++) {
+    const d = dist(i / SAMPLES);
+    if (d < bestD) {
+      bestD = d;
+      best = i / SAMPLES;
+    }
+  }
+  let lo = Math.max(0, best - 1 / SAMPLES);
+  let hi = Math.min(1, best + 1 / SAMPLES);
+  for (let k = 0; k < 24; k++) {
+    const m1 = lo + (hi - lo) / 3;
+    const m2 = hi - (hi - lo) / 3;
+    if (dist(m1) < dist(m2)) hi = m2;
+    else lo = m1;
+  }
+  const t = (lo + hi) / 2;
+  return { point: cubicAt(c, t), distance: dist(t) };
+}
+
+/**
+ * 点吸附（钢笔放锚点、直接选择工具拖锚点）：先吸附近的锚点和线段中点，没有的话吸到附近路径上最近的点。
+ * 对上时返回吸过去的点；都不在阈值以内时返回 null，调用方再按边和中线吸（snapPoint）
+ */
+export function snapToPoints(
+  targets: PointTargets,
+  point: Point,
+  threshold: number,
+): { point: Point; kind: 'point' | 'curve' } | null {
+  let best: Point | null = null;
+  let bestD = threshold;
+  for (const p of targets.points) {
+    const d = Math.hypot(p.x - point.x, p.y - point.y);
+    if (d <= bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  if (best) return { point: best, kind: 'point' };
+  let onCurve: Point | null = null;
+  bestD = threshold;
+  for (const c of targets.curves) {
+    // 控制多边形的外框（加上阈值）不包住这个点时不可能近，跳过
+    const xs = [c.a.x, c.c1.x, c.c2.x, c.b.x];
+    const ys = [c.a.y, c.c1.y, c.c2.y, c.b.y];
+    if (point.x < Math.min(...xs) - threshold || point.x > Math.max(...xs) + threshold) continue;
+    if (point.y < Math.min(...ys) - threshold || point.y > Math.max(...ys) + threshold) continue;
+    const hit = nearestOnCubic(c, point);
+    if (hit.distance <= bestD) {
+      bestD = hit.distance;
+      onCurve = hit.point;
+    }
+  }
+  return onCurve ? { point: onCurve, kind: 'curve' } : null;
 }
 
 /**

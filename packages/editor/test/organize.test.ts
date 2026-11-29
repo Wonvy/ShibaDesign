@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   createNode,
   rgba,
+  slideSections,
   slides,
   solid,
   translation,
@@ -111,6 +112,49 @@ describe('幻灯片条里拖动、隐藏', () => {
     const data = s.store.toJSON() as unknown as { nodes: Record<string, { deck: Record<string, unknown> }> };
     data.nodes[b]!.deck.skip = 'yes';
     expect(() => validateDocument(data)).toThrow();
+  });
+
+  it('分节：从某一页开始新的一节、改名、去掉；复制那一页不再开一节；文件校验', () => {
+    const s = scene(ck, []);
+    const b = addBoard(s, 1200);
+    const c = addBoard(s, 2400);
+    expect(slideSections(slides(s.store))).toEqual([]);
+    s.editor.commands.run('slide.setSection', { slideId: b, name: '  第二部分  ' });
+    const sections = slideSections(slides(s.store));
+    expect(sections.map((x) => [x.name, x.slides.map((n) => n.id)])).toEqual([
+      [null, [s.board]],
+      ['第二部分', [b, c]],
+    ]);
+    // 复制节的开头那一页：副本接在这一节里
+    s.editor.commands.run('artboard.duplicate', b);
+    expect(slideSections(slides(s.store)).map((x) => x.slides.length)).toEqual([1, 3]);
+    s.store.undo();
+    s.editor.commands.run('slide.setSection', { slideId: b, name: null });
+    expect(slideSections(slides(s.store))).toEqual([]);
+    s.store.undo();
+    expect((s.store.get(b) as ArtboardNode).deck!.section).toBe('第二部分');
+
+    const data = s.store.toJSON() as unknown as { nodes: Record<string, { deck: Record<string, unknown> }> };
+    data.nodes[b]!.deck.section = 'x'.repeat(101);
+    expect(() => validateDocument(data)).toThrow();
+  });
+
+  it('几页一起设切换效果，一步撤销', () => {
+    const s = scene(ck, []);
+    const b = addBoard(s, 1200);
+    s.editor.commands.run('slide.setTransition', {
+      slideIds: [s.board, b],
+      transition: { effect: 'fade', duration: 400 },
+    });
+    expect([s.board, b].map((id) => (s.store.get(id) as ArtboardNode).deck!.transition?.effect)).toEqual([
+      'fade',
+      'fade',
+    ]);
+    s.store.undo();
+    expect([s.board, b].map((id) => (s.store.get(id) as ArtboardNode).deck!.transition)).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 });
 

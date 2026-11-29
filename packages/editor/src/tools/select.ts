@@ -48,7 +48,7 @@ import {
 } from '../layout-handles';
 import { hitSpacingHandle, setHoveredSpacingHandle, spacingDeltas, type SelectionSpacing } from '../spacing-handles';
 import { drawPill, formatNumber } from '../overlay-guides';
-import { snapMove, snapPoint, type SnapTargets } from '../snap';
+import { snapMove, snapPoint, snapSize, snapValue, type GuideLine, type SnapTargets, type SpacingMark } from '../snap';
 import type { PointerInfo } from '../types';
 import type { Editor, LayoutDragPreview } from '../editor';
 import {
@@ -130,10 +130,16 @@ type Drag =
       id: NodeId;
       box: Rect;
       toLocal: Matrix;
+      /** 本地坐标 → 世界坐标 */
+      world: Matrix;
       originals: Map<NodeId, SceneNode>;
       key: string;
-      /** 对象没转过角度时才吸附（转过的对象沿自己的方向缩放，边不和画布对齐） */
       targets: SnapTargets | null;
+      /**
+       * 对象没转过角度：拖的那条边直接吸，宽高也能吸成和别的对象一样大。转过角度的对象沿自己的方向缩放，
+       * 边不和画布对齐，改成吸它转过之后的外接框正在动的那条边
+       */
+      axisAligned: boolean;
     }
   // 多选：缩放整体的外接矩形
   | {
@@ -372,9 +378,11 @@ export function createSelectTool(): Tool {
         id: frame.single.id,
         box: frame.single.box,
         toLocal,
+        world: m,
         originals,
         key: editor.newMergeKey('resize'),
-        targets: axisAligned ? editor.snapTargets(ids) : null,
+        targets: editor.snapTargets(ids),
+        axisAligned,
       };
     } else {
       drag = {
@@ -697,12 +705,24 @@ export function createSelectTool(): Tool {
       }
 
       if (drag.kind === 'resize-local') {
-        const { id, box, originals, key } = drag;
-        const pointer = snapResizePointer(editor, drag.targets, drag.handle, e);
-        const [lx, ly] = applyToPoint(drag.toLocal, pointer.x, pointer.y);
+        const { id, box, originals, key, handle, world } = drag;
         // 拖过对边时翻转（画板不翻，在对边停住）
         const flip = store.get(id)?.type !== 'artboard';
-        const next = resizeBounds(box, drag.handle, { x: lx, y: ly }, e.shift, e.alt, flip);
+        const resized = (p: Point): Rect => resizeBounds(box, handle, p, e.shift, e.alt, flip);
+        let local: Point;
+        if (drag.axisAligned) {
+          const snapped = snapResizePointer(editor, drag.targets, handle, e);
+          const [lx, ly] = applyToPoint(drag.toLocal, snapped.point.x, snapped.point.y);
+          local = snapResizeSize(editor, drag.targets, handle, e, { x: lx, y: ly }, snapped, (p) =>
+            transformRect(world, resized(p)),
+          );
+        } else {
+          const [lx, ly] = applyToPoint(drag.toLocal, e.world.x, e.world.y);
+          local = snapRotatedResize(editor, drag.targets, handle, e, { x: lx, y: ly }, (p) =>
+            transformRect(world, resized(p)),
+          );
+        }
+        const next = resized(local);
         // 按住 ⌘：画框、画板里的东西不按约束跟着变
         const mode = e.mod ? 'fixed' : 'constraints';
         store.transact('resize', (tx) => resizeLocal(tx, store, originals, id, box, next, mode), { mergeKey: key });
@@ -710,10 +730,12 @@ export function createSelectTool(): Tool {
       }
 
       if (drag.kind === 'resize-world') {
-        const { ids, originals, from, key } = drag;
-        const pointer = snapResizePointer(editor, drag.targets, drag.handle, e);
+        const { ids, originals, from, key, handle } = drag;
+        const snapped = snapResizePointer(editor, drag.targets, handle, e);
         const flip = ids.every((id) => store.get(id)?.type !== 'artboard');
-        const to = resizeBounds(from, drag.handle, pointer, e.shift, e.alt, flip);
+        const resized = (p: Point): Rect => resizeBounds(from, handle, p, e.shift, e.alt, flip);
+        const pointer = snapResizeSize(editor, drag.targets, handle, e, snapped.point, snapped, resized);
+        const to = resized(pointer);
         const mode = e.mod ? 'fixed' : 'constraints';
         store.transact('resize', (tx) => resizeInWorld(tx, store, originals, ids, from, to, mode), {
           mergeKey: key,
@@ -1025,16 +1047,132 @@ function updateLayoutPreview(editor: Editor, touched: Set<NodeId>, moving: Reado
   editor.store.transact('move', (tx) => layoutFrames(editor, tx, touched), { mergeKey: key });
 }
 
-/** 缩放时吸附拖动的那条边：拖右边的控制柄只吸 x，拖角吸两个方向；按着 ⌘ 时不吸 */
-function snapResizePointer(editor: Editor, targets: SnapTargets | null, handle: Handle, e: PointerInfo): Point {
+/** 缩放时吸附拖动的那条边：拖右边的控制柄只吸 x，拖角吸两个方向；按着 ⌘ 时不吸。返回吸过的点和哪个方向对上了 */
+function snapResizePointer(
+  editor: Editor,
+  targets: SnapTargets | null,
+  handle: Handle,
+  e: PointerInfo,
+): { point: Point; lines: GuideLine[]; x: boolean; y: boolean } {
   if (!targets || !editor.snapping || e.mod) {
     editor.setSnapFeedback(null);
-    return e.world;
+    return { point: e.world, lines: [], x: false, y: false };
   }
   const axes = { x: handle.includes('e') || handle.includes('w'), y: handle.includes('n') || handle.includes('s') };
   const hit = snapPoint(targets, e.world, { threshold: editor.snapThreshold, axes, pixels: editor.view.snapPixels });
   editor.setSnapFeedback({ lines: hit.lines, spacing: [] });
-  return hit.point;
+  return {
+    point: hit.point,
+    lines: hit.lines,
+    x: hit.lines.some((l) => l.axis === 'x'),
+    y: hit.lines.some((l) => l.axis === 'y'),
+  };
+}
+
+/**
+ * 等尺寸吸附（Figma 的做法）：缩放到宽或高和附近某个对象差不多时吸成一样大，两个对象下面（右边）各标一段带数字的线。
+ * pointer 是在 box 的坐标系里（多选时是世界坐标，单个对象时是它的本地坐标），worldBox 把按 pointer 缩放出来的框换到世界坐标。
+ * 这个方向上边已经对上了别的东西、按着 Shift 等比、⌘ 暂停吸附时不吸
+ */
+function snapResizeSize(
+  editor: Editor,
+  targets: SnapTargets | null,
+  handle: Handle,
+  e: PointerInfo,
+  pointer: Point,
+  snapped: { lines: GuideLine[]; x: boolean; y: boolean },
+  worldBox: (p: Point) => Rect,
+): Point {
+  if (!targets || !editor.snapping || e.mod || e.shift) return pointer;
+  let out = pointer;
+  const marks: SpacingMark[] = [];
+  const offset = 12 / editor.camera.zoom;
+  for (const axis of ['x', 'y'] as const) {
+    const sign =
+      axis === 'x'
+        ? handle.includes('e')
+          ? 1
+          : handle.includes('w')
+            ? -1
+            : 0
+        : handle.includes('s')
+          ? 1
+          : handle.includes('n')
+            ? -1
+            : 0;
+    if (sign === 0 || snapped[axis]) continue;
+    // 世界坐标里的大小随 pointer 怎么变：往外挪一个单位看看（本地坐标可能有缩放）
+    const base = worldBox(out);
+    const nudged = worldBox(axis === 'x' ? { x: out.x + sign, y: out.y } : { x: out.x, y: out.y + sign });
+    const size = axis === 'x' ? base.w : base.h;
+    const rate = (axis === 'x' ? nudged.w : nudged.h) - size;
+    if (Math.abs(rate) < 1e-9) continue;
+    const current = out;
+    const hit = snapSize(
+      targets,
+      axis,
+      size,
+      editor.snapThreshold,
+      (d) => {
+        const step = (d / rate) * sign;
+        return worldBox(axis === 'x' ? { x: current.x + step, y: current.y } : { x: current.x, y: current.y + step });
+      },
+      offset,
+    );
+    if (!hit) continue;
+    const step = (hit.delta / rate) * sign;
+    out = axis === 'x' ? { x: out.x + step, y: out.y } : { x: out.x, y: out.y + step };
+    marks.push(...hit.marks);
+  }
+  if (marks.length > 0) editor.setSnapFeedback({ lines: snapped.lines, spacing: marks });
+  return out;
+}
+
+/**
+ * 转过角度的单个对象缩放：吸它转过之后的外接框正在动的那条边（世界坐标里的左右、上下）。pointer 是本地坐标；
+ * 外接框的边随 pointer 怎么变是按往外挪一个单位量出来的，对上时按这个比例把 pointer 挪过去。按着 ⌘ 时不吸
+ */
+function snapRotatedResize(
+  editor: Editor,
+  targets: SnapTargets | null,
+  handle: Handle,
+  e: PointerInfo,
+  pointer: Point,
+  worldBox: (p: Point) => Rect,
+): Point {
+  if (!targets || !editor.snapping || e.mod) {
+    editor.setSnapFeedback(null);
+    return pointer;
+  }
+  const moves = { x: handle.includes('e') || handle.includes('w'), y: handle.includes('n') || handle.includes('s') };
+  let out = pointer;
+  const lines: GuideLine[] = [];
+  for (const axis of ['x', 'y'] as const) {
+    const box = worldBox(out);
+    // 正在动的是外接框的哪条边：本地坐标往外挪一点，看哪条边跟着变
+    const sides = (r: Rect): [number, number] => (axis === 'x' ? [r.x, r.x + r.w] : [r.y, r.y + r.h]);
+    let best: { delta: number; line: GuideLine; local: 'x' | 'y'; rate: number } | null = null;
+    for (const local of ['x', 'y'] as const) {
+      if (!moves[local]) continue;
+      const nudged = worldBox(local === 'x' ? { x: out.x + 1, y: out.y } : { x: out.x, y: out.y + 1 });
+      const [a0, b0] = sides(box);
+      const [a1, b1] = sides(nudged);
+      for (const [value, rate] of [
+        [a0, a1 - a0],
+        [b0, b1 - b0],
+      ] as const) {
+        if (Math.abs(rate) < 1e-6) continue;
+        const hit = snapValue(targets, axis, value, editor.snapThreshold, box);
+        if (hit && (!best || Math.abs(hit.delta) < Math.abs(best.delta))) best = { ...hit, local, rate };
+      }
+    }
+    if (!best) continue;
+    const step = best.delta / best.rate;
+    out = best.local === 'x' ? { x: out.x + step, y: out.y } : { x: out.x, y: out.y + step };
+    lines.push(best.line);
+  }
+  editor.setSnapFeedback(lines.length > 0 ? { lines, spacing: [] } : null);
+  return out;
 }
 
 /** 拖动副本用的"原件"：副本刚复制出来时和原件重合，按原件的变换算位移（复制出来的画板放在别处，也拉回来跟着走） */

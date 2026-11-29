@@ -553,21 +553,29 @@ export async function exportHtml(editor: Editor): Promise<void> {
 }
 
 /** 导出全部画板时的顺序：先是幻灯片（按播放顺序），再是其余的画板 */
-function exportOrder(store: DocStore): NodeId[] {
-  const ordered = slides(store).map((board) => board.id);
+function exportOrder(store: DocStore, skipHidden = false): NodeId[] {
+  const ordered = slides(store)
+    .filter((board) => !skipHidden || !board.deck?.skip)
+    .map((board) => board.id);
   const rest = artboards(store)
-    .map((board) => board.id)
-    .filter((id) => !ordered.includes(id));
+    .filter((board) => board.deck === null)
+    .map((board) => board.id);
   return [...ordered, ...rest];
+}
+
+/** 文档里有没有隐藏的幻灯片（文件菜单里这时多一项"导出 PDF（不含隐藏的幻灯片）"） */
+export function hasHiddenSlides(store: DocStore): boolean {
+  return slides(store).some((board) => board.deck?.skip === true);
 }
 
 /**
  * 导出 PDF：每个画板一页，图形是矢量，文字可以搜索和复制。
  * 能直接写文件的浏览器先选好保存位置再导出：导出要取字体文件，可能要好几秒，
  * 而选择保存位置的对话框只能在用户刚点过菜单时弹出。
+ * skipHidden 为 true 时不带隐藏的幻灯片（和演示时一样）
  */
-export async function exportPdf(editor: Editor): Promise<void> {
-  const pages = exportOrder(editor.store);
+export async function exportPdf(editor: Editor, skipHidden = false): Promise<void> {
+  const pages = exportOrder(editor.store, skipHidden);
   if (pages.length === 0) {
     toast(t('file.noArtboards'), 'error');
     return;

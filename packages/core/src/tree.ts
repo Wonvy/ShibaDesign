@@ -144,3 +144,24 @@ export function maskParts(store: DocStore, node: SceneNode): { mask: SceneNode |
   if (children.length === 0) return { mask: null, contents: NO_NODES };
   return { mask: children[children.length - 1]!, contents: children.slice(0, -1) };
 }
+
+/** 幻灯片条里的一节：名字（第一个有名字的节前面的"默认节"是 null）和这一节的几页，按播放顺序 */
+export interface SlideSection {
+  /** 这一节从哪一页开始（默认节是第一页） */
+  start: NodeId;
+  name: string | null;
+  slides: ArtboardNode[];
+}
+
+/** 把幻灯片按节分组（见 SlideDeck.section）。一个节都没有时返回空数组（幻灯片条不显示节） */
+export function slideSections(deck: readonly ArtboardNode[]): SlideSection[] {
+  if (!deck.some((slide) => slide.deck?.section !== undefined)) return [];
+  const out: SlideSection[] = [];
+  for (const slide of deck) {
+    const name = slide.deck?.section;
+    const current = out.at(-1);
+    if (name !== undefined || !current) out.push({ start: slide.id, name: name ?? null, slides: [slide] });
+    else current.slides.push(slide);
+  }
+  return out;
+}

@@ -40,6 +40,7 @@ import {
   reorderSlides,
   resetImageRatio,
   selectByStyle,
+  setSlideSection,
   soloNode,
   toggleSkip,
   toggleSlide,
@@ -93,6 +94,7 @@ import {
   setGuide,
   setViewMode,
   toggleView,
+  setRulerUnit,
   zoom100,
   zoomIn,
   zoomOut,
@@ -205,8 +207,10 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(moveNodes)
     .register(reorderSlides)
     .register(toggleSkip)
+    .register(setSlideSection)
     .register(scaleSelection)
     .register(toggleView)
+    .register(setRulerUnit)
     .register(clearGuides)
     .register(clearAllGuides)
     .register(setGuide)

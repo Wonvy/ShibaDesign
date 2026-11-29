@@ -234,4 +234,41 @@ describe('锚点菜单', () => {
     s.editor.setTool('select');
     expect(s.editor.commands.canRun('anchor.radius', 5)).toBe(false);
   });
+
+  it('钢笔放锚点、直接选择工具拖锚点时吸到别的路径的锚点、中点和线上', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 100],
+      [400, 100, 100, 100],
+    ]);
+    // 第一个矩形转成路径，它的锚点和边的中点、边本身都是候选
+    s.editor.select([s.rects[0]!]);
+    s.editor.commands.run('path.flatten');
+    const targets = s.editor.pointTargets();
+    expect(targets.points).toContainEqual({ x: 200, y: 100 });
+    expect(targets.points).toContainEqual({ x: 150, y: 100 });
+    expect(targets.curves).toHaveLength(4);
+    // 钢笔在 (203, 97) 单击：吸到角上的锚点 (200, 100)（先取消选区：钢笔点在选中的路径上是加删锚点）
+    s.editor.clearSelection();
+    s.editor.setTool('pen');
+    const pen = s.editor.tools.get('pen')!;
+    pen.onPointerMove!(pointer({ x: 203, y: 97 }, { down: false }), s.editor);
+    expect(s.editor.snapFeedback?.points).toEqual([{ x: 200, y: 100 }]);
+    pen.onPointerDown!(pointer({ x: 203, y: 97 }), s.editor);
+    pen.onPointerUp!(pointer({ x: 203, y: 97 }, { down: false }), s.editor);
+    // 再在边上 (170, 103) 单击：吸到边上 (170, 100)
+    pen.onPointerDown!(pointer({ x: 170, y: 103 }), s.editor);
+    pen.onPointerUp!(pointer({ x: 170, y: 103 }, { down: false }), s.editor);
+    s.editor.setTool('select');
+    const drawn = s.store.get(s.editor.selection[0]!) as PathNode;
+    const m = drawn.transform;
+    const world = drawn.subpaths[0]!.anchors.map((a) =>
+      [a.x + m[4], a.y + m[5]].map((v) => Math.round(v * 1000) / 1000),
+    );
+    expect(world).toEqual([
+      [200, 100],
+      [170, 100],
+    ]);
+    // 正在改的路径自己不算候选（两条路径都去掉就没有了）
+    expect(s.editor.pointTargets([s.rects[0]!, drawn.id]).points).toEqual([]);
+  });
 });

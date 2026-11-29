@@ -11,6 +11,7 @@ import {
   BLEND_MODES,
   DOCUMENT_VERSION,
   EXTRA_BLEND_MODES,
+  MAX_SECTION_NAME,
   MAX_SLIDE_ADVANCE,
   TEXT_ALIGNS,
   TEXT_SCRIPTS,
@@ -430,8 +431,9 @@ function isPoint(value: unknown): boolean {
 
 function isDeck(value: unknown): boolean {
   if (!isObject(value) || typeof value.order !== 'string') return false;
-  const { transition, animations, notes, skip, advance } = value;
+  const { transition, animations, notes, skip, advance, section } = value;
   if (skip !== undefined && typeof skip !== 'boolean') return false;
+  if (section !== undefined && (typeof section !== 'string' || section.length > MAX_SECTION_NAME)) return false;
   if (advance !== undefined && !(isFiniteNumber(advance) && advance >= 0 && advance <= MAX_SLIDE_ADVANCE)) {
     return false;
   }

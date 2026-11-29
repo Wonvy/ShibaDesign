@@ -7,7 +7,26 @@ const WINDOW_NAME = 'shiba-presenter-view';
  * 要在用户刚点过按钮时调用，否则会被当成广告弹窗拦掉
  */
 export function openPresenterWindow(title: string): { win: Window; container: HTMLElement } | null {
-  const win = window.open('', WINDOW_NAME, 'popup,width=1200,height=760');
+  return openPopupWindow(WINDOW_NAME, title, { width: 1200, height: 760 }, 'presenter-view');
+}
+
+/**
+ * 打开（或者找回）一个同源的弹出窗口，把主窗口的样式表和主题搬过去，返回里面给 React 的 portal 渲染的容器。
+ * name 相同的再打开时找回同一个窗口。rootClass 给容器和 body 的类名前缀（"…-root"、"…-body"）。
+ * 浏览器拦了弹窗时返回 null；要在用户刚点过按钮时调用
+ */
+export function openPopupWindow(
+  name: string,
+  title: string,
+  size: { width: number; height: number; left?: number; top?: number },
+  rootClass: string,
+): { win: Window; container: HTMLElement } | null {
+  const position = size.left !== undefined && size.top !== undefined ? `,left=${size.left},top=${size.top}` : '';
+  const win = window.open(
+    '',
+    name,
+    `popup,width=${Math.round(size.width)},height=${Math.round(size.height)}${position}`,
+  );
   if (!win) return null;
   const doc = win.document;
 
@@ -31,8 +50,8 @@ export function openPresenterWindow(title: string): { win: Window; container: HT
   if (document.documentElement.dataset.theme) root.dataset.theme = document.documentElement.dataset.theme;
 
   const container = doc.createElement('div');
-  container.className = 'presenter-view-root';
-  doc.body.className = 'presenter-view-body';
+  container.className = `${rootClass}-root`;
+  doc.body.className = `${rootClass}-body`;
   doc.body.replaceChildren(container);
   return { win, container };
 }

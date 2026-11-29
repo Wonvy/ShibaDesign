@@ -68,7 +68,7 @@ import { Overlay } from './overlay';
 import { Registry } from './registry';
 import type { DragHint, Tool } from './tools/tool';
 import { GuideController } from './guides';
-import { buildTargets, type GuideLine, type SnapTargets, type SpacingMark } from './snap';
+import { buildTargets, type Cubic, type PointTargets, type SnapFeedback, type SnapTargets } from './snap';
 import { DEFAULT_MATTE_BRUSH, DEFAULT_VIEW_OPTIONS, MATTE_BRUSH_SIZES } from './types';
 import type { CanvasTheme, ContextInfo, EditorState, TextEditing, ViewMode, ViewOptions } from './types';
 import type { FillEditing } from './fill-handles';
@@ -149,8 +149,9 @@ export class Editor {
   layoutDrag: LayoutDragPreview | null = null;
   /** 界面层设置：双击辅助线时调用（弹出输入位置的对话框） */
   guideEditHandler: ((guide: { container: NodeId; id: string }) => void) | null = null;
-  private snapFeedbackValue: { lines: readonly GuideLine[]; spacing: readonly SpacingMark[] } | null = null;
+  private snapFeedbackValue: SnapFeedback | null = null;
   private measuringValue = false;
+  private pointTargetCache: { key: string; targets: PointTargets } | null = null;
 
   private state: EditorState;
   private listeners = new Set<() => void>();
@@ -856,6 +857,54 @@ export class Editor {
     });
   }
 
+  /**
+   * 点吸附的候选（钢笔、直接选择工具用）：当前视图里看得见的钢笔路径的锚点、每段的中点和线段本身（世界坐标）。
+   * exclude 里的对象（正在改的那条路径）不算。吸附开着"对象"时才有
+   */
+  pointTargets(exclude: Iterable<NodeId> = []): PointTargets {
+    const points: Point[] = [];
+    const curves: Cubic[] = [];
+    if (!this.state.view.snapObjects) return { points, curves };
+    const skip = new Set(exclude);
+    // 钢笔悬停时每动一下都要问：文档和视图没变时直接用上次的
+    const cacheKey = `${this.store.version}|${this.state.viewMode}|${this.activeArtboard?.id ?? ''}|${[...skip].join(',')}`;
+    if (this.pointTargetCache?.key === cacheKey) return this.pointTargetCache.targets;
+    const visit = (node: SceneNode): void => {
+      if (!node.visible || skip.has(node.id)) return;
+      if (node.type === 'path') {
+        const m = worldTransform(this.store, node.id);
+        const at = (x: number, y: number): Point => {
+          const [wx, wy] = applyToPoint(m, x, y);
+          return { x: wx, y: wy };
+        };
+        for (const sub of node.subpaths) {
+          const n = sub.anchors.length;
+          sub.anchors.forEach((a) => points.push(at(a.x, a.y)));
+          const segments = sub.closed ? n : n - 1;
+          for (let i = 0; i < segments; i++) {
+            const a = sub.anchors[i]!;
+            const b = sub.anchors[(i + 1) % n]!;
+            const cubic = { a: at(a.x, a.y), c1: at(a.outX, a.outY), c2: at(b.inX, b.inY), b: at(b.x, b.y) };
+            curves.push(cubic);
+            // 线段中点：t = 0.5 处
+            points.push({
+              x: (cubic.a.x + 3 * cubic.c1.x + 3 * cubic.c2.x + cubic.b.x) / 8,
+              y: (cubic.a.y + 3 * cubic.c1.y + 3 * cubic.c2.y + cubic.b.y) / 8,
+            });
+          }
+        }
+      }
+      if (node.type !== 'path') this.store.children(node.id).forEach(visit);
+    };
+    for (const id of this.roots()) {
+      const root = this.store.get(id);
+      if (root) visit(root);
+    }
+    const targets = { points, curves };
+    this.pointTargetCache = { key: cacheKey, targets };
+    return targets;
+  }
+
   /** 当前视图里带着版面网格的画板和画框（看得见的），以及它们的世界变换 */
   layoutGridContainers(): { node: SceneNode; world: Matrix; grids: readonly LayoutGrid[] }[] {
     const out: { node: SceneNode; world: Matrix; grids: readonly LayoutGrid[] }[] = [];
@@ -936,12 +985,13 @@ export class Editor {
   }
 
   /** 拖动时要画的智能参考线和等间距标记；拖完设回 null */
-  get snapFeedback(): { lines: readonly GuideLine[]; spacing: readonly SpacingMark[] } | null {
+  get snapFeedback(): SnapFeedback | null {
     return this.snapFeedbackValue;
   }
 
-  setSnapFeedback(feedback: { lines: readonly GuideLine[]; spacing: readonly SpacingMark[] } | null): void {
-    const empty = !feedback || (feedback.lines.length === 0 && feedback.spacing.length === 0);
+  setSnapFeedback(feedback: SnapFeedback | null): void {
+    const empty =
+      !feedback || (feedback.lines.length === 0 && feedback.spacing.length === 0 && !feedback.points?.length);
     const next = empty ? null : feedback;
     if (next === this.snapFeedbackValue) return;
     this.snapFeedbackValue = next;

@@ -1,6 +1,6 @@
 import { artboards, type Guide, type NodeId } from '@shiba/core';
 import type { Editor } from '../editor';
-import type { ViewMode } from '../types';
+import { RULER_UNITS, type RulerUnit, type ViewMode } from '../types';
 import type { Command } from './command';
 
 const ZOOM_STEP = 1.25;
@@ -65,6 +65,13 @@ export const toggleView: Command<ViewToggle> = {
     editor.setView({ [key]: !editor.view[key] });
     if (key === 'guides' || key === 'guidesLocked') editor.guides.clearSelection();
   },
+};
+
+/** 换标尺的单位（标尺的右键菜单、视图菜单） */
+export const setRulerUnit: Command<RulerUnit> = {
+  id: 'view.rulerUnit',
+  enabled: (_editor, unit) => RULER_UNITS.includes(unit),
+  run: (editor, unit) => editor.setView({ rulerUnit: unit }),
 };
 
 /** 一个画板（或页面）上有没有辅助线 */

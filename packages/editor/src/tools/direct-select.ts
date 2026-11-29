@@ -32,7 +32,7 @@ import {
   setSmooth,
   toggleSmooth,
 } from '../path-edit';
-import { snapPoint } from '../snap';
+import { snapPoint, snapToPoints } from '../snap';
 import type { Tool } from './tool';
 
 /** 点中锚点、控制柄的范围，屏幕像素 */
@@ -408,9 +408,16 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
           if (a && local) {
             const m = worldTransform(editor.store, n.id);
             const [ax, ay] = applyToPoint(m, a.x + local.x - drag.start.x, a.y + local.y - drag.start.y);
-            const hit = snapPoint(editor.snapTargets([n.id]), { x: ax, y: ay }, { threshold: editor.snapThreshold });
-            world = { x: e.world.x + hit.point.x - ax, y: e.world.y + hit.point.y - ay };
-            editor.setSnapFeedback({ lines: hit.lines, spacing: [] });
+            // 先吸别的路径的锚点、线段中点、线上的点（点吸附），没有再按边和中线吸
+            const onPoint = snapToPoints(editor.pointTargets([n.id]), { x: ax, y: ay }, editor.snapThreshold);
+            if (onPoint) {
+              world = { x: e.world.x + onPoint.point.x - ax, y: e.world.y + onPoint.point.y - ay };
+              editor.setSnapFeedback({ lines: [], spacing: [], points: [onPoint.point] });
+            } else {
+              const hit = snapPoint(editor.snapTargets([n.id]), { x: ax, y: ay }, { threshold: editor.snapThreshold });
+              world = { x: e.world.x + hit.point.x - ax, y: e.world.y + hit.point.y - ay };
+              editor.setSnapFeedback({ lines: hit.lines, spacing: [] });
+            }
           }
         }
         const local = toLocal(editor, n, world);

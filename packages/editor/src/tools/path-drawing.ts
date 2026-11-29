@@ -1,7 +1,7 @@
 import type { Anchor, Point } from '@shiba/core';
 import type { Editor } from '../editor';
 import type { PointerInfo } from '../types';
-import { snapPoint } from '../snap';
+import { snapPoint, snapToPoints } from '../snap';
 import type { Tool } from './tool';
 
 const CLOSE_RADIUS = 8;
@@ -96,6 +96,7 @@ export function createPathDrawingTool(options: PathDrawingOptions): Tool {
     },
 
     onDeactivate(editor) {
+      editor.setSnapFeedback(null);
       // 换工具时画到一半的路径照样保存（和以前的钢笔工具一样）
       if (anchors.length > fixed) end(editor, false);
       else reset();
@@ -118,10 +119,14 @@ export function createPathDrawingTool(options: PathDrawingOptions): Tool {
       if (e.shift && last) {
         at = constrain45(last, e.world);
       } else if (editor.snapping && !e.mod) {
-        at = snapPoint(editor.snapTargets([]), e.world, {
-          threshold: editor.snapThreshold,
-          pixels: editor.view.snapPixels,
-        }).point;
+        // 先吸附近的锚点、线段中点、路径上的点，没有再按边和中线吸
+        const onPoint = snapToPoints(editor.pointTargets(), e.world, editor.snapThreshold);
+        at = onPoint
+          ? onPoint.point
+          : snapPoint(editor.snapTargets([]), e.world, {
+              threshold: editor.snapThreshold,
+              pixels: editor.view.snapPixels,
+            }).point;
       }
       anchors.push(corner(at));
       dragging = true;
@@ -133,6 +138,12 @@ export function createPathDrawingTool(options: PathDrawingOptions): Tool {
         editor.setCursor(options.hoverCursor(editor, e) ?? 'crosshair');
       }
       hover = e.world;
+      // 没按着时：鼠标靠近锚点、线段中点、路径时在那个点上画个小方块，看得出单击会吸过去
+      if (!e.down) {
+        const onPoint =
+          editor.snapping && !e.mod ? snapToPoints(editor.pointTargets(), e.world, editor.snapThreshold) : null;
+        editor.setSnapFeedback(onPoint ? { lines: [], spacing: [], points: [onPoint.point] } : null);
+      }
       const last = anchors[anchors.length - 1];
       if (dragging && e.down && last) {
         if (e.space && lastPointer) {

@@ -255,15 +255,20 @@ export function setSlideNotes(editor: Editor, slideId: NodeId, notes: string, me
 }
 
 /** 设置进入某一页时的切换效果；effect 为 none 时去掉这个字段 */
-export const setTransition: Command<{ slideId: NodeId; transition: SlideTransition }> = {
+export const setTransition: Command<{ slideId?: NodeId; slideIds?: readonly NodeId[]; transition: SlideTransition }> = {
   id: 'slide.setTransition',
-  run(editor, { slideId, transition }) {
-    const slide = slideById(editor.store, slideId);
-    if (!slide) return;
-    const { transition: _previous, ...rest } = slide.deck!;
-    editor.store.transact('set transition', (tx) =>
-      tx.update(slide.id, { deck: transition.effect === 'none' ? rest : { ...rest, transition } }),
-    );
+  run(editor, { slideId, slideIds, transition }) {
+    // 幻灯片条里多选了几页时一起设（一步撤销）
+    const slides = [...(slideIds ?? []), ...(slideId ? [slideId] : [])]
+      .filter((id, i, all) => all.indexOf(id) === i)
+      .flatMap((id) => slideById(editor.store, id) ?? []);
+    if (slides.length === 0) return;
+    editor.store.transact('set transition', (tx) => {
+      for (const slide of slides) {
+        const { transition: _previous, ...rest } = slide.deck!;
+        tx.update(slide.id, { deck: transition.effect === 'none' ? rest : { ...rest, transition } });
+      }
+    });
     editor.store.sealHistory();
   },
 };

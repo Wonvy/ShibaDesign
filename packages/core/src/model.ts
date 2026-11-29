@@ -364,7 +364,15 @@ export interface SlideDeck {
    * 单击才开始的动画照样要单击。省略表示不自动翻页（导出视频时用统一的停留时间）
    */
   advance?: number;
+  /**
+   * 分节（PowerPoint 的"节"）：从这一页开始是一个新的节，这是节的名字。节只用来在幻灯片条里分组、折叠，
+   * 不影响播放。省略表示接着上一节；第一个有名字的节前面的几页算"默认节"
+   */
+  section?: string;
 }
+
+/** 节的名字最长多少个字 */
+export const MAX_SECTION_NAME = 100;
 
 /** 自动翻页时间的上限，毫秒（一小时） */
 export const MAX_SLIDE_ADVANCE = 3600_000;

@@ -102,3 +102,55 @@ export function resetLayout(): void {
 export function clampToViewport(): void {
   setLayout((current) => clampFloating(current, viewport()));
 }
+
+// ───────────── 自己存的工作区 ─────────────
+
+/** 自己调好的布局存成的工作区，记在浏览器里，窗口菜单的"工作区"里列出来 */
+export interface SavedWorkspace {
+  name: string;
+  layout: DockLayout;
+}
+
+const WORKSPACES_KEY = 'shiba.workspaces';
+export const MAX_WORKSPACES = 12;
+const MAX_WORKSPACE_NAME = 40;
+
+export function savedWorkspaces(): SavedWorkspace[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WORKSPACES_KEY) ?? '[]') as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((w): w is SavedWorkspace => typeof w?.name === 'string' && typeof w?.layout === 'object' && w.layout)
+      .slice(0, MAX_WORKSPACES);
+  } catch {
+    return [];
+  }
+}
+
+function writeWorkspaces(list: readonly SavedWorkspace[]): void {
+  try {
+    localStorage.setItem(WORKSPACES_KEY, JSON.stringify(list));
+  } catch {
+    // 存不了就算了
+  }
+}
+
+/** 把现在的布局存成一个工作区；同名的覆盖。名字去掉两头的空白、限制长度；存满时去掉最早的 */
+export function saveWorkspace(name: string): void {
+  const clean = name.trim().slice(0, MAX_WORKSPACE_NAME);
+  if (!clean) return;
+  const list = savedWorkspaces().filter((w) => w.name !== clean);
+  list.push({ name: clean, layout: { ...getLayout(), hidden: false } });
+  writeWorkspaces(list.slice(-MAX_WORKSPACES));
+}
+
+export function deleteWorkspace(name: string): void {
+  writeWorkspaces(savedWorkspaces().filter((w) => w.name !== name));
+}
+
+/** 换成存过的工作区：存的布局按现在认得的面板和窗口大小整理一遍（面板可能改过名、窗口可能变小了） */
+export function applyWorkspace(name: string): void {
+  const saved = savedWorkspaces().find((w) => w.name === name);
+  if (!saved) return;
+  setLayout(clampFloating(normalize(saved.layout, { has: isKnownPanel }, viewport()), viewport()));
+}

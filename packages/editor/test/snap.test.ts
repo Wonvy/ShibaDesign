@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTargets, measureBetween, snapMove, snapPoint } from '../src/snap';
+import { buildTargets, measureBetween, snapMove, snapPoint, snapSize, snapToPoints, snapValue } from '../src/snap';
 
 const rect = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
 
@@ -61,6 +61,51 @@ describe('吸附', () => {
       x: 200,
       y: 153,
     });
+  });
+
+  it('等尺寸：差在阈值以内时吸成一样大，标出两个对象', () => {
+    const targets = buildTargets({ rects: [rect(0, 0, 150, 40), rect(0, 100, 80, 80)] });
+    const moved = (d: number) => rect(300, 300, 147 + d, 50);
+    const hit = snapSize(targets, 'x', 147, 5, moved, 10)!;
+    expect(hit.delta).toBe(3);
+    expect(hit.marks.map((m) => [m.start, m.end, m.at])).toEqual([
+      [300, 450, 360],
+      [0, 150, 50],
+    ]);
+    expect(snapSize(targets, 'x', 140, 5, moved, 10)).toBeNull();
+    expect(snapSize(targets, 'y', 78, 5, moved, 10)!.delta).toBe(2);
+  });
+
+  it('吸一个值：对上时给出要挪多少和参考线', () => {
+    const targets = buildTargets({ rects: [rect(100, 100, 100, 100)] });
+    const hit = snapValue(targets, 'y', 197, 5, rect(0, 150, 10, 47))!;
+    expect(hit.delta).toBe(3);
+    expect(hit.line).toMatchObject({ axis: 'y', at: 200 });
+    expect(snapValue(targets, 'y', 190, 5, rect(0, 150, 10, 40))).toBeNull();
+  });
+
+  it('点吸附：先吸锚点和中点，没有再吸到路径上最近的点，都不近时没有', () => {
+    const line = { a: { x: 0, y: 0 }, c1: { x: 0, y: 0 }, c2: { x: 100, y: 0 }, b: { x: 100, y: 0 } };
+    const targets = {
+      points: [
+        { x: 0, y: 0 },
+        { x: 50, y: 0 },
+        { x: 100, y: 0 },
+      ],
+      curves: [line],
+    };
+    expect(snapToPoints(targets, { x: 52, y: 3 }, 5)).toEqual({ point: { x: 50, y: 0 }, kind: 'point' });
+    const onLine = snapToPoints(targets, { x: 30, y: 3 }, 5)!;
+    expect(onLine.kind).toBe('curve');
+    expect(onLine.point.x).toBeCloseTo(30, 1);
+    expect(onLine.point.y).toBeCloseTo(0, 6);
+    expect(snapToPoints(targets, { x: 30, y: 9 }, 5)).toBeNull();
+    // 曲线：四分之一圆弧上离 (80, 80) 最近的点在 45° 方向，半径 100
+    const k = 0.5523 * 100;
+    const arc = { a: { x: 100, y: 0 }, c1: { x: 100, y: k }, c2: { x: k, y: 100 }, b: { x: 0, y: 100 } };
+    const hit = snapToPoints({ points: [], curves: [arc] }, { x: 72, y: 72 }, 5)!;
+    expect(Math.hypot(hit.point.x, hit.point.y)).toBeCloseTo(100, 0);
+    expect(hit.point.x).toBeCloseTo(hit.point.y, 1);
   });
 
   it('一万个对象：收集一次，每次查找很快', () => {

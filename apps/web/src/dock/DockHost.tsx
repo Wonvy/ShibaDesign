@@ -1,5 +1,16 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, X } from 'lucide-react';
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Minus,
+  PanelTop,
+  PictureInPicture2,
+  Plus,
+  X,
+} from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CanvasHost } from '../components/CanvasHost';
 import { useEditor, useEditorState } from '../editor/context';
@@ -18,7 +29,11 @@ import {
   type TabGroup,
   type ZoneId,
 } from './layout';
+import { i18n } from '../i18n';
+import { openPopupWindow } from '../present/popup';
+import { toast } from '../ui/toast';
 import { getDockPanel } from './registry';
+import { SaveWorkspaceHost } from './SaveWorkspaceDialog';
 import { clampToViewport, getLayout, setLayout, useDockLayout } from './store';
 
 /** 浮动窗贴边的距离 */
@@ -45,6 +60,8 @@ export function DockHost(): ReactNode {
   }, [viewMode]);
 
   useEffect(() => {
+    // 打开时窗口就很窄的话浮动窗也要折起来
+    clampToViewport();
     window.addEventListener('resize', clampToViewport);
     return () => window.removeEventListener('resize', clampToViewport);
   }, []);
@@ -59,6 +76,7 @@ export function DockHost(): ReactNode {
       {!layout.hidden && <DockZone zone="right" layout={layout} />}
       {!layout.hidden && <FloatingLayer layout={layout} />}
       <DragOverlay />
+      <SaveWorkspaceHost />
     </div>
   );
 }
@@ -74,28 +92,7 @@ function DockZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): React
     return <EmptyZone zone={zone} />;
   }
 
-  if (data.collapsed) {
-    const tabs = data.groups.flatMap((g) => g.tabs);
-    return (
-      <div
-        className={`dock-strip dock-strip-${zone}`}
-        data-dock-strip={zone}
-        style={horizontal ? { height: STRIP } : { width: STRIP }}
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            className="dock-strip-tab"
-            title={t(getDockPanel(tab)?.titleKey ?? tab)}
-            onClick={() => setLayout(activateTab(getLayout(), tab))}
-          >
-            {t(getDockPanel(tab)?.titleKey ?? tab)}
-          </button>
-        ))}
-      </div>
-    );
-  }
+  if (data.collapsed) return <CollapsedZone zone={zone} layout={layout} />;
 
   const total = data.groups.reduce((sum, g) => sum + g.weight, 0) || 1;
   const style = horizontal ? { height: data.size } : { width: data.size };
@@ -116,6 +113,109 @@ function DockZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): React
         ))}
       </div>
     </div>
+  );
+}
+
+/**
+ * 收起的停靠区：一条图标（Photoshop 的做法，下方停靠区图标后面带名字）。点一个图标在旁边临时展开那个面板，
+ * 盖在画布上、不挤占画布；点外面、按 Esc、再点一次图标收回去。临时展开的面板上有"固定展开"，把整个停靠区展开
+ */
+function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): ReactNode {
+  const { t } = useTranslation();
+  const data = layout.zones[zone];
+  const horizontal = zone === 'bottom';
+  const [peek, setPeek] = useState<string | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const tabs = data.groups.flatMap((g) => g.tabs);
+  const shown = peek && tabs.includes(peek) ? peek : null;
+
+  useEffect(() => {
+    if (!shown) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node | null;
+      if (target && (flyoutRef.current?.contains(target) || stripRef.current?.contains(target))) return;
+      // 菜单、对话框这类浮在上面的东西里点不算外面
+      if (target instanceof Element && target.closest('.menu-list, .dialog-backdrop')) return;
+      setPeek(null);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setPeek(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [shown]);
+
+  const title = (tab: string): string => t(getDockPanel(tab)?.titleKey ?? tab);
+  return (
+    <>
+      <div
+        ref={stripRef}
+        className={`dock-strip dock-strip-${zone}`}
+        data-dock-strip={zone}
+        style={horizontal ? { height: STRIP } : { width: STRIP }}
+      >
+        {tabs.map((tab) => {
+          const Icon = getDockPanel(tab)?.icon ?? PanelTop;
+          return (
+            <button
+              key={tab}
+              type="button"
+              className={`dock-strip-tab${shown === tab ? ' is-active' : ''}`}
+              title={title(tab)}
+              aria-label={title(tab)}
+              aria-pressed={shown === tab}
+              onClick={() => setPeek(shown === tab ? null : tab)}
+            >
+              <Icon size={16} />
+              {horizontal && <span>{title(tab)}</span>}
+            </button>
+          );
+        })}
+      </div>
+      {shown && (
+        <div
+          ref={flyoutRef}
+          className={`dock-flyout dock-flyout-${zone}`}
+          style={horizontal ? { height: data.size, bottom: STRIP } : { width: data.size, [zone]: STRIP }}
+          role="dialog"
+          aria-label={title(shown)}
+        >
+          <div className="dock-tabs">
+            <span className="dock-tab is-active">{title(shown)}</span>
+            <div className="dock-tabs-fill" />
+            <div className="dock-actions">
+              <button
+                type="button"
+                className="dock-action"
+                title={t('dock.expandZone')}
+                aria-label={t('dock.expandZone')}
+                onClick={() => {
+                  setPeek(null);
+                  setLayout(activateTab(getLayout(), shown));
+                }}
+              >
+                <PanelTop size={14} />
+              </button>
+              <button
+                type="button"
+                className="dock-action"
+                title={t('dock.closePeek')}
+                aria-label={t('dock.closePeek')}
+                onClick={() => setPeek(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+          <PanelBody id={shown} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -307,10 +407,93 @@ function GroupSplitter(props: {
 function FloatingLayer({ layout }: { layout: DockLayout }): ReactNode {
   return (
     <div className="dock-floating-layer">
-      {layout.floating.map((window, index) => (
-        <FloatingPanel key={window.id} window={window} z={index} />
-      ))}
+      {layout.floating.map((window, index) =>
+        window.detached ? (
+          <DetachedPanel key={window.id} window={window} />
+        ) : (
+          <FloatingPanel key={window.id} window={window} z={index} />
+        ),
+      )}
     </div>
+  );
+}
+
+/** 拿出浏览器的浮动窗：浮动窗的 id → 它的单独窗口（模块里记着，组件重画时找回同一个） */
+const popups = new Map<string, { win: Window; container: HTMLElement }>();
+
+/**
+ * 把浮动窗拿出浏览器，变成单独的窗口（可以拖到第二块屏幕上）：和演讲者视图一样，同源的弹出窗口，
+ * 样式表和主题搬过去，面板用 React 的 portal 渲染进去，和主窗口共用状态。要在用户点按钮的那一下里调用
+ */
+function detachFloating(win: FloatingWindow, title: string): void {
+  const opened = openPopupWindow(
+    `shiba-panel-${win.id}`,
+    title,
+    { width: win.w, height: win.h, left: window.screenX + win.x, top: window.screenY + win.y + 60 },
+    'dock-popup',
+  );
+  if (!opened) {
+    toast(i18n.t('dock.popupBlocked'), 'error');
+    return;
+  }
+  popups.set(win.id, opened);
+  setLayout(updateFloating(getLayout(), win.id, { detached: true, collapsed: false }));
+}
+
+/** 放回主窗口：关掉单独的窗口，照旧浮在画布上 */
+function attachFloating(id: string): void {
+  const popup = popups.get(id);
+  popups.delete(id);
+  if (popup && !popup.win.closed) popup.win.close();
+  setLayout(updateFloating(getLayout(), id, { detached: false }));
+}
+
+/** 单独窗口里的面板：选项卡和面板内容。用户关掉那个窗口时放回主窗口 */
+function DetachedPanel({ window: win }: { window: FloatingWindow }): ReactNode {
+  const { t } = useTranslation();
+  const popup = popups.get(win.id);
+  useEffect(() => {
+    if (!popup) {
+      // 布局里记着拿出去了、但窗口已经没有了（比如热更新以后）：放回来
+      setLayout(updateFloating(getLayout(), win.id, { detached: false }));
+      return;
+    }
+    const onClose = (): void => {
+      if (popups.get(win.id) === popup) attachFloating(win.id);
+    };
+    popup.win.addEventListener('pagehide', onClose);
+    // 有的浏览器关窗口时不发 pagehide：隔一会儿看一眼
+    const timer = setInterval(() => popup.win.closed && onClose(), 500);
+    return () => {
+      popup.win.removeEventListener('pagehide', onClose);
+      clearInterval(timer);
+    };
+  }, [popup, win.id]);
+  useEffect(() => {
+    if (popup) popup.win.document.title = t(getDockPanel(win.active)?.titleKey ?? win.active);
+  }, [popup, win.active, t]);
+  if (!popup) return null;
+  return createPortal(
+    <div className="dock-popup">
+      <TabBar
+        groupId={win.id}
+        tabs={win.tabs}
+        active={win.active}
+        actions={
+          <button
+            type="button"
+            className="dock-action"
+            title={t('dock.attach')}
+            aria-label={t('dock.attach')}
+            onClick={() => attachFloating(win.id)}
+          >
+            <PictureInPicture2 size={13} />
+          </button>
+        }
+      />
+      <PanelBody id={win.active} />
+    </div>,
+    popup.container,
   );
 }
 
@@ -382,6 +565,15 @@ function FloatingPanel({ window: win, z }: { window: FloatingWindow; z: number }
           onTitlePointerDown={onTitlePointerDown}
           actions={
             <>
+              <button
+                type="button"
+                className="dock-action"
+                title={t('dock.detach')}
+                aria-label={t('dock.detach')}
+                onClick={() => detachFloating(win, t(getDockPanel(win.active)?.titleKey ?? win.active))}
+              >
+                <ExternalLink size={13} />
+              </button>
               <button
                 type="button"
                 className="dock-action"

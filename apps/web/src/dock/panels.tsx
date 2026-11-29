@@ -1,4 +1,16 @@
-import { Pin, PinOff } from 'lucide-react';
+import {
+  Code,
+  History,
+  Image,
+  Layers,
+  PanelTop,
+  Pin,
+  PinOff,
+  Presentation,
+  Shapes,
+  SlidersHorizontal,
+  StickyNote,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ImageFill, NodeId, SceneNode } from '@shiba/core';
@@ -16,28 +28,55 @@ import { registerDockPanel, registerDockPanelFactory } from './registry';
 
 /** 注册内置的面板：幻灯片、图层、资源、属性、检查、备注、图片调整，以及属性栏里弹出来的各个分区 */
 export function registerBuiltinDockPanels(): void {
-  registerDockPanel({ id: 'slides', titleKey: 'panel.slides', component: SlideStrip, defaultPlace: { zone: 'left' } });
-  registerDockPanel({ id: 'layers', titleKey: 'panel.layers', component: LayersPanel, defaultPlace: { zone: 'left' } });
-  registerDockPanel({ id: 'assets', titleKey: 'panel.assets', component: AssetsPanel, defaultPlace: { zone: 'left' } });
+  registerDockPanel({
+    id: 'slides',
+    titleKey: 'panel.slides',
+    component: SlideStrip,
+    defaultPlace: { zone: 'left' },
+    icon: Presentation,
+  });
+  registerDockPanel({
+    id: 'layers',
+    titleKey: 'panel.layers',
+    component: LayersPanel,
+    defaultPlace: { zone: 'left' },
+    icon: Layers,
+  });
+  registerDockPanel({
+    id: 'assets',
+    titleKey: 'panel.assets',
+    component: AssetsPanel,
+    defaultPlace: { zone: 'left' },
+    icon: Shapes,
+  });
   registerDockPanel({
     id: 'properties',
     titleKey: 'panel.properties',
     component: Inspector,
     defaultPlace: { zone: 'right' },
+    icon: SlidersHorizontal,
   });
   registerDockPanel({
     id: 'inspect',
     titleKey: 'panel.inspect',
     component: InspectPanel,
     defaultPlace: { zone: 'right' },
+    icon: Code,
   });
-  registerDockPanel({ id: 'notes', titleKey: 'panel.notes', component: NotesPanel, defaultPlace: { zone: 'bottom' } });
+  registerDockPanel({
+    id: 'notes',
+    titleKey: 'panel.notes',
+    component: NotesPanel,
+    defaultPlace: { zone: 'bottom' },
+    icon: StickyNote,
+  });
   registerDockPanel({
     id: 'history',
     titleKey: 'panel.history',
     component: HistoryPanel,
     defaultPlace: 'float',
     floatSize: { w: 240, h: 360 },
+    icon: History,
   });
   registerDockPanel({
     id: 'image',
@@ -45,6 +84,7 @@ export function registerBuiltinDockPanels(): void {
     component: ImageDockPanel,
     defaultPlace: 'float',
     floatSize: { w: 320, h: 560 },
+    icon: Image,
   });
   registerDockPanelFactory('inspector:', (panelId) => {
     const def = listPanels().find((p) => p.id === panelId);
@@ -55,6 +95,7 @@ export function registerBuiltinDockPanels(): void {
       component: () => <InspectorSection panelId={panelId} />,
       defaultPlace: 'float',
       floatSize: { w: 300, h: 380 },
+      icon: PanelTop,
     };
   });
 }

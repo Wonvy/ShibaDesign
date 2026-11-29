@@ -1,4 +1,4 @@
-import { DEFAULT_VIEW_OPTIONS, type Editor, type ViewOptions } from '@shiba/editor';
+import { DEFAULT_VIEW_OPTIONS, RULER_UNITS, type Editor, type RulerUnit, type ViewOptions } from '@shiba/editor';
 
 /**
  * 视图选项（标尺、辅助线、吸附……）记在浏览器里，下次打开还是这样。只和这台电脑、这个人有关，不进文档
@@ -12,8 +12,11 @@ function load(): Partial<ViewOptions> {
     const data = JSON.parse(raw) as Record<string, unknown>;
     const out: Partial<ViewOptions> = {};
     for (const key of Object.keys(DEFAULT_VIEW_OPTIONS) as (keyof ViewOptions)[]) {
-      if (typeof data[key] === 'boolean') out[key] = data[key] as boolean;
+      if (typeof DEFAULT_VIEW_OPTIONS[key] === 'boolean' && typeof data[key] === 'boolean') {
+        (out as Record<string, boolean>)[key] = data[key] as boolean;
+      }
     }
+    if (RULER_UNITS.includes(data.rulerUnit as RulerUnit)) out.rulerUnit = data.rulerUnit as RulerUnit;
     return out;
   } catch {
     return {};

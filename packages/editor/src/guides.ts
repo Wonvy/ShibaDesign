@@ -1,7 +1,7 @@
 import { createId, type Guide, type NodeId, type PageNode, type Rect, type Transaction } from '@shiba/core';
 import type { Editor } from './editor';
 import { snapPoint } from './snap';
-import type { PointerInfo } from './types';
+import { rulerUnitSize, type PointerInfo } from './types';
 
 /**
  * 标尺和辅助线的操作：从标尺上拖出辅助线、拖动已有的辅助线、拖回标尺上删除、单击选中、双击改位置。
@@ -125,8 +125,9 @@ export class GuideController {
     if (drag.fromRuler) drag.axis = e.alt ? (drag.fromRuler === 'x' ? 'y' : 'x') : drag.fromRuler;
     let value = drag.axis === 'x' ? e.world.x : e.world.y;
     if (e.shift) {
-      // 按着 Shift 吸附到标尺的刻度
-      const step = rulerStep(editor.camera.zoom).minor;
+      // 按着 Shift 吸附到标尺的刻度（按标尺的单位排的小刻度）
+      const unit = rulerUnitSize(editor.view.rulerUnit);
+      const step = rulerStep(editor.camera.zoom * unit).minor * unit;
       const origin = this.origin();
       const base = drag.axis === 'x' ? origin.x : origin.y;
       value = base + Math.round((value - base) / step) * step;

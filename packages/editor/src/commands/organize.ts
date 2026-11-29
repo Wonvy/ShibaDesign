@@ -10,6 +10,7 @@ import {
   nextSeq,
   sortByZOrder,
   keyBetween,
+  MAX_SECTION_NAME,
   multiply,
   slides,
   topLevelOnly,
@@ -331,5 +332,24 @@ export const toggleSkip: Command<readonly NodeId[]> = {
       }
     });
     store.sealHistory();
+  },
+};
+
+/**
+ * 分节：从这一页开始一个新的节（name 是节的名字），或者把这一页开始的节去掉（name 为 null，并进上一节）。
+ * 名字去掉两头的空白、限制长度；一步撤销
+ */
+export const setSlideSection: Command<{ slideId: NodeId; name: string | null }> = {
+  id: 'slide.setSection',
+  enabled: (editor, args) => !!args && !!(editor.store.get(args.slideId) as ArtboardNode | undefined)?.deck,
+  run(editor, { slideId, name }) {
+    const board = editor.store.get(slideId) as ArtboardNode | undefined;
+    if (!board?.deck) return;
+    const { section: _old, ...deck } = board.deck;
+    const clean = name === null ? null : name.trim().slice(0, MAX_SECTION_NAME);
+    editor.store.transact(clean === null ? 'remove section' : 'section', (tx) =>
+      tx.update(slideId, { deck: clean === null ? deck : { ...deck, section: clean } }),
+    );
+    editor.store.sealHistory();
   },
 };

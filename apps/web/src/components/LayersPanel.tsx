@@ -51,8 +51,23 @@ function buildRows(store: DocStore, rootId: NodeId, collapsed: ReadonlySet<NodeI
   return out;
 }
 
-/** 搜索：名字里有这些字的，按树的顺序列出来，不缩进 */
-function searchRows(editor: Editor, rootId: NodeId, query: string, t: (key: string) => string): Row[] {
+/** 按类型过滤图层：全部，或者文字、图片、形状、编组、画框、组件、画板 */
+export const LAYER_KINDS = ['all', 'text', 'image', 'shape', 'group', 'frame', 'component', 'artboard'] as const;
+export type LayerKind = (typeof LAYER_KINDS)[number];
+
+/** 一个对象算哪一类（带图片填充的形状算图片；主组件、实例都算组件） */
+export function layerKindOf(node: SceneNode): LayerKind {
+  if (node.type === 'text') return 'text';
+  if (node.type === 'artboard') return 'artboard';
+  if (isComponent(node) || isInstance(node)) return 'component';
+  if ('fill' in node && node.fill?.type === 'image') return 'image';
+  if (node.type === 'group') return 'group';
+  if (node.type === 'frame') return 'frame';
+  return 'shape';
+}
+
+/** 搜索：名字里有这些字、又是这一类的，按树的顺序列出来，不缩进 */
+function searchRows(editor: Editor, rootId: NodeId, query: string, kind: LayerKind, t: (key: string) => string): Row[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const out: Row[] = [];
   const walk = (parentId: NodeId): void => {
@@ -60,7 +75,8 @@ function searchRows(editor: Editor, rootId: NodeId, query: string, t: (key: stri
     for (let i = children.length - 1; i >= 0; i--) {
       const node = children[i]!;
       const name = `${displayName(node, t, editor.store)} ${t(`node.${node.type}`)}`.toLowerCase();
-      if (words.every((w) => name.includes(w))) out.push({ node, depth: 0, hasChildren: false });
+      const fits = kind === 'all' || layerKindOf(node) === kind;
+      if (fits && words.every((w) => name.includes(w))) out.push({ node, depth: 0, hasChildren: false });
       walk(node.id);
     }
   };
@@ -86,7 +102,11 @@ export function LayersPanel(): ReactNode {
   const [renaming, setRenaming] = useState<NodeId | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<NodeId>>(new Set());
   const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<LayerKind>('all');
+  const searching = query.trim() !== '' || kind !== 'all';
   const [drop, setDrop] = useState<DropSpot | null>(null);
+  /** 拖动时跟着鼠标的拖影：拖的是哪几层、鼠标在哪（按住 Alt 时标上"复制"） */
+  const [ghost, setGhost] = useState<{ ids: NodeId[]; x: number; y: number; copy: boolean } | null>(null);
   const anchor = useRef<NodeId | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -95,11 +115,11 @@ export function LayersPanel(): ReactNode {
     () =>
       !rootId || !editor.store.has(rootId)
         ? []
-        : query.trim()
-          ? searchRows(editor, rootId, query, t)
+        : searching
+          ? searchRows(editor, rootId, query, kind, t)
           : buildRows(editor.store, rootId, collapsed),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editor, rootId, version, collapsed, query, t],
+    [editor, rootId, version, collapsed, query, kind, t],
   );
   const selected = new Set(selection);
 
@@ -225,7 +245,7 @@ export function LayersPanel(): ReactNode {
       return { parent: node.id, above: children.at(-1)?.id ?? null };
     }
     // 展开的容器的下面：放进它里面的最上面
-    if (spot.where === 'below' && row.hasChildren && !collapsed.has(node.id) && !query) {
+    if (spot.where === 'below' && row.hasChildren && !collapsed.has(node.id) && !searching) {
       const children = editor.store.children(node.id);
       return { parent: node.id, above: children.at(-1)?.id ?? null };
     }
@@ -248,6 +268,7 @@ export function LayersPanel(): ReactNode {
     const move = (e: PointerEvent): void => {
       if (!dragging && Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_START) return;
       dragging = true;
+      setGhost({ ids, x: e.clientX, y: e.clientY, copy: e.altKey });
       const spot = spotAt(e.clientY);
       const target = spot ? targetOf(spot) : null;
       const ok = target && editor.commands.canRun('node.moveTo', { ids, ...target, copy: e.altKey });
@@ -272,6 +293,7 @@ export function LayersPanel(): ReactNode {
       window.removeEventListener('pointerup', up);
       if (expandTimer) clearTimeout(expandTimer);
       setDrop(null);
+      setGhost(null);
       if (!dragging || !lastSpot) return;
       const target = targetOf(lastSpot);
       if (target) editor.commands.run('node.moveTo', { ids, ...target, copy: e.altKey });
@@ -327,9 +349,22 @@ export function LayersPanel(): ReactNode {
           }}
           aria-label={t('layers.search')}
         />
+        <select
+          className="layers-kind"
+          value={kind}
+          aria-label={t('layers.kind')}
+          title={t('layers.kind')}
+          onChange={(event) => setKind(event.target.value as LayerKind)}
+        >
+          {LAYER_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {t(`layers.kinds.${k}`)}
+            </option>
+          ))}
+        </select>
       </label>
       <div className="panel-body layers-list" ref={listRef} tabIndex={0} onKeyDown={onKeyDown}>
-        {rows.length === 0 && <p className="empty-note">{t(query ? 'layers.noMatch' : 'layers.empty')}</p>}
+        {rows.length === 0 && <p className="empty-note">{t(searching ? 'layers.noMatch' : 'layers.empty')}</p>}
         {rows.map(({ node, depth, hasChildren }, index) => {
           const Icon = layerIcon(editor, node);
           const name = displayName(node, t, editor.store);
@@ -418,6 +453,7 @@ export function LayersPanel(): ReactNode {
           );
         })}
       </div>
+      {ghost && <DragGhost editor={editor} ids={ghost.ids} x={ghost.x} y={ghost.y} copy={ghost.copy} />}
     </div>
   );
 }
@@ -439,4 +475,31 @@ function hasAnimation(editor: Editor, node: SceneNode): boolean {
   const layer = slideLayerOf(editor.store, node.id);
   if (!layer || layer.layer.id !== node.id) return false;
   return layer.slide.deck?.animations?.some((a) => a.target === node.id) ?? false;
+}
+
+/** 拖影最多列出几层，再多写"还有 n 个" */
+const GHOST_ROWS = 3;
+
+/** 拖动图层时跟着鼠标的拖影：选中的几层叠在一起（图标和名字），按住 Alt 时标上"复制" */
+function DragGhost(props: { editor: Editor; ids: readonly NodeId[]; x: number; y: number; copy: boolean }): ReactNode {
+  const { t } = useTranslation();
+  const { editor, ids } = props;
+  const nodes = ids.flatMap((id) => editor.store.get(id) ?? []);
+  return (
+    <div className="layer-ghost" style={{ left: props.x + 12, top: props.y + 8 }} aria-hidden="true">
+      {nodes.slice(0, GHOST_ROWS).map((node) => {
+        const Icon = layerIcon(editor, node);
+        return (
+          <div key={node.id} className="layer-ghost-row">
+            <Icon size={13} />
+            <span>{displayName(node, t, editor.store)}</span>
+          </div>
+        );
+      })}
+      {nodes.length > GHOST_ROWS && (
+        <div className="layer-ghost-more">{t('layers.ghostMore', { count: nodes.length - GHOST_ROWS })}</div>
+      )}
+      {props.copy && <div className="layer-ghost-copy">{t('layers.ghostCopy')}</div>}
+    </div>
+  );
 }

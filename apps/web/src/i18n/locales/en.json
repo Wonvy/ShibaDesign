@@ -84,7 +84,18 @@
       "picked": "Selected: {{count}}",
       "advance": "Advance after",
       "seconds": "s",
-      "advanceHint": "After this slide's animations finish, move to the next slide after this long (animations that start on click still need a click). Video export also stays on this slide this long."
+      "advanceHint": "After this slide's animations finish, move to the next slide after this long (animations that start on click still need a click). Video export also stays on this slide this long.",
+      "defaultSection": "Default section",
+      "sectionName": "Section {{n}}",
+      "section": "Section",
+      "addSection": "Start a new section here",
+      "removeSection": "Remove section (merge into previous)",
+      "renameSection": "Rename section",
+      "renameSectionHint": "Double-click to rename",
+      "collapseSection": "Collapse section",
+      "expandSection": "Expand section",
+      "collapseAll": "Collapse all",
+      "expandAll": "Expand all"
     },
     "layers": {
       "empty": "Nothing here yet",
@@ -94,7 +105,20 @@
       "expand": "Expand",
       "collapse": "Collapse",
       "animated": "Has animation",
-      "soloHint": "Alt-click: show only this"
+      "soloHint": "Alt-click: show only this",
+      "kind": "Filter by type",
+      "kinds": {
+        "all": "All",
+        "text": "Text",
+        "image": "Images",
+        "shape": "Shapes",
+        "group": "Groups",
+        "frame": "Frames",
+        "component": "Components",
+        "artboard": "Artboards"
+      },
+      "ghostMore": "{{count}} more",
+      "ghostCopy": "+ Copy"
     },
     "align": {
       "left": "Align left",
@@ -411,7 +435,8 @@
       "noRecent": "No recent files",
       "clearRecent": "Clear list",
       "recentMissing": "“{{name}}” can't be found. It may have been moved or deleted, so it was removed from recent files.",
-      "recentDenied": "Permission to open “{{name}}” was not granted."
+      "recentDenied": "Permission to open “{{name}}” was not granted.",
+      "exportPdfPlayable": "Export PDF (without hidden slides)"
     },
     "matte": {
       "title": "Remove background",
@@ -1230,7 +1255,20 @@
       "sectionEmpty": "Select an object this applies to",
       "pin": "Pin to this image",
       "unpin": "Unpin and follow the selection",
-      "original": "Hold to see the original"
+      "original": "Hold to see the original",
+      "expandZone": "Keep expanded",
+      "closePeek": "Hide",
+      "saveWorkspace": "Save workspace…",
+      "deleteWorkspace": "Delete workspace",
+      "saveWorkspaceTitle": "Save workspace",
+      "saveWorkspaceOk": "Save",
+      "workspaceName": "My workspace {{n}}",
+      "workspaceNameLabel": "Name",
+      "workspaceHint": "Saves where your panels are, their sizes and floating windows. Switch back any time from Window › Workspace",
+      "workspaceReplace": "A workspace with this name exists and will be replaced",
+      "detach": "Open in a separate window (drag it to another screen)",
+      "attach": "Put back in the main window",
+      "popupBlocked": "The browser blocked the pop-up window. Allow pop-ups for this site and try again."
     },
     "toolbar": {
       "lockHint": "Double-click to keep it on"
@@ -1540,7 +1578,9 @@
       "adjust_image": "Adjust image",
       "frame_image": "Reposition image",
       "hide_matte": "Hide mask",
-      "show_matte": "Show mask"
+      "show_matte": "Show mask",
+      "section": "Section",
+      "remove_section": "Remove section"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -1640,6 +1680,15 @@
       "breakHandles": "break handles",
       "moveAnchor": "move the anchor",
       "cancel": "cancel"
+    },
+    "ruler": {
+      "unitMenu": "Ruler units",
+      "unit": {
+        "document": "Document units",
+        "mm": "Millimeters",
+        "cm": "Centimeters",
+        "in": "Inches"
+      }
     }
   }
 }

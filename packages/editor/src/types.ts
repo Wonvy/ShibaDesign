@@ -48,6 +48,27 @@ export const DEFAULT_MATTE_BRUSH: MatteBrush = { mode: 'erase', size: 40 };
 export const MATTE_BRUSH_SIZES = { min: 2, max: 500 } as const;
 
 /** 视图选项。都是只和这台电脑、这个人有关的偏好，不进文档 */
+/**
+ * 标尺的单位：文档单位（导出图片时一个单位是一个像素、导出 PDF 时是一点），或者毫米、厘米、英寸
+ * （按导出 PDF 时的尺寸换算：一个文档单位是一点，1/72 英寸）
+ */
+export const RULER_UNITS = ['document', 'mm', 'cm', 'in'] as const;
+export type RulerUnit = (typeof RULER_UNITS)[number];
+
+/** 一个单位是多少文档单位 */
+export function rulerUnitSize(unit: RulerUnit): number {
+  switch (unit) {
+    case 'mm':
+      return 72 / 25.4;
+    case 'cm':
+      return 720 / 25.4;
+    case 'in':
+      return 72;
+    default:
+      return 1;
+  }
+}
+
 export interface ViewOptions {
   /** 画布上边和左边的标尺 */
   rulers: boolean;
@@ -82,6 +103,8 @@ export interface ViewOptions {
   cornerHandles: boolean;
   /** 拖动时画布底部的修饰键提示（"⇧ 锁定角度 · ⌥ 复制"） */
   modifierHints: boolean;
+  /** 标尺上的单位（辅助线的位置也按它显示和输入） */
+  rulerUnit: RulerUnit;
 }
 
 export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
@@ -100,6 +123,7 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   scaleByConstraints: false,
   cornerHandles: true,
   modifierHints: true,
+  rulerUnit: 'document',
 };
 
 /** 正在编辑的文字。属性面板按它显示和修改选中那几个字的样式 */

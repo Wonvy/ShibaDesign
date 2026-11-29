@@ -84,7 +84,18 @@
       "picked": "选中了 {{count}} 页",
       "advance": "自动翻页",
       "seconds": "秒",
-      "advanceHint": "这一页的动画都播完以后，停这么久自动翻到下一页（单击才开始的动画照样要单击）。导出视频时这一页也停这么久。"
+      "advanceHint": "这一页的动画都播完以后，停这么久自动翻到下一页（单击才开始的动画照样要单击）。导出视频时这一页也停这么久。",
+      "defaultSection": "默认节",
+      "sectionName": "节 {{n}}",
+      "section": "分节",
+      "addSection": "从这一页开始新的一节",
+      "removeSection": "去掉这一节（并进上一节）",
+      "renameSection": "重命名节",
+      "renameSectionHint": "双击改名",
+      "collapseSection": "折叠这一节",
+      "expandSection": "展开这一节",
+      "collapseAll": "全部折叠",
+      "expandAll": "全部展开"
     },
     "layers": {
       "empty": "这里还没有对象",
@@ -94,7 +105,20 @@
       "expand": "展开",
       "collapse": "折叠",
       "animated": "有动画",
-      "soloHint": "按住 Alt 点：只显示这一个"
+      "soloHint": "按住 Alt 点：只显示这一个",
+      "kind": "按类型过滤",
+      "kinds": {
+        "all": "全部",
+        "text": "文字",
+        "image": "图片",
+        "shape": "形状",
+        "group": "编组",
+        "frame": "画框",
+        "component": "组件",
+        "artboard": "画板"
+      },
+      "ghostMore": "还有 {{count}} 个",
+      "ghostCopy": "+ 复制"
     },
     "align": {
       "left": "左对齐",
@@ -411,7 +435,8 @@
       "noRecent": "还没有最近打开的文件",
       "clearRecent": "清除记录",
       "recentMissing": "找不到“{{name}}”了，可能已经移走或删除，已从最近文件里去掉。",
-      "recentDenied": "没有得到打开“{{name}}”的权限。"
+      "recentDenied": "没有得到打开“{{name}}”的权限。",
+      "exportPdfPlayable": "导出 PDF（不含隐藏的幻灯片）"
     },
     "matte": {
       "title": "去背景",
@@ -1230,7 +1255,20 @@
       "sectionEmpty": "选中可以用这一项的对象",
       "pin": "钉在这张图片上",
       "unpin": "取消固定，跟着选区走",
-      "original": "按住看原图"
+      "original": "按住看原图",
+      "expandZone": "固定展开",
+      "closePeek": "收回",
+      "saveWorkspace": "存为工作区…",
+      "deleteWorkspace": "删除工作区",
+      "saveWorkspaceTitle": "存为工作区",
+      "saveWorkspaceOk": "存",
+      "workspaceName": "我的工作区 {{n}}",
+      "workspaceNameLabel": "名字",
+      "workspaceHint": "把现在的面板位置、大小和浮动窗存下来，以后在窗口菜单的“工作区”里一点就换回来",
+      "workspaceReplace": "已经有这个名字的工作区了，存了会换掉它",
+      "detach": "在单独的窗口里打开（可以拖到别的屏幕）",
+      "attach": "放回主窗口",
+      "popupBlocked": "浏览器拦住了弹出窗口，请允许这个网站打开弹出窗口后再试。"
     },
     "toolbar": {
       "lockHint": "双击锁住，可以连续画"
@@ -1540,7 +1578,9 @@
       "adjust_image": "调整图片",
       "frame_image": "挪动图片",
       "hide_matte": "隐藏蒙版",
-      "show_matte": "显示蒙版"
+      "show_matte": "显示蒙版",
+      "section": "分节",
+      "remove_section": "去掉节"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -1640,6 +1680,15 @@
       "breakHandles": "断开控制柄",
       "moveAnchor": "挪动锚点",
       "cancel": "取消"
+    },
+    "ruler": {
+      "unitMenu": "标尺单位",
+      "unit": {
+        "document": "文档单位",
+        "mm": "毫米",
+        "cm": "厘米",
+        "in": "英寸"
+      }
     }
   }
 }

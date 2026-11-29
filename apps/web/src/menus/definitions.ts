@@ -8,6 +8,7 @@ import {
   LAYOUT_SLOTS,
   defaultLayoutGrid,
   slideLayouts,
+  slideSections,
   slides,
   textStyles,
   type LayoutTexts,
@@ -20,6 +21,7 @@ import {
   exportHtml,
   exportImage,
   exportPdf,
+  hasHiddenSlides,
   openDocument,
   openRecentFile,
   pickAndPlaceImages,
@@ -35,9 +37,9 @@ import { openFileDialog } from '../components/FileMenu';
 import { layerIcon } from '../components/layer-icon';
 import { openAnchorRadiusDialog } from '../components/AnchorRadiusDialog';
 import { openOffsetPathDialog } from '../components/OffsetPathDialog';
-import { slidesForMenu } from '../components/SlideStrip';
+import { requestSectionRename, setSectionCollapsed, slidesForMenu } from '../components/SlideStrip';
 import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
-import type { ViewToggle } from '@shiba/editor';
+import { RULER_UNITS, type ViewToggle } from '@shiba/editor';
 import {
   WORKSPACE_PRESETS,
   closeTab,
@@ -49,7 +51,16 @@ import {
   type ZoneId,
 } from '../dock/layout';
 import { listDockPanels } from '../dock/registry';
-import { getLayout, resetLayout, setLayout, showPanel } from '../dock/store';
+import {
+  applyWorkspace,
+  deleteWorkspace,
+  getLayout,
+  resetLayout,
+  savedWorkspaces,
+  setLayout,
+  showPanel,
+} from '../dock/store';
+import { openSaveWorkspace } from '../dock/SaveWorkspaceDialog';
 import { labelKeyFor } from './labels';
 import { registerMenu, type MenuContext, type MenuEntry, type MenuItemDef } from './model';
 import { forgetRecentFile, recentFiles } from '../storage/recent';
@@ -334,6 +345,18 @@ function showItems(): MenuItemDef {
   ]);
 }
 
+/** 标尺的单位：文档单位、毫米、厘米、英寸（打勾的是现在用的） */
+function rulerUnitItems(): MenuItemDef {
+  return sub('rulerUnit', 'ruler.unitMenu', () =>
+    RULER_UNITS.map((unit) =>
+      cmd('view.rulerUnit', unit, {
+        labelKey: `ruler.unit.${unit}`,
+        checked: (ctx) => ctx.editor.view.rulerUnit === unit,
+      }),
+    ),
+  );
+}
+
 function snapItems(): MenuItemDef {
   return sub('snap', 'menu.snap', () => [toggle('snapObjects'), toggle('snapGuides'), toggle('snapPixels')]);
 }
@@ -489,7 +512,12 @@ export function registerBuiltinMenus(): void {
     ];
   });
 
-  registerMenu('canvas.ruler', () => [toggle('rulers'), toggle('guidesLocked'), cmd('guides.clearAll')]);
+  registerMenu('canvas.ruler', () => [
+    toggle('rulers'),
+    rulerUnitItems(),
+    toggle('guidesLocked'),
+    cmd('guides.clearAll'),
+  ]);
 
   registerMenu('slide.thumb', (ctx) => {
     const id = ctx.subject ?? '';
@@ -532,6 +560,21 @@ export function registerBuiltinMenus(): void {
         run: () => targets.forEach((t) => editor.commands.run('artboard.delete', t)),
       },
       cmd('artboard.toggleSkip', targets, { labelKey: skipped ? 'menu.showSlide' : 'menu.hideSlide' }),
+      // 分节：从这一页开始一个新的节；已经是一节的开头时去掉这一节（并进上一节）
+      (editor.store.get(id) as { deck?: { section?: string } | null } | undefined)?.deck?.section !== undefined
+        ? cmd('slide.setSection', { slideId: id, name: null }, { labelKey: 'slide.removeSection' })
+        : {
+            id: 'slide.addSection',
+            labelKey: 'slide.addSection',
+            run: () => {
+              const count = slides(editor.store).filter((s) => s.deck?.section !== undefined).length;
+              editor.commands.run('slide.setSection', {
+                slideId: id,
+                name: i18n.t('slide.sectionName', { n: count + 1 }),
+              });
+              requestSectionRename(id);
+            },
+          },
       'separator',
       {
         id: 'slide.copy',
@@ -563,9 +606,10 @@ export function registerBuiltinMenus(): void {
         TRANSITION_EFFECTS.map((effect) => ({
           id: `transition:${effect}`,
           labelKey: `transition.${effect}`,
+          // 点在多选里时这几页一起设成一样的（时长、方向照点的那一页的）
           run: () =>
             editor.commands.run('slide.setTransition', {
-              slideId: id,
+              slideIds: targets,
               transition: { ...DEFAULT_TRANSITION, ...currentTransition(ctx, id), effect },
             }),
           checked: () => (currentTransition(ctx, id)?.effect ?? 'none') === effect,
@@ -594,6 +638,24 @@ export function registerBuiltinMenus(): void {
           void exportImage(editor, 'png', 2);
         },
       },
+    ];
+  });
+
+  // 幻灯片条里一节的标题；subject 是这一节开头那一页的 id（默认节是空字符串）
+  registerMenu('slide.section', (ctx) => {
+    const id = ctx.subject ?? '';
+    const sections = slideSections(slides(ctx.editor.store));
+    const keys = sections.map((s) => (s.name === null ? '' : s.start));
+    return [
+      ...(id
+        ? [
+            { id: 'section.rename', labelKey: 'slide.renameSection', run: () => requestSectionRename(id) },
+            cmd('slide.setSection', { slideId: id, name: null }, { labelKey: 'slide.removeSection' }),
+            'separator' as const,
+          ]
+        : []),
+      { id: 'section.collapseAll', labelKey: 'slide.collapseAll', run: () => setSectionCollapsed(null, true, keys) },
+      { id: 'section.expandAll', labelKey: 'slide.expandAll', run: () => setSectionCollapsed(null, false, keys) },
     ];
   });
 
@@ -691,7 +753,7 @@ export function registerBuiltinMenus(): void {
 
   // ───────────── 顶部菜单栏 ─────────────
 
-  registerMenu('bar.file', () => [
+  registerMenu('bar.file', (ctx) => [
     { id: 'file.new', labelKey: 'file.new', run: () => openFileDialog('new') },
     { id: 'file.open', labelKey: 'file.open', shortcut: 'mod+o', run: (c) => void openDocument(c.editor) },
     ...(supportsRecentFiles() ? [sub('file.recent', 'file.openRecent', recentItems)] : []),
@@ -702,6 +764,16 @@ export function registerBuiltinMenus(): void {
     { id: 'file.saveAsTemplate', labelKey: 'file.saveAsTemplate', run: () => openFileDialog('template') },
     'separator',
     { id: 'file.exportPdf', labelKey: 'file.exportPdf', run: (c) => void exportPdf(c.editor) },
+    // 有隐藏的幻灯片时：也可以不带它们，和演示时一样
+    ...(hasHiddenSlides(ctx.editor.store)
+      ? [
+          {
+            id: 'file.exportPdfPlayable',
+            labelKey: 'file.exportPdfPlayable',
+            run: (c: MenuContext) => void exportPdf(c.editor, true),
+          },
+        ]
+      : []),
     { id: 'file.exportSvg', labelKey: 'file.exportSvg', run: () => openFileDialog('svg') },
     {
       id: 'file.exportPng',
@@ -795,6 +867,7 @@ export function registerBuiltinMenus(): void {
     cmd('view.zoomToSelection'),
     'separator',
     toggle('rulers'),
+    rulerUnitItems(),
     toggle('guides'),
     toggle('guidesLocked'),
     toggle('pixelGrid'),
@@ -862,13 +935,38 @@ export function registerBuiltinMenus(): void {
       checked: () => isTabVisible(getLayout(), panel.id),
     })),
     'separator',
-    sub('workspace', 'dock.workspace', () =>
-      WORKSPACE_PRESETS.map((preset) => ({
-        id: `workspace:${preset}`,
-        labelKey: `dock.preset.${preset}`,
-        run: () => setLayout(presetLayout(preset, { width: window.innerWidth, height: window.innerHeight })),
-      })),
-    ),
+    sub('workspace', 'dock.workspace', () => {
+      const saved = savedWorkspaces();
+      return [
+        ...WORKSPACE_PRESETS.map((preset) => ({
+          id: `workspace:${preset}`,
+          labelKey: `dock.preset.${preset}`,
+          run: () => setLayout(presetLayout(preset, { width: window.innerWidth, height: window.innerHeight })),
+        })),
+        'separator',
+        // 自己存的工作区
+        ...saved.map((w): MenuItemDef => ({
+          id: `workspace.saved:${w.name}`,
+          labelKey: '',
+          label: w.name,
+          run: () => applyWorkspace(w.name),
+        })),
+        'separator',
+        { id: 'workspace.save', labelKey: 'dock.saveWorkspace', run: () => openSaveWorkspace(true) },
+        ...(saved.length > 0
+          ? [
+              sub('workspace.delete', 'dock.deleteWorkspace', () =>
+                saved.map((w): MenuItemDef => ({
+                  id: `workspace.delete:${w.name}`,
+                  labelKey: '',
+                  label: w.name,
+                  run: () => deleteWorkspace(w.name),
+                })),
+              ),
+            ]
+          : []),
+      ];
+    }),
     { id: 'dock.reset', labelKey: 'dock.reset', run: resetLayout },
     cmd('dock.toggleHidden', undefined, { checked: () => getLayout().hidden }),
   ]);

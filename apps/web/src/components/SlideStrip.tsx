@@ -1,7 +1,7 @@
-import { Copy, EyeOff, Plus, Shuffle, Sparkles, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Copy, EyeOff, Plus, Shuffle, Sparkles, Trash2 } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { slides, type ArtboardNode, type NodeId } from '@shiba/core';
+import { slideSections, slides, type ArtboardNode, type NodeId, type SlideSection } from '@shiba/core';
 import { useEditor, useEditorState } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
@@ -18,6 +18,107 @@ let multiSelection: readonly NodeId[] = [];
 /** 右键点在某一页上时要操作的那几页：点在多选里就是整个多选，否则只是它 */
 export function slidesForMenu(clicked: NodeId): readonly NodeId[] {
   return multiSelection.includes(clicked) ? multiSelection : [clicked];
+}
+
+// ───────────── 节 ─────────────
+
+/** 折起来的节（按节开头那一页的 id 记，默认节记 DEFAULT_SECTION）：只在这次打开里有效 */
+const DEFAULT_SECTION = '';
+let collapsedSections: ReadonlySet<string> = new Set();
+let renamingSection: NodeId | null = null;
+const sectionListeners = new Set<() => void>();
+
+function emitSections(): void {
+  for (const listener of [...sectionListeners]) listener();
+}
+
+/** 折起或展开一节；all 为 true 时是全部（右键菜单的"全部折叠""全部展开"） */
+export function setSectionCollapsed(key: string | null, collapsed: boolean, all: readonly string[] = []): void {
+  const next = new Set(collapsedSections);
+  for (const k of key === null ? all : [key]) {
+    if (collapsed) next.add(k);
+    else next.delete(k);
+  }
+  collapsedSections = next;
+  emitSections();
+}
+
+/** 让某一节的名字进入改名状态（右键菜单的"重命名节"） */
+export function requestSectionRename(slideId: NodeId): void {
+  renamingSection = slideId;
+  emitSections();
+}
+
+function useSectionState(): { collapsed: ReadonlySet<string>; renaming: NodeId | null } {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const listener = (): void => force((n) => n + 1);
+    sectionListeners.add(listener);
+    return () => {
+      sectionListeners.delete(listener);
+    };
+  }, []);
+  return { collapsed: collapsedSections, renaming: renamingSection };
+}
+
+/** 一节的标题：三角折叠展开，名字（双击改名），这一节有几页 */
+function SectionHeader(props: { section: SlideSection; collapsed: boolean; renaming: boolean }): ReactNode {
+  const editor = useEditor();
+  const { t } = useTranslation();
+  const { section } = props;
+  const key = section.name === null ? DEFAULT_SECTION : section.start;
+  const label = section.name ?? t('slide.defaultSection');
+  const finish = (value: string | null): void => {
+    renamingSection = null;
+    emitSections();
+    if (value !== null && value.trim() && value.trim() !== section.name) {
+      editor.commands.run('slide.setSection', { slideId: section.start, name: value });
+    }
+  };
+  return (
+    <div
+      className="slide-section"
+      onContextMenu={(event) => {
+        event.stopPropagation();
+        openPanelMenu(event, editor, 'slide.section', section.name === null ? DEFAULT_SECTION : section.start);
+      }}
+    >
+      <button
+        type="button"
+        className="slide-section-toggle"
+        aria-expanded={!props.collapsed}
+        aria-label={props.collapsed ? t('slide.expandSection') : t('slide.collapseSection')}
+        onClick={() => setSectionCollapsed(key, !props.collapsed)}
+      >
+        {props.collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+      </button>
+      {props.renaming && section.name !== null ? (
+        <input
+          className="field-input slide-section-input"
+          defaultValue={section.name}
+          autoFocus
+          maxLength={100}
+          aria-label={t('slide.renameSection')}
+          onFocus={(e) => e.target.select()}
+          onBlur={(e) => finish(e.target.value)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') finish(null);
+          }}
+        />
+      ) : (
+        <span
+          className="slide-section-name"
+          title={section.name !== null ? t('slide.renameSectionHint') : undefined}
+          onDoubleClick={() => section.name !== null && requestSectionRename(section.start)}
+        >
+          {label}
+        </span>
+      )}
+      <span className="slide-section-count">{section.slides.length}</span>
+    </div>
+  );
 }
 
 function SlideThumb(props: {
@@ -130,6 +231,16 @@ export function SlideStrip(): ReactNode {
   const deck = useMemo(() => slides(editor.store), [editor, version]);
   const [picked, setPicked] = useState<readonly NodeId[]>([]);
   const [drop, setDrop] = useState<number | null>(null);
+  const sectionState = useSectionState();
+  const sections = useMemo(() => slideSections(deck), [deck]);
+  /** 折起来的节里的页不画；拖动的插入位置、键盘换页都按画出来的这些算 */
+  const shown = useMemo(() => {
+    if (sections.length === 0) return deck;
+    return sections.flatMap((section) => {
+      const key = section.name === null ? DEFAULT_SECTION : section.start;
+      return sectionState.collapsed.has(key) ? [] : section.slides;
+    });
+  }, [deck, sections, sectionState.collapsed]);
   const anchor = useRef<NodeId | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -176,10 +287,18 @@ export function SlideStrip(): ReactNode {
       const inside = grid ? y >= r.top && y <= r.bottom && x >= r.left && x <= r.right : y >= r.top && y <= r.bottom;
       if (!inside) continue;
       const before = grid ? x < r.left + r.width / 2 : y < r.top + r.height / 2;
-      return before ? i : i + 1;
+      return toDeckIndex(before ? i : i + 1);
     }
     const last = items.at(-1)!.getBoundingClientRect();
-    return y > last.bottom ? items.length : null;
+    return y > last.bottom ? toDeckIndex(items.length) : null;
+  };
+
+  /** 画出来的第几个位置 → 全部幻灯片里的第几个位置（折起来的节里的页没画） */
+  const toDeckIndex = (slot: number): number => {
+    const at = shown[slot];
+    if (at) return deck.indexOf(at);
+    const last = shown.at(-1);
+    return last ? deck.indexOf(last) + 1 : deck.length;
   };
 
   const startDrag = (event: React.PointerEvent, slide: ArtboardNode): void => {
@@ -220,7 +339,8 @@ export function SlideStrip(): ReactNode {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const current = deck.findIndex((s) => s.id === activeId);
+    // 换页只在画出来的页之间换（折起来的节跳过）
+    const current = shown.findIndex((s) => s.id === activeId);
     const targets = live.length > 0 ? live : activeId ? [activeId] : [];
     const mod = event.metaKey || event.ctrlKey;
     let handled = true;
@@ -231,7 +351,7 @@ export function SlideStrip(): ReactNode {
       event.key === 'ArrowLeft'
     ) {
       const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
-      const next = deck[Math.max(0, Math.min(deck.length - 1, current + step))];
+      const next = shown[Math.max(0, Math.min(shown.length - 1, current + step))];
       if (next) {
         setPicked([]);
         goTo(next.id);
@@ -276,20 +396,40 @@ export function SlideStrip(): ReactNode {
         onContextMenu={(event) => openPanelMenu(event, editor, 'slide.empty')}
       >
         {deck.length === 0 && <p className="empty-note">{t('slide.empty')}</p>}
-        {deck.map((slide, index) => (
-          <SlideThumb
-            key={slide.id}
-            slide={slide}
-            index={index}
-            active={slide.id === activeId}
-            picked={live.includes(slide.id)}
-            dropBefore={drop === index}
-            dropAfter={drop === deck.length && index === deck.length - 1}
-            onPointerDown={(event) => startDrag(event, slide)}
-            onClick={(event) => click(event, slide, index)}
-            onInsertAfter={() => insertAfter(slide)}
-          />
-        ))}
+        {(sections.length > 0 ? sections : [null]).map((section) => {
+          const list = section ? section.slides : deck;
+          const key = section ? (section.name === null ? DEFAULT_SECTION : section.start) : 'all';
+          const collapsed = section !== null && sectionState.collapsed.has(key);
+          return (
+            <Fragment key={key}>
+              {section && (
+                <SectionHeader
+                  section={section}
+                  collapsed={collapsed}
+                  renaming={sectionState.renaming === section.start}
+                />
+              )}
+              {!collapsed &&
+                list.map((slide) => {
+                  const index = deck.indexOf(slide);
+                  return (
+                    <SlideThumb
+                      key={slide.id}
+                      slide={slide}
+                      index={index}
+                      active={slide.id === activeId}
+                      picked={live.includes(slide.id)}
+                      dropBefore={drop === index}
+                      dropAfter={drop === index + 1 && shown.at(-1) === slide}
+                      onPointerDown={(event) => startDrag(event, slide)}
+                      onClick={(event) => click(event, slide, index)}
+                      onInsertAfter={() => insertAfter(slide)}
+                    />
+                  );
+                })}
+            </Fragment>
+          );
+        })}
       </div>
     </div>
   );

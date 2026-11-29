@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Guide, NodeId } from '@shiba/core';
+import { rulerUnitSize } from '@shiba/editor';
 import { useEditor } from '../editor/context';
 import { Dialog } from '../ui/Dialog';
 
@@ -27,7 +28,10 @@ export function GuideDialog(): ReactNode {
   const node = target ? (editor.store.get(target.container) as { guides?: readonly Guide[] } | undefined) : undefined;
   const guide = node?.guides?.find((g) => g.id === target?.id);
   const [value, setValue] = useState('');
-  useEffect(() => setValue(guide ? String(Math.round(guide.offset * 100) / 100) : ''), [guide]);
+  // 位置按标尺的单位显示和输入（毫米、厘米、英寸时换算）
+  const rulerUnit = editor.view.rulerUnit;
+  const unit = rulerUnitSize(rulerUnit);
+  useEffect(() => setValue(guide ? String(Math.round((guide.offset / unit) * 100) / 100) : ''), [guide, unit]);
 
   useEffect(() => {
     editor.guideEditHandler = (g) => openGuideDialog(g);
@@ -45,13 +49,16 @@ export function GuideDialog(): ReactNode {
       cancelLabel={t('path.cancel')}
       onClose={close}
       onSubmit={() => {
-        const offset = Number(value);
-        if (Number.isFinite(offset)) editor.commands.run('guides.set', { ...target, offset });
+        const offset = Number(value) * unit;
+        if (value.trim() !== '' && Number.isFinite(offset)) editor.commands.run('guides.set', { ...target, offset });
         close();
       }}
     >
       <label className="dialog-field guide-field">
-        <span>{t(guide.axis === 'x' ? 'guide.xPosition' : 'guide.yPosition')}</span>
+        <span>
+          {t(guide.axis === 'x' ? 'guide.xPosition' : 'guide.yPosition')}
+          {rulerUnit !== 'document' && ` (${t(`ruler.unit.${rulerUnit}`)})`}
+        </span>
         <input
           className="field-input"
           type="number"

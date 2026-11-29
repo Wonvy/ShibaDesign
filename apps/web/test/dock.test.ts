@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_LAYOUT,
   activateTab,
+  clampFloating,
   closeTab,
   findTab,
   isTabVisible,
@@ -11,6 +12,7 @@ import {
   setGroupWeights,
   setZoneSize,
   toggleTab,
+  updateFloating,
   type DockLayout,
 } from '../src/dock/layout';
 
@@ -87,5 +89,33 @@ describe('面板布局', () => {
     expect(fixed.floating[0]!.active).toBe('image');
     expect(fixed.floating[0]!.x).toBeLessThanOrEqual(1400 - 48);
     expect(fixed.floating[0]!.y).toBe(0);
+  });
+
+  it('窗口很窄时浮动窗自动折叠，变宽时展开回来；自己点过的、拿出浏览器的不动', () => {
+    let layout = moveTab(DEFAULT_LAYOUT, 'image', { kind: 'float', x: 100, y: 100, w: 300, h: 300 });
+    layout = moveTab(layout, 'assets', { kind: 'float', x: 500, y: 100, w: 300, h: 300 });
+    const [a, b] = layout.floating;
+    layout = updateFloating(layout, b!.id, { detached: true });
+    const narrow = clampFloating(layout, { width: 800, height: 700 });
+    expect(narrow.floating.map((w) => [w.collapsed, w.autoCollapsed])).toEqual([
+      [true, true],
+      [false, undefined],
+    ]);
+    // 变宽：自动折叠的展开回来
+    const wide = clampFloating(narrow, VIEW);
+    expect(wide.floating[0]).toMatchObject({ id: a!.id, collapsed: false });
+    expect(wide.floating[0]!.autoCollapsed).toBeUndefined();
+    // 窄的时候自己点开了：之后变宽、变窄都按自己点的来
+    const opened = updateFloating(narrow, a!.id, { collapsed: false });
+    expect(opened.floating[0]!.autoCollapsed).toBeUndefined();
+    expect(clampFloating(opened, VIEW).floating[0]!.collapsed).toBe(false);
+    // 没有变化时原样返回
+    expect(clampFloating(wide, VIEW)).toBe(wide);
+  });
+
+  it('拿出浏览器的浮动窗读回来时照旧浮在画布上（单独的窗口刷新以后就没了）', () => {
+    let layout = moveTab(DEFAULT_LAYOUT, 'image', { kind: 'float', x: 100, y: 100, w: 300, h: 300 });
+    layout = updateFloating(layout, layout.floating[0]!.id, { detached: true });
+    expect(normalize(JSON.parse(JSON.stringify(layout)), KNOWN, VIEW).floating[0]!.detached).toBeUndefined();
   });
 });

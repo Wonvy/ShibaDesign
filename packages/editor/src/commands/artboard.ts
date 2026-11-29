@@ -187,9 +187,12 @@ export function duplicateArtboard(editor: Editor, tx: Transaction, sourceId: Nod
   return root!.id;
 }
 
-/** 复制一页的设置：换上新的顺序，动画换成指向新节点的那一份（原来那份指向的是原页面上的节点） */
+/**
+ * 复制一页的设置：换上新的顺序，动画换成指向新节点的那一份（原来那份指向的是原页面上的节点）；
+ * 节的开头不跟着复制（副本接在原来那一页的节里，不再开一节）
+ */
 function copyDeck(source: SlideDeck, order: string, animations: SlideAnimation[] | undefined): SlideDeck {
-  const { animations: _original, ...rest } = source;
+  const { animations: _original, section: _section, ...rest } = source;
   return { ...rest, order, ...(animations && animations.length > 0 ? { animations } : {}) };
 }
 

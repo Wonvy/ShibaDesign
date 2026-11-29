@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DocStore, validateDocument, type ArtboardNode, type Guide } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
+import { rulerUnitSize } from '../src';
 import { canvasKit, pointer, scene } from './helpers';
 
 let ck: CanvasKit;
@@ -10,6 +11,18 @@ beforeAll(async () => {
 
 const guidesOf = (s: ReturnType<typeof scene>, id: string): readonly Guide[] =>
   (s.store.get(id) as { guides?: readonly Guide[] }).guides ?? [];
+
+/**
+ * 测试里没有挂上画布，也就没有覆盖层，点不中控制柄。换一个只会说"点中了这个控制柄"的假覆盖层，
+ * 别的方法都什么也不做
+ */
+function grabHandle(s: ReturnType<typeof scene>, handle: string): void {
+  const fake = new Proxy(
+    { hitHandle: () => ({ kind: 'resize', handle }) },
+    { get: (target, key) => (key in target ? target[key as 'hitHandle'] : () => null) },
+  );
+  (s.editor as unknown as { overlay: unknown }).overlay = fake;
+}
 
 describe('拖动时吸附', () => {
   it('挪到别的对象的边附近时对齐过去，拖动中有参考线，松手后去掉；按着 ⌘ 不吸', () => {
@@ -28,6 +41,49 @@ describe('拖动时吸附', () => {
     expect(s.editor.snapFeedback).toBeNull();
     select.onPointerUp!(pointer({ x: 217, y: 320 }, { mod: true, down: false }), s.editor);
     expect(s.editor.snapFeedback).toBeNull();
+  });
+
+  it('缩放到和别的对象差不多大时吸成一样大，两个对象下面各标一段；按着 ⌘ 不吸', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 100],
+      [400, 300, 150, 40],
+    ]);
+    s.editor.select([s.rects[0]!]);
+    grabHandle(s, 'e');
+    const select = s.editor.tools.get('select')!;
+    // 拖右边的控制柄：宽从 100 拉到 147（离第二个矩形的 150 差 3），吸成 150
+    select.onPointerDown!(pointer({ x: 200, y: 150 }), s.editor);
+    select.onPointerMove!(pointer({ x: 247, y: 150 }), s.editor);
+    expect(s.store.get(s.rects[0]!)!.size[0]).toBe(150);
+    const marks = s.editor.snapFeedback?.spacing ?? [];
+    expect(marks.map((m) => m.end - m.start)).toEqual([150, 150]);
+    select.onPointerMove!(pointer({ x: 247, y: 150 }, { mod: true }), s.editor);
+    expect(s.store.get(s.rects[0]!)!.size[0]).toBe(147);
+    select.onPointerUp!(pointer({ x: 247, y: 150 }, { mod: true, down: false }), s.editor);
+  });
+
+  it('转过角度的对象缩放时吸它外接框正在动的那条边', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 100],
+      [400, 100, 50, 300],
+    ]);
+    // 第一个矩形绕中心转 90°：外接框还是 (100,100)～(200,200)，右边的控制柄在世界里朝下
+    s.editor.select([s.rects[0]!]);
+    s.editor.commands.run('arrange.rotate', 90);
+    const b0 = s.editor.geometry.worldBounds(s.store.get(s.rects[0]!)!);
+    expect(b0.x).toBeCloseTo(100);
+    grabHandle(s, 'e');
+    const select = s.editor.tools.get('select')!;
+    // 本地的右边（e）转 90° 后在世界里是下边，在 (150, 200)；往下拖到 y = 397，外接框的下边离第二个矩形的下边 400 差 3
+    select.onPointerDown!(pointer({ x: 150, y: 200 }), s.editor);
+    expect(select.dragHint?.(s.editor)).toBe('resize');
+    select.onPointerMove!(pointer({ x: 150, y: 397 }), s.editor);
+    const b1 = s.editor.geometry.worldBounds(s.store.get(s.rects[0]!)!);
+    // 只拉长了（上边不动），没有挪动
+    expect(b1.y).toBeCloseTo(100, 3);
+    expect(b1.y + b1.h).toBeCloseTo(400, 3);
+    expect(s.editor.snapFeedback?.lines.length).toBeGreaterThan(0);
+    select.onPointerUp!(pointer({ x: 150, y: 397 }, { down: false }), s.editor);
   });
 
   it('关掉吸附开关就不吸；吸附到像素时位置取整', () => {
@@ -101,6 +157,25 @@ describe('辅助线', () => {
     guides.end(pointer({ x: 1203, y: 700 }, { alt: true, shift: true, down: false }));
     const page = s.store.root as { guides?: readonly Guide[] };
     expect(page.guides).toEqual([{ id: expect.any(String), axis: 'x', offset: 1200 }]);
+  });
+
+  it('标尺换成毫米：按着 Shift 吸到毫米的刻度；命令只认得这几种单位', () => {
+    const s = scene(ck, []);
+    expect(s.editor.commands.run('view.rulerUnit', 'mm')).toBe(true);
+    expect(s.editor.view.rulerUnit).toBe('mm');
+    expect(s.editor.commands.canRun('view.rulerUnit', 'furlong')).toBe(false);
+    const guides = s.editor.guides;
+    guides.begin({ kind: 'ruler', axis: 'x' }, pointer({ x: 500, y: 10 }));
+    // 缩放 1 时一个毫米约 2.83 个单位：主刻度 25 毫米（屏幕上 71 像素）、小刻度 5 毫米（14.17 个单位）；
+    // 1203 个单位是 424.4 毫米，吸到 425 毫米
+    guides.move(pointer({ x: 1203, y: 700 }, { shift: true }));
+    guides.end(pointer({ x: 1203, y: 700 }, { shift: true, down: false }));
+    const page = s.store.root as { guides?: readonly Guide[] };
+    const mm = 72 / 25.4;
+    expect(page.guides![0]!.offset / mm).toBeCloseTo(425, 6);
+    expect(rulerUnitSize('cm')).toBeCloseTo(mm * 10);
+    expect(rulerUnitSize('in')).toBe(72);
+    expect(rulerUnitSize('document')).toBe(1);
   });
 
   it('移动对象时吸附到辅助线；锁定后点不中；选中按删除', () => {

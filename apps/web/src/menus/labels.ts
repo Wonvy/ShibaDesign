@@ -150,6 +150,10 @@ export const COMMAND_LABELS: Record<string, string> = {
   'view.toggle|"scaleByConstraints"': 'menu.scaleByConstraints',
   'view.toggle|"marqueeContain"': 'menu.marqueeContain',
   'view.toggle|"cornerHandles"': 'menu.cornerHandles',
+  'view.rulerUnit|"document"': 'ruler.unit.document',
+  'view.rulerUnit|"mm"': 'ruler.unit.mm',
+  'view.rulerUnit|"cm"': 'ruler.unit.cm',
+  'view.rulerUnit|"in"': 'ruler.unit.in',
   'view.toggle|"modifierHints"': 'menu.modifierHints',
   'image.pick': 'image.place',
   'guides.clearAll': 'menu.clearGuides',
@@ -169,6 +173,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'help.commandPalette': 'menu.commandPalette',
   'help.shortcuts': 'menu.shortcuts',
   'help.about': 'about.menu',
+  'slide.setSection': 'slide.section',
 };
 
 /** 命令的名字（语言包的键）；查不到时返回 undefined */

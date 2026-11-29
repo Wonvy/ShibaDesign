@@ -36,6 +36,13 @@ export interface FloatingWindow {
   h: number;
   /** 折叠成只剩标题栏 */
   collapsed: boolean;
+  /** 浏览器窗口太窄时自动折叠的（不是自己点的）：窗口变宽时自动展开回来 */
+  autoCollapsed?: boolean;
+  /**
+   * 拿出了浏览器、在单独的窗口里（可以放到第二块屏幕上）。单独的窗口刷新以后就没有了，
+   * 所以读回来的布局里去掉它，照旧浮在画布上
+   */
+  detached?: boolean;
 }
 
 export interface DockLayout {
@@ -58,6 +65,8 @@ export type DropTarget =
 export const MIN_ZONE_SIZE = 180;
 export const MAX_ZONE_SIZE = 640;
 export const MIN_FLOAT = { w: 220, h: 120 };
+/** 浏览器窗口比这窄时浮动窗自动折叠成标题栏，免得挡住画布 */
+export const NARROW_VIEWPORT = 1000;
 /** 浮动窗至少露出这么多，免得拖到窗口外面找不回来 */
 const KEEP_VISIBLE = 48;
 const TITLE_HEIGHT = 32;
@@ -262,6 +271,8 @@ export function updateFloating(
   const window = next.floating.find((w) => w.id === id);
   if (!window) return layout;
   Object.assign(window, patch);
+  // 自己点过折叠、展开以后就不再自动改它
+  if (patch.collapsed !== undefined && patch.autoCollapsed === undefined) delete window.autoCollapsed;
   window.w = Math.max(MIN_FLOAT.w, window.w);
   window.h = Math.max(MIN_FLOAT.h, window.h);
   return next;
@@ -313,6 +324,7 @@ export function normalize(
     for (const group of z.groups) group.tabs = keep(group.tabs);
   }
   for (const window of next.floating) {
+    delete window.detached;
     window.tabs = keep(window.tabs);
     window.w = Math.max(MIN_FLOAT.w, Math.min(window.w, Math.max(MIN_FLOAT.w, viewport.width)));
     window.h = Math.max(MIN_FLOAT.h, Math.min(window.h, Math.max(MIN_FLOAT.h, viewport.height)));
@@ -322,15 +334,25 @@ export function normalize(
   return tidy(next);
 }
 
-/** 把浮动窗挪回窗口里（浏览器窗口变小时） */
+/**
+ * 浏览器窗口大小变了：浮动窗挪回窗口里；窗口窄于 NARROW_VIEWPORT 时展开着的浮动窗自动折叠成标题栏，
+ * 变宽以后自动折叠的那些展开回来（自己点过折叠、展开的不动）
+ */
 export function clampFloating(layout: DockLayout, viewport: { width: number; height: number }): DockLayout {
   let changed = false;
+  const narrow = viewport.width < NARROW_VIEWPORT;
   const floating = layout.floating.map((w) => {
     const x = Math.min(Math.max(w.x, KEEP_VISIBLE - w.w), Math.max(0, viewport.width - KEEP_VISIBLE));
     const y = Math.min(Math.max(w.y, 0), Math.max(0, viewport.height - TITLE_HEIGHT));
-    if (x === w.x && y === w.y) return w;
-    changed = true;
-    return { ...w, x, y };
+    let next: FloatingWindow = w;
+    if (x !== w.x || y !== w.y) next = { ...next, x, y };
+    if (narrow && !w.collapsed && !w.detached) next = { ...next, collapsed: true, autoCollapsed: true };
+    if (!narrow && w.autoCollapsed) {
+      const { autoCollapsed: _auto, ...rest } = next;
+      next = { ...rest, collapsed: false };
+    }
+    if (next !== w) changed = true;
+    return next;
   });
   return changed ? { ...layout, floating } : layout;
 }

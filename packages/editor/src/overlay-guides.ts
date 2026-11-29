@@ -13,6 +13,7 @@ import {
 import { drawLinkHandle } from './prototype-handles';
 import type { Editor } from './editor';
 import { RULER_SIZE, rulerStep } from './guides';
+import { rulerUnitSize } from './types';
 import { measureBetween, type SpacingMark } from './snap';
 
 /**
@@ -301,6 +302,12 @@ export function drawSnapFeedback(ctx: CanvasRenderingContext2D, editor: Editor):
     }
     ctx.stroke();
   }
+  // 点吸附对上的点：画一个空心的小方块
+  for (const p of feedback.points ?? []) {
+    const at = editor.worldToScreen(p.x, p.y);
+    const r = 4;
+    ctx.strokeRect(Math.round(at.x - r) + 0.5, Math.round(at.y - r) + 0.5, r * 2, r * 2);
+  }
   ctx.restore();
   for (const mark of feedback.spacing) drawSpan(ctx, editor, mark, color);
 }
@@ -343,7 +350,11 @@ export function drawRulers(ctx: CanvasRenderingContext2D, editor: Editor): void 
   const lineColor = editor.theme.rulerLine ?? editor.theme.label;
   const text = editor.theme.label;
   const origin = editor.guides.origin();
-  const { major, minor } = rulerStep(zoom);
+  // 刻度按标尺的单位排：一个单位 unit 个文档单位，间隔按"屏幕上一个单位多少像素"挑
+  const unit = rulerUnitSize(editor.view.rulerUnit);
+  const step = rulerStep(zoom * unit);
+  const major = step.major * unit;
+  const minor = step.minor * unit;
   const selection = editor.selectionBounds();
 
   ctx.save();
@@ -376,7 +387,7 @@ export function drawRulers(ctx: CanvasRenderingContext2D, editor: Editor): void 
     const isMajor = Math.abs(v / major - Math.round(v / major)) < 1e-6;
     ctx.moveTo(x, isMajor ? 0 : RULER_SIZE - 5);
     ctx.lineTo(x, RULER_SIZE);
-    if (isMajor) ctx.fillText(formatNumber(v), x + 3, 10);
+    if (isMajor) ctx.fillText(formatNumber(v / unit), x + 3, 10);
   }
   // 左边：y 方向，数字竖着写
   const top = editor.screenToWorld(0, RULER_SIZE).y - origin.y;
@@ -391,7 +402,7 @@ export function drawRulers(ctx: CanvasRenderingContext2D, editor: Editor): void 
       ctx.save();
       ctx.translate(10, y + 3);
       ctx.rotate(-Math.PI / 2);
-      ctx.fillText(formatNumber(v), 0, 0);
+      ctx.fillText(formatNumber(v / unit), 0, 0);
       ctx.restore();
     }
   }

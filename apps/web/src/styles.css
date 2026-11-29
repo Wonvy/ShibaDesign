@@ -1178,6 +1178,23 @@ button {
   opacity: 1;
 }
 
+/* ───────── 拿出浏览器的面板（单独的窗口，样式表从主窗口搬过去） ───────── */
+
+.dock-popup-body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.dock-popup {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 /* ───────── 演讲者视图（单独的窗口，样式表从主窗口搬过去） ───────── */
 
 .presenter-view-body {
@@ -2509,6 +2526,7 @@ button.template-card:hover,
 }
 
 .dock-center {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -2735,7 +2753,11 @@ button.template-card:hover,
 }
 
 .dock-strip-tab {
-  padding: 6px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 2px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -2745,11 +2767,6 @@ button.template-card:hover,
   white-space: nowrap;
 }
 
-.dock-strip-left .dock-strip-tab,
-.dock-strip-right .dock-strip-tab {
-  writing-mode: vertical-rl;
-}
-
 .dock-strip-bottom .dock-strip-tab {
   padding: 2px 8px;
 }
@@ -2757,6 +2774,34 @@ button.template-card:hover,
 .dock-strip-tab:hover {
   background: var(--panel-2);
   color: var(--text);
+}
+
+.dock-strip-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 收起的停靠区点图标临时展开的面板：盖在画布上，不挤占画布 */
+.dock-flyout {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.dock-flyout-left,
+.dock-flyout-right {
+  top: 0;
+  bottom: 0;
+}
+
+.dock-flyout-bottom {
+  left: 0;
+  right: 0;
 }
 
 .dock-floating-layer {
@@ -2935,6 +2980,62 @@ button.template-card:hover,
   color: var(--text);
 }
 
+/* 拖动图层时跟着鼠标的拖影 */
+.layer-ghost {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 200px;
+  padding: 4px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  pointer-events: none;
+  opacity: 0.92;
+}
+
+.layer-ghost-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.layer-ghost-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layer-ghost-more,
+.layer-ghost-copy {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.layer-ghost-copy {
+  color: var(--accent);
+}
+
+/* 按类型过滤：放在搜索框右边，不占多少地方 */
+.layers-kind {
+  flex: none;
+  max-width: 76px;
+  height: 22px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  padding: 0 2px 0 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+}
+
 .layers-list:focus {
   outline: none;
 }
@@ -3013,6 +3114,52 @@ button.template-card:hover,
 
 .slide-list:focus {
   outline: none;
+}
+
+/* 幻灯片条里一节的标题：网格排列时占满一行 */
+.slide-section {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 4px 2px;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.slide-section-toggle {
+  display: flex;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+
+.slide-section-toggle:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.slide-section-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slide-section-input {
+  flex: 1;
+  height: 22px;
+}
+
+.slide-section-count {
+  flex: none;
+  font-weight: 400;
 }
 
 .slide-thumb {
