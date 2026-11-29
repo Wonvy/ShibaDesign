@@ -1,3 +1,4 @@
+import { trackFrames, tracksOf, type KeyframeEasing, type KeyframeTracks } from './keyframe-tracks';
 import type { NodeId, Subpath } from './model';
 import { MOTION_PRESETS, motionPathEnds, sampleMotionPath } from './motion';
 import type { Point, Rect } from './rect';
@@ -67,13 +68,14 @@ export interface SlideAnimation {
    * 不透明度），中间按每一帧的缓动过渡。按时刻排好，至少两帧。见 keyframesEffect
    */
   keyframes?: readonly AnimationKeyframe[];
+  /**
+   * 关键帧的属性轨道（#199）：每个属性各有各的关键帧和缓动，见 keyframe-tracks.ts。有它时不看 keyframes；
+   * 在界面上改过关键帧以后存成它
+   */
+  tracks?: KeyframeTracks;
 }
 
-/** 关键帧之间的缓动 */
-export const KEYFRAME_EASINGS = ['linear', 'easeIn', 'easeOut', 'easeInOut'] as const;
-export type KeyframeEasing = (typeof KEYFRAME_EASINGS)[number];
-
-/** 一个关键帧：都是相对对象原来的样子，省略的是不变 */
+/** 以前的关键帧（#52，现在读的时候换成轨道，见 tracksOf）：都是相对对象原来的样子，省略的是不变 */
 export interface AnimationKeyframe {
   /** 在这条动画里的位置，0–1（乘上时长是时刻） */
   at: number;
@@ -95,13 +97,6 @@ export const MAX_KEYFRAMES = 100;
 
 /** 关键帧效果的 id */
 export const KEYFRAMES_EFFECT = 'emphasis.keyframes';
-
-const KEYFRAME_CSS: Record<KeyframeEasing, string> = {
-  linear: 'linear',
-  easeIn: 'cubic-bezier(0.42, 0, 1, 1)',
-  easeOut: 'cubic-bezier(0, 0, 0.58, 1)',
-  easeInOut: 'cubic-bezier(0.42, 0, 0.58, 1)',
-};
 
 /** 整理关键帧：按时刻排好、夹到 0–1；开头、结尾没有帧时补上（照最近的一帧） */
 export function tidyKeyframes(list: readonly AnimationKeyframe[] | undefined): AnimationKeyframe[] {
@@ -221,8 +216,12 @@ export interface EffectContext {
   path?: Subpath;
   /** 动作路径：沿路径转向 */
   orient?: boolean;
-  /** 关键帧效果：这条动画的关键帧 */
+  /** 关键帧效果：这条动画以前的关键帧 */
   keyframes?: readonly AnimationKeyframe[];
+  /** 关键帧效果：这条动画的属性轨道（有它时不看 keyframes） */
+  tracks?: KeyframeTracks;
+  /** 这条动画播一遍的时长，毫秒（关键帧效果按它决定取点的密度） */
+  duration?: number;
 }
 
 export interface EffectFrames {
@@ -249,8 +248,8 @@ export interface EffectDef {
   instant?: boolean;
   /** 动作路径效果：新加这条动画时给它的路径。自定义路径没有，要在画布上画 */
   defaultPath?(slide: { width: number; height: number }): Subpath;
-  /** 关键帧效果：新加这条动画时给它的关键帧和时长 */
-  defaultKeyframes?(): { keyframes: AnimationKeyframe[]; duration: number };
+  /** 关键帧效果：新加这条动画时给它的轨道和时长 */
+  defaultTracks?(): { tracks: KeyframeTracks; duration: number };
   build(ctx: EffectContext): EffectFrames;
 }
 
@@ -404,32 +403,25 @@ registerEffect({
 });
 
 /**
- * 关键帧（#52）：每一帧变成 Web Animations 的一帧（offset 是它的位置，easing 是到下一帧的过渡）：
- * 缩放、旋转、不透明度作用在对象自己上（以中心为原点），挪动是整体平移。和动画列表共用同一条动画，
+ * 关键帧（#52、#199）：轨道编成 Web Animations 的关键帧（见 trackFrames）：缩放、旋转、不透明度作用在对象自己上
+ * （以中心为原点），挪动是整体平移。以前的关键帧先换成轨道（tracksOf），编出来和以前一样。和动画列表共用同一条动画，
  * 播放器、预览、导出视频都不用另外认它
  */
 registerEffect({
   id: KEYFRAMES_EFFECT,
   kind: 'emphasis',
-  defaultKeyframes: () => ({
+  defaultTracks: () => {
     // 跳一下：往上 40、放大一点，再回来
-    keyframes: [{ at: 0 }, { at: 0.5, y: -40, scale: 1.1, easing: 'easeIn' }, { at: 1, easing: 'easeOut' }],
-    duration: 1200,
-  }),
+    const up = (value: number, rest: number) => [
+      { at: 0, value: rest },
+      { at: 0.5, value, easing: 'easeIn' as const },
+      { at: 1, value: rest, easing: 'easeOut' as const },
+    ];
+    return { tracks: { y: up(-40, 0), scaleX: up(1.1, 1), scaleY: up(1.1, 1) }, duration: 1200 };
+  },
   build(ctx) {
-    const frames = tidyKeyframes(ctx.keyframes);
-    const easing = (k: AnimationKeyframe): string => KEYFRAME_CSS[k.easing ?? 'easeInOut'] ?? KEYFRAME_CSS.easeInOut;
-    const fx = frames.map((k) => ({
-      offset: k.at,
-      transform: `rotate(${k.rotate ?? 0}deg) scale(${k.scale ?? 1})`,
-      opacity: k.opacity ?? 1,
-      easing: easing(k),
-    }));
-    const moves = frames.some((k) => (k.x ?? 0) !== 0 || (k.y ?? 0) !== 0);
-    const move = moves
-      ? frames.map((k) => ({ offset: k.at, translate: px(k.x ?? 0, k.y ?? 0), easing: easing(k) }))
-      : undefined;
-    return { fx, ...(move ? { move } : {}), easing: 'linear' };
+    const tracks = tracksOf({ tracks: ctx.tracks, keyframes: ctx.keyframes });
+    return { ...trackFrames(tracks, ctx.duration ?? 1000), easing: 'linear' };
   },
 });
 
@@ -512,6 +504,8 @@ function shiftMove(frames: Keyframe[] | undefined, by: Point): Keyframe[] | unde
 
 /** 排好时间的一条动画，播放器直接执行 */
 export interface ScheduledAnimation {
+  /** 来自哪一条动画（SlideAnimation.id）。编译给播放器时去掉 */
+  source: string;
   /** 作用的对象 */
   target: NodeId;
   /** 文本动画：作用于对象里的哪一部分（TextPartBox.id）。省略表示整个对象 */
@@ -635,6 +629,8 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         path: animation.path,
         orient: animation.orient,
         ...(animation.keyframes ? { keyframes: animation.keyframes } : {}),
+        ...(animation.tracks ? { tracks: animation.tracks } : {}),
+        duration,
       });
     if (def.kind === 'motion' && animation.path) {
       const { end } = motionPathEnds(animation.path);
@@ -677,6 +673,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         const together = group.length > 1 ? group.map((part) => part.id) : undefined;
         for (const part of group) {
           steps[steps.length - 1]!.push({
+            source: animation.id,
             target: animation.target,
             part: part.id,
             ...(together ? { group: together } : {}),
@@ -691,6 +688,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
     } else {
       const frames = build(box);
       steps[steps.length - 1]!.push({
+        source: animation.id,
         target: animation.target,
         start,
         easing: frames.easing,

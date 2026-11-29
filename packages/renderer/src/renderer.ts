@@ -74,6 +74,25 @@ export interface FrameOptions {
    * 这一帧不再重画场景，而是把上一帧的画面按新的相机缩放着贴上去（Figma 的做法），停下以后编辑器再请求一帧画清楚
    */
   quick?: boolean;
+  /**
+   * 换掉某些节点画出来的样子（不改文档）：在时间轴上看动画的某个时刻时，动画碰到的对象按那个时刻的位置、
+   * 旋转、缩放、不透明度画，藏起来的不画。posesKey 标识这一组（同一组不用重画，场景缓存按它分）
+   */
+  poses?: ReadonlyMap<NodeId, NodePose>;
+  posesKey?: string;
+}
+
+/** 一个节点换上的样子：本地坐标 → 父节点坐标的变换（代替节点自己的）、乘在不透明度上的值、藏不藏 */
+export interface NodePose {
+  transform: Matrix;
+  opacity: number;
+  hidden: boolean;
+}
+
+/** 场景缓存、上一帧画面按什么区分：画哪些节点，加上换了样子的那一组 */
+function sceneKey(options: FrameOptions): string {
+  const roots = options.roots.join(',');
+  return options.poses && options.poses.size > 0 ? `${roots}|${options.posesKey ?? ''}` : roots;
 }
 
 /** 完整地画一帧超过这么多毫秒就算慢：连续缩放时改用上一帧的画面凑合（60 帧每秒一帧 16 毫秒，留出叠加层和浏览器的时间） */
@@ -146,6 +165,8 @@ export class Renderer {
   private paintFilter: ((node: SceneNode) => PaintPart) | null = null;
   private lastVersion = -1;
   private lastRoots = '';
+  /** 这一帧换掉样子的节点（见 FrameOptions.poses），只在画的时候有 */
+  private poses: ReadonlyMap<NodeId, NodePose> | null = null;
   /** 最后一次完整地画出来的画面（只在画得慢时留，见 FrameOptions.quick）和当时的相机 */
   private snapshot: { image: Image; camera: Camera; version: number; roots: string; dpr: number } | null = null;
   stats: FrameStats = { drawn: 0, ms: 0, cached: false };
@@ -193,11 +214,13 @@ export class Renderer {
     canvas.scale(this.dpr, this.dpr);
     canvas.translate(camera.x, camera.y);
     canvas.scale(camera.zoom, camera.zoom);
+    // 只在这一帧里换样子，画完马上清掉（导出、缩略图用同一个渲染器时不带）
+    this.poses = options.poses && options.poses.size > 0 ? options.poses : null;
 
     // 场景缓存。只动相机（平移、缩放）时文档没变，直接回放上次录好的图片，
     // 省掉逐节点遍历的全部 JS 开销；录制时让 Skia 建好空间索引，回放时自动跳过视口外的内容。
     // 文档正在连续变化（比如拖动对象）时不录制，否则每帧都要白录一次。
-    const rootsKey = options.roots.join(',');
+    const rootsKey = sceneKey(options);
     const version = this.store.version;
     const cached = this.cache?.version === version && this.cache.roots === rootsKey ? this.cache : null;
     const stable = this.lastVersion === version && this.lastRoots === rootsKey;
@@ -228,6 +251,7 @@ export class Renderer {
 
     canvas.restore();
     surface.flush();
+    this.poses = null;
     const ms = performance.now() - start;
     this.stats = { drawn: this.drawn, ms, cached: cached !== null };
     // 画得慢的时候留一份画面，接下来连续缩放时拿它凑合；画得快的时候不留（留一份也要拷一遍像素）
@@ -241,12 +265,7 @@ export class Renderer {
   /** 把上一帧的画面按新的相机贴上去（见 FrameOptions.quick）。没有能用的画面时返回 false，照常画 */
   private drawQuick(canvas: Canvas, camera: Camera, options: FrameOptions): boolean {
     const shot = this.snapshot;
-    if (
-      !shot ||
-      shot.version !== this.store.version ||
-      shot.roots !== options.roots.join(',') ||
-      shot.dpr !== this.dpr
-    ) {
+    if (!shot || shot.version !== this.store.version || shot.roots !== sceneKey(options) || shot.dpr !== this.dpr) {
       return false;
     }
     const ratio = camera.zoom / shot.camera.zoom;
@@ -354,7 +373,9 @@ export class Renderer {
     canvas.scale(camera.zoom, camera.zoom);
     const pad = 2 / camera.zoom;
     const world = { x: (x - camera.x) / camera.zoom, y: (y - camera.y) / camera.zoom };
+    this.poses = options.poses && options.poses.size > 0 ? options.poses : null;
     this.drawRoots(canvas, options.roots, { x: world.x - pad, y: world.y - pad, w: pad * 2, h: pad * 2 });
+    this.poses = null;
     const pixels = canvas.readPixels(0, 0, {
       width: 1,
       height: 1,
@@ -605,8 +626,11 @@ export class Renderer {
     if (!def) return;
     const part = this.paintFilter ? this.paintFilter(node) : 'all';
     if (part === 'skip') return;
+    const pose = this.poses?.get(node.id);
+    if (pose?.hidden) return;
+    const transform = pose ? pose.transform : node.transform;
     const drawSelf = part === 'all';
-    const world = multiply(parentWorld, node.transform);
+    const world = multiply(parentWorld, transform);
     const isContainer = def.children === 'draw' || def.children === 'clip';
 
     const isolated = this.isolated?.id === node.id ? this.isolated.part : null;
@@ -630,9 +654,9 @@ export class Renderer {
 
     const { ck } = this;
     canvas.save();
-    canvas.concat(toSkMatrix(node.transform));
+    canvas.concat(toSkMatrix(transform));
 
-    const opacity = isolated ? 1 : node.opacity;
+    const opacity = isolated ? 1 : node.opacity * (pose?.opacity ?? 1);
     const blendMode = isolated ? 'normal' : node.blendMode;
     // 背景模糊：先把对象轮廓里、已经画好的下面的东西模糊掉
     const backdrop = isolated ? undefined : effects.find((e) => e.type === 'backgroundBlur');

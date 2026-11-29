@@ -61,7 +61,10 @@ const unit = (x: number, y: number): Point => {
 
 /** 选中的对象里能显示圆角控件的那些，每个连同它的每个角 */
 export function cornerTargets(editor: Editor): CornerTarget[] {
-  if (editor.getState().tool !== 'select' || editor.fillEditing || !editor.view.cornerHandles) return [];
+  // 看着时间轴上的某个时刻时不显示（控件按对象本身的位置算，和画出来的样子对不上）
+  if (editor.getState().tool !== 'select' || editor.fillEditing || !editor.view.cornerHandles || editor.animationTime) {
+    return [];
+  }
   const nodes = editor.selectedNodes();
   if (nodes.length > MAX_TARGETS) return [];
   const out: CornerTarget[] = [];

@@ -1,3 +1,4 @@
+import type { AnimationTime } from './keyframe-time';
 import type { CharacterStyle, Color, NodeId, Point } from '@shiba/core';
 import type { FillEditing } from './fill-handles';
 
@@ -41,6 +42,11 @@ export interface EditorState {
   notice: { id: string; seq: number } | null;
   /** 铅笔拟合允许偏离多远，屏幕像素：越大越平滑、锚点越少 */
   pencilTolerance: number;
+  /**
+   * 时间轴上看着的时刻（#199）：画布上这一页按那个时刻的动画样子画，拖关键帧动画的对象记成关键帧。
+   * 没在看时 null。见 keyframe-time.ts
+   */
+  animationTime: AnimationTime | null;
 }
 
 /** 修蒙版的画笔：擦掉（去掉更多）还是补回，笔刷直径（屏幕像素），硬度、不透明度（0 到 1），是不是智能画笔 */

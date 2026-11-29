@@ -212,7 +212,7 @@ export class Overlay {
   /** 节点本地坐标 → 屏幕坐标 */
   private localToScreen(id: NodeId): Matrix {
     const { camera } = this.editor;
-    return multiply([camera.zoom, 0, 0, camera.zoom, camera.x, camera.y], worldTransform(this.editor.store, id));
+    return multiply([camera.zoom, 0, 0, camera.zoom, camera.x, camera.y], this.editor.displayTransform(id));
   }
 
   /** 正在画布上调整填充时，手柄在屏幕上的位置；没在调整时返回 null */
@@ -281,7 +281,7 @@ export class Overlay {
   }
 
   private screenFrame(): ScreenFrame | null {
-    const frame = this.editor.selectionFrame();
+    const frame = this.editor.selectionFrame({ display: true });
     if (!frame) return null;
     const corners = frame.corners.map((c) => this.editor.worldToScreen(c.x, c.y)) as ScreenFrame['corners'];
     const [tl, tr, br] = corners;
@@ -310,7 +310,7 @@ export class Overlay {
   private nodeCorners(node: SceneNode): Point[] {
     const { editor } = this;
     const box = editor.geometry.localBounds(node);
-    const world = worldTransform(editor.store, node.id);
+    const world = editor.displayTransform(node.id);
     return [
       [box.x, box.y],
       [box.x + box.w, box.y],
@@ -580,7 +580,7 @@ export class Overlay {
   /** 选区框下面的"宽 × 高"：一个对象时是它自己的大小（转过角度也是），几个对象时是整体的外框 */
   private drawSizeLabel(frame: ScreenFrame): void {
     const { editor } = this;
-    const world = editor.selectionFrame();
+    const world = editor.selectionFrame({ display: true });
     if (!world) return;
     let w: number;
     let h: number;

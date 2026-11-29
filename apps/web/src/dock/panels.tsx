@@ -1,4 +1,5 @@
 import {
+  Clapperboard,
   Code,
   History,
   Image,
@@ -20,13 +21,14 @@ import { InspectPanel } from '../components/InspectPanel';
 import { Inspector } from '../components/Inspector';
 import { LayersPanel } from '../components/LayersPanel';
 import { SlideStrip } from '../components/SlideStrip';
+import { TimelinePanel } from '../components/TimelinePanel';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { listPanels } from '../panels';
 import { SlideNotes } from '../panels/AnimationPanel';
 import { ImagePanel } from '../panels/ImagePanel';
 import { registerDockPanel, registerDockPanelFactory } from './registry';
 
-/** 注册内置的面板：幻灯片、图层、资源、属性、检查、备注、图片调整，以及属性栏里弹出来的各个分区 */
+/** 注册内置的面板：幻灯片、图层、资源、属性、检查、备注、时间轴、图片调整，以及属性栏里弹出来的各个分区 */
 export function registerBuiltinDockPanels(): void {
   registerDockPanel({
     id: 'slides',
@@ -69,6 +71,13 @@ export function registerBuiltinDockPanels(): void {
     component: NotesPanel,
     defaultPlace: { zone: 'bottom' },
     icon: StickyNote,
+  });
+  registerDockPanel({
+    id: 'timeline',
+    titleKey: 'panel.timeline',
+    component: TimelinePanel,
+    defaultPlace: { zone: 'bottom' },
+    icon: Clapperboard,
   });
   registerDockPanel({
     id: 'history',

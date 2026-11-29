@@ -71,7 +71,8 @@
       "inspect": "Inspect",
       "export": "Export",
       "prototype": "Prototype",
-      "history": "History"
+      "history": "History",
+      "timeline": "Timeline"
     },
     "slide": {
       "addBlank": "New blank slide",
@@ -1862,7 +1863,8 @@
       "remove_number_variable": "Remove number variable",
       "bind_number_variable": "Bind number variable",
       "slide_sound": "Change slide sound",
-      "soundtrack": "Change background music"
+      "soundtrack": "Change background music",
+      "keyframe": "Keyframe"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -2114,23 +2116,58 @@
       }
     },
     "keyframes": {
-      "trackHint": "Double-click to add a keyframe; drag the diamonds in between to retime them",
+      "trackHint": "Double-click a track to add a keyframe (with the value it has there now); drag a diamond to retime it",
       "at": "Keyframe at {{time}}",
-      "time": "Time",
-      "remove": "Delete this keyframe (the first and last can't be deleted)",
-      "move": "Move",
-      "scale": "Scale, rotate",
-      "rotate": "Rotate",
-      "opacity": "Opacity",
+      "atTime": "at {{time}}",
+      "remove": "Delete this keyframe",
+      "props": {
+        "x": "Position X",
+        "y": "Position Y",
+        "scaleX": "Scale width",
+        "scaleY": "Scale height",
+        "rotate": "Rotation",
+        "opacity": "Opacity"
+      },
+      "short": {
+        "x": "X",
+        "y": "Y",
+        "scaleX": "Width",
+        "scaleY": "Height",
+        "rotate": "Rotate",
+        "opacity": "Opacity"
+      },
       "easing": "Easing",
       "easingHint": "How it eases from this keyframe to the next",
       "easings": {
         "linear": "Linear",
         "easeIn": "Ease in",
         "easeOut": "Ease out",
-        "easeInOut": "Ease in and out"
+        "easeInOut": "Ease in and out",
+        "hold": "Hold (jump at the next keyframe)",
+        "back": "Overshoot",
+        "custom": "Custom curve"
       },
-      "hint": "Move, scale, rotation and opacity are relative to how the object normally looks; set the duration and start above, and use Preview to watch it"
+      "curve": "Easing curve",
+      "curveHint": "Drag the two dots to shape the curve: across is time, up is how far it has changed; outside the box it overshoots and comes back",
+      "noKey": "Pick a diamond to edit its value, easing and curve here",
+      "hint": "All values are relative to how the object normally looks. Pick a moment in the Timeline panel below to drag, rotate or scale the object on the canvas and record keyframes",
+      "openTimeline": "Open timeline"
+    },
+    "timeline": {
+      "notSlide": "This isn't a slide",
+      "empty": "No animations on this slide yet. Add them under Animation in the properties panel; the Keyframes effect can be tuned property by property here",
+      "play": "Play from here",
+      "pause": "Pause",
+      "toStart": "Back to start",
+      "exit": "Stop viewing this moment and go back to editing (Esc)",
+      "rulerHint": "Click or drag on the ruler to pick a moment; the canvas shows how the slide looks then",
+      "viewingHint": "The canvas shows this moment. Select an object with a Keyframes animation that covers it to record keyframes by dragging",
+      "recording": "Recording keyframes for “{{name}}”",
+      "recordingHint": "Dragging, rotating or scaling this object on the canvas (or nudging it with the arrow keys) records keyframes at this moment without changing the object itself",
+      "click": "Click {{n}}",
+      "expand": "Show a track for each property",
+      "collapse": "Hide the tracks",
+      "sideHint": "Expand a Keyframes animation and pick a diamond to edit it here"
     }
   }
 }

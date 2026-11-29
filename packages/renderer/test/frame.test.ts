@@ -9,6 +9,7 @@ import {
   loadCanvasKit,
   registerBuiltinNodeTypes,
   type CanvasKit,
+  type NodePose,
 } from '../src';
 
 const require = createRequire(import.meta.url);
@@ -207,5 +208,29 @@ describe('被裁掉的部分半透明地画出来', () => {
     expect(pixels[(10 * 200 + 10) * 4]).toBe(255);
     // 蒙版里面：不画
     expect(alpha(100, 50)).toBe(0);
+  });
+});
+
+describe('换掉节点画出来的样子（时间轴上看某个时刻，#199）', () => {
+  it('按换上的变换、不透明度画，藏起来的不画；文档不变，取色、场景缓存都按这一组', () => {
+    const { renderer, store, ids } = scene();
+    const base = { background: rgba(0.5, 0.5, 0.5), roots: [store.root.id] };
+    const at = (options: typeof base & { poses?: Map<string, NodePose>; posesKey?: string }, x: number, y: number) => {
+      const c = renderer.sampleColor({ x: 0, y: 0, zoom: 1 }, options, x, y)!;
+      return [c.r, c.g, c.b].map((v) => Math.round(v * 255));
+    };
+    // 画框往下挪 30：原来白底的 (30, 30) 露出画板的蓝底，(30, 85) 变成画框的白底
+    const moved = new Map([[ids.frame, { transform: translation(20, 50), opacity: 1, hidden: false }]]);
+    expect(at({ ...base, poses: moved, posesKey: 'a' }, 30, 30)).toEqual([0, 0, 255]);
+    expect(at({ ...base, poses: moved, posesKey: 'a' }, 30, 85)).toEqual([255, 255, 255]);
+    // 半透明：白底叠在蓝底上
+    const faded = new Map([[ids.frame, { transform: translation(20, 20), opacity: 0.5, hidden: false }]]);
+    expect(at({ ...base, poses: faded, posesKey: 'b' }, 30, 30)).toEqual([128, 128, 255]);
+    // 藏起来：整个画框和里面的红色矩形都不画
+    const hidden = new Map([[ids.frame, { transform: translation(20, 20), opacity: 1, hidden: true }]]);
+    expect(at({ ...base, poses: hidden, posesKey: 'c' }, 90, 40)).toEqual([0, 0, 255]);
+    // 不带的时候照旧
+    expect(at(base, 30, 30)).toEqual([255, 255, 255]);
+    expect(store.get(ids.frame)!.transform).toEqual(translation(20, 20));
   });
 });

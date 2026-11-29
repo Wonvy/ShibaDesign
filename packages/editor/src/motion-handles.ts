@@ -103,7 +103,14 @@ export function motionOrigin(editor: Editor, layerId: NodeId): Point | null {
 /** 现在要不要在画布上显示动作路径：用选择工具、没在调整填充、没在编辑文字 */
 function showing(editor: Editor): boolean {
   const state = editor.getState();
-  return state.tool === 'select' && !state.fillEditing && !state.textEditing && state.selection.length > 0;
+  // 看着时间轴上的某个时刻时不显示（路径从对象本身的中心算，和画出来的样子对不上）
+  return (
+    state.tool === 'select' &&
+    !state.fillEditing &&
+    !state.textEditing &&
+    !state.animationTime &&
+    state.selection.length > 0
+  );
 }
 
 /** 路径上的点（相对原点）→ 屏幕坐标 */

@@ -28,6 +28,7 @@ import {
 } from '@shiba/core';
 import { flowSequence, hasAutoLayout, layoutFrames, layoutInsertion } from '../auto-layout';
 import { pruneAnimations, setAnimationPath } from '../commands/animation';
+import { beginPoseDrag, keyframeTarget, posedAncestor, updatePoseDrag, type PoseDrag } from '../keyframe-time';
 import { cloneNodes } from '../commands/edit';
 import {
   cornerPatch,
@@ -262,6 +263,8 @@ type Drag =
       original: Subpath;
       key: string;
     }
+  // 看着时间轴上的某个时刻时拖关键帧动画的对象：挪动、转、缩放记成那个时刻的关键帧（见 keyframe-time.ts）
+  | { kind: 'pose'; pose: PoseDrag; key: string }
   // 按住动作路径的线拖：整条路径一起挪
   | {
       kind: 'motionPath';
@@ -385,8 +388,22 @@ export function createSelectTool(): Tool {
   /** 鼠标按在控制柄或旋转手柄上：开始缩放或旋转 */
   const beginTransform = (editor: Editor, world: Point, x: number, y: number): boolean => {
     const hit = editor.selection.length > 0 ? editor.overlayLayer?.hitHandle(x, y) : null;
-    const frame = hit ? editor.selectionFrame() : null;
+    const frame = hit ? editor.selectionFrame({ display: true }) : null;
     if (!hit || !frame || (hit.kind !== 'resize' && hit.kind !== 'rotate')) return false;
+    if (editor.animationTime) {
+      // 看着某个时刻：关键帧动画的对象转、缩放记成关键帧；别的换了样子的对象这时不能转、缩放
+      // （控制柄画在它那时的样子上，按原来的样子算会把动画的样子写进对象本身）
+      const target = keyframeTarget(editor);
+      if (target) {
+        const pose =
+          hit.kind === 'rotate'
+            ? beginPoseDrag(editor, target, 'rotate', world)
+            : beginPoseDrag(editor, target, 'scale', world, hit.handle);
+        if (pose) drag = { kind: 'pose', pose, key: editor.newMergeKey('keyframe') };
+        return true;
+      }
+      if (editor.selection.some((id) => posedAncestor(editor, id))) return true;
+    }
     const ids = topLevelOnly(editor.store, editor.selection);
     const originals = captureOriginals(editor.store, ids, textWidth(editor));
 
@@ -447,6 +464,8 @@ export function createSelectTool(): Tool {
           return 'resize';
         case 'rotate':
           return 'rotate';
+        case 'pose':
+          return drag.pose.mode === 'move' ? 'move' : drag.pose.mode === 'rotate' ? 'rotate' : 'resize';
         case 'marquee':
           return 'marquee';
         case 'corner':
@@ -688,6 +707,17 @@ export function createSelectTool(): Tool {
 
       if (drag.kind === 'pending') {
         if (Math.hypot(e.x - drag.x, e.y - drag.y) < DRAG_THRESHOLD) return;
+        // 看着某个时刻、选中的是关键帧动画的对象：挪动记成这个时刻的关键帧
+        const target = editor.animationTime ? keyframeTarget(editor) : null;
+        const pose = target ? beginPoseDrag(editor, target, 'move', drag.world) : null;
+        if (pose) drag = { kind: 'pose', pose, key: editor.newMergeKey('keyframe') };
+      }
+      if (drag.kind === 'pose') {
+        updatePoseDrag(editor, drag.pose, e.world, e.shift, drag.key);
+        return;
+      }
+
+      if (drag.kind === 'pending') {
         const ids = topLevelOnly(store, editor.selection);
         // 拖的东西里有参与自动布局的：拖动中按预览排（拖的东西跟着鼠标走，别的让出空位）
         const flows = ids.some((id) => !store.get(id)?.layoutIgnore);

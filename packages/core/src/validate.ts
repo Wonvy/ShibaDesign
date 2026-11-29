@@ -41,7 +41,8 @@ import {
   STROKE_JOINS,
 } from './stroke';
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
-import { KEYFRAME_EASINGS, MAX_KEYFRAMES, MAX_REPEAT, UNTIL_CLICK } from './animation';
+import { MAX_KEYFRAMES, MAX_REPEAT, UNTIL_CLICK } from './animation';
+import { KEYFRAME_EASINGS, MAX_TRACK_KEYS, TRACK_LIMITS, TRACK_PROPERTIES, isKeyEasing } from './keyframe-tracks';
 import { TEXT_UNITS } from './text-units';
 import { MAX_VARIABLE_NUMBER, NUMBER_TARGETS } from './variables';
 
@@ -450,6 +451,30 @@ function isKeyframeList(value: unknown): boolean {
   );
 }
 
+/** 关键帧的属性轨道：只认那几个属性，每条轨道的关键帧位置 0–1、值在属性的范围里，缓动是预设的或者合法的贝塞尔曲线 */
+function isKeyframeTracks(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  return Object.entries(value).every(([property, keys]) => {
+    if (!(TRACK_PROPERTIES as readonly string[]).includes(property)) return false;
+    const [lo, hi] = TRACK_LIMITS[property as keyof typeof TRACK_LIMITS];
+    return (
+      Array.isArray(keys) &&
+      keys.length <= MAX_TRACK_KEYS &&
+      keys.every(
+        (k) =>
+          isObject(k) &&
+          isFiniteNumber(k.at) &&
+          (k.at as number) >= 0 &&
+          (k.at as number) <= 1 &&
+          isFiniteNumber(k.value) &&
+          (k.value as number) >= lo &&
+          (k.value as number) <= hi &&
+          (k.easing === undefined || isKeyEasing(k.easing)),
+      )
+    );
+  });
+}
+
 /** 模式最多几个 */
 const MAX_MODES = 20;
 
@@ -663,7 +688,8 @@ function isDeck(value: unknown): boolean {
           (Number.isInteger(a.repeat) && (a.repeat as number) >= 1 && (a.repeat as number) <= MAX_REPEAT)) &&
         (a.path === undefined ||
           (isSubpath(a.path) && (a.path as { anchors: unknown[] }).anchors.length <= MAX_MOTION_ANCHORS)) &&
-        (a.keyframes === undefined || isKeyframeList(a.keyframes)),
+        (a.keyframes === undefined || isKeyframeList(a.keyframes)) &&
+        (a.tracks === undefined || isKeyframeTracks(a.tracks)),
     )
   );
 }

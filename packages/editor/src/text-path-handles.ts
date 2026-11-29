@@ -33,7 +33,8 @@ const FLIP_DISTANCE = 10;
 
 export function textPathHandle(editor: Editor): TextPathHandle | null {
   const state = editor.getState();
-  if (state.tool !== 'select' || state.fillEditing || state.textEditing) return null;
+  // 看着时间轴上的某个时刻时不显示（同圆角控件）
+  if (state.tool !== 'select' || state.fillEditing || state.textEditing || state.animationTime) return null;
   const nodes = editor.selectedNodes();
   const node = nodes.length === 1 ? nodes[0] : undefined;
   if (node?.type !== 'text' || !node.onPath || node.locked || isInstanceCopy(node)) return null;

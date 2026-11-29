@@ -36,3 +36,12 @@ export * from './spacing-handles';
 export { scaleUniform, scaledParams } from './scale';
 export { fitCurve } from './curve-fit';
 export { MAX_TEXT_PARTS, textAnimationParts, textAnimationSplittable, type TextPart } from './text-parts';
+export {
+  keyframeTarget,
+  positionInSpan,
+  slideAnimationTimeline,
+  writeTracks,
+  type AnimationScene,
+  type AnimationTime,
+  type KeyframeTarget,
+} from './keyframe-time';

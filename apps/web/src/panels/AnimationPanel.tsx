@@ -230,12 +230,7 @@ export function AnimationList(props: {
                     />
                   </div>
                 </div>
-                {animation.effect === KEYFRAMES_EFFECT && (
-                  <KeyframeTimeline
-                    animation={animation}
-                    onChange={(keyframes) => update(animation.id, { keyframes })}
-                  />
-                )}
+                {animation.effect === KEYFRAMES_EFFECT && <KeyframeTimeline slideId={slide.id} animation={animation} />}
                 {def?.directional && (
                   <div className="prop-row">
                     <span className="prop-label">{t('animation.direction')}</span>

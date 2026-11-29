@@ -51,7 +51,8 @@ export function setHoveredLayoutHandle(editor: Editor, handle: LayoutHandle | nu
 
 /** 现在选中的、能在画布上调的自动布局画框 */
 export function layoutFrameOf(editor: Editor): LayoutFrame | null {
-  if (editor.getState().tool !== 'select' || editor.fillEditing) return null;
+  // 看着时间轴上的某个时刻时不显示（同圆角控件）
+  if (editor.getState().tool !== 'select' || editor.fillEditing || editor.animationTime) return null;
   const nodes = editor.selectedNodes();
   const node = nodes.length === 1 ? nodes[0]! : null;
   if (node?.type !== 'frame' || !node.layout || node.locked) return null;

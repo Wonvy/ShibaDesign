@@ -60,9 +60,9 @@ describe('关键帧（#52）', () => {
     const mid = keyframeAt([{ at: 0 }, { at: 1, x: 100, scale: 3, opacity: 0 }], 0.25);
     expect(mid).toMatchObject({ at: 0.25, x: 25, y: 0, scale: 1.5, rotate: 0, opacity: 0.75 });
     // 默认的几帧：跳一下
-    const defaults = getEffect(KEYFRAMES_EFFECT)!.defaultKeyframes!();
+    const defaults = getEffect(KEYFRAMES_EFFECT)!.defaultTracks!();
     expect(defaults.duration).toBe(1200);
-    expect(defaults.keyframes.map((k) => k.at)).toEqual([0, 0.5, 1]);
+    expect(defaults.tracks.y!.map((k) => k.at)).toEqual([0, 0.5, 1]);
   });
 
   it('文件校验：位置要在 0–1，缩放大于 0，不透明度 0–1，缓动只认那几种', () => {

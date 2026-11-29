@@ -8,6 +8,8 @@ export * from './color';
 export * from './assets';
 export * from './validate';
 export * from './animation';
+export * from './keyframe-tracks';
+export * from './animation-time';
 export * from './text-units';
 export * from './text-appearance';
 export * from './text-spans';

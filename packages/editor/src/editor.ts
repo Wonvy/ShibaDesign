@@ -72,6 +72,13 @@ import { Registry } from './registry';
 import type { DragHint, Tool } from './tools/tool';
 import { DEFAULT_PENCIL_TOLERANCE, MAX_PENCIL_TOLERANCE, MIN_PENCIL_TOLERANCE } from './tools/pencil';
 import { GuideController } from './guides';
+import {
+  computeAnimationScene,
+  displayTransform,
+  posedHit,
+  type AnimationScene,
+  type AnimationTime,
+} from './keyframe-time';
 import { buildTargets, type Cubic, type PointTargets, type SnapFeedback, type SnapTargets } from './snap';
 import { DEFAULT_MATTE_BRUSH, DEFAULT_VIEW_OPTIONS, MATTE_BRUSH_SIZES } from './types';
 import type { CanvasTheme, ContextInfo, EditorState, TextEditing, ViewMode, ViewOptions } from './types';
@@ -183,6 +190,8 @@ export class Editor {
   private mountedElements: HTMLElement[] = [];
   private mountContainer: HTMLElement | null = null;
   private mergeCounter = 0;
+  /** 时间轴上看着的那个时刻的样子，按文档版本和时刻缓存，见 animationScene */
+  private sceneCache: { version: number; slideId: NodeId; time: number; scene: AnimationScene | null } | null = null;
 
   constructor(options: EditorOptions) {
     this.ck = options.ck;
@@ -230,6 +239,7 @@ export class Editor {
       matteBrush: DEFAULT_MATTE_BRUSH,
       pencilTolerance: DEFAULT_PENCIL_TOLERANCE,
       notice: null,
+      animationTime: null,
     };
     this.store.subscribe(() => this.onDocumentChange());
   }
@@ -287,7 +297,47 @@ export class Editor {
       canRedo: this.store.canRedo,
       docVersion: this.store.version,
       fillEditing: this.validFillEditing(this.state.fillEditing),
+      animationTime: this.validAnimationTime(this.state.animationTime),
     });
+  }
+
+  /** 看着的那一页还在、还是幻灯片吗（删了、撤销没了就不看了） */
+  private validAnimationTime(at: AnimationTime | null): AnimationTime | null {
+    if (!at) return null;
+    const slide = this.store.get(at.slideId);
+    return slide?.type === 'artboard' && slide.deck ? at : null;
+  }
+
+  // ───────────── 时间轴上的时刻（#199，见 keyframe-time.ts） ─────────────
+
+  /** 时间轴上看着的时刻：画布上那一页按那个时刻的样子画。没在看时 null */
+  get animationTime(): AnimationTime | null {
+    return this.state.animationTime;
+  }
+
+  setAnimationTime(at: AnimationTime | null): void {
+    const next = this.validAnimationTime(at ? { slideId: at.slideId, time: Math.max(0, at.time) } : null);
+    const now = this.state.animationTime;
+    if (next === now || (next && now && next.slideId === now.slideId && next.time === now.time)) return;
+    this.setState({ animationTime: next });
+  }
+
+  /** 看着的那个时刻这一页的样子；没在看时 null */
+  animationScene(): AnimationScene | null {
+    const at = this.state.animationTime;
+    if (!at) return null;
+    const cache = this.sceneCache;
+    if (cache && cache.version === this.store.version && cache.slideId === at.slideId && cache.time === at.time) {
+      return cache.scene;
+    }
+    const scene = computeAnimationScene(this, at);
+    this.sceneCache = { version: this.store.version, slideId: at.slideId, time: at.time, scene };
+    return scene;
+  }
+
+  /** 节点画出来时的"本地坐标 → 世界坐标"（看着某个时刻时，动画碰到的对象按那时的样子） */
+  displayTransform(id: NodeId): Matrix {
+    return displayTransform(this, id);
   }
 
   /** 在画布上调整的填充还在不在（节点删了、撤销到了别的填充，就退出） */
@@ -405,12 +455,13 @@ export class Editor {
    * 只选一个对象时，框跟着对象一起倾斜，缩放沿对象自己的方向进行；
    * 多选时是一个不倾斜的外接矩形。
    */
-  selectionFrame(): SelectionFrame | null {
+  selectionFrame(options: { display?: boolean } = {}): SelectionFrame | null {
     const nodes = this.selectedNodes();
     const only = nodes.length === 1 ? nodes[0]! : null;
     if (only) {
       const box = this.geometry.localBounds(only);
-      const world = worldTransform(this.store, only.id);
+      // display：看着时间轴上的某个时刻时按画出来的样子（画布上的选区框、控制柄）；属性栏、命令按对象本身
+      const world = options.display ? this.displayTransform(only.id) : worldTransform(this.store, only.id);
       const corner = (x: number, y: number): Point => {
         const [wx, wy] = applyToPoint(world, x, y);
         return { x: wx, y: wy };
@@ -535,7 +586,9 @@ export class Editor {
       this.state.viewMode === 'slides'
         ? this.state.selection.filter((sel) => artboardOf(this.store, sel)?.id === id)
         : this.state.selection;
-    this.setState({ activeArtboardId: id, selection });
+    // 换了一页：不再看上一页的某个时刻
+    const animationTime = this.state.animationTime?.slideId === id ? this.state.animationTime : null;
+    this.setState({ activeArtboardId: id, selection, animationTime });
     if (this.state.viewMode === 'slides') this.zoomToFit();
   }
 
@@ -679,7 +732,8 @@ export class Editor {
    */
   pick(world: Point): { node: SceneNode | null; artboard: ArtboardNode | null } {
     const tolerance = 4 / this.camera.zoom;
-    const hit = this.geometry.hitTest(world.x, world.y, this.roots(), tolerance);
+    // 看着某个时刻时，动画碰到的对象按那时的样子点
+    const hit = posedHit(this, world, this.geometry.hitTest(world.x, world.y, this.roots(), tolerance), tolerance);
     const entered = new Set<NodeId>();
     for (const selected of this.selectedNodes()) {
       const parent = selected.parent ? this.store.get(selected.parent) : undefined;
@@ -728,7 +782,8 @@ export class Editor {
    * 点下面最里面的那个对象，不管套了几层编组（⌘ 单击深选）。点在画板空白处、空白处时返回 null
    */
   pickDeep(world: Point): SceneNode | null {
-    const hit = this.geometry.hitTest(world.x, world.y, this.roots(), 4 / this.camera.zoom);
+    const tolerance = 4 / this.camera.zoom;
+    const hit = posedHit(this, world, this.geometry.hitTest(world.x, world.y, this.roots(), tolerance), tolerance);
     return hit && hit.type !== 'artboard' ? hit : null;
   }
 
@@ -1297,11 +1352,13 @@ export class Editor {
     if (!this.renderer || !this.overlay) return;
     // 缩放比例每帧最多通知界面一次（见 applyZoom）；这一帧已经在画了，不再请求重画
     if (this.state.zoom !== this.camera.zoom) this.publish({ zoom: this.camera.zoom });
+    const scene = this.animationScene();
     this.renderer.render(this.camera, {
       background: this.theme.background,
       roots: this.roots(),
       ghost: this.ghostTarget(),
       quick: performance.now() < this.quickZoomUntil,
+      ...(scene ? { poses: scene.poses, posesKey: `${scene.slideId}@${scene.time}` } : {}),
     });
     this.overlay.draw();
   }
@@ -1312,7 +1369,17 @@ export class Editor {
    */
   sampleColorAt(x: number, y: number): Color | null {
     if (!this.renderer) return null;
-    return this.renderer.sampleColor(this.camera, { background: this.theme.background, roots: this.roots() }, x, y);
+    const scene = this.animationScene();
+    return this.renderer.sampleColor(
+      this.camera,
+      {
+        background: this.theme.background,
+        roots: this.roots(),
+        ...(scene ? { poses: scene.poses, posesKey: `${scene.slideId}@${scene.time}` } : {}),
+      },
+      x,
+      y,
+    );
   }
 
   /** 鼠标是不是在画布上按着（拖动中）；没挂载时 false */

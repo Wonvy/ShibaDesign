@@ -59,7 +59,9 @@ function movable(editor: Editor, node: SceneNode): boolean {
 
 /** 现在的选区是不是等间距排成一排；是的话返回顺序、间距和每个空隙 */
 export function selectionSpacing(editor: Editor): SelectionSpacing | null {
-  if (editor.getState().tool !== 'select' || editor.fillEditing || editor.getState().textEditing) return null;
+  const state = editor.getState();
+  // 看着时间轴上的某个时刻时不显示（同圆角控件）
+  if (state.tool !== 'select' || state.fillEditing || state.textEditing || state.animationTime) return null;
   const ids = topLevelOnly(editor.store, editor.selection);
   if (ids.length < 2 || ids.length > MAX_OBJECTS) return null;
   const boxes: Box[] = [];

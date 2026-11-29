@@ -481,20 +481,22 @@ export async function compilePresentation(
           : toCssColor(slide.fill.color),
       layers,
       steps: schedule.steps.map((step) =>
-        spreadPieces(nestedParts(step, nestedPieces), pieces).map(({ target, part, group, move, fx, ...rest }) => {
-          // 部分的平移在图层里面做：幻灯片坐标里的位移换算到文本的本地坐标（文本转过、缩放过时方向才对）
-          const inverse = part ? inverses.get(target) : undefined;
-          // 一组一起播的几部分（按段落播、按字拆开）：缩放、旋转、擦除按整组的中心和范围做
-          const box = part ? partBoxes.get(part) : undefined;
-          const groupBox = box && group ? unionRects(group.flatMap((id) => partBoxes.get(id) ?? [])) : null;
-          return {
-            layer: target,
-            ...(part ? { part } : {}),
-            ...(move ? { move: inverse ? localMove(move, inverse) : move } : {}),
-            ...(fx ? { fx: box ? partFx(fx, box, groupBox) : fx } : {}),
-            ...rest,
-          };
-        }),
+        spreadPieces(nestedParts(step, nestedPieces), pieces).map(
+          ({ source: _source, target, part, group, move, fx, ...rest }) => {
+            // 部分的平移在图层里面做：幻灯片坐标里的位移换算到文本的本地坐标（文本转过、缩放过时方向才对）
+            const inverse = part ? inverses.get(target) : undefined;
+            // 一组一起播的几部分（按段落播、按字拆开）：缩放、旋转、擦除按整组的中心和范围做
+            const box = part ? partBoxes.get(part) : undefined;
+            const groupBox = box && group ? unionRects(group.flatMap((id) => partBoxes.get(id) ?? [])) : null;
+            return {
+              layer: target,
+              ...(part ? { part } : {}),
+              ...(move ? { move: inverse ? localMove(move, inverse) : move } : {}),
+              ...(fx ? { fx: box ? partFx(fx, box, groupBox) : fx } : {}),
+              ...rest,
+            };
+          },
+        ),
       ),
       transition: slide.deck?.transition ?? { effect: 'none', duration: 0 },
       ...(slide.deck?.advance !== undefined ? { advance: slide.deck.advance } : {}),

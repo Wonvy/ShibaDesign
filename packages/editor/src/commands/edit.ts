@@ -12,6 +12,7 @@ import {
   type NodeType,
   type Transaction,
 } from '@shiba/core';
+import { nudgePose } from '../keyframe-time';
 import type { Editor } from '../editor';
 import { translateNode } from '../ops';
 import { captureOriginals, resizeLocal, textBoxOf } from '../resize';
@@ -225,6 +226,8 @@ export const nudge: Command<{ dx: number; dy: number }> = {
   enabled: hasSelection,
   run(editor, { dx, dy }) {
     const { store } = editor;
+    // 看着时间轴上的某个时刻、选中的是关键帧动画的对象：记成这个时刻的关键帧
+    if (editor.animationTime && nudgePose(editor, dx, dy)) return;
     // 连续按方向键合并成一步撤销
     store.transact(
       'nudge',

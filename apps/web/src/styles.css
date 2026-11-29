@@ -4507,20 +4507,61 @@ button.template-card:hover,
   min-width: 0;
 }
 
-.kf-track {
+/* 关键帧的轨道（#199）：一个属性一行，左边名字、右边一条细线，菱形是关键帧 */
+.kf-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 4px 0 2px;
+}
+
+.kf-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 22px;
+}
+
+.kf-label {
+  flex: none;
+  width: 58px;
+  padding: 0 6px 0 8px;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kf-lane {
   position: relative;
-  height: 24px;
-  margin: 6px 8px 2px;
-  border-radius: 4px;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  margin-right: 8px;
   background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
   cursor: copy;
+  touch-action: none;
+}
+
+.kf-lane.has-keys {
+  background-image: linear-gradient(var(--text-dim), var(--text-dim));
+  background-size: 100% 1px;
+}
+
+.kf-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--danger);
+  pointer-events: none;
 }
 
 .kf-diamond {
   position: absolute;
   top: 50%;
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
   padding: 0;
   border: 1px solid var(--accent);
   background: var(--panel, #fff);
@@ -4533,10 +4574,296 @@ button.template-card:hover,
   background: var(--accent);
 }
 
+/* 定格的关键帧画成方块（After Effects 也是这样区分） */
+.kf-diamond.is-hold {
+  transform: translate(-50%, -50%);
+}
+
+.kf-key {
+  margin-top: 4px;
+}
+
+.kf-empty {
+  margin: 6px 8px;
+}
+
+.kf-curve {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 4px 10px;
+  align-items: center;
+  margin: 2px 8px 6px;
+}
+
+.kf-curve svg {
+  width: 112px;
+  height: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.kf-curve .menu-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.kf-curve-values {
+  align-self: start;
+  margin-top: 30px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-curve-box {
+  fill: var(--panel-2);
+  stroke: var(--border);
+}
+
+.kf-curve-diagonal {
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+}
+
+.kf-curve-arm {
+  stroke: var(--text-dim);
+  stroke-width: 1;
+}
+
+.kf-curve-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.kf-curve-handle {
+  fill: var(--panel, #fff);
+  stroke: var(--accent);
+  stroke-width: 2;
+  cursor: grab;
+}
+
+.kf-open {
+  margin: 2px 8px 6px;
+}
+
 .kf-scale {
   display: flex;
   justify-content: space-between;
   margin: 0 4px 4px;
   font-size: 11px;
   opacity: 0.6;
+}
+
+/* 时间轴面板（#199）：上面一条工具栏，左边是每条动画（名字一列、时间线一列），右边改选中的关键帧 */
+.timeline {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+}
+
+.tl-toolbar {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tl-time {
+  min-width: 96px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-hint {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tl-recording {
+  color: var(--danger);
+}
+
+.tl-recording::before {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--danger);
+  content: '';
+}
+
+.tl-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.tl-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding-bottom: 6px;
+}
+
+.tl-side {
+  flex: none;
+  width: 260px;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+}
+
+.tl-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  height: 24px;
+}
+
+.tl-row.is-selected .tl-label {
+  background: var(--accent-soft);
+}
+
+.tl-row.is-missing .tl-label {
+  opacity: 0.5;
+}
+
+.tl-label {
+  display: flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  padding: 0 6px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tl-chevron-space {
+  flex: none;
+  width: 12px;
+}
+
+.tl-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tl-effect {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.tl-lane,
+.tl-ruler {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin-right: 8px;
+  touch-action: none;
+}
+
+.tl-lane {
+  border-bottom: 1px solid var(--panel-2);
+}
+
+.tl-ruler {
+  border-bottom: 1px solid var(--border);
+  cursor: ew-resize;
+}
+
+.tl-tick {
+  position: absolute;
+  bottom: 2px;
+  padding-left: 3px;
+  border-left: 1px solid var(--border);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.tl-click {
+  position: absolute;
+  top: 1px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--panel-3);
+  font-size: 9px;
+  line-height: 13px;
+  text-align: center;
+  color: var(--text);
+  transform: translateX(-50%);
+}
+
+.tl-bar {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: var(--accent);
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.tl-bar:hover {
+  opacity: 1;
+}
+
+.tl-bar.kind-emphasis {
+  background: #d99a1e;
+}
+
+.tl-bar.kind-exit {
+  background: var(--text-dim);
+}
+
+.tl-bar.kind-motion {
+  background: #2f9d6a;
+}
+
+.tl-tracks {
+  padding: 2px 0 4px;
+  background: var(--panel-2);
+}
+
+.tl-tracks .kf-row {
+  height: 20px;
+}
+
+.tl-tracks .kf-label {
+  padding-left: 30px;
+}
+
+.tl-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-right: 8px;
+  background: var(--danger);
+  pointer-events: none;
 }

@@ -39,7 +39,8 @@ export const SIDES_STEP = 16;
 
 /** 选中的那个多边形、星形的控件；不止选了一个、锁着、实例里的、太小时没有 */
 export function polygonHandles(editor: Editor): PolygonHandle[] {
-  if (editor.getState().tool !== 'select' || editor.fillEditing) return [];
+  // 看着时间轴上的某个时刻时不显示（同圆角控件）
+  if (editor.getState().tool !== 'select' || editor.fillEditing || editor.animationTime) return [];
   const nodes = editor.selectedNodes();
   const node = nodes.length === 1 ? nodes[0] : undefined;
   if (node?.type !== 'polygon' || node.locked || isInstanceCopy(node)) return [];

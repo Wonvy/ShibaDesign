@@ -71,7 +71,8 @@
       "inspect": "检查",
       "export": "导出",
       "prototype": "原型",
-      "history": "历史"
+      "history": "历史",
+      "timeline": "时间轴"
     },
     "slide": {
       "addBlank": "新建空白的一页",
@@ -1853,7 +1854,8 @@
       "remove_number_variable": "删除数字变量",
       "bind_number_variable": "绑定数字变量",
       "slide_sound": "改这一页的声音",
-      "soundtrack": "改背景音乐"
+      "soundtrack": "改背景音乐",
+      "keyframe": "关键帧"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -2085,23 +2087,58 @@
       }
     },
     "keyframes": {
-      "trackHint": "双击加一个关键帧；拖动中间的菱形改时刻",
+      "trackHint": "双击轨道加一个关键帧（值按那里现在的样子），拖菱形改时刻",
       "at": "{{time}} 的关键帧",
-      "time": "时刻",
-      "remove": "删掉这个关键帧（头尾两帧不能删）",
-      "move": "挪动",
-      "scale": "缩放、旋转",
-      "rotate": "旋转",
-      "opacity": "不透明度",
+      "atTime": "在 {{time}}",
+      "remove": "删掉这个关键帧",
+      "props": {
+        "x": "位置 X",
+        "y": "位置 Y",
+        "scaleX": "宽度缩放",
+        "scaleY": "高度缩放",
+        "rotate": "旋转",
+        "opacity": "不透明度"
+      },
+      "short": {
+        "x": "X",
+        "y": "Y",
+        "scaleX": "宽",
+        "scaleY": "高",
+        "rotate": "旋转",
+        "opacity": "不透明度"
+      },
       "easing": "缓动",
       "easingHint": "从这一帧到下一帧怎么过渡",
       "easings": {
         "linear": "匀速",
         "easeIn": "加速",
         "easeOut": "减速",
-        "easeInOut": "先加速后减速"
+        "easeInOut": "先加速后减速",
+        "hold": "定格（到下一帧时一下跳过去）",
+        "back": "回弹",
+        "custom": "自定义曲线"
       },
-      "hint": "挪动、缩放、旋转、不透明度都是相对对象原来的样子；时长、开始方式在上面改，预览看效果"
+      "curve": "缓动曲线",
+      "curveHint": "拖两个圆点调曲线：横向是时间，纵向是变化了多少，拖出方框是冲过头再回来",
+      "noKey": "选一个菱形，在这里改它的值、缓动和曲线",
+      "hint": "都是相对对象原来的样子。在下方的时间轴里选一个时刻，可以直接在画布上拖、转、缩放对象记关键帧",
+      "openTimeline": "打开时间轴"
+    },
+    "timeline": {
+      "notSlide": "当前不是幻灯片",
+      "empty": "这一页还没有动画。在属性栏的“动画”里加，“关键帧”效果可以在这里逐个属性地调",
+      "play": "从这里播放",
+      "pause": "暂停",
+      "toStart": "回到开头",
+      "exit": "不看这个时刻，回到编辑（Esc）",
+      "rulerHint": "在刻度上点、拖选一个时刻，画布上显示那时的样子",
+      "viewingHint": "画布上是这个时刻的样子。选中有关键帧动画的对象、时刻落在那条动画里时，拖它记关键帧",
+      "recording": "正在记录“{{name}}”的关键帧",
+      "recordingHint": "在画布上拖、转、缩放这个对象（或者按方向键）会记成这个时刻的关键帧，不改对象本身",
+      "click": "第 {{n}} 次单击",
+      "expand": "展开每个属性的轨道",
+      "collapse": "收起轨道",
+      "sideHint": "展开一条关键帧动画，选一个菱形在这里改"
     }
   }
 }
