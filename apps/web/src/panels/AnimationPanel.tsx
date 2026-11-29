@@ -24,6 +24,7 @@ import {
   TRANSITION_EFFECTS,
   UNTIL_CLICK,
   getEffect,
+  KEYFRAMES_EFFECT,
   listEffects,
   textDelayOf,
   type AnimationStart,
@@ -44,6 +45,7 @@ import { IconButton, NumberField, Section } from '../ui/controls';
 import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
 import { SoundFields } from './SoundFields';
+import { KeyframeTimeline } from './KeyframeTimeline';
 
 const seconds = (ms: number): number => Math.round(ms / 10) / 100;
 const millis = (s: number): number => Math.round(Math.max(0, s) * 1000);
@@ -228,6 +230,12 @@ export function AnimationList(props: {
                     />
                   </div>
                 </div>
+                {animation.effect === KEYFRAMES_EFFECT && (
+                  <KeyframeTimeline
+                    animation={animation}
+                    onChange={(keyframes) => update(animation.id, { keyframes })}
+                  />
+                )}
                 {def?.directional && (
                   <div className="prop-row">
                     <span className="prop-label">{t('animation.direction')}</span>

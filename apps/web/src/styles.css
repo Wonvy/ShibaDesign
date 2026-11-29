@@ -4473,3 +4473,47 @@ button.template-card:hover,
 .sound-row + .sound-row {
   margin-top: 8px;
 }
+
+/* 关键帧的时间轴：一条横轴，菱形是关键帧 */
+.keyframes {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.keyframes .prop-controls {
+  min-width: 0;
+}
+
+.kf-track {
+  position: relative;
+  height: 24px;
+  margin: 6px 8px 2px;
+  border-radius: 4px;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
+  cursor: copy;
+}
+
+.kf-diamond {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border: 1px solid var(--accent);
+  background: var(--panel, #fff);
+  transform: translate(-50%, -50%) rotate(45deg);
+  cursor: grab;
+  touch-action: none;
+}
+
+.kf-diamond.is-selected {
+  background: var(--accent);
+}
+
+.kf-scale {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 4px 4px;
+  font-size: 11px;
+  opacity: 0.6;
+}

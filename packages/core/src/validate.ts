@@ -41,7 +41,7 @@ import {
   STROKE_JOINS,
 } from './stroke';
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
-import { MAX_REPEAT, UNTIL_CLICK } from './animation';
+import { KEYFRAME_EASINGS, MAX_KEYFRAMES, MAX_REPEAT, UNTIL_CLICK } from './animation';
 import { TEXT_UNITS } from './text-units';
 import { MAX_VARIABLE_NUMBER, NUMBER_TARGETS } from './variables';
 
@@ -425,6 +425,31 @@ function isSoundRef(value: unknown): boolean {
   );
 }
 
+/** 关键帧：位置 0–1，挪动、旋转是有限的数，缩放大于 0，不透明度 0–1，缓动只认那几种 */
+function isKeyframeList(value: unknown): boolean {
+  const finite = (v: unknown, limit = 1e6): boolean =>
+    v === undefined || (isFiniteNumber(v) && Math.abs(v as number) <= limit);
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_KEYFRAMES &&
+    value.every(
+      (k) =>
+        isObject(k) &&
+        isFiniteNumber(k.at) &&
+        (k.at as number) >= 0 &&
+        (k.at as number) <= 1 &&
+        finite(k.x) &&
+        finite(k.y) &&
+        finite(k.rotate, 1e5) &&
+        (k.scale === undefined ||
+          (isFiniteNumber(k.scale) && (k.scale as number) > 0 && (k.scale as number) <= 1000)) &&
+        (k.opacity === undefined ||
+          (isFiniteNumber(k.opacity) && (k.opacity as number) >= 0 && (k.opacity as number) <= 1)) &&
+        (k.easing === undefined || (KEYFRAME_EASINGS as readonly unknown[]).includes(k.easing)),
+    )
+  );
+}
+
 /** 模式最多几个 */
 const MAX_MODES = 20;
 
@@ -637,7 +662,8 @@ function isDeck(value: unknown): boolean {
           a.repeat === UNTIL_CLICK ||
           (Number.isInteger(a.repeat) && (a.repeat as number) >= 1 && (a.repeat as number) <= MAX_REPEAT)) &&
         (a.path === undefined ||
-          (isSubpath(a.path) && (a.path as { anchors: unknown[] }).anchors.length <= MAX_MOTION_ANCHORS)),
+          (isSubpath(a.path) && (a.path as { anchors: unknown[] }).anchors.length <= MAX_MOTION_ANCHORS)) &&
+        (a.keyframes === undefined || isKeyframeList(a.keyframes)),
     )
   );
 }

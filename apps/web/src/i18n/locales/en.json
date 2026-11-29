@@ -627,7 +627,8 @@
         "pulse": "Pulse",
         "spin": "Spin",
         "shake": "Shake",
-        "flash": "Flash"
+        "flash": "Flash",
+        "keyframes": "Keyframes"
       },
       "motion": {
         "line": "Line",
@@ -2081,6 +2082,25 @@
         "unreadable_one": "{{count}} layer couldn't be read",
         "unreadable": "{{count}} layers couldn't be read"
       }
+    },
+    "keyframes": {
+      "trackHint": "Double-click to add a keyframe; drag the diamonds in between to retime them",
+      "at": "Keyframe at {{time}}",
+      "time": "Time",
+      "remove": "Delete this keyframe (the first and last can't be deleted)",
+      "move": "Move",
+      "scale": "Scale, rotate",
+      "rotate": "Rotate",
+      "opacity": "Opacity",
+      "easing": "Easing",
+      "easingHint": "How it eases from this keyframe to the next",
+      "easings": {
+        "linear": "Linear",
+        "easeIn": "Ease in",
+        "easeOut": "Ease out",
+        "easeInOut": "Ease in and out"
+      },
+      "hint": "Move, scale, rotation and opacity are relative to how the object normally looks; set the duration and start above, and use Preview to watch it"
     }
   }
 }

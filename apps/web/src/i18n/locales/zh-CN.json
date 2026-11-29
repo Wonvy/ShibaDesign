@@ -625,7 +625,8 @@
         "pulse": "脉冲",
         "spin": "旋转",
         "shake": "摇晃",
-        "flash": "闪烁"
+        "flash": "闪烁",
+        "keyframes": "关键帧"
       },
       "motion": {
         "line": "直线",
@@ -2058,6 +2059,25 @@
         "clipping": "{{count}} 个图层的剪贴蒙版没有还原",
         "unreadable": "{{count}} 个图层读不了"
       }
+    },
+    "keyframes": {
+      "trackHint": "双击加一个关键帧；拖动中间的菱形改时刻",
+      "at": "{{time}} 的关键帧",
+      "time": "时刻",
+      "remove": "删掉这个关键帧（头尾两帧不能删）",
+      "move": "挪动",
+      "scale": "缩放、旋转",
+      "rotate": "旋转",
+      "opacity": "不透明度",
+      "easing": "缓动",
+      "easingHint": "从这一帧到下一帧怎么过渡",
+      "easings": {
+        "linear": "匀速",
+        "easeIn": "加速",
+        "easeOut": "减速",
+        "easeInOut": "先加速后减速"
+      },
+      "hint": "挪动、缩放、旋转、不透明度都是相对对象原来的样子；时长、开始方式在上面改，预览看效果"
     }
   }
 }

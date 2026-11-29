@@ -129,6 +129,8 @@ export const addAnimation: Command<{ effect: string; path?: Subpath }> = {
           ...(def.kind === 'motion'
             ? { path: path ?? def.defaultPath!({ width: slide.size[0], height: slide.size[1] }) }
             : {}),
+          // 关键帧效果：带上默认的几帧和时长
+          ...(def.defaultKeyframes ? def.defaultKeyframes() : {}),
         }));
         setAnimations(tx, slide, [...(slide.deck!.animations ?? []), ...added]);
       }

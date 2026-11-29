@@ -62,6 +62,79 @@ export interface SlideAnimation {
    * 省略表示播一次
    */
   repeat?: number | typeof UNTIL_CLICK;
+  /**
+   * 关键帧（"关键帧"效果用，#52）：这条动画过程中的几个时刻对象是什么样（相对它原来的样子挪多少、缩放、旋转、
+   * 不透明度），中间按每一帧的缓动过渡。按时刻排好，至少两帧。见 keyframesEffect
+   */
+  keyframes?: readonly AnimationKeyframe[];
+}
+
+/** 关键帧之间的缓动 */
+export const KEYFRAME_EASINGS = ['linear', 'easeIn', 'easeOut', 'easeInOut'] as const;
+export type KeyframeEasing = (typeof KEYFRAME_EASINGS)[number];
+
+/** 一个关键帧：都是相对对象原来的样子，省略的是不变 */
+export interface AnimationKeyframe {
+  /** 在这条动画里的位置，0–1（乘上时长是时刻） */
+  at: number;
+  /** 往右、往下挪多少，幻灯片坐标 */
+  x?: number;
+  y?: number;
+  /** 缩放，1 是原来大小 */
+  scale?: number;
+  /** 旋转，度，顺时针 */
+  rotate?: number;
+  /** 不透明度 0–1 */
+  opacity?: number;
+  /** 从这一帧到下一帧怎么过渡，省略是 easeInOut */
+  easing?: KeyframeEasing;
+}
+
+/** 一条动画最多几个关键帧 */
+export const MAX_KEYFRAMES = 100;
+
+/** 关键帧效果的 id */
+export const KEYFRAMES_EFFECT = 'emphasis.keyframes';
+
+const KEYFRAME_CSS: Record<KeyframeEasing, string> = {
+  linear: 'linear',
+  easeIn: 'cubic-bezier(0.42, 0, 1, 1)',
+  easeOut: 'cubic-bezier(0, 0, 0.58, 1)',
+  easeInOut: 'cubic-bezier(0.42, 0, 0.58, 1)',
+};
+
+/** 整理关键帧：按时刻排好、夹到 0–1；开头、结尾没有帧时补上（照最近的一帧） */
+export function tidyKeyframes(list: readonly AnimationKeyframe[] | undefined): AnimationKeyframe[] {
+  const sorted = [...(list ?? [])]
+    .map((k) => ({ ...k, at: Math.min(1, Math.max(0, Number.isFinite(k.at) ? k.at : 0)) }))
+    .sort((a, b) => a.at - b.at);
+  if (sorted.length === 0) return [{ at: 0 }, { at: 1 }];
+  if (sorted[0]!.at > 0) sorted.unshift({ ...sorted[0]!, at: 0 });
+  if (sorted[sorted.length - 1]!.at < 1) sorted.push({ ...sorted[sorted.length - 1]!, at: 1 });
+  return sorted;
+}
+
+/** 关键帧之间某个时刻（0–1）的样子：两边的帧按线性插值（加新帧时用） */
+export function keyframeAt(list: readonly AnimationKeyframe[], at: number): AnimationKeyframe {
+  const frames = tidyKeyframes(list);
+  let i = 0;
+  while (i + 1 < frames.length && frames[i + 1]!.at < at) i++;
+  const a = frames[i]!;
+  const b = frames[Math.min(i + 1, frames.length - 1)]!;
+  const t = b.at > a.at ? (at - a.at) / (b.at - a.at) : 0;
+  const mix = (x: number | undefined, y: number | undefined, rest: number): number => {
+    const value = (x ?? rest) + ((y ?? rest) - (x ?? rest)) * t;
+    return Math.round(value * 1000) / 1000;
+  };
+  return {
+    at,
+    x: mix(a.x, b.x, 0),
+    y: mix(a.y, b.y, 0),
+    scale: mix(a.scale, b.scale, 1),
+    rotate: mix(a.rotate, b.rotate, 0),
+    opacity: mix(a.opacity, b.opacity, 1),
+    ...(a.easing ? { easing: a.easing } : {}),
+  };
 }
 
 /** 重复到下一次单击 */
@@ -148,6 +221,8 @@ export interface EffectContext {
   path?: Subpath;
   /** 动作路径：沿路径转向 */
   orient?: boolean;
+  /** 关键帧效果：这条动画的关键帧 */
+  keyframes?: readonly AnimationKeyframe[];
 }
 
 export interface EffectFrames {
@@ -174,6 +249,8 @@ export interface EffectDef {
   instant?: boolean;
   /** 动作路径效果：新加这条动画时给它的路径。自定义路径没有，要在画布上画 */
   defaultPath?(slide: { width: number; height: number }): Subpath;
+  /** 关键帧效果：新加这条动画时给它的关键帧和时长 */
+  defaultKeyframes?(): { keyframes: AnimationKeyframe[]; duration: number };
   build(ctx: EffectContext): EffectFrames;
 }
 
@@ -324,6 +401,36 @@ registerEffect({
     fx: [{ opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }],
     easing: 'linear',
   }),
+});
+
+/**
+ * 关键帧（#52）：每一帧变成 Web Animations 的一帧（offset 是它的位置，easing 是到下一帧的过渡）：
+ * 缩放、旋转、不透明度作用在对象自己上（以中心为原点），挪动是整体平移。和动画列表共用同一条动画，
+ * 播放器、预览、导出视频都不用另外认它
+ */
+registerEffect({
+  id: KEYFRAMES_EFFECT,
+  kind: 'emphasis',
+  defaultKeyframes: () => ({
+    // 跳一下：往上 40、放大一点，再回来
+    keyframes: [{ at: 0 }, { at: 0.5, y: -40, scale: 1.1, easing: 'easeIn' }, { at: 1, easing: 'easeOut' }],
+    duration: 1200,
+  }),
+  build(ctx) {
+    const frames = tidyKeyframes(ctx.keyframes);
+    const easing = (k: AnimationKeyframe): string => KEYFRAME_CSS[k.easing ?? 'easeInOut'] ?? KEYFRAME_CSS.easeInOut;
+    const fx = frames.map((k) => ({
+      offset: k.at,
+      transform: `rotate(${k.rotate ?? 0}deg) scale(${k.scale ?? 1})`,
+      opacity: k.opacity ?? 1,
+      easing: easing(k),
+    }));
+    const moves = frames.some((k) => (k.x ?? 0) !== 0 || (k.y ?? 0) !== 0);
+    const move = moves
+      ? frames.map((k) => ({ offset: k.at, translate: px(k.x ?? 0, k.y ?? 0), easing: easing(k) }))
+      : undefined;
+    return { fx, ...(move ? { move } : {}), easing: 'linear' };
+  },
 });
 
 // ───────────── 动作路径 ─────────────
@@ -527,6 +634,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         direction: animation.direction ?? 'left',
         path: animation.path,
         orient: animation.orient,
+        ...(animation.keyframes ? { keyframes: animation.keyframes } : {}),
       });
     if (def.kind === 'motion' && animation.path) {
       const { end } = motionPathEnds(animation.path);
