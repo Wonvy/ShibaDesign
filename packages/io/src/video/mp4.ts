@@ -1,5 +1,6 @@
 /**
  * 把 H.264 编码结果封装成 MP4 文件（导出视频用）。编码由浏览器自带的编码器（WebCodecs）完成，这里只负责装箱。
+ * 可以再带一条声音（AAC，浏览器没有 AAC 编码器时是 Opus）：第二个 trak，数据接在画面后面，同样一整块。
  *
  * 写成"快速开始"的布局：ftyp、moov（索引）在前，mdat（数据）在后，播放器不用读完整个文件就能开始播。
  * 所有帧在 mdat 里连成一整块（一个 chunk），索引表因此很短。
@@ -18,6 +19,23 @@ export interface Mp4Sample {
   key: boolean;
 }
 
+/** 一段编码后的声音（AAC 一般是 1024 个采样一段） */
+export interface Mp4AudioSample {
+  data: Uint8Array;
+  /** 时刻，微秒 */
+  timestamp: number;
+  /** 时长，微秒 */
+  duration: number;
+}
+
+export interface Mp4AudioConfig {
+  codec: 'aac' | 'opus';
+  sampleRate: number;
+  channels: number;
+  /** AAC：编码器给的 AudioSpecificConfig（必须有）；Opus：编码器给的 OpusHead（可以没有，按默认的前置跳过算） */
+  description?: Uint8Array;
+}
+
 /** 媒体时间刻度：90 kHz，24、25、30、50、60 帧每秒的帧长都是整数 */
 const TIMESCALE = 90_000;
 /** 影片头里的时间刻度：毫秒 */
@@ -26,6 +44,8 @@ const MOVIE_TIMESCALE = 1000;
 export class Mp4Writer {
   private readonly samples: Mp4Sample[] = [];
   private avcC: Uint8Array | null = null;
+  private audio: Mp4AudioConfig | null = null;
+  private readonly audioSamples: Mp4AudioSample[] = [];
 
   constructor(
     private readonly width: number,
@@ -44,6 +64,16 @@ export class Mp4Writer {
 
   get sampleCount(): number {
     return this.samples.length;
+  }
+
+  /** 声音的格式（编码器的 decoderConfig）；不设就没有声音 */
+  setAudioConfig(config: Mp4AudioConfig): void {
+    this.audio = { ...config, description: config.description?.slice() };
+  }
+
+  /** 按顺序加一段编码后的声音 */
+  addAudioSample(sample: Mp4AudioSample): void {
+    this.audioSamples.push(sample);
   }
 
   finish(): Uint8Array {
@@ -67,9 +97,73 @@ export class Mp4Writer {
     const mediaDuration = dts[dts.length - 1]! + lastDuration;
     const movieDuration = Math.round((mediaDuration * MOVIE_TIMESCALE) / TIMESCALE);
 
-    const payload = samples.reduce((sum, s) => sum + s.data.length, 0);
+    const videoPayload = samples.reduce((sum, s) => sum + s.data.length, 0);
+    // 声音：有格式、有数据、AAC 有 AudioSpecificConfig 时才写
+    const audio =
+      this.audio && this.audioSamples.length > 0 && (this.audio.codec === 'opus' || this.audio.description)
+        ? this.audio
+        : null;
+    const audioSamples = audio ? this.audioSamples : [];
+    const audioPayload = audioSamples.reduce((sum, s) => sum + s.data.length, 0);
+    const payload = videoPayload + audioPayload;
+    const audioDeltas = audio
+      ? audioSamples.map((s) => Math.max(1, Math.round((s.duration * audio.sampleRate) / 1e6)))
+      : [];
+    const audioDuration = audioDeltas.reduce((sum, d) => sum + d, 0);
+    const audioMovieDuration = audio ? Math.round((audioDuration * MOVIE_TIMESCALE) / audio.sampleRate) : 0;
     const large = payload + 16 > 0xffffffff;
     const ftyp = box('ftyp', ascii('isom'), u32(0x200), ascii('isom'), ascii('iso2'), ascii('avc1'), ascii('mp41'));
+
+    const chunkOffsetBox = (offset: number): Uint8Array =>
+      large ? fullBox('co64', 0, 0, u32(1), u64(offset)) : fullBox('stco', 0, 0, u32(1), u32(offset));
+
+    /** 声音的 trak：一整块，接在画面的数据后面 */
+    const audioTrak = (chunkOffset: number): Uint8Array => {
+      if (!audio) return new Uint8Array(0);
+      const stbl = box(
+        'stbl',
+        fullBox('stsd', 0, 0, u32(1), audioSampleEntry(audio)),
+        table('stts', runLength(audioDeltas)),
+        fullBox('stsc', 0, 0, u32(1), u32(1), u32(audioSamples.length), u32(1)),
+        fullBox('stsz', 0, 0, u32(0), u32(audioSamples.length), ...audioSamples.map((s) => u32(s.data.length))),
+        chunkOffsetBox(chunkOffset + videoPayload),
+      );
+      const minf = box(
+        'minf',
+        fullBox('smhd', 0, 0, u16(0), u16(0)),
+        box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1))),
+        stbl,
+      );
+      const mdia = box(
+        'mdia',
+        fullBox('mdhd', 0, 0, u32(0), u32(0), u32(audio.sampleRate), u32(audioDuration), u16(0x55c4), u16(0)),
+        fullBox('hdlr', 0, 0, u32(0), ascii('soun'), u32(0), u32(0), u32(0), ascii('SoundHandler\0')),
+        minf,
+      );
+      return box(
+        'trak',
+        fullBox(
+          'tkhd',
+          0,
+          3,
+          u32(0),
+          u32(0),
+          u32(2), // 第 2 条
+          u32(0),
+          u32(audioMovieDuration),
+          u32(0),
+          u32(0),
+          u16(0),
+          u16(1), // 和画面不在同一个替换组
+          u16(0x0100), // 音量 1
+          u16(0),
+          MATRIX,
+          u32(0),
+          u32(0),
+        ),
+        mdia,
+      );
+    };
 
     const moov = (chunkOffset: number): Uint8Array => {
       const stbl = box(
@@ -89,7 +183,7 @@ export class Mp4Writer {
         // 一整块：第 1 块里有全部的帧
         fullBox('stsc', 0, 0, u32(1), u32(1), u32(samples.length), u32(1)),
         fullBox('stsz', 0, 0, u32(0), u32(samples.length), ...samples.map((s) => u32(s.data.length))),
-        large ? fullBox('co64', 0, 0, u32(1), u64(chunkOffset)) : fullBox('stco', 0, 0, u32(1), u32(chunkOffset)),
+        chunkOffsetBox(chunkOffset),
       );
       const minf = box(
         'minf',
@@ -138,7 +232,7 @@ export class Mp4Writer {
         u32(0),
         u32(0),
         u32(MOVIE_TIMESCALE),
-        u32(movieDuration),
+        u32(Math.max(movieDuration, audioMovieDuration)),
         u32(0x00010000),
         u16(0x0100),
         u16(0),
@@ -146,9 +240,9 @@ export class Mp4Writer {
         u32(0),
         MATRIX,
         new Uint8Array(24),
-        u32(2),
+        u32(audio ? 3 : 2),
       );
-      return box('moov', mvhd, trak);
+      return box('moov', mvhd, trak, audioTrak(chunkOffset));
     };
 
     // moov 的大小和里面写的偏移量无关，先用 0 量出大小，再算出 mdat 数据的真实位置
@@ -169,7 +263,7 @@ export class Mp4Writer {
       out.set(ascii('mdat'), at + 4);
     }
     at += header;
-    for (const sample of samples) {
+    for (const sample of [...samples, ...audioSamples]) {
       out.set(sample.data, at);
       at += sample.data.length;
     }
@@ -202,6 +296,68 @@ export class Mp4Writer {
     );
     return fullBox('stsd', 0, 0, u32(1), avc1);
   }
+}
+
+/**
+ * 声音的格式说明：AAC 是 mp4a 加 esds（ES 描述符里放 AudioSpecificConfig），Opus 是 Opus 加 dOps（ISO/IEC 14496-12
+ * 和 Opus 封装进 MP4 的规范）
+ */
+function audioSampleEntry(audio: Mp4AudioConfig): Uint8Array {
+  const sampleRate = audio.codec === 'opus' ? 48000 : audio.sampleRate;
+  const head = [
+    new Uint8Array(6),
+    u16(1), // 数据引用编号
+    new Uint8Array(8),
+    u16(audio.channels),
+    u16(16), // 采样位数
+    u16(0),
+    u16(0),
+    u32(Math.min(0xffff, sampleRate) * 65536),
+  ];
+  if (audio.codec === 'aac') {
+    const info = audio.description!;
+    const decoderConfig = descriptor(
+      0x04,
+      new Uint8Array([0x40]), // MPEG-4 音频
+      new Uint8Array([0x15]), // 音频流
+      new Uint8Array(3), // 缓冲大小，不知道写 0
+      u32(0),
+      u32(0),
+      descriptor(0x05, info),
+    );
+    const es = descriptor(0x03, u16(0), new Uint8Array([0]), decoderConfig, descriptor(0x06, new Uint8Array([0x02])));
+    return box('mp4a', ...head, fullBox('esds', 0, 0, es));
+  }
+  // OpusHead："OpusHead"、版本、声道数、前置跳过（小端）、原采样率（小端）……没有时前置跳过取 312（libopus 的默认值）
+  const headBytes = audio.description;
+  const isHead =
+    !!headBytes && headBytes.length >= 19 && String.fromCharCode(...headBytes.subarray(0, 8)) === 'OpusHead';
+  const preSkip = isHead ? headBytes![10]! | (headBytes![11]! << 8) : 312;
+  const inputRate = isHead
+    ? (headBytes![12]! | (headBytes![13]! << 8) | (headBytes![14]! << 16) | (headBytes![15]! << 24)) >>> 0
+    : audio.sampleRate;
+  const dOps = box(
+    'dOps',
+    new Uint8Array([0, audio.channels]),
+    u16(preSkip),
+    u32(inputRate),
+    u16(0), // 输出增益
+    new Uint8Array([0]), // 声道映射方式 0：单声道或立体声
+  );
+  return box('Opus', ...head, dOps);
+}
+
+/** MPEG-4 的描述符：标签、可变长的长度（每字节 7 位，最高位表示后面还有）、内容 */
+function descriptor(tag: number, ...parts: Uint8Array[]): Uint8Array {
+  const body = concat(...parts);
+  const size: number[] = [];
+  let n = body.length;
+  do {
+    size.unshift(n & 0x7f);
+    n >>= 7;
+  } while (n > 0);
+  for (let i = 0; i < size.length - 1; i++) size[i]! |= 0x80;
+  return concat(new Uint8Array([tag, ...size]), body);
 }
 
 const MATRIX = concat(

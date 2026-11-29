@@ -138,6 +138,46 @@ describe('.shiba 文件', () => {
     expect([...file.assets.find((x) => x.meta.id === a.id)!.bytes]).toEqual([...otf]);
   });
 
+  it('背景音乐、幻灯片的声音：音频存进去再读出来，文档引用着它们，音量的范围校验', async () => {
+    const store = DocStore.create();
+    const assets = new AssetStore();
+    const music = await assets.add(new Uint8Array([0x49, 0x44, 0x33, 1, 2, 3]), {
+      mime: 'audio/mpeg',
+      width: 0,
+      height: 0,
+      name: 'song.mp3',
+    });
+    const voice = await assets.add(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 4]), {
+      mime: 'audio/webm',
+      width: 0,
+      height: 0,
+    });
+    store.transact('sound', (tx) => {
+      tx.update(store.root.id, { soundtrack: { assetId: music.id, volume: 0.5 } });
+      tx.create(
+        createNode('artboard', {
+          parent: store.root.id,
+          index: 'a0',
+          seq: 1,
+          size: [100, 100],
+          fill: null,
+          deck: { order: 'a0', notes: '', sound: { assetId: voice.id } },
+        }),
+      );
+    });
+    expect([...referencedAssetIds(store)].sort()).toEqual([music.id, voice.id].sort());
+    const packed = packShiba({ document: store.toJSON(), assets: assets.all() });
+    expect(Object.keys(unzipSync(packed))).toEqual(
+      expect.arrayContaining([`assets/${music.id}.mp3`, `assets/${voice.id}.weba`]),
+    );
+    const file = unpackShiba(packed);
+    expect(file.assets.map((x) => x.meta.mime).sort()).toEqual(['audio/mpeg', 'audio/webm']);
+    expect(file.document.nodes[file.document.rootId]).toMatchObject({ soundtrack: { assetId: music.id, volume: 0.5 } });
+    const bad = JSON.parse(JSON.stringify(store.toJSON()));
+    bad.nodes[bad.rootId].soundtrack.volume = 2;
+    expect(() => validateDocument(bad)).toThrow();
+  });
+
   it('封面的缩略图：存进去、读出来，也能不解开文档单独取；不是 PNG 的不认', async () => {
     const { store, assets } = await sample();
     const packed = packShiba({ document: store.toJSON(), assets: assets.all(), thumbnail: PIXELS });

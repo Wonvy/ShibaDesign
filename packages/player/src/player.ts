@@ -109,6 +109,47 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   }
   root.appendChild(stage);
 
+  // ───────────── 声音 ─────────────
+  // 背景音乐从头放到尾、循环；每页的声音在这一页出现时从头放，翻走时停。浏览器不让没点过页面就出声
+  // （导出的网页刚打开时）：放不出来的等第一次点击、按键时再放
+  const muted = !!options.manual || !!options.muted;
+  let music: HTMLAudioElement | null = null;
+  let slideSound: HTMLAudioElement | null = null;
+  /** 等用户点一下再放的声音 */
+  const blocked: HTMLAudioElement[] = [];
+  function playSound(audio: HTMLAudioElement): void {
+    const started = audio.play();
+    if (started && typeof started.catch === 'function') {
+      started.catch(() => {
+        if (blocked.indexOf(audio) < 0) blocked.push(audio);
+      });
+    }
+  }
+  function makeSound(spec: { src: string; volume: number }, loop: boolean): HTMLAudioElement {
+    const audio = doc.createElement('audio');
+    audio.src = spec.src;
+    audio.loop = loop;
+    audio.volume = Math.min(1, Math.max(0, spec.volume));
+    audio.preload = 'auto';
+    return audio;
+  }
+  function stopSound(audio: HTMLAudioElement | null): void {
+    if (!audio) return;
+    audio.pause();
+    const at = blocked.indexOf(audio);
+    if (at >= 0) blocked.splice(at, 1);
+  }
+  /** 用户点了、按了键：刚才没放出来的现在放 */
+  function unblockSounds(): void {
+    if (blocked.length === 0) return;
+    const pending = blocked.splice(0, blocked.length);
+    for (const audio of pending) if (audio === music || audio === slideSound) playSound(audio);
+  }
+  if (!muted && data.soundtrack) {
+    music = makeSound(data.soundtrack, true);
+    playSound(music);
+  }
+
   let slideIndex = -1;
   let stepIndex = 0;
   /** 原型里点热区跳过的页，"返回"时回到最近的一个 */
@@ -920,6 +961,14 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     current = next;
     slideIndex = index;
     stepIndex = 0;
+    // 这一页的声音：上一页的停掉，这一页的从头放
+    stopSound(slideSound);
+    slideSound = null;
+    const sound = data.slides[index]!.sound;
+    if (!muted && sound) {
+      slideSound = makeSound(sound, false);
+      playSound(slideSound);
+    }
 
     const enter = (): void => {
       if (current !== next) return;
@@ -1134,6 +1183,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   stage.addEventListener('click', onClick);
   stage.addEventListener('keydown', onKeyDown);
   stage.addEventListener('pointerdown', onPointerDown);
+  stage.addEventListener('pointerdown', unblockSounds, true);
+  stage.addEventListener('keydown', unblockSounds, true);
   stage.addEventListener('pointermove', onPointerMove);
   stage.addEventListener('pointerup', onPointerUp);
   stage.addEventListener('pointercancel', onPointerCancel);
@@ -1165,6 +1216,12 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       stage.removeEventListener('pointerup', onPointerUp);
       stage.removeEventListener('pointercancel', onPointerCancel);
       stage.removeEventListener('copy', onCopy);
+      stage.removeEventListener('pointerdown', unblockSounds, true);
+      stage.removeEventListener('keydown', unblockSounds, true);
+      stopSound(music);
+      stopSound(slideSound);
+      music = null;
+      slideSound = null;
       stage.remove();
     },
   };

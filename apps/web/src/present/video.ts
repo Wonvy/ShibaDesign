@@ -19,6 +19,8 @@ import { VideoUnsupportedError, canEncodeVideo, videoSize, type VideoSettings } 
  *
  * 画面由播放器逐帧录下来（见 @shiba/player 的 record.ts），所以动画、页面切换和演示时一样；
  * MP4 用浏览器自带的编码器（WebCodecs）编成 H.264，再由 io/video/mp4.ts 装箱；GIF 由 io/video/gif.ts 编码。
+ * 有背景音乐、幻灯片的声音时，录完画面以后按每一页出现的时刻把声音混成一条（OfflineAudioContext），编成 AAC
+ * （没有 AAC 编码器时用 Opus）放进 MP4。GIF 没有声音。
  * 全在浏览器里完成，不需要服务器。
  * 这个模块（连同编码器）只在第一次导出视频时加载；对话框用到的设置在 video-settings.ts。
  */
@@ -39,6 +41,7 @@ export async function renderVideo(
   const scale = Math.min(4, Math.max(0.5, fit * 1.25));
   const compiled = await compilePresentation(editor, 'preview', '', { layers: 'png', scale });
   const images = new Map<string, CanvasImageSource>();
+  // 临时地址（图层的图片、声音）要用到混完声音为止，最后再收回
   try {
     for (const slide of compiled.data.slides) {
       for (const layer of slide.layers) {
@@ -49,9 +52,21 @@ export async function renderVideo(
         }
       }
     }
+    return await encodeAll(compiled.data, images, visible, { width, height, fps }, settings, progress);
   } finally {
     compiled.dispose();
   }
+}
+
+async function encodeAll(
+  data: PresentationData,
+  images: Map<string, CanvasImageSource>,
+  visible: ReturnType<typeof playableSlides>,
+  size: { width: number; height: number; fps: number },
+  settings: VideoSettings,
+  progress: { onProgress?(fraction: number): void; signal?: AbortSignal },
+): Promise<Uint8Array> {
+  const { width, height, fps } = size;
 
   const record: Recording = {
     width,
@@ -69,7 +84,6 @@ export async function renderVideo(
     readback: settings.format === 'gif',
   };
   try {
-    const data = compiled.data;
     return settings.format === 'gif' ? await encodeGif(data, record) : await encodeMp4(data, record);
   } finally {
     for (const image of images.values()) if (image instanceof ImageBitmap) image.close();
@@ -119,10 +133,13 @@ async function encodeMp4(data: PresentationData, record: Recording): Promise<Uin
       failure = error;
     },
   });
+  /** 每一页出现的时刻（毫秒），混声音用 */
+  const shown: { slide: number; time: number }[] = [];
   try {
     encoder.configure(config);
-    await recordPresentation(data, {
+    const recorded = await recordPresentation(data, {
       ...record,
+      onSlide: (slide, time) => shown.push({ slide, time }),
       async onFrame(canvas: FrameCanvas, index: number) {
         if (failure) throw failure;
         const frame = new VideoFrame(canvas, {
@@ -138,10 +155,186 @@ async function encodeMp4(data: PresentationData, record: Recording): Promise<Uin
     });
     await encoder.flush();
     if (failure) throw failure;
+    await addSound(data, shown, recorded.duration, writer, record.signal);
     return writer.finish();
   } finally {
     if (encoder.state !== 'closed') encoder.close();
   }
+}
+
+// ───────────── 声音 ─────────────
+
+/** 混音、编码的采样率和声道数 */
+const AUDIO_RATE = 48_000;
+const AUDIO_CHANNELS = 2;
+/** 背景音乐在视频最后这么多秒里淡出 */
+const MUSIC_FADE = 1;
+
+/**
+ * 把背景音乐（从头放、循环、最后淡出）和每一页的声音（这一页出现时放，翻到下一页时停）混成一条，编码后放进 MP4。
+ * 没有声音、浏览器没有 AudioEncoder 或者两种编码器都不支持时什么都不做（视频照样有，只是没声音）
+ */
+async function addSound(
+  data: PresentationData,
+  shown: readonly { slide: number; time: number }[],
+  duration: number,
+  writer: Mp4Writer,
+  signal?: AbortSignal,
+): Promise<void> {
+  const hasSound = !!data.soundtrack || shown.some(({ slide }) => data.slides[slide]?.sound);
+  if (!hasSound || duration <= 0) return;
+  if (typeof AudioEncoder === 'undefined' || typeof OfflineAudioContext === 'undefined') return;
+  const choice = await chooseAudioConfig();
+  if (!choice) return;
+  const mixed = await mixSound(data, shown, duration);
+  if (signal?.aborted) throw new DOMException('Recording aborted', 'AbortError');
+
+  let failure: unknown = null;
+  let configured = false;
+  const encoder = new AudioEncoder({
+    output(chunk, metadata) {
+      const description = metadata?.decoderConfig?.description;
+      if (!configured || description) {
+        writer.setAudioConfig({
+          codec: choice.codec,
+          sampleRate: AUDIO_RATE,
+          channels: AUDIO_CHANNELS,
+          ...(description ? { description: toBytes(description) } : {}),
+        });
+        configured = true;
+      }
+      const bytes = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(bytes);
+      writer.addAudioSample({
+        data: bytes,
+        timestamp: chunk.timestamp,
+        duration: chunk.duration ?? Math.round((1024 * 1e6) / AUDIO_RATE),
+      });
+    },
+    error(error) {
+      failure = error;
+    },
+  });
+  try {
+    encoder.configure(choice.config);
+    // 一秒一段交给编码器
+    for (let offset = 0; offset < mixed.length; offset += AUDIO_RATE) {
+      if (failure) throw failure;
+      const frames = Math.min(AUDIO_RATE, mixed.length - offset);
+      const planar = new Float32Array(frames * AUDIO_CHANNELS);
+      for (let c = 0; c < AUDIO_CHANNELS; c++) {
+        planar.set(
+          mixed.getChannelData(Math.min(c, mixed.numberOfChannels - 1)).subarray(offset, offset + frames),
+          c * frames,
+        );
+      }
+      const audio = new AudioData({
+        format: 'f32-planar',
+        sampleRate: AUDIO_RATE,
+        numberOfFrames: frames,
+        numberOfChannels: AUDIO_CHANNELS,
+        timestamp: Math.round((offset * 1e6) / AUDIO_RATE),
+        data: planar,
+      });
+      encoder.encode(audio);
+      audio.close();
+    }
+    await encoder.flush();
+    if (failure) throw failure;
+  } catch (error) {
+    // 声音编不出来时不让整个导出失败：视频照样有，只是没有声音
+    console.warn('[shiba] 视频的声音编码失败，导出的视频没有声音', error);
+    writer.setAudioConfig({ codec: 'aac', sampleRate: AUDIO_RATE, channels: AUDIO_CHANNELS });
+  } finally {
+    if (encoder.state !== 'closed') encoder.close();
+  }
+}
+
+/** 先试 AAC（MP4 里最通用），不行再试 Opus */
+async function chooseAudioConfig(): Promise<{ codec: 'aac' | 'opus'; config: AudioEncoderConfig } | null> {
+  const candidates: { codec: 'aac' | 'opus'; config: AudioEncoderConfig }[] = [
+    {
+      codec: 'aac',
+      config: {
+        codec: 'mp4a.40.2',
+        sampleRate: AUDIO_RATE,
+        numberOfChannels: AUDIO_CHANNELS,
+        bitrate: 160_000,
+        aac: { format: 'aac' },
+      } as AudioEncoderConfig,
+    },
+    {
+      codec: 'opus',
+      config: { codec: 'opus', sampleRate: AUDIO_RATE, numberOfChannels: AUDIO_CHANNELS, bitrate: 128_000 },
+    },
+  ];
+  for (const candidate of candidates) {
+    try {
+      const support = await AudioEncoder.isConfigSupported(candidate.config);
+      if (support.supported) return candidate;
+    } catch {
+      // 不认识的配置当作不支持
+    }
+  }
+  return null;
+}
+
+/** 按时刻把声音混成一条（时长和视频一样） */
+async function mixSound(
+  data: PresentationData,
+  shown: readonly { slide: number; time: number }[],
+  duration: number,
+): Promise<AudioBuffer> {
+  const seconds = duration / 1000;
+  const context = new OfflineAudioContext(AUDIO_CHANNELS, Math.max(1, Math.ceil(seconds * AUDIO_RATE)), AUDIO_RATE);
+  const buffers = new Map<string, Promise<AudioBuffer | null>>();
+  const decode = (src: string): Promise<AudioBuffer | null> => {
+    let pending = buffers.get(src);
+    if (!pending) {
+      pending = fetch(src)
+        .then((response) => response.arrayBuffer())
+        .then((bytes) => context.decodeAudioData(bytes))
+        .catch((error: unknown) => {
+          console.warn('[shiba] 有一段声音解不开，视频里不放它', error);
+          return null;
+        });
+      buffers.set(src, pending);
+    }
+    return pending;
+  };
+  const play = (buffer: AudioBuffer, volume: number, start: number, stop: number, loop: boolean): GainNode => {
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = loop;
+    const gain = context.createGain();
+    gain.gain.value = volume;
+    source.connect(gain).connect(context.destination);
+    source.start(start);
+    if (stop < seconds) source.stop(stop);
+    return gain;
+  };
+  if (data.soundtrack) {
+    const buffer = await decode(data.soundtrack.src);
+    if (buffer) {
+      const volume = data.soundtrack.volume;
+      const gain = play(buffer, volume, 0, seconds, true);
+      // 最后淡出
+      const fadeStart = Math.max(0, seconds - MUSIC_FADE);
+      gain.gain.setValueAtTime(volume, fadeStart);
+      gain.gain.linearRampToValueAtTime(0, seconds);
+    }
+  }
+  for (let i = 0; i < shown.length; i++) {
+    const { slide, time } = shown[i]!;
+    const sound = data.slides[slide]?.sound;
+    if (!sound) continue;
+    const buffer = await decode(sound.src);
+    if (!buffer) continue;
+    // 翻到下一页时停
+    const until = i + 1 < shown.length ? shown[i + 1]!.time / 1000 : seconds;
+    play(buffer, sound.volume, time / 1000, until, false);
+  }
+  return context.startRendering();
 }
 
 /**

@@ -1835,7 +1835,9 @@
       "add_number_variable": "新建数字变量",
       "edit_number_variable": "改数字变量",
       "remove_number_variable": "删除数字变量",
-      "bind_number_variable": "绑定数字变量"
+      "bind_number_variable": "绑定数字变量",
+      "slide_sound": "改这一页的声音",
+      "soundtrack": "改背景音乐"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -2002,6 +2004,28 @@
       "boundTo": "绑到了数字变量「{{name}}」；手动改了就断开",
       "unbound": "—",
       "modeColor": "{{mode}}：{{color}}（点一下切到这个模式）"
+    },
+    "sound": {
+      "section": "声音",
+      "slideSound": "这一页",
+      "slideSoundHint": "这一页出现时从头放一遍（旁白、音效），翻到下一页时停；演示、导出的网页和视频里都有",
+      "soundtrack": "背景音乐",
+      "soundtrackHint": "整个演示稿的背景音乐：从第一页开始放，放完了从头再来；导出的视频最后一秒淡出。导出的网页要点一下才出声（浏览器的规定）",
+      "choose": "选择音频…",
+      "record": "录音",
+      "stopRecording": "停止录音",
+      "recording": "正在录音 {{seconds}} 秒",
+      "play": "试听",
+      "stop": "停止",
+      "remove": "去掉",
+      "volume": "音量",
+      "none": "没有",
+      "unnamed": "一段声音",
+      "recordedName": "录音 {{time}}",
+      "tooLarge": "音频文件太大（最大 64 MB）",
+      "unsupported": "这个音频文件放不出来：换成 MP3、M4A、WAV 或 OGG 试试",
+      "micDenied": "没有拿到麦克风：在浏览器里允许这个网页用麦克风再试",
+      "micUnavailable": "这个浏览器不能录音"
     }
   }
 }

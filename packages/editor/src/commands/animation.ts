@@ -15,6 +15,7 @@ import {
   type SceneNode,
   type SlideAnimation,
   type SlideTransition,
+  type SoundRef,
   type Subpath,
   type Transaction,
 } from '@shiba/core';
@@ -340,6 +341,45 @@ export const setPresentationLoop: Command<{ loop?: boolean } | undefined> = {
     const { loop: _previous, ...rest } = root;
     editor.store.transact('presentation loop', (tx) => tx.replace(next ? { ...rest, loop: true } : rest));
     editor.store.sealHistory();
+  },
+};
+
+/** 声音的音量夹在 0–1 之间，1 的时候不写 */
+function tidySound(sound: SoundRef): SoundRef {
+  const volume = Math.min(1, Math.max(0, sound.volume ?? 1));
+  return volume === 1 ? { assetId: sound.assetId } : { assetId: sound.assetId, volume };
+}
+
+/** 这一页的声音（旁白、音效）：这一页出现时放一遍；sound 为 null 时去掉。一步撤销（拖音量时传 mergeKey） */
+export const setSlideSound: Command<{ slideId: NodeId; sound: SoundRef | null; mergeKey?: string }> = {
+  id: 'slide.setSound',
+  enabled: (editor, args) => !!args && slideById(editor.store, args.slideId) !== null,
+  run(editor, { slideId, sound, mergeKey }) {
+    const slide = slideById(editor.store, slideId);
+    if (!slide) return;
+    const { sound: _previous, ...rest } = slide.deck!;
+    editor.store.transact(
+      'slide sound',
+      (tx) => tx.update(slide.id, { deck: sound ? { ...rest, sound: tidySound(sound) } : rest }),
+      mergeKey ? { mergeKey } : undefined,
+    );
+    if (!mergeKey) editor.store.sealHistory();
+  },
+};
+
+/** 背景音乐（整个演示稿，从头放到尾、循环）；sound 为 null 时去掉。一步撤销 */
+export const setSoundtrack: Command<{ sound: SoundRef | null; mergeKey?: string }> = {
+  id: 'present.setSoundtrack',
+  run(editor, { sound, mergeKey }) {
+    const root = editor.store.root;
+    if (root.type !== 'page') return;
+    const { soundtrack: _previous, ...rest } = root;
+    editor.store.transact(
+      'soundtrack',
+      (tx) => tx.replace(sound ? { ...rest, soundtrack: tidySound(sound) } : rest),
+      mergeKey ? { mergeKey } : undefined,
+    );
+    if (!mergeKey) editor.store.sealHistory();
   },
 };
 

@@ -203,6 +203,14 @@ export interface PlayerSlide {
   transition: PlayerTransition;
   /** 自动翻页：这一页的步骤都播完以后停这么多毫秒自动前进；省略表示不自动翻页 */
   advance?: number;
+  /** 这一页的声音（旁白、音效）：这一页出现时从头放一遍，翻走时停 */
+  sound?: PlayerSound;
+}
+
+/** 一段声音：音频的地址（data: 或 blob:）和音量 0–1 */
+export interface PlayerSound {
+  src: string;
+  volume: number;
 }
 
 export interface PresentationData {
@@ -214,6 +222,8 @@ export interface PresentationData {
   loop?: boolean;
   /** 原型里弹出来的画板（PlayerLink.overlay 指的），不在翻页的顺序里 */
   overlays?: PlayerSlide[];
+  /** 背景音乐：从第一页开始放、循环，演示结束时停 */
+  soundtrack?: PlayerSound;
 }
 
 export interface PlayerOptions {
@@ -226,6 +236,8 @@ export interface PlayerOptions {
   manual?: boolean;
   /** 右下角显示页码，默认显示。演讲者视图里的镜像自己有标签，不要它 */
   counter?: boolean;
+  /** 不放声音（演讲者视图的镜像、预览一条动画、录视频时用）。manual 时总是不放 */
+  muted?: boolean;
   /** 用户按了 Esc */
   onExit?: () => void;
   /** 页码或步骤变化时 */

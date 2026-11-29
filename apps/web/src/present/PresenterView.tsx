@@ -97,7 +97,8 @@ function MirrorPlayer(props: {
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    const handle = runPlayer(root, data, { startSlide: target.current.slide, counter: false });
+    // 声音由观众那边的播放器放，镜像不出声
+    const handle = runPlayer(root, data, { startSlide: target.current.slide, counter: false, muted: true });
     handleRef.current = handle;
     settlePlayer(handle, target.current.slide, target.current.step);
     // 窗口大小变了：重新进这一页让幻灯片按新的大小摆，再播到原来的步骤

@@ -43,6 +43,7 @@ import { toggleList, toggleWrap } from '../present/notes-format';
 import { IconButton, NumberField, Section } from '../ui/controls';
 import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
+import { SoundFields } from './SoundFields';
 
 const seconds = (ms: number): number => Math.round(ms / 10) / 100;
 const millis = (s: number): number => Math.round(Math.max(0, s) * 1000);
@@ -601,6 +602,9 @@ export function SlidePanel({ editor, slide }: { editor: Editor; slide: ArtboardN
           {t('present.loop')}
         </label>
         <p className="menu-hint smooth-hint">{t('present.loopHint')}</p>
+      </Section>
+      <Section title={t('sound.section')}>
+        <SoundFields editor={editor} slide={slide} />
       </Section>
       <Section title={t('presenterView.notes')}>
         <SlideNotes key={slide.id} editor={editor} slide={slide} />

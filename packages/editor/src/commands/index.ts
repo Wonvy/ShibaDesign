@@ -9,6 +9,8 @@ import {
   setTransition,
   setSlideAdvance,
   setPresentationLoop,
+  setSlideSound,
+  setSoundtrack,
   updateAnimation,
 } from './animation';
 import {
@@ -204,6 +206,8 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(setTransition)
     .register(setSlideAdvance)
     .register(setPresentationLoop)
+    .register(setSlideSound)
+    .register(setSoundtrack)
     .register(reverseAnimationPath)
     .register(drawAnimationPath)
     .register(outlineStroke)

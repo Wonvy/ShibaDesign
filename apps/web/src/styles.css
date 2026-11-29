@@ -4449,3 +4449,27 @@ button.template-card:hover,
   width: 16px;
   padding: 0;
 }
+
+/* 幻灯片设置里的声音：文件名一行（太长省略），录音时是红色 */
+.sound-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.sound-name.is-recording,
+.action-btn.is-recording {
+  color: var(--danger, #d93025);
+}
+
+.sound-volume {
+  flex: 1;
+  min-width: 0;
+}
+
+.sound-row + .sound-row {
+  margin-top: 8px;
+}

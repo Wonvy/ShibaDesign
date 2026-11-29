@@ -159,7 +159,8 @@ function find(bytes: Uint8Array, path: string[]): { start: number; size: number 
     if (!box) throw new Error(`missing ${path.slice(0, i + 1).join('/')}`);
     found = box;
     // stsd 的子盒子前面有 4 字节的版本和 4 字节的个数；avc1 前面是 78 字节的固定字段
-    const skip = type === 'stsd' ? 16 : type === 'avc1' ? 86 : type === 'dref' ? 16 : 8;
+    const skip =
+      type === 'stsd' || type === 'dref' ? 16 : type === 'avc1' ? 86 : type === 'mp4a' || type === 'Opus' ? 36 : 8;
     start = box.start + skip;
     end = box.start + box.size;
   }
@@ -233,5 +234,94 @@ describe('MP4 封装', () => {
     expect(entries).toEqual([3000, 9000, 0, 0]);
     const elst = find(bytes, ['moov', 'trak', 'edts', 'elst']);
     expect(view.getUint32(elst.start + 20)).toBe(3000);
+  });
+
+  it('带声音：第二条 trak（soun），AAC 的 esds 里放 AudioSpecificConfig，数据接在画面后面', () => {
+    const writer = new Mp4Writer(640, 360);
+    writer.setDecoderConfig(avcC);
+    for (let i = 0; i < 30; i++) writer.addSample(sample(i, Math.round((i * 1e6) / 30), i === 0));
+    const asc = new Uint8Array([0x11, 0x90]); // AAC LC，48 kHz，立体声
+    writer.setAudioConfig({ codec: 'aac', sampleRate: 48000, channels: 2, description: asc });
+    // 47 段，每段 1024 个采样（21333 微秒），一共 1.0027 秒
+    for (let i = 0; i < 47; i++) {
+      writer.addAudioSample({
+        data: new Uint8Array([0xaa, i, i]),
+        timestamp: Math.round((i * 1024 * 1e6) / 48000),
+        duration: 21_333,
+      });
+    }
+    const bytes = writer.finish();
+    const view = new DataView(bytes.buffer);
+    const moov = find(bytes, ['moov']);
+    const traks = boxes(bytes, moov.start + 8, moov.start + moov.size).filter((b) => b.type === 'trak');
+    expect(traks).toHaveLength(2);
+    // 第二条 trak：handler 是 soun，时间刻度 48000，时长 47 × 1024
+    const sub = (box: { start: number; size: number }, type: string) =>
+      boxes(bytes, box.start + 8, box.start + box.size).find((b) => b.type === type)!;
+    const audioTrak = traks[1]!;
+    const mdia = sub(audioTrak, 'mdia');
+    const hdlr = sub(mdia, 'hdlr');
+    expect(String.fromCharCode(...bytes.subarray(hdlr.start + 16, hdlr.start + 20))).toBe('soun');
+    const mdhd = sub(mdia, 'mdhd');
+    expect(view.getUint32(mdhd.start + 20)).toBe(48000);
+    expect(view.getUint32(mdhd.start + 24)).toBe(47 * 1024);
+    const stbl = sub(sub(mdia, 'minf'), 'stbl');
+    // stsd → mp4a → esds，esds 的末尾附近是 AudioSpecificConfig（标签 5、长度 2、两个字节）
+    const stsd = sub(stbl, 'stsd');
+    const mp4a = boxes(bytes, stsd.start + 16, stsd.start + stsd.size)[0]!;
+    expect(mp4a.type).toBe('mp4a');
+    expect(view.getUint16(mp4a.start + 24)).toBe(2);
+    expect(view.getUint32(mp4a.start + 32) / 65536).toBe(48000);
+    const esds = boxes(bytes, mp4a.start + 36, mp4a.start + mp4a.size)[0]!;
+    expect(esds.type).toBe('esds');
+    const esdsBytes = [...bytes.subarray(esds.start, esds.start + esds.size)];
+    const at = esdsBytes.findIndex((b, i) => b === 5 && esdsBytes[i + 1] === 2 && esdsBytes[i + 2] === 0x11);
+    expect(at).toBeGreaterThan(0);
+    expect(esdsBytes.slice(at + 2, at + 4)).toEqual([0x11, 0x90]);
+    // 声音的数据接在 30 帧画面后面
+    const stco = sub(stbl, 'stco');
+    const mdat = find(bytes, ['mdat']);
+    const videoBytes = 30 * 6;
+    expect(view.getUint32(stco.start + 16)).toBe(mdat.start + 8 + videoBytes);
+    expect([...bytes.subarray(mdat.start + 8 + videoBytes, mdat.start + 8 + videoBytes + 3)]).toEqual([0xaa, 0, 0]);
+    // 影片的时长取两条里长的（1.003 秒），下一条 trak 的编号是 3
+    const mvhd = find(bytes, ['moov', 'mvhd']);
+    expect(view.getUint32(mvhd.start + 24)).toBe(1003);
+    expect(view.getUint32(mvhd.start + mvhd.size - 4)).toBe(3);
+  });
+
+  it('Opus：Opus 加 dOps，前置跳过从 OpusHead 里读；没有声音数据时不写声音的 trak', () => {
+    const head = new Uint8Array(19);
+    head.set([...'OpusHead'].map((c) => c.charCodeAt(0)));
+    head[8] = 1;
+    head[9] = 2;
+    head[10] = 0x38; // 前置跳过 312 = 0x138
+    head[11] = 0x01;
+    new DataView(head.buffer).setUint32(12, 48000, true);
+    const writer = new Mp4Writer(320, 180);
+    writer.setDecoderConfig(avcC);
+    writer.addSample(sample(0, 0, true));
+    writer.setAudioConfig({ codec: 'opus', sampleRate: 48000, channels: 2, description: head });
+    writer.addAudioSample({ data: new Uint8Array([1, 2, 3]), timestamp: 0, duration: 20_000 });
+    const bytes = writer.finish();
+    const view = new DataView(bytes.buffer);
+    const moov = find(bytes, ['moov']);
+    const traks = boxes(bytes, moov.start + 8, moov.start + moov.size).filter((b) => b.type === 'trak');
+    const dOpsAt = [...bytes].findIndex(
+      (_, i) => String.fromCharCode(...bytes.subarray(i, i + 4)) === 'dOps' && i > traks[1]!.start,
+    );
+    expect(dOpsAt).toBeGreaterThan(0);
+    expect(bytes[dOpsAt + 5]).toBe(2);
+    expect(view.getUint16(dOpsAt + 6)).toBe(312);
+    expect(view.getUint32(dOpsAt + 8)).toBe(48000);
+    const silent = new Mp4Writer(320, 180);
+    silent.setDecoderConfig(avcC);
+    silent.addSample(sample(0, 0, true));
+    silent.setAudioConfig({ codec: 'aac', sampleRate: 48000, channels: 2, description: new Uint8Array([0x11, 0x90]) });
+    const plain = silent.finish();
+    const plainMoov = find(plain, ['moov']);
+    expect(
+      boxes(plain, plainMoov.start + 8, plainMoov.start + plainMoov.size).filter((b) => b.type === 'trak'),
+    ).toHaveLength(1);
   });
 });

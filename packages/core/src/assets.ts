@@ -84,9 +84,11 @@ export class AssetStore {
   }
 }
 
-/** 一个节点用到的资源 id：图片填充的图片、查找表和去背景的蒙版，文字保真外观的字形库 */
+/** 一个节点用到的资源 id：图片填充的图片、查找表和去背景的蒙版，文字保真外观的字形库，背景音乐、幻灯片的声音 */
 export function assetIdsOf(node: SceneNode): string[] {
   const ids: string[] = [];
+  if (node.type === 'page' && node.soundtrack) ids.push(node.soundtrack.assetId);
+  if (node.type === 'artboard' && node.deck?.sound) ids.push(node.deck.sound.assetId);
   if ('fill' in node && node.fill?.type === 'image') {
     ids.push(node.fill.assetId);
     if (node.fill.lut) ids.push(node.fill.lut.assetId);
@@ -119,6 +121,22 @@ export const DOCUMENT_FONT_PREFIX = 'asset:';
 
 /** 文档自带的字体文件在资源库里的类型（OpenType 的 CFF 轮廓、TrueType 轮廓）；文件、剪贴板只认这几种 */
 export const FONT_ASSET_MIMES: readonly string[] = ['font/otf', 'font/ttf'];
+
+/**
+ * 声音（背景音乐、幻灯片的旁白）在资源库里的类型和存成文件时的扩展名；导入、打开文件只认这几种。
+ * 浏览器都能解（录音是 webm 里的 Opus；Safari 解不了 webm 和 ogg 时那一段放不出来）
+ */
+export const AUDIO_ASSET_TYPES: Readonly<Record<string, string>> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/aac': 'aac',
+  'audio/wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/webm': 'weba',
+};
+
+/** 一段声音最大多少字节（一首歌的 MP3 几兆，录音更小） */
+export const MAX_AUDIO_BYTES = 64 * 1024 * 1024;
 
 /** 字体家族名是文档里自带的字体时，返回它的资源 id */
 export function documentFontAsset(family: string | undefined): string | null {

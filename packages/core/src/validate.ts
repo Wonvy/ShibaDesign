@@ -378,6 +378,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.guides !== undefined && !isGuideList(node.guides)) fail('guides');
       if (node.loop !== undefined && typeof node.loop !== 'boolean') fail('loop');
       if (node.variableModes !== undefined && !isModeList(node.variableModes)) fail('variableModes');
+      if (node.soundtrack !== undefined && !isSoundRef(node.soundtrack)) fail('soundtrack');
       if (node.activeMode !== undefined && typeof node.activeMode !== 'string') fail('activeMode');
       if (
         node.numberVariables !== undefined &&
@@ -412,6 +413,16 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       break;
     }
   }
+}
+
+/** 一段声音：资源 id 和 0–1 的音量 */
+function isSoundRef(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    typeof value.assetId === 'string' &&
+    value.assetId.length <= 64 &&
+    (value.volume === undefined || (isFiniteNumber(value.volume) && value.volume >= 0 && value.volume <= 1))
+  );
 }
 
 /** 模式最多几个 */
@@ -599,6 +610,7 @@ function isDeck(value: unknown): boolean {
   }
   // 备注会显示在演讲者视图里：只能是文字，长度有上限
   if (notes !== undefined && (typeof notes !== 'string' || notes.length > MAX_TEXT_LENGTH)) return false;
+  if (value.sound !== undefined && !isSoundRef(value.sound)) return false;
   if (transition !== undefined) {
     if (!isObject(transition) || typeof transition.effect !== 'string' || !isFiniteNumber(transition.duration)) {
       return false;

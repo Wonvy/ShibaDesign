@@ -37,6 +37,8 @@ export interface RecordOptions {
   onFrame(canvas: FrameCanvas, index: number, time: number): void | Promise<void>;
   /** 进度：已经录到第几毫秒，预计一共多少毫秒 */
   onProgress?(time: number, total: number): void;
+  /** 录到某一页出现（翻页、切换效果开始）的那一帧时调用：第几页、这一帧的时刻（毫秒）。混进声音时按它放每一页的声音 */
+  onSlide?(slide: number, time: number): void;
   signal?: AbortSignal;
   /** 最长录多久，毫秒，默认 30 分钟 */
   maxDuration?: number;
@@ -92,12 +94,18 @@ export async function recordPresentation(
   const limit = options.maxDuration ?? 30 * 60 * 1000;
   let index = 0;
   let idleSince: number | null = null;
+  let shown = -1;
   try {
     for (;;) {
       if (options.signal?.aborted) throw new DOMException('Recording aborted', 'AbortError');
       // 让动画结束后接着发生的事（下一步、翻页后的第一步）先跑完
       await settle();
       const time = index * step;
+      const slide = player.state().slide;
+      if (slide !== shown) {
+        shown = slide;
+        options.onSlide?.(slide, time);
+      }
       drawFrame(host, data, options, ctx, canvas, group, groupCanvas);
       await options.onFrame(canvas, index, time);
       options.onProgress?.(time, Math.max(total, time));

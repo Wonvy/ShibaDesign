@@ -1,4 +1,5 @@
 import {
+  AUDIO_ASSET_TYPES,
   actionFitsTrigger,
   activeEffects,
   ancestors,
@@ -24,6 +25,7 @@ import {
   type Rect,
   type SceneNode,
   type SlideAnimation,
+  type SoundRef,
   type TextNode,
   type TextPartBox,
 } from '@shiba/core';
@@ -36,6 +38,7 @@ import type {
   PlayerPart,
   PlayerPiece,
   PlayerSlide,
+  PlayerSound,
   PlayerSwap,
   PresentationData,
 } from '@shiba/player';
@@ -77,10 +80,14 @@ export interface CompileOptions {
 const SNAPSHOT_SCALE = 2;
 
 function toDataUrl(bytes: Uint8Array): string {
+  return `data:image/png;base64,${base64(bytes)}`;
+}
+
+function base64(bytes: Uint8Array): string {
   let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  return `data:image/png;base64,${btoa(binary)}`;
+  return btoa(binary);
 }
 
 /**
@@ -268,6 +275,18 @@ export async function compilePresentation(
     urls.push(url);
     return url;
   };
+  /** 一段声音：资源库里的音频文件换成地址（导出的网页里是 data:，演示时是 blob:）；资源不在、不是音频时没有 */
+  const toSound = (sound: SoundRef | undefined): PlayerSound | undefined => {
+    if (!sound) return undefined;
+    const bytes = editor.assets.get(sound.assetId);
+    const mime = editor.assets.meta(sound.assetId)?.mime ?? '';
+    if (!bytes || !(mime in AUDIO_ASSET_TYPES)) return undefined;
+    const volume = sound.volume ?? 1;
+    if (mode === 'export') return { src: `data:${mime};base64,${base64(bytes)}`, volume };
+    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
+    urls.push(url);
+    return { src: url, volume };
+  };
 
   // 看不见的画板、隐藏的幻灯片都不放
   const visibleSlides = options.slides
@@ -450,6 +469,7 @@ export async function compilePresentation(
       else failed.add(request.link);
     }
     const usable = failed.size > 0 ? links.filter((link) => !failed.has(link)) : links;
+    const sound = toSound(slide.deck?.sound);
     return {
       width,
       height,
@@ -478,6 +498,7 @@ export async function compilePresentation(
       ),
       transition: slide.deck?.transition ?? { effect: 'none', duration: 0 },
       ...(slide.deck?.advance !== undefined ? { advance: slide.deck.advance } : {}),
+      ...(sound ? { sound } : {}),
     };
   };
 
@@ -511,6 +532,8 @@ export async function compilePresentation(
   }
   // 循环播放只在放整个演示稿时有用（预览一条动画时只放一页，不循环）
   const loop = !options.slides && store.root.type === 'page' && store.root.loop === true;
+  // 背景音乐：放整个演示稿时才放（预览一条动画、一页时不放）
+  const soundtrack = !options.slides && store.root.type === 'page' ? toSound(store.root.soundtrack) : undefined;
   return {
     data: {
       title,
@@ -518,6 +541,7 @@ export async function compilePresentation(
       fonts: fonts || undefined,
       ...(loop ? { loop: true } : {}),
       ...(overlays.length > 0 ? { overlays } : {}),
+      ...(soundtrack ? { soundtrack } : {}),
     },
     slideIds,
     dispose: () => urls.forEach((url) => URL.revokeObjectURL(url)),

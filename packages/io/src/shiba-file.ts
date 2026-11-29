@@ -1,6 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import {
   DocumentError,
+  AUDIO_ASSET_TYPES,
   FONT_ASSET_MIMES,
   GLYPH_LIBRARY_MIME,
   validateDocument,
@@ -52,6 +53,8 @@ const EXTENSIONS: Record<string, string> = {
   [GLYPH_LIBRARY_MIME]: 'json',
   // 从 PDF 带来的内嵌字体（以前漏了这两种：存成文件再打开时字体被丢掉，改过的字换成了别的字体）
   ...Object.fromEntries(FONT_ASSET_MIMES.map((mime) => [mime, mime.slice('font/'.length)])),
+  // 背景音乐、幻灯片的声音
+  ...AUDIO_ASSET_TYPES,
 };
 
 export interface ShibaFile {

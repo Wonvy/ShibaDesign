@@ -158,7 +158,14 @@ function AnimationPreview({ request, onClose }: { request: Request; onClose: () 
         setStatus('empty');
         return;
       }
-      handle = runPlayer(stageRef.current, result.data, { startSlide: 0, counter: false, onExit: onClose, onChange });
+      handle = runPlayer(stageRef.current, result.data, {
+        startSlide: 0,
+        counter: false,
+        // 预览一条动画时不放背景音乐、旁白
+        muted: true,
+        onExit: onClose,
+        onChange,
+      });
       handleRef.current = handle;
       play(handle, step);
       setStatus('ready');

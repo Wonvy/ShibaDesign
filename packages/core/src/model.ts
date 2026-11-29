@@ -416,6 +416,15 @@ export interface PageNode extends BaseNode {
   activeMode?: string;
   /** 数字变量，按显示顺序，见 variables.ts */
   numberVariables?: readonly NumberVariable[];
+  /** 背景音乐：演示、导出的网页和视频里从头放到尾，放完了从头再来。省略表示没有 */
+  soundtrack?: SoundRef;
+}
+
+/** 一段声音：资源库里的一个音频文件，按这个音量放 */
+export interface SoundRef {
+  assetId: string;
+  /** 音量 0–1，省略是 1 */
+  volume?: number;
 }
 
 export interface SlideDeck {
@@ -439,6 +448,8 @@ export interface SlideDeck {
    * 不影响播放。省略表示接着上一节；第一个有名字的节前面的几页算"默认节"
    */
   section?: string;
+  /** 这一页的声音（旁白、音效）：这一页出现时从头放一遍，翻走时停。省略表示没有 */
+  sound?: SoundRef;
 }
 
 /** 节的名字最长多少个字 */

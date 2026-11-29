@@ -1844,7 +1844,9 @@
       "add_number_variable": "New number variable",
       "edit_number_variable": "Edit number variable",
       "remove_number_variable": "Remove number variable",
-      "bind_number_variable": "Bind number variable"
+      "bind_number_variable": "Bind number variable",
+      "slide_sound": "Change slide sound",
+      "soundtrack": "Change background music"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -2012,6 +2014,28 @@
       "boundTo": "Bound to number variable “{{name}}”; editing by hand unbinds it",
       "unbound": "—",
       "modeColor": "{{mode}}: {{color}} (click to switch to this mode)"
+    },
+    "sound": {
+      "section": "Sound",
+      "slideSound": "This slide",
+      "slideSoundHint": "Plays from the start when this slide appears (narration, sound effects) and stops on the next slide; included in presentations, exported web pages and videos",
+      "soundtrack": "Background music",
+      "soundtrackHint": "Music for the whole presentation: starts on the first slide and loops; fades out over the last second of an exported video. Exported web pages need a click before they can play sound (a browser rule)",
+      "choose": "Choose audio…",
+      "record": "Record",
+      "stopRecording": "Stop recording",
+      "recording": "Recording {{seconds}} s",
+      "play": "Preview",
+      "stop": "Stop",
+      "remove": "Remove",
+      "volume": "Volume",
+      "none": "None",
+      "unnamed": "A sound",
+      "recordedName": "Recording {{time}}",
+      "tooLarge": "The audio file is too large (64 MB at most)",
+      "unsupported": "This audio file can't be played: try MP3, M4A, WAV or OGG",
+      "micDenied": "No access to the microphone: allow this page to use it in the browser and try again",
+      "micUnavailable": "This browser can't record audio"
     }
   }
 }
