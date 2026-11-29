@@ -785,7 +785,7 @@ class PdfExporter {
   }
 
   /**
-   * 图片资源。没调整过的 JPEG 原样放；其余的取像素，调色和模糊先在像素上做好。
+   * 图片资源。没调整过（也没去背景）的 JPEG 原样放；其余的取像素，调色、蒙版和模糊先在像素上做好。
    * 模糊之后图片边缘会向外扩散（"适应"铺放时尤其明显），所以四周留出一圈空白，pad 是它的宽度（像素）。
    * @param scale 图片的一个像素在本地坐标里有多大，用来把模糊半径换算成像素
    */
@@ -802,13 +802,15 @@ class PdfExporter {
     if (cached) return { name: cached, width, height, pad: plan.pad };
 
     let ref: PdfRef | null = null;
-    if (!plan.matrix && !plan.look && plan.sigma === 0 && this.c.assets.meta(fill.assetId)?.mime === 'image/jpeg') {
+    const raw = !plan.matrix && !plan.look && plan.sigma === 0 && !plan.matte;
+    if (raw && this.c.assets.meta(fill.assetId)?.mime === 'image/jpeg') {
       const bytes = this.c.assets.get(fill.assetId);
       if (bytes) ref = writeJpeg(this.writer, bytes);
     }
     if (!ref) {
       const cube = fill.lut ? this.c.images.lut(fill.lut.assetId) : null;
-      const baked = bakeImage(ck, fill, image, scale, cube);
+      const matte = plan.matte ? this.c.images.get(plan.matte) : null;
+      const baked = bakeImage(ck, fill, image, scale, cube, matte);
       if (!baked) return null;
       const pixels = baked.image.readPixels(0, 0, {
         width,

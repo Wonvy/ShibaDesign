@@ -12,6 +12,7 @@
     "build": "npm run build -w @shiba/web",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "fetch-models": "node scripts/fetch-models.mjs",
     "format": "prettier --write ."
   },
   "devDependencies": {

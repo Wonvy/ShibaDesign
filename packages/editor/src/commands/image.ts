@@ -8,6 +8,7 @@ import {
   type ImageFill,
   type ImageFit,
   type ImageLook,
+  type ImageMatte,
   type NodeId,
   type Point,
   type Rect,
@@ -117,6 +118,32 @@ export const pasteImageAdjustments: Command<{ ids?: readonly NodeId[] } | undefi
       for (const node of nodes) {
         const fill = imageFillOf(node);
         if (fill) tx.update(node.id, { fill: applyImageLook(fill, look) });
+      }
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/**
+ * 设置或去掉去背景的蒙版：去背景算好以后、隐藏或显示蒙版、去掉蒙版都走它，一次是一步撤销。
+ * 蒙版图片要先放进资源库。`ids` 省略时是选中的对象
+ */
+export const setImageMatte: Command<{ ids?: readonly NodeId[]; matte: ImageMatte | null }> = {
+  id: 'image.matte',
+  enabled: (editor, args) =>
+    targets(editor, args?.ids).some((n) => imageFillOf(n) !== null) &&
+    (!args?.matte || editor.assets.has(args.matte.assetId)),
+  run(editor, { ids, matte }) {
+    const nodes = targets(editor, ids);
+    editor.store.transact(matte ? 'image matte' : 'remove matte', (tx) => {
+      for (const node of nodes) {
+        const fill = imageFillOf(node);
+        if (!fill) continue;
+        if (matte) tx.update(node.id, { fill: { ...fill, matte } });
+        else if (fill.matte) {
+          const { matte: _gone, ...rest } = fill;
+          tx.update(node.id, { fill: rest });
+        }
       }
     });
     editor.store.sealHistory();

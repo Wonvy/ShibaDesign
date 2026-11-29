@@ -69,7 +69,7 @@ import { Registry } from './registry';
 import type { Tool } from './tools/tool';
 import { GuideController } from './guides';
 import { buildTargets, type GuideLine, type SnapTargets, type SpacingMark } from './snap';
-import { DEFAULT_VIEW_OPTIONS } from './types';
+import { DEFAULT_MATTE_BRUSH, DEFAULT_VIEW_OPTIONS, MATTE_BRUSH_SIZES } from './types';
 import type { CanvasTheme, ContextInfo, EditorState, TextEditing, ViewMode, ViewOptions } from './types';
 import type { FillEditing } from './fill-handles';
 
@@ -211,6 +211,7 @@ export class Editor {
       lockedTool: null,
       keyObject: null,
       pickedAnchors: 0,
+      matteBrush: DEFAULT_MATTE_BRUSH,
     };
     this.store.subscribe(() => this.onDocumentChange());
   }
@@ -780,6 +781,13 @@ export class Editor {
   setView(patch: Partial<ViewOptions>): void {
     this.setState({ view: { ...this.state.view, ...patch } });
     this.requestRender();
+  }
+
+  /** 改修蒙版画笔的设置（模式、直径），直径夹在 MATTE_BRUSH_SIZES 里 */
+  setMatteBrush(patch: Partial<EditorState['matteBrush']>): void {
+    const next = { ...this.state.matteBrush, ...patch };
+    next.size = Math.round(Math.min(MATTE_BRUSH_SIZES.max, Math.max(MATTE_BRUSH_SIZES.min, next.size)));
+    this.setState({ matteBrush: next });
   }
 
   /** 吸附距离：屏幕上 5 像素换算成世界单位 */

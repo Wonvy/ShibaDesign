@@ -399,6 +399,11 @@ function isFill(value: unknown): boolean {
       if (!isObject(lut) || typeof lut.assetId !== 'string' || !isFiniteNumber(lut.amount)) return false;
       if (lut.name !== undefined && (typeof lut.name !== 'string' || lut.name.length > 200)) return false;
     }
+    if (value.matte !== undefined) {
+      const matte = value.matte;
+      if (!isObject(matte) || typeof matte.assetId !== 'string') return false;
+      if (matte.hidden !== undefined && typeof matte.hidden !== 'boolean') return false;
+    }
     return true;
   }
   if (value.type === 'gradient') {

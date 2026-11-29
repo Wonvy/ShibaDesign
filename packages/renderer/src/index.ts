@@ -25,6 +25,7 @@ export {
   type PrimaryCombine,
 } from './boolean-ops';
 export * from './image-look';
+export { activeMatteId, applyMatte } from './matte';
 export { arrowPaths } from './arrows';
 export { fromPathData, toPathData } from './path-data';
 export { buildEffectFilter, type EffectFilter, type EffectPart } from './effects';

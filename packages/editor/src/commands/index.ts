@@ -28,7 +28,7 @@ import {
 } from './component';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
 import { insertIcon } from './icon';
-import { copyImageAdjustments, pasteImageAdjustments, placeImage, setImageFill } from './image';
+import { copyImageAdjustments, pasteImageAdjustments, placeImage, setImageFill, setImageMatte } from './image';
 import { createMask, releaseMask, setMaskMode, toggleMask } from './mask';
 import {
   fitArtboard,
@@ -130,6 +130,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(setImageFill)
     .register(copyImageAdjustments)
     .register(pasteImageAdjustments)
+    .register(setImageMatte)
     .register(createGroup)
     .register(releaseGroup)
     .register(wrapInFrame)

@@ -8,6 +8,7 @@ import {
   GLYPH_LIBRARY_MIME,
   createNode,
   encodeGlyphLibrary,
+  matteToRgba,
   rgba,
   setCharacterStyle,
   solid,
@@ -436,6 +437,51 @@ describe('导出 SVG', () => {
     expect(Number(region.x) + Number(region.width)).toBeGreaterThanOrEqual(220);
     const groups = elements(svg, 'g').map((g) => g['clip-path'] ?? g.mask);
     expect(groups).toEqual([`url(#${clip!.id})`, `url(#${masks[0]!.id})`, `url(#${masks[1]!.id})`]);
+  });
+
+  it('去过背景的图片把蒙版烤进 PNG，隐藏蒙版时原样放', async () => {
+    const env = setup();
+    const raw = checkerPng();
+    const meta = await env.assets.add(raw, { mime: 'image/png', width: 2, height: 2 });
+    const mask = await env.assets.add(encodePng(2, 2, matteToRgba(new Uint8Array([255, 0, 0, 255])), 4), {
+      mime: 'image/png',
+      width: 2,
+      height: 2,
+    });
+    for (const [x, hidden] of [
+      [20, false],
+      [140, true],
+    ] as const) {
+      env.add(
+        createNode('rect', {
+          ...env.on(),
+          transform: [1, 0, 0, 1, x, 20],
+          size: [100, 100],
+          fill: { type: 'image', assetId: meta.id, fit: 'cover', matte: { assetId: mask.id, hidden } },
+          stroke: null,
+          cornerRadius: 0,
+        }),
+      );
+    }
+    const svg = await exportBoard(env);
+    const images = elements(svg, 'image');
+    expect(images).toHaveLength(2);
+    const hrefs = images.map((i) => i['xlink:href']!);
+    const rawHref = `data:image/png;base64,${Buffer.from(raw).toString('base64')}`;
+    expect(hrefs).toContain(rawHref);
+    const baked = hrefs.find((h) => h !== rawHref)!;
+    const decoded = ck.MakeImageFromEncoded(Buffer.from(baked.split(',')[1]!, 'base64'))!;
+    const pixels = decoded.readPixels(0, 0, {
+      width: 2,
+      height: 2,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    }) as Uint8Array;
+    decoded.delete();
+    // 左上（红）、右下（白）留下，右上（绿）、左下（蓝）去掉
+    expect([pixels[3], pixels[7], pixels[11], pixels[15]]).toEqual([255, 0, 0, 255]);
+    expect([...pixels.slice(0, 3)]).toEqual([255, 0, 0]);
   });
 
   it('图片放在 defs 里，用 use 摆进形状，按形状裁剪；同一张图只放一份，调过色的另放一份', async () => {

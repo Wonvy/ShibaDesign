@@ -1,5 +1,5 @@
-import { ClipboardPaste, Copy, RotateCcw, X } from 'lucide-react';
-import { useCallback, useState, type ReactNode } from 'react';
+import { ClipboardPaste, Copy, Eye, EyeOff, RotateCcw, X } from 'lucide-react';
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   LutError,
@@ -15,8 +15,9 @@ import {
   type ImageSection,
   type SceneNode,
 } from '@shiba/core';
-import { hasCopiedImageAdjustments } from '@shiba/editor';
+import { MATTE_BRUSH_SIZES, hasCopiedImageAdjustments, type Editor } from '@shiba/editor';
 import { pickFiles } from '../files';
+import { mattingStatus, removeBackground, startManualMatte, subscribeMatting } from '../matting';
 import { IconButton, NumberField } from '../ui/controls';
 import { toast } from '../ui/toast';
 import { useEditorState } from '../editor/context';
@@ -224,8 +225,11 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
       dragging ? `frame:${key}` : undefined,
     );
 
+  // 重置的是调整；去背景的蒙版不算调整，留着（它有自己的"去掉"按钮）
   const reset = (): void => {
-    update('reset image', ({ type, assetId, fit }) => ({ type, assetId, fit }));
+    update('reset image', ({ type, assetId, fit, matte }) =>
+      matte ? { type, assetId, fit, matte } : { type, assetId, fit },
+    );
     seal();
   };
 
@@ -272,6 +276,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <div className="image-panel">
+      <MatteSection editor={editor} nodes={nodes} first={first} update={update} />
       {title('filter', 'adjust.filter')}
       <FilterPresets editor={editor} fill={first} onSelect={setFilter} />
       {first.filter && (
@@ -385,5 +390,131 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
         </IconButton>
       </div>
     </div>
+  );
+}
+
+/**
+ * 去背景：用模型认出主体、生成蒙版（原图不动），可以隐藏蒙版看原图、用画笔擦掉或补回、去掉蒙版。
+ * 模型在 Worker 里跑，见 matting.ts；画笔是编辑器的 matte-brush 工具。多选时一起去背景，画笔只修一张
+ */
+function MatteSection(props: {
+  editor: Editor;
+  nodes: readonly SceneNode[];
+  first: ImageFill;
+  update: (label: string, change: (fill: ImageFill) => ImageFill) => void;
+}): ReactNode {
+  const { editor, nodes, first, update } = props;
+  const { t } = useTranslation();
+  const status = useSyncExternalStore(subscribeMatting, mattingStatus);
+  const tool = useEditorState((s) => s.tool);
+  const brush = useEditorState((s) => s.matteBrush);
+  const single = nodes.length === 1 ? nodes[0]! : null;
+  const matte = first.matte;
+  const brushing = tool === 'matte-brush' && single !== null;
+  const ids = nodes.map((n) => n.id);
+
+  const busyLabel =
+    status.stage === 'download'
+      ? status.progress === null
+        ? t('matte.loading')
+        : t('matte.downloading', { percent: Math.round(status.progress * 100) })
+      : status.stage === 'run'
+        ? t('matte.running')
+        : t('matte.preparing');
+
+  const toggleHidden = (): void => {
+    const hide = !matte?.hidden;
+    update(hide ? 'hide matte' : 'show matte', (fill) => {
+      if (!fill.matte) return fill;
+      const { hidden: _hidden, ...rest } = fill.matte;
+      return { ...fill, matte: hide ? { ...rest, hidden: true } : rest };
+    });
+    editor.store.sealHistory();
+    if (hide && brushing) editor.setTool('select');
+  };
+
+  const removeMatte = (): void => {
+    if (brushing) editor.setTool('select');
+    update('remove matte', ({ matte: _matte, ...rest }) => rest);
+    editor.store.sealHistory();
+  };
+
+  return (
+    <>
+      <h4 className="image-subtitle">
+        <span>{t('matte.title')}</span>
+        {matte && (
+          <IconButton title={t('matte.remove')} onClick={removeMatte}>
+            <X size={12} />
+          </IconButton>
+        )}
+      </h4>
+      <div className="button-row matte-actions">
+        <button
+          type="button"
+          className={`text-btn text-btn-small${matte ? '' : ' is-primary'}`}
+          disabled={status.busy}
+          title={t('matte.runHint')}
+          onClick={() => void removeBackground(editor, ids)}
+        >
+          {status.busy ? busyLabel : matte ? t('matte.rerun') : t('matte.run')}
+        </button>
+        {single && (
+          <button
+            type="button"
+            className={`text-btn text-btn-small${brushing ? ' is-primary' : ''}`}
+            disabled={status.busy}
+            onClick={() => (brushing ? editor.setTool('select') : void startManualMatte(editor, single.id))}
+          >
+            {brushing ? t('matte.brushDone') : matte ? t('matte.brush') : t('matte.manual')}
+          </button>
+        )}
+        <span className="image-actions-gap" />
+        {matte && (
+          <IconButton
+            title={matte.hidden ? t('matte.show') : t('matte.hide')}
+            active={matte.hidden}
+            onClick={toggleHidden}
+          >
+            {matte.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+          </IconButton>
+        )}
+      </div>
+      {brushing && matte && !matte.hidden && (
+        <>
+          <div className="appearance matte-brush">
+            <div className="prop-row">
+              <span className="prop-label">{t('matte.mode')}</span>
+              <div className="prop-controls">
+                <div className="segmented segmented-small" role="radiogroup" aria-label={t('matte.mode')}>
+                  {(['erase', 'restore'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={brush.mode === mode}
+                      className={brush.mode === mode ? 'is-active' : ''}
+                      onClick={() => editor.setMatteBrush({ mode })}
+                    >
+                      {t(`matte.${mode}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <SliderRow
+              label={t('matte.size')}
+              value={brush.size}
+              min={MATTE_BRUSH_SIZES.min}
+              max={200}
+              fallback={40}
+              onChange={(size) => editor.setMatteBrush({ size })}
+              onCommit={() => undefined}
+            />
+          </div>
+          <p className="panel-hint">{t('matte.brushHint')}</p>
+        </>
+      )}
+    </>
   );
 }

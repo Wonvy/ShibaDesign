@@ -53,6 +53,7 @@ import {
 } from './node-types';
 import { toSkBlendMode, toSkColor, toSkMatrix } from './skia';
 import { applyDissolve, extraBlender } from './blend';
+import { activeMatteId, applyMatte } from './matte';
 
 /** 屏幕坐标 = 世界坐标 × zoom + (x, y)，单位是 CSS 像素 */
 export interface Camera {
@@ -660,10 +661,18 @@ function drawImageFill(fill: ImageFill, image: Image, ctx: DrawContext): void {
   const cube = plan?.lut ? (ctx.images?.lut(plan.lut.assetId) ?? null) : null;
   const look = plan ? makeLookShader(ck, shader, plan, blurred, cube) : null;
   blurred?.delete();
+  // 去背景的蒙版：蒙版还没解码好（或者坏了）时先按原图画
+  const matteId = activeMatteId(fill);
+  const matte = matteId ? (ctx.images?.get(matteId) ?? null) : null;
+  let masked: Shader | null = null;
+  if (matte) {
+    const { sx, sy, tx, ty } = placeImage(image.width(), image.height(), bounds, fill);
+    masked = applyMatte(ck, look ?? shader, matte, image, [sx, 0, tx, 0, sy, ty], fill.fit === 'contain');
+  }
   const matrix = look ? null : adjustmentMatrix(fill.adjust);
   const colorFilter = matrix ? ck.ColorFilter.MakeMatrix(matrix) : null;
   paint.setColor(ck.Color4f(1, 1, 1, ctx.opacity));
-  paint.setShader(look ?? shader);
+  paint.setShader(masked ?? look ?? shader);
   paint.setColorFilter(colorFilter);
 
   const sigma = Math.max(0, fill.adjust?.blur ?? 0) / 2;
@@ -688,6 +697,7 @@ function drawImageFill(fill: ImageFill, image: Image, ctx: DrawContext): void {
 
   paint.setShader(null);
   paint.setColorFilter(null);
+  masked?.delete();
   look?.delete();
   shader.delete();
   colorFilter?.delete();

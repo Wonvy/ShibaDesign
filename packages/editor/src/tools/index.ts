@@ -3,6 +3,7 @@ import { registerDirectSelectTool } from './direct-select';
 import { createEyedropperTool } from './eyedropper';
 import { createHandTool } from './hand';
 import { createLineTool } from './line';
+import { createMatteBrushTool } from './matte-brush';
 import { createPencilTool } from './pencil';
 import { createScaleTool } from './scale';
 import { createZoomTool } from './zoom';
@@ -29,7 +30,8 @@ export function registerBuiltinTools(editor: Editor): void {
     .register(createZoomTool())
     .register(createScaleTool())
     .register(createPenTool())
-    .register(createMotionPathTool());
+    .register(createMotionPathTool())
+    .register(createMatteBrushTool());
   registerTextTool(editor);
   registerDirectSelectTool(editor);
 }
@@ -37,4 +39,5 @@ export function registerBuiltinTools(editor: Editor): void {
 export type { Tool } from './tool';
 export type { TextToggle } from './text';
 export { dragRect } from './shape';
+export { matteBrushTarget } from './matte-brush';
 export { steppedFontSize } from './text';

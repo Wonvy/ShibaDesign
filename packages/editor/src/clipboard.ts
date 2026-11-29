@@ -621,9 +621,17 @@ function unlinkMissingStyles(node: Record<string, unknown>, styleIds: ReadonlySe
 /** 资源按内容重新算出的 id 和剪贴板里写的不一样时，换成新的 */
 function remapAssets(node: Record<string, unknown>, map: ReadonlyMap<string, string>): void {
   if (map.size === 0) return;
-  const fill = node.fill as { type?: string; assetId?: string } | null | undefined;
-  if (fill?.type === 'image' && fill.assetId && map.has(fill.assetId)) {
-    node.fill = { ...fill, assetId: map.get(fill.assetId) };
+  const fill = node.fill as
+    { type?: string; assetId?: string; lut?: { assetId?: string }; matte?: { assetId?: string } } | null | undefined;
+  if (fill?.type === 'image') {
+    const next = { ...fill };
+    if (fill.assetId && map.has(fill.assetId)) next.assetId = map.get(fill.assetId);
+    // 查找表、去背景的蒙版也是资源
+    for (const key of ['lut', 'matte'] as const) {
+      const id = fill[key]?.assetId;
+      if (id && map.has(id)) next[key] = { ...fill[key], assetId: map.get(id) };
+    }
+    node.fill = next;
   }
   const appearance = node.appearance as { runs: { library: string }[] } | undefined;
   if (appearance) {

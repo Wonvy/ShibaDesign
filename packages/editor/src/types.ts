@@ -32,7 +32,20 @@ export interface EditorState {
   keyObject: NodeId | null;
   /** 直接选择工具里选中了几个锚点（别的工具里是 0）。对齐面板靠它切换成对齐锚点 */
   pickedAnchors: number;
+  /** 修去背景蒙版的画笔的设置，见 tools/matte-brush.ts */
+  matteBrush: MatteBrush;
 }
+
+/** 修蒙版的画笔：擦掉（去掉更多）还是补回，笔刷直径（屏幕像素） */
+export interface MatteBrush {
+  mode: 'erase' | 'restore';
+  size: number;
+}
+
+export const DEFAULT_MATTE_BRUSH: MatteBrush = { mode: 'erase', size: 40 };
+
+/** 笔刷直径的范围，屏幕像素 */
+export const MATTE_BRUSH_SIZES = { min: 2, max: 500 } as const;
 
 /** 视图选项。都是只和这台电脑、这个人有关的偏好，不进文档 */
 export interface ViewOptions {

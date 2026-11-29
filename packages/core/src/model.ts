@@ -117,6 +117,8 @@ export interface ImageFill {
   filter?: PresetFilter;
   /** 导入的 3D 查找表（.cube 文件）当滤镜，在预设之后，见 lut.ts。省略表示没有 */
   lut?: ImageLut;
+  /** 去背景的蒙版，见 ImageMatte。省略表示没有 */
+  matte?: ImageMatte;
   /** 在形状里把图片再放大多少倍，最小为 1。省略表示 1 */
   zoom?: number;
   /** 图片在形状里的水平位置，-1 到 1：0 居中，1 表示把图片推到最右。省略表示 0 */
@@ -175,6 +177,17 @@ export interface ImageLut {
   amount: number;
   /** 导入时的文件名（不带扩展名），只用于显示 */
   name?: string;
+}
+
+/**
+ * 去背景的蒙版：资源库里的一张 PNG，透明度就是蒙版（不透明 = 留下，透明 = 去掉），颜色不用。
+ * 它和图片的宽高比一样、盖住整张图片（不随形状里的缩放、位置变），分辨率可以比图片低，画的时候拉伸到图片大小。
+ * 原图不动，随时可以隐藏或去掉蒙版改回去。
+ */
+export interface ImageMatte {
+  assetId: string;
+  /** 暂时不用蒙版（看原图），蒙版留着。省略表示用 */
+  hidden?: boolean;
 }
 
 /** 滤镜预设：用哪一个、强度多少。预设的定义在 image-presets.ts，发布之后不再改，不认识的预设当作没有 */

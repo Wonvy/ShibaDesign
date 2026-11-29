@@ -47,6 +47,8 @@ export class ImageCache {
   private luts = new Map<string, LutTexture | null>();
   /** 字节在手但解不出来的资源，记下来避免每一帧都重试 */
   private broken = new Set<string>();
+  /** 临时顶替某个资源的图片（蒙版画笔边画边看），归设置它的人管 */
+  private overrides = new Map<string, Image>();
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -76,6 +78,8 @@ export class ImageCache {
 
   /** 解码后的图片（大图是代理图，导出时是原图）；资源还没到、还在解码或者解不出来时返回 null */
   get(assetId: string): Image | null {
+    const override = this.overrides.get(assetId);
+    if (override) return override;
     if (this.useOriginals && this.isLarge(assetId)) {
       const original = this.original(assetId);
       if (original) return original;
@@ -107,6 +111,15 @@ export class ImageCache {
     const image = this.decode(bytes);
     if (image) this.originals.set(assetId, image);
     return image;
+  }
+
+  /**
+   * 临时用一张图片顶替某个资源：蒙版画笔拖动时画布上显示正在画的蒙版，松手、存成新资源以后再去掉。
+   * 图片归调用方管，去掉（或换成别的）之前不能 delete；传 null 去掉。不通知重画，调用方自己请求
+   */
+  setOverride(assetId: string, image: Image | null): void {
+    if (image) this.overrides.set(assetId, image);
+    else this.overrides.delete(assetId);
   }
 
   /** 放掉导出时解出来的原图 */
@@ -265,6 +278,7 @@ export class ImageCache {
 
   dispose(): void {
     this.unsubscribe();
+    this.overrides.clear();
     for (const image of this.images.values()) image.delete();
     this.images.clear();
     this.releaseOriginals();

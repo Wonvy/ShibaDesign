@@ -3,9 +3,10 @@ import type { ImageFill } from '@shiba/core';
 import { adjustmentMatrix } from './adjust';
 import { lookPlan, makeLookShader, sharpenSource, type LookPlan } from './image-look';
 import type { LutTexture } from './images';
+import { activeMatteId, applyMatte } from './matte';
 
 /**
- * 把图片填充的调色、锐化、滤镜、曲线和模糊"烤"进像素，导出 PDF、SVG（以及网页、视频，它们用 SVG 图层）时用：
+ * 把图片填充的调色、锐化、滤镜、曲线、去背景的蒙版和模糊"烤"进像素，导出 PDF、SVG（以及网页、视频，它们用 SVG 图层）时用：
  * 这些格式里没有和画布完全一样的效果，先在像素上做好再放进去，样子和画布上一致。
  */
 
@@ -23,12 +24,22 @@ export interface BakedImage {
   key: string;
 }
 
-/** 有没有需要烤进像素的调整，以及烤出来的图片四周要留多宽的空白 */
+/**
+ * 有没有需要烤进像素的调整，以及烤出来的图片四周要留多宽的空白。
+ * matte 是正在用的蒙版资源 id：有它时图片一定要烤（原样嵌入 JPEG、PNG 就带不上蒙版了）
+ */
 export function bakePlan(
   fill: ImageFill,
   image: { width(): number; height(): number },
   scale: number,
-): { matrix: number[] | null; look: LookPlan | null; sigma: number; pad: number; key: string } {
+): {
+  matrix: number[] | null;
+  look: LookPlan | null;
+  sigma: number;
+  pad: number;
+  matte: string | null;
+  key: string;
+} {
   const matrix = adjustmentMatrix(fill.adjust);
   const look = lookPlan(fill);
   const sigma = Math.max(0, fill.adjust?.blur ?? 0) / 2 / Math.max(scale, 1e-6);
@@ -36,13 +47,17 @@ export function bakePlan(
   const pad = blurred && fill.fit === 'contain' ? Math.ceil(sigma * 3) : 0;
   // 锐化的半径是文档单位，换算成图片像素之后才是烤出来的样子，所以 key 里带上倍率
   const lookKey = look ? `${look.key}@${look.sharpen > 0 ? scale.toFixed(4) : ''}` : '';
-  const key = `${fill.assetId}|${matrix?.join(',') ?? ''}|${blurred ? `${sigma.toFixed(2)}|${fill.fit}` : ''}|${lookKey}`;
-  return { matrix, look, sigma: blurred ? sigma : 0, pad, key };
+  const matte = activeMatteId(fill);
+  // 蒙版按图片的边缘延伸还是透明，跟着铺放方式走，所以 key 里带上铺放
+  const matteKey = matte ? `${matte}|${fill.fit === 'contain' ? 'decal' : 'clamp'}` : '';
+  const key = `${fill.assetId}|${matrix?.join(',') ?? ''}|${blurred ? `${sigma.toFixed(2)}|${fill.fit}` : ''}|${lookKey}|${matteKey}`;
+  return { matrix, look, sigma: blurred ? sigma : 0, pad, matte, key };
 }
 
 /**
  * @param scale 图片的一个像素在本地坐标里有多大，用来把模糊半径换算成像素
  * @param cube 查找表（ImageCache.lut），填充里有查找表时要给
+ * @param matte 去背景的蒙版图片（ImageCache.get(fill.matte.assetId)），填充里有正在用的蒙版时要给
  */
 export function bakeImage(
   ck: CanvasKit,
@@ -50,11 +65,14 @@ export function bakeImage(
   image: Image,
   scale: number,
   cube: LutTexture | null = null,
+  matte: Image | null = null,
 ): BakedImage | null {
-  const { matrix, look, sigma, pad, key } = bakePlan(fill, image, scale);
+  const plan = bakePlan(fill, image, scale);
+  const { matrix, look, sigma, pad, key } = plan;
   const width = image.width() + pad * 2;
   const height = image.height() + pad * 2;
-  if (!matrix && !look && sigma === 0) return { image, dispose: () => undefined, width, height, pad, key };
+  const mask = plan.matte ? matte : null;
+  if (!matrix && !look && sigma === 0 && !mask) return { image, dispose: () => undefined, width, height, pad, key };
 
   const surface = ck.MakeSurface(width, height);
   if (!surface) return null;
@@ -89,13 +107,17 @@ export function bakeImage(
       : null;
   const lookShader = look ? makeLookShader(ck, shader, look, blurred, cube) : null;
   blurred?.delete();
+  const masked = mask
+    ? applyMatte(ck, lookShader ?? shader, mask, image, [1, 0, pad, 0, 1, pad], fill.fit === 'contain')
+    : null;
   const colorFilter = matrix && !lookShader ? ck.ColorFilter.MakeMatrix(matrix) : null;
   const blur = sigma > 0 ? ck.ImageFilter.MakeBlur(sigma, sigma, tile, null) : null;
-  paint.setShader(lookShader ?? shader);
+  paint.setShader(masked ?? lookShader ?? shader);
   paint.setColorFilter(colorFilter);
   paint.setImageFilter(blur);
   canvas.drawRect(ck.LTRBRect(0, 0, width, height), paint);
   paint.delete();
+  masked?.delete();
   lookShader?.delete();
   shader.delete();
   colorFilter?.delete();
