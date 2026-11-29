@@ -35,7 +35,17 @@ export function createTextNodeType(layouts: TextLayouts, appearances: TextAppear
       const gradient = node.fillGradient;
       if (gradient) canvas.saveLayer();
       const glyphs = frozen(node);
-      if (glyphs) {
+      // 带着内嵌字体的：直接用字体画（有字形缓存，快得多），不行时按轮廓拼成的路径画
+      const blobs = glyphs ? appearances.blobs(node) : null;
+      if (blobs) {
+        paint.setStyle(ck.PaintStyle.Fill);
+        paint.setBlendMode(blendMode);
+        paint.setAntiAlias(true);
+        for (const { color, blob } of blobs) {
+          paint.setColor(toSkColor(ck, color ?? node.fill.color, opacity));
+          canvas.drawTextBlob(blob, 0, 0, paint);
+        }
+      } else if (glyphs) {
         paint.setStyle(ck.PaintStyle.Fill);
         paint.setBlendMode(blendMode);
         for (const { color, path } of glyphs) {

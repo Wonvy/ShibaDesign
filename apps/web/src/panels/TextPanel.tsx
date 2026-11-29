@@ -210,6 +210,10 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
           }}
         >
           {mixed.has('fontFamily') && <option value={MIXED}>—</option>}
+          {/* 文档里自带的字体（打开 PDF 时带来的内嵌字体）不在列表里：单独列出来，显示字体自己的名字 */}
+          {!mixed.has('fontFamily') && !families.includes(style.fontFamily[slot]) && (
+            <option value={style.fontFamily[slot]}>{editor.fonts.label(style.fontFamily[slot])}</option>
+          )}
           {families.map((name) => (
             <option key={name} value={name}>
               {name}

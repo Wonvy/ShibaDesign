@@ -6,7 +6,8 @@ import notoSerifRanges from '@fontsource/noto-serif-sc/unicode.json';
 import emojiRanges from '@fontsource/noto-emoji/unicode.json';
 import symbolsRanges from '@fontsource/noto-sans-symbols-2/unicode.json';
 import tinosRanges from '@fontsource/tinos/unicode.json';
-import type { FontChoices } from '@shiba/io';
+import { documentFontAsset, type AssetStore } from '@shiba/core';
+import { parseSfnt, type FontChoices } from '@shiba/io';
 import { parseUnicodeRange, type FontFaceSource, type FontManager } from '@shiba/renderer';
 import { browserColorEmoji } from './emoji';
 
@@ -131,6 +132,36 @@ export function registerFonts(fonts: FontManager): void {
   // 表情画成彩色的（用浏览器自带的彩色表情字体画的位图，见 emoji.ts）；排版还是按单色的 Noto Emoji
   const emoji = browserColorEmoji();
   if (emoji) fonts.setColorEmoji(emoji);
+}
+
+/**
+ * 文档里自带的字体（打开 PDF 时带来的内嵌字体，家族名是 "asset:资源 id"，见 core 的 documentFontAsset）：
+ * 排版用到时从资源库里取字体文件。字重、斜体、显示的名字从字体文件里读（PDF 里的粗体字体按它本来的粗细登记，
+ * 不会再被模拟加粗一遍）；去掉子集前缀"ABCDEF+"
+ */
+export function registerDocumentFonts(fonts: FontManager, assets: AssetStore): void {
+  fonts.setResolver((name) => {
+    const id = documentFontAsset(name);
+    const bytes = id ? assets.get(id) : undefined;
+    if (!bytes) return null;
+    let weight = 400;
+    let italic = false;
+    let label = name;
+    try {
+      const font = parseSfnt(bytes);
+      weight = font.weight;
+      italic = font.italicAngle !== 0;
+      // 读出来的名字去掉了"+"：开头 6 个大写字母后面紧跟一个正常的名字（大写加小写）时是子集前缀
+      label = font.postscriptName.replace(/^[A-Z]{6}\+?(?=[A-Z][a-z])/, '') || name;
+    } catch {
+      return null;
+    }
+    return {
+      name,
+      label,
+      faces: [{ chunk: 'all', weight, italic, load: async () => bytes.slice().buffer as ArrayBuffer }],
+    };
+  });
 }
 
 /** 后备字体的家族名，见 FontManager.setFallbacks */

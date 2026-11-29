@@ -430,11 +430,12 @@
         "newerVersion": "文件由更新版本的 ShibaDesign 创建，请升级后再打开",
         "badDocument": "文件内容已损坏",
         "tooLarge": "文件过大",
-        "pdfPassword": "这个 PDF 有密码保护，暂时无法打开",
+        "pdfPassword": "这个 PDF 有密码保护，要输入密码才能打开",
         "pdfInvalid": "这不是有效的 PDF 文件",
         "pdfEmpty": "这个 PDF 里没有页面",
         "pdfFailed": "PDF 解析失败",
-        "pdfTooLarge": "文件过大"
+        "pdfTooLarge": "文件过大",
+        "pdfWrongPassword": "密码不对"
       },
       "exportHtml": "导出 HTML（可播放）",
       "exportVideo": "导出视频…",
@@ -697,6 +698,14 @@
         "softMasks": "透明蒙版 {{count}} 处",
         "fallbackText": "未内嵌字体的文字 {{count}} 段（已换成默认字体）",
         "images": "无法读取的图片 {{count}} 张"
+      },
+      "password": {
+        "title": "这个 PDF 有密码保护",
+        "hint": "输入「{{name}}」的密码。密码只用来解开这个文件，不会保存",
+        "label": "密码",
+        "open": "打开",
+        "cancel": "取消",
+        "wrong": "密码不对，再试一次"
       }
     },
     "gradient": {

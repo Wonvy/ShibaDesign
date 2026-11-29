@@ -1959,6 +1959,12 @@ button {
   font-size: 12px;
 }
 
+.dialog-error {
+  color: var(--danger, #d33);
+  font-size: 12px;
+  margin: 0;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

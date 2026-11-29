@@ -26,7 +26,7 @@ import {
   type Stroke,
   type TextNode,
 } from '@shiba/core';
-import { encodePng, importPdf, type PdfEnvironment } from '@shiba/io';
+import { encodePng, importPdf, readCmap, type PdfEnvironment } from '@shiba/io';
 import {
   FontManager,
   GeometryCache,
@@ -360,11 +360,21 @@ describe('导出 PDF', () => {
     const back = await reimport(bytes);
     const restored = back.items.find((n): n is TextNode => n.type === 'text')!;
     expect(restored.text).toBe('Plain bold italic red');
-    expect(restored.spans).toEqual([
+    // 粗体、斜体是各自嵌进去的字体文件：读回来西文字体就是那个内嵌字体（文档里自带的字体），中文字体是替代的
+    const embedded = (span: { style: { fontFamily?: { latin: string; cjk: string } } }) => span.style.fontFamily;
+    expect(restored.style.fontFamily.latin).toMatch(/^asset:/);
+    expect(
+      restored.spans!.map(({ start, end, style: { fontFamily: _f, ...rest } }) => ({ start, end, style: rest })),
+    ).toEqual([
       { start: 6, end: 10, style: { fontWeight: 700 } },
       { start: 11, end: 17, style: { italic: true } },
       { start: 18, end: 21, style: { color: rgba(1, 0, 0) } },
     ]);
+    expect(embedded(restored.spans![0]!)?.latin).toMatch(/^asset:/);
+    expect(embedded(restored.spans![0]!)?.latin).not.toBe(restored.style.fontFamily.latin);
+    expect(embedded(restored.spans![0]!)?.cjk).toBe('Noto Sans SC');
+    // 字体文件在资源库里，文档引用着它
+    expect(back.result.assets.some((a) => `asset:${a.meta.id}` === restored.style.fontFamily.latin)).toBe(true);
     // 下划线读回来是文字下面的一条细长矩形
     expect(back.items.some((n) => n.type === 'rect' && n.size[1] < 3 && n.size[0] > 10)).toBe(true);
   });
@@ -1404,5 +1414,81 @@ describe('导出 PDF：去过背景的 JPEG', () => {
     const baked = await exportAndOpen(other);
     expect(new TextDecoder('latin1').decode(baked.bytes)).not.toContain('/DCTDecode');
     // 文件大小的差别要真的照片才看得出（32 × 32 的渐变烤成 RGBA 压缩后反而更小），在浏览器里拿照片量过
+  });
+});
+
+describe('打开 PDF：用内嵌的字体画字', () => {
+  it('从 PDF 打开的文字带着内嵌字体，画布上用字体画，和按轮廓画几乎一样', async () => {
+    const env = setup();
+    text(env, 'Hello 你好 Fidelity');
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+    // 放进一个新的环境里画
+    const view = setup();
+    view.assets.replaceAll(back.result.assets);
+    view.store.load(back.result.document);
+    const board = view.store.children(view.store.root.id).find((n) => n.type === 'artboard')!;
+    const node = [...view.store.all()].find((n): n is TextNode => n.type === 'text')!;
+    expect(node.appearance!.runs.every((run) => typeof run.font === 'string')).toBe(true);
+    const appearances = new TextAppearances(ck, view.store, view.assets);
+    expect(appearances.blobs(node)).not.toBeNull();
+    appearances.dispose();
+
+    const renderer = new Renderer(ck, {} as HTMLCanvasElement, view.store, view.registry, view.geometry, view.images);
+    const draw = (): Uint8ClampedArray => renderer.renderToBitmap(board.id, 800, 600)!.data;
+    const withFont = draw();
+    // 去掉字体，按轮廓画
+    view.store.transact('outline', (tx) =>
+      tx.update(node.id, {
+        appearance: { ...node.appearance!, runs: node.appearance!.runs.map(({ font: _font, ...run }) => run) },
+      }),
+    );
+    const withPaths = draw();
+    renderer.dispose();
+    let differ = 0;
+    let inked = 0;
+    for (let i = 0; i < withFont.length; i += 4) {
+      if (withPaths[i]! < 200) inked++;
+      if (Math.abs(withFont[i]! - withPaths[i]!) > 64) differ++;
+    }
+    expect(inked).toBeGreaterThan(500);
+    // 只差在边缘的抗锯齿上：Skia 画字时对字形的覆盖率做了伽马和对比度的调整，画路径时没有（实测约 5%）
+    expect(differ / inked).toBeLessThan(0.08);
+  });
+});
+
+describe('打开 PDF：改字之后还用原来的字体', () => {
+  it('内嵌字体补上了 Unicode 映射：去掉保真外观重新排版时用的就是它，宽度和原来一样', async () => {
+    const env = setup();
+    // 没有空格：我们自己导出的 PDF 里空格不画字形，子集里没有空格，改字时空格落到别的字体上
+    const original = text(env, 'HelloFidelity');
+    await ensureTextFonts(env.fonts, original);
+    const width = env.layouts.get(env.store.require(original.id) as TextNode).width;
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+
+    const view = setup();
+    view.assets.replaceAll(back.result.assets);
+    // 和网页里一样：文档里自带的字体从资源库里取
+    view.fonts.setResolver((name) => {
+      const asset = name.startsWith('asset:') ? view.assets.get(name.slice(6)) : undefined;
+      return asset
+        ? { name, faces: [{ chunk: 'all', weight: 400, load: async () => asset.slice().buffer as ArrayBuffer }] }
+        : null;
+    });
+    view.store.load(back.result.document);
+    const node = [...view.store.all()].find((n): n is TextNode => n.type === 'text')!;
+    expect(node.style.fontFamily.latin).toMatch(/^asset:/);
+    // 改字以后保真外观就不用了，按字体重新排
+    const edited: TextNode = { ...node, appearance: undefined };
+    await ensureTextFonts(view.fonts, edited);
+    const layout = view.layouts.get(edited);
+    expect(layout.pending).toBe(false);
+    expect(view.fonts.loadedFaces([node.style.fontFamily.latin], 400).length).toBe(1);
+    // 补上的映射：H 找得到原来的字形
+    expect(readCmap(view.assets.get(node.style.fontFamily.latin.slice(6))!).has(72)).toBe(true);
+    expect(layout.width).toBeCloseTo(width, 0);
+    // 字体菜单里不列它
+    expect(view.fonts.familyNames()).not.toContain(node.style.fontFamily.latin);
   });
 });

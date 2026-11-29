@@ -110,6 +110,7 @@ describe('字形库', () => {
       glyphs: [[0, 0, 0, 1, 0.1235, 0, 1, 0.5, 0.5, 4], curve, []],
       text: null,
       advances: null,
+      chars: null,
     });
   });
 
@@ -118,14 +119,20 @@ describe('字形库', () => {
     const decoded = decodeGlyphLibrary(
       encodeGlyphLibrary([square, []], { text: ['口', ''], advances: [1.23456, 0.25] }),
     );
-    expect(decoded).toEqual({ glyphs: [square, []], text: ['口', ''], advances: [1.2346, 0.25] });
+    expect(decoded).toEqual({ glyphs: [square, []], text: ['口', ''], advances: [1.2346, 0.25], chars: null });
+    // 内嵌字体里对应的字符（画布上直接用字体画时用）
+    expect(decodeGlyphLibrary(encodeGlyphLibrary([square, []], { chars: ['\ue001', ''] }))!.chars).toEqual([
+      '\ue001',
+      '',
+    ]);
 
     const encode = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
     const base = { format: 'shiba-glyphs', version: 1, glyphs: [square] };
-    expect(decodeGlyphLibrary(encode({ ...base, text: ['a', 'b'], advances: ['x'] }))).toEqual({
+    expect(decodeGlyphLibrary(encode({ ...base, text: ['a', 'b'], advances: ['x'], chars: [5] }))).toEqual({
       glyphs: [square],
       text: null,
       advances: null,
+      chars: null,
     });
     expect(decodeGlyphLibrary(encode({ ...base, text: ['x'.repeat(100)] }))!.text).toBeNull();
   });

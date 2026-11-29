@@ -604,6 +604,8 @@ function isAppearance(value: unknown): boolean {
   for (const run of value.runs) {
     if (!isObject(run) || typeof run.library !== 'string' || !isNumberArray(run.matrix, 4)) return false;
     if (run.color !== undefined && !isColor(run.color)) return false;
+    if (run.font !== undefined && (typeof run.font !== 'string' || run.font.length === 0 || run.font.length > 128))
+      return false;
     const glyphs = run.glyphs;
     if (!Array.isArray(glyphs) || glyphs.length % 3 !== 0) return false;
     count += glyphs.length / 3;

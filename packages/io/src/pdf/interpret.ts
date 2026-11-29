@@ -5,12 +5,14 @@ import {
   MAX_MITER_LIMIT,
   MIN_MITER_LIMIT,
   gradientColorAt,
+  invert,
   multiply,
   parseHex,
   type BlendMode,
   type Color,
   type Matrix,
 } from '@shiba/core';
+import { rasterizeMesh } from './mesh';
 import { asAxisRect, boxContains, controlBounds, intersectBoxes, scaleOf, transformPath } from './geometry';
 import {
   CLOSE,
@@ -24,6 +26,7 @@ import {
   type PdfGradient,
   type PdfGroupItem,
   type PdfImageSource,
+  type PdfIssues,
   type PdfItem,
   type PdfPage,
   type PdfSoftMask,
@@ -63,6 +66,13 @@ export interface PdfFont {
   monospace: boolean;
   fontMatrix: Matrix;
   charProc?(id: string): PdfOperatorList | null;
+  /** 解析库把内嵌字体转换成的 OpenType / TrueType 文件（Type3、没内嵌的没有） */
+  data?: Uint8Array;
+  /**
+   * 画过的字：Unicode → 这个字在字体文件里的字符码（含空格这类没有轮廓的字）。解释时一边画一边记，
+   * 生成文档时给字体补上 Unicode 映射用（见 build.ts）
+   */
+  unicode?: Map<number, number>;
 }
 
 /** 解释器向外要东西的接口。实际的数据在解析库手里，这样解释器本身不依赖具体的解析库 */
@@ -91,6 +101,18 @@ type Paint =
   | { kind: 'color'; r: number; g: number; b: number }
   /** 渐变：平均色，以及能还原时的渐变本身（透明度还没乘） */
   | { kind: 'gradient'; r: number; g: number; b: number; gradient: PdfGradient | null }
+  /** 网格渐变：平均色，以及 pdf.js 拆好的三角形（填形状时画成图片，见 mesh.ts）和渐变坐标到页面的变换 */
+  | { kind: 'mesh'; r: number; g: number; b: number; ir: unknown; matrix: Matrix }
+  /** 平铺图案：一格里画的东西（指令）、图案坐标到页面的变换、一格的范围和步长；无色图案（2 型）用 color 上色 */
+  | {
+      kind: 'tiling';
+      list: PdfOperatorList;
+      matrix: Matrix;
+      bbox: [number, number, number, number];
+      xstep: number;
+      ystep: number;
+      color: Paint | null;
+    }
   | { kind: 'pattern' }
   | { kind: 'none' };
 
@@ -185,6 +207,10 @@ function colorPaint(hex: unknown): Paint {
   const color = typeof hex === 'string' ? parseHex(hex) : null;
   return color ? { kind: 'color', r: color.r, g: color.g, b: color.b } : BLACK;
 }
+
+/** 平铺图案最多铺多少格、一共最多多少个对象：再多就照旧去掉填充（几千个小格子的底纹画布也吃不消） */
+const MAX_TILES = 1000;
+const MAX_TILE_ITEMS = 4000;
 
 /** 一个渐变最多留多少个色标。pdf.js 把渐变函数采样成色标，复杂的函数会有几百个 */
 const MAX_STOPS = 256;
@@ -651,11 +677,39 @@ class Interpreter {
   }
 
   private patternPaint(args: Args): Paint {
+    // 平铺图案：["TilingPattern", 颜色, 一格的指令, 矩阵, 范围, 横步长, 竖步长, 类型, ...]
+    if (args[0] === 'TilingPattern') {
+      const list = args[2] as PdfOperatorList | undefined;
+      const bbox = args[4] as ArrayLike<number> | undefined;
+      const xstep = Number(args[5]);
+      const ystep = Number(args[6]);
+      if (
+        list?.fnArray &&
+        list.argsArray &&
+        bbox &&
+        bbox.length >= 4 &&
+        [bbox[0], bbox[1], bbox[2], bbox[3], xstep, ystep].every((n) => Number.isFinite(n)) &&
+        xstep !== 0 &&
+        ystep !== 0
+      ) {
+        return {
+          kind: 'tiling',
+          list,
+          // 图案的矩阵相对图案坐标的基准，和图案渐变一样
+          matrix: args[3] ? multiply(this.state.base, toMatrix(args[3])) : this.state.base,
+          bbox: [bbox[0]!, bbox[1]!, bbox[2]!, bbox[3]!],
+          xstep,
+          ystep,
+          color: typeof args[1] === 'string' ? colorPaint(args[1]) : null,
+        };
+      }
+    }
     if (args[0] === 'Shading' && typeof args[1] === 'string') {
       const ir = this.resources.shading(args[1]);
       const color = shadingColor(ir);
       // 图案的矩阵相对图案坐标的基准（页面开始时，或者表单的坐标），不是当前的坐标变换
       const matrix = args[2] ? multiply(this.state.base, toMatrix(args[2])) : this.state.base;
+      if (color && Array.isArray(ir) && ir[0] === 'Mesh') return { kind: 'mesh', ...color, ir, matrix };
       if (color) return { kind: 'gradient', ...color, gradient: parseGradient(ir, matrix) };
     }
     return { kind: 'pattern' };
@@ -739,11 +793,13 @@ class Interpreter {
   private fillColor(gradientOk = false): Color | null {
     const { fill, fillAlpha } = this.state;
     if (fillAlpha <= 0 || fill.kind === 'none') return null;
-    if (fill.kind === 'pattern') {
+    if (fill.kind === 'pattern' || fill.kind === 'tiling') {
       this.issues.patterns++;
       return null;
     }
     if (fill.kind === 'gradient' && !(gradientOk && fill.gradient)) this.issues.gradients++;
+    // 网格渐变填形状时画成图片（paintPath），别处（文字）用平均色
+    if (fill.kind === 'mesh' && !gradientOk) this.issues.gradients++;
     return { r: fill.r, g: fill.g, b: fill.b, a: fillAlpha };
   }
 
@@ -757,13 +813,13 @@ class Interpreter {
   private strokeStyle(): PdfStroke | null {
     const { stroke, strokeAlpha, lineWidth, ctm, dash, dashPhase, lineCap, lineJoin, miterLimit } = this.state;
     if (strokeAlpha <= 0 || stroke.kind === 'none') return null;
-    if (stroke.kind === 'pattern') {
+    if (stroke.kind === 'pattern' || stroke.kind === 'tiling') {
       this.issues.patterns++;
       return null;
     }
     // 渐变描边能还原成渐变描边；还原不了的（解析不出渐变）按平均色，计入没还原的
     const gradient = stroke.kind === 'gradient' && stroke.gradient ? withAlpha(stroke.gradient, strokeAlpha) : null;
-    if (stroke.kind === 'gradient' && !gradient) this.issues.gradients++;
+    if ((stroke.kind === 'gradient' && !gradient) || stroke.kind === 'mesh') this.issues.gradients++;
     // PDF 里线宽为 0 表示"设备能画出的最细的线"，给它一个看得见的细线宽度
     const scale = scaleOf(ctm);
     const width = lineWidth * scale || 0.25;
@@ -784,6 +840,23 @@ class Interpreter {
 
   private paintPath(data: PathData, fill: boolean, stroke: boolean, fillRule: 'nonzero' | 'evenodd'): void {
     if (!this.visible) return;
+    // 网格渐变填的形状：渐变画成图片，按这个形状裁剪；描边另外画
+    if (fill && this.state.fill.kind === 'mesh' && this.state.fillAlpha > 0) {
+      const { ir, matrix } = this.state.fill;
+      const clip = this.clipWithPath(data, fillRule);
+      if (this.emitMesh(ir, matrix, clip)) {
+        if (stroke) this.paintPath(data, false, true, fillRule);
+        return;
+      }
+      this.issues.gradients++;
+    }
+    // 平铺图案填的形状：一格里的东西按步长铺满这个形状，按形状裁剪；描边另外画
+    if (fill && this.state.fill.kind === 'tiling' && this.state.fillAlpha > 0) {
+      if (this.emitTiling(this.state.fill, data, fillRule)) {
+        if (stroke) this.paintPath(data, false, true, fillRule);
+        return;
+      }
+    }
     const fillColor = fill ? this.fillColor(true) : null;
     let gradient = fill ? this.fillGradient() : null;
     const strokeStyle = stroke ? this.strokeStyle() : null;
@@ -806,10 +879,150 @@ class Interpreter {
     );
   }
 
+  /** 当前的裁剪范围再和一条路径取交集，得到的裁剪（不改当前的状态） */
+  private clipWithPath(data: PathData, fillRule: 'nonzero' | 'evenodd'): PdfClip | null {
+    const saved = this.state.clip;
+    this.applyClip(data, fillRule);
+    const clip = this.state.clip;
+    this.state.clip = saved;
+    return clip;
+  }
+
+  /**
+   * 平铺图案铺满一个形状：先把一格里画的东西解释成对象（只认形状和图片，都要落在一格的范围里），
+   * 再按步长挪到盖住这个形状的每一格上，都按这个形状裁剪（生成节点时是一个蒙版组）。
+   * 格子太多、一格里有文字或者别的认不了的东西时返回 false（照旧去掉填充、算作没还原的图案）
+   */
+  private emitTiling(
+    paint: Extract<Paint, { kind: 'tiling' }>,
+    data: PathData,
+    fillRule: 'nonzero' | 'evenodd',
+  ): boolean {
+    const clip = this.clipWithPath(data, fillRule);
+    const page = this.pageBox();
+    const area = clip ? intersectBoxes(clip, page) : page;
+    if (area.x1 <= area.x0 || area.y1 <= area.y0) return true;
+    // 一格：在图案坐标里画，图案坐标到页面是 paint.matrix
+    if (this.depth > 4) return false;
+    const sub = new Interpreter(this.resources, { ...this.viewport, transform: paint.matrix });
+    sub.depth = this.depth + 1;
+    if (paint.color) {
+      sub.state.fill = paint.color;
+      sub.state.stroke = paint.color;
+    }
+    sub.run(paint.list);
+    const tile = sub.finish();
+    for (const key of Object.keys(tile.issues) as (keyof PdfIssues)[]) this.issues[key] += tile.issues[key];
+    if (tile.items.length === 0) return true;
+    // 一格的范围（页面坐标）：里面的东西都要落在这里面（不然要再按格子裁剪，太费）
+    const [bx0, by0, bx1, by1] = paint.bbox;
+    const cell = controlBounds(
+      transformPath([MOVE, bx0, by0, LINE, bx1, by0, LINE, bx1, by1, LINE, bx0, by1, CLOSE], paint.matrix),
+    );
+    if (!cell) return false;
+    const slack = 0.01 * Math.max(cell.x1 - cell.x0, cell.y1 - cell.y0, 1);
+    for (const item of tile.items) {
+      if ((item.kind !== 'path' && item.kind !== 'image') || item.softMask) return false;
+      const bounds =
+        item.kind === 'path'
+          ? controlBounds(item.data)
+          : controlBounds(transformPath([MOVE, 0, 0, LINE, 1, 0, LINE, 1, 1, LINE, 0, 1, CLOSE], item.matrix));
+      if (
+        !bounds ||
+        !boxContains(
+          { ...cell, x0: cell.x0 - slack, y0: cell.y0 - slack, x1: cell.x1 + slack, y1: cell.y1 + slack },
+          bounds,
+          0,
+        )
+      ) {
+        return false;
+      }
+    }
+    // 盖住这个形状要哪几格：形状的范围换到图案坐标里，按步长数
+    const inverse = invert(paint.matrix);
+    if (!inverse) return false;
+    const corners = [
+      [area.x0, area.y0],
+      [area.x1, area.y0],
+      [area.x0, area.y1],
+      [area.x1, area.y1],
+    ].map(([x, y]) => [inverse[0] * x! + inverse[2] * y! + inverse[4], inverse[1] * x! + inverse[3] * y! + inverse[5]]);
+    const px0 = Math.min(...corners.map((c) => c[0]!));
+    const px1 = Math.max(...corners.map((c) => c[0]!));
+    const py0 = Math.min(...corners.map((c) => c[1]!));
+    const py1 = Math.max(...corners.map((c) => c[1]!));
+    const xs = Math.abs(paint.xstep);
+    const ys = Math.abs(paint.ystep);
+    const i0 = Math.floor((px0 - bx1) / xs);
+    const i1 = Math.ceil((px1 - bx0) / xs);
+    const j0 = Math.floor((py0 - by1) / ys);
+    const j1 = Math.ceil((py1 - by0) / ys);
+    const cells = (i1 - i0 + 1) * (j1 - j0 + 1);
+    if (cells > MAX_TILES || cells * tile.items.length > MAX_TILE_ITEMS) return false;
+    const [a, b, c, d] = paint.matrix;
+    const alpha = this.state.fillAlpha;
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const dx = a * i * xs + c * j * ys;
+        const dy = b * i * xs + d * j * ys;
+        // 这一格和形状的范围不挨着的不要
+        if (cell.x1 + dx < area.x0 || cell.x0 + dx > area.x1 || cell.y1 + dy < area.y0 || cell.y0 + dy > area.y1)
+          continue;
+        const shift: Matrix = [1, 0, 0, 1, dx, dy];
+        for (const item of tile.items) {
+          if (item.kind === 'path') {
+            this.emit({
+              ...item,
+              data: transformPath(item.data, shift),
+              fill: item.fill ? { ...item.fill, a: item.fill.a * alpha } : null,
+              ...(item.gradient
+                ? { gradient: { ...withAlpha(item.gradient, alpha), matrix: multiply(shift, item.gradient.matrix) } }
+                : {}),
+              blendMode: this.state.blendMode,
+              clip,
+            });
+          } else if (item.kind === 'image') {
+            this.emit({
+              ...item,
+              matrix: multiply(shift, item.matrix),
+              opacity: item.opacity * alpha,
+              blendMode: this.state.blendMode,
+              clip,
+            });
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  /** 网格渐变画成一张图片放进去，按 clip 裁剪。画不出来时返回 false */
+  private emitMesh(ir: unknown, matrix: Matrix, clip: PdfClip | null): boolean {
+    const page = this.pageBox();
+    const box = clip ? intersectBoxes(clip, page) : page;
+    if (box.x1 <= box.x0 || box.y1 <= box.y0) return true;
+    const raster = rasterizeMesh(ir, matrix, box);
+    if (!raster) return false;
+    this.emit({
+      kind: 'image',
+      source: raster.source,
+      tint: null,
+      opacity: this.state.fillAlpha,
+      matrix: raster.matrix,
+      blendMode: this.state.blendMode,
+      clip,
+    });
+    return true;
+  }
+
   /** 用渐变填满当前的裁剪范围 */
   private shadingFill(id: unknown): void {
     if (!this.visible || typeof id !== 'string') return;
     const ir = this.resources.shading(id);
+    // 网格渐变：画成图片（sh 指令里渐变的坐标就是当前的用户空间）
+    if (Array.isArray(ir) && ir[0] === 'Mesh' && this.state.fillAlpha > 0 && !this.state.clipText) {
+      if (this.emitMesh(ir, this.state.ctm, this.state.clip)) return;
+    }
     const color = shadingColor(ir);
     const alpha = this.state.fillAlpha;
     const page = this.pageBox();
@@ -972,7 +1185,16 @@ class Interpreter {
   }
 
   private textFont(font: PdfFont): PdfTextFont {
-    return { name: font.name, bold: font.bold, italic: font.italic, serif: font.serif, monospace: font.monospace };
+    return {
+      name: font.name,
+      // 只认真的嵌在 PDF 里的字体：名字带子集前缀（"ABCDEF+"）的。没嵌入的标准字体（Helvetica 这类）解析库也会给一个
+      // 它自带的替代字体文件，那不是原来的字体，改字时还是按类别换成我们的替代字体
+      ...(font.data && !font.type3 && /^[A-Z]{6}\+/.test(font.name) ? { embedded: font.id } : {}),
+      bold: font.bold,
+      italic: font.italic,
+      serif: font.serif,
+      monospace: font.monospace,
+    };
   }
 
   private showText(glyphs: readonly (Glyph | number)[] | undefined): void {
@@ -1060,7 +1282,16 @@ class Interpreter {
       const outline = this.resources.glyph(font, fontChar);
       if (!outline) return;
       const matrix = multiply(base, [size, 0, 0, -size, px, py]);
-      segment.glyphs.push({ outline, font: font.id, matrix, text, advance });
+      segment.glyphs.push({
+        outline,
+        font: font.id,
+        matrix,
+        text,
+        advance,
+        ...(font.data && !font.type3
+          ? { char: fontChar, fontData: font.data, fontUnicode: (font.unicode ??= new Map()) }
+          : {}),
+      });
     };
 
     let x = 0;
@@ -1095,6 +1326,12 @@ class Interpreter {
         if (pendingSpace && !glyph.isSpace && !segment.text.endsWith(' ')) segment.text += ' ';
         pendingSpace = false;
         segment.text += glyph.unicode ?? '';
+        // 记下这个字在字体文件里的字符码（空格没有轮廓，字形库里没有它，只能在这里记）
+        if (font.data && !font.type3 && glyph.isInFont && glyph.unicode && glyph.fontChar) {
+          const chars = Array.from(glyph.unicode);
+          if (chars.length === 1)
+            (font.unicode ??= new Map()).set(chars[0]!.codePointAt(0)!, glyph.fontChar.codePointAt(0)!);
+        }
         if (font.missing) {
           if (!glyph.isSpace) segment.fallback = true;
         } else if (glyph.isInFont) {

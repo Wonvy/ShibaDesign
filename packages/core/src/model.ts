@@ -638,6 +638,11 @@ export interface GlyphRun {
   glyphs: readonly number[];
   /** 这组字自己的颜色（原文件里一行字中间换了颜色）。省略表示用节点的填充色 */
   color?: Color;
+  /**
+   * 原文件内嵌的字体文件（解析库转换好的 OpenType / TrueType，资源 id）。有它、字形库里也记着每个字形对应的字符时，
+   * 画布上直接用这个字体画字（比按轮廓画快得多）；没有时按轮廓画。导出时照旧用轮廓
+   */
+  font?: string;
 }
 
 export interface TextAppearance {

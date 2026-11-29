@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { unzlibSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
@@ -263,8 +264,10 @@ describe('PDF 导入：页面', () => {
     expect(result.report).toMatchObject({ pages: 2, totalPages: 3 });
   });
 
-  it('内容太重时提前停下', async () => {
-    const page = { content: 'BT /F1 18 Tf 20 60 Td (Hello) Tj ET', resources: RESOURCES };
+  it('内容太重时提前停下（按轮廓画的点数；用内嵌字体画的字不算）', async () => {
+    const text = await convert('BT /F1 18 Tf 20 60 Td (Hello) Tj ET', {}, { maxAnchors: 1 });
+    expect(text.report.pages).toBe(1);
+    const page = { content: '10 10 m 50 10 l 30 40 l h f', resources: RESOURCES };
     const result = await convert([page, page, page], {}, { maxAnchors: 1 });
     expect(result.report).toMatchObject({ pages: 1, totalPages: 3 });
   });
@@ -1056,5 +1059,196 @@ describe('PNG 编码', () => {
 
   it('尺寸和数据对不上时报错', () => {
     expect(() => encodePng(4, 4, new Uint8Array(8), 4)).toThrow();
+  });
+});
+
+describe('PDF 导入：有密码保护的', () => {
+  // macOS 的 PDFKit 生成的一页 PDF（AES-128 加密，用户密码 secret，见 fixtures/locked.swift）：红色的方块
+  const locked = (): Uint8Array => new Uint8Array(readFileSync(new URL('./fixtures/locked.pdf', import.meta.url)));
+
+  it('没给密码时报"要密码"，密码不对时报"密码不对"，密码对时照常打开', async () => {
+    await expect(importPdf(environment, locked())).rejects.toMatchObject({ reason: 'password' });
+    await expect(importPdf(environment, locked(), { password: 'nope' })).rejects.toMatchObject({
+      reason: 'wrongPassword',
+    });
+    const result = await importPdf(environment, locked(), { password: 'secret' });
+    validateDocument(result.document);
+    expect(result.report.pages).toBe(1);
+    const nodes = Object.values(result.document.nodes);
+    const square = nodes.find((n) => n.type === 'rect');
+    expect(square).toMatchObject({ size: [60, 40] });
+  });
+});
+
+describe('PDF 导入：网格渐变', () => {
+  /** 自由三角形网格（4 型）：两个三角形拼成 (20, 20)–(180, 80) 的矩形，四个角红、绿、蓝、黄（PDF 坐标，y 向上） */
+  function meshShading(): Uint8Array {
+    const vertex = (x: number, y: number, rgb: [number, number, number]): number[] => {
+      // 坐标 16 位，Decode 把 0–65535 映射到 0–200、0–100
+      const qx = Math.round((x / 200) * 65535);
+      const qy = Math.round((y / 100) * 65535);
+      return [0, qx >> 8, qx & 255, qy >> 8, qy & 255, ...rgb];
+    };
+    const red: [number, number, number] = [255, 0, 0];
+    const green: [number, number, number] = [0, 255, 0];
+    const blue: [number, number, number] = [0, 0, 255];
+    const yellow: [number, number, number] = [255, 255, 0];
+    const data = new Uint8Array([
+      ...vertex(20, 20, red),
+      ...vertex(180, 20, green),
+      ...vertex(20, 80, blue),
+      ...vertex(180, 20, green),
+      ...vertex(180, 80, yellow),
+      ...vertex(20, 80, blue),
+    ]);
+    return stream(
+      '/ShadingType 4 /ColorSpace /DeviceRGB /BitsPerCoordinate 16 /BitsPerComponent 8 /BitsPerFlag 8 ' +
+        '/Decode [0 200 0 100 0 1 0 1 0 1]',
+      data,
+    );
+  }
+
+  it('画成一张图片，按裁剪范围放：四个角是四个顶点的颜色，中间是混出来的；不算没还原的渐变', async () => {
+    const result = await convert(
+      [{ content: 'q 20 20 160 60 re W n /Mesh sh Q', resources: '/Shading << /Mesh {mesh} >>' }],
+      { mesh: meshShading() },
+    );
+    expect(result.report.issues.gradients).toBe(0);
+    const [node] = result.on();
+    // 页面 100 高，PDF 的 (20, 80) 是左上角 (20, 20)
+    // 顶点坐标是 16 位的，换算回来差一点点
+    expect(node).toMatchObject({ type: 'rect', fill: { type: 'image', fit: 'stretch' } });
+    expect(node!.size[0]).toBeCloseTo(160, 1);
+    expect(node!.size[1]).toBeCloseTo(60, 1);
+    expect(position(node!)[0]).toBeCloseTo(20, 1);
+    expect(position(node!)[1]).toBeCloseTo(20, 1);
+    const png = decodePng(assetOf(result, node!).bytes);
+    const at = (fx: number, fy: number): number[] => {
+      const x = Math.min(png.width - 1, Math.floor(fx * png.width));
+      const y = Math.min(png.height - 1, Math.floor(fy * png.height));
+      const i = (y * png.width + x) * png.channels;
+      return [...png.pixels.subarray(i, i + 3)];
+    };
+    const close = (a: number[], b: number[]): boolean => a.every((v, i) => Math.abs(v - b[i]!) <= 12);
+    // 左上是蓝（PDF 的左上 (20, 80)），右上是黄，左下是红，右下是绿
+    expect(close(at(0.01, 0.01), [0, 0, 255])).toBe(true);
+    expect(close(at(0.99, 0.01), [255, 255, 0])).toBe(true);
+    expect(close(at(0.01, 0.99), [255, 0, 0])).toBe(true);
+    expect(close(at(0.99, 0.99), [0, 255, 0])).toBe(true);
+  });
+
+  it('用网格渐变当图案填一个圆：图片按圆裁剪', async () => {
+    const result = await convert(
+      [
+        {
+          content:
+            '/Pattern cs /P scn 100 50 m 100 66.6 86.6 80 70 80 c 53.4 80 40 66.6 40 50 c 40 33.4 53.4 20 70 20 c 86.6 20 100 33.4 100 50 c f',
+          resources: '/Pattern << /P {pattern} >>',
+        },
+      ],
+      { mesh: meshShading(), pattern: '<< /Type /Pattern /PatternType 2 /Shading {mesh} >>' },
+    );
+    expect(result.report.issues.gradients).toBe(0);
+    // 圆是用近似的曲线画的，还原成路径；路径填的是这张图片
+    const [node] = result.on();
+    expect(node).toMatchObject({ type: 'path', size: [60, 60], fill: { type: 'image' } });
+  });
+});
+
+describe('PDF 导入：平铺图案', () => {
+  /** 一格 10 × 10，左下角画一个 4 × 4 的方块 */
+  const cell = (paintType: 1 | 2, body: string) =>
+    stream(
+      `/Type /Pattern /PatternType 1 /PaintType ${paintType} /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>`,
+      body,
+    );
+
+  it('有色图案：一格里的方块按步长铺满填充的形状，颜色是图案自己的；不算没还原的图案', async () => {
+    const result = await convert(
+      [{ content: '/Pattern cs /P scn 20 20 60 40 re f', resources: '/Pattern << /P {pattern} >>' }],
+      { pattern: cell(1, '1 0 0 rg 0 0 4 4 re f') },
+    );
+    expect(result.report.issues.patterns).toBe(0);
+    const squares = Object.values(result.document.nodes).filter((n) => n.type === 'rect');
+    // 60 × 40 的范围里 6 × 4 格
+    expect(squares).toHaveLength(24);
+    expect(squares.every((n) => n.size[0] === 4 && n.size[1] === 4)).toBe(true);
+    expect(squares[0]).toMatchObject({ fill: { type: 'solid', color: { r: 1, g: 0, b: 0 } } });
+    // 第一格在 PDF 的 (20, 20)，页面 100 高：方块的左上角在 (20, 76)
+    const positions = squares.map((n) => position(n).join(','));
+    expect(positions).toContain('20,76');
+    expect(positions).toContain('70,46');
+  });
+
+  it('无色图案：颜色是 scn 给的；只铺到形状里（形状不是矩形时按形状裁剪）', async () => {
+    const result = await convert(
+      [
+        {
+          content: '/CS0 cs 0 0 1 /P scn 20 20 m 80 20 l 50 60 l h f',
+          resources: '/Pattern << /P {pattern} >> /ColorSpace << /CS0 [/Pattern /DeviceRGB] >>',
+        },
+      ],
+      { pattern: cell(2, '0 0 4 4 re f') },
+    );
+    expect(result.report.issues.patterns).toBe(0);
+    const squares = Object.values(result.document.nodes).filter((n) => n.type === 'rect');
+    expect(squares.length).toBeGreaterThan(4);
+    expect(squares[0]).toMatchObject({ fill: { type: 'solid', color: { r: 0, g: 0, b: 1 } } });
+    // 三角形不是矩形：方块装在一个按三角形遮的蒙版组里
+    const group = Object.values(result.document.nodes).find((n) => n.type === 'group');
+    expect(group).toBeDefined();
+  });
+
+  it('格子太多时照旧去掉填充，算作没还原的图案', async () => {
+    const result = await convert(
+      [{ content: '/Pattern cs /P scn 0 0 200 100 re f', resources: '/Pattern << /P {pattern} >>' }],
+      {
+        pattern: stream(
+          '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 1 1] /XStep 1 /YStep 1 /Resources << >>',
+          '1 0 0 rg 0 0 0.5 0.5 re f',
+        ),
+      },
+    );
+    expect(result.report.issues.patterns).toBe(1);
+    expect(Object.values(result.document.nodes).filter((n) => n.type === 'rect')).toHaveLength(0);
+  });
+});
+
+describe('PDF 导入：画了格子线的表格', () => {
+  const grid =
+    '0.5 w 20 90 m 180 90 l 20 60 m 180 60 l 20 30 m 180 30 l 20 30 m 20 90 l 100 30 m 100 90 l 180 30 m 180 90 l S ';
+  const cells =
+    'BT /F1 10 Tf 1 0 0 1 25 70 Tm (Name) Tj 1 0 0 1 105 70 Tm (Value) Tj ' +
+    '1 0 0 1 25 40 Tm (Alpha) Tj 1 0 0 1 105 40 Tm (42) Tj ET';
+
+  it('格子线和格子里的字放进一个编组，每一行一个编组；格子里的字宽度固定成格子的宽度', async () => {
+    const result = await convert(grid + cells);
+    const [table] = result.on();
+    expect(table?.type).toBe('group');
+    const children = result.childrenOf(table!.id);
+    // 先是格子线，再是两行
+    expect(children.map((n) => n.type)).toEqual(['path', 'group', 'group']);
+    const rows = children.slice(1).map((row) => result.childrenOf(row.id) as TextNode[]);
+    expect(rows.map((row) => row.map((t) => t.text))).toEqual([
+      ['Name', 'Value'],
+      ['Alpha', '42'],
+    ]);
+    // 第一格从 20 到 100，字从 25 开始：左右各留 5，宽 70
+    const name = rows[0]![0]!;
+    expect(name.sizing).toBe('fixed');
+    expect(name.size[0]).toBeCloseTo(70, 0);
+    expect(position(name)[0]).toBeCloseTo(25, 0);
+    // 保真外观还认得（指纹跟着更新了）
+    expect(hasLiveAppearance(name)).toBe(true);
+  });
+
+  it('缺一段格子线（合并单元格）、字压在格子线上时不认，照旧是线和字', async () => {
+    // 去掉中间那条竖线的上半段：第一行是合并的
+    const merged =
+      '0.5 w 20 90 m 180 90 l 20 60 m 180 60 l 20 30 m 180 30 l 20 30 m 20 90 l 100 30 m 100 60 l 180 30 m 180 90 l S ';
+    const first = await convert(merged + cells);
+    expect(first.on().some((n) => n.type === 'group')).toBe(false);
+    const overflow = await convert(grid + 'BT /F1 10 Tf 1 0 0 1 60 70 Tm (Across the line) Tj ET');
+    expect(overflow.on().some((n) => n.type === 'group')).toBe(false);
   });
 });

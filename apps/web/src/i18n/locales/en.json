@@ -430,11 +430,12 @@
         "newerVersion": "it was created by a newer version of ShibaDesign; update to open it",
         "badDocument": "the file is damaged",
         "tooLarge": "the file is too large",
-        "pdfPassword": "this PDF is password-protected, which is not supported yet",
+        "pdfPassword": "this PDF is password-protected and needs its password",
         "pdfInvalid": "this is not a valid PDF file",
         "pdfEmpty": "this PDF has no pages",
         "pdfFailed": "the PDF could not be parsed",
-        "pdfTooLarge": "the file is too large"
+        "pdfTooLarge": "the file is too large",
+        "pdfWrongPassword": "wrong password"
       },
       "exportHtml": "Export HTML (playable)",
       "exportVideo": "Export video…",
@@ -697,6 +698,14 @@
         "softMasks": "soft masks ×{{count}}",
         "fallbackText": "text without embedded fonts ×{{count}} (default font used)",
         "images": "unreadable images ×{{count}}"
+      },
+      "password": {
+        "title": "This PDF is password protected",
+        "hint": "Enter the password for “{{name}}”. It is only used to unlock this file and is not saved",
+        "label": "Password",
+        "open": "Open",
+        "cancel": "Cancel",
+        "wrong": "Wrong password, try again"
       }
     },
     "gradient": {

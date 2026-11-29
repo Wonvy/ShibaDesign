@@ -26,6 +26,7 @@ import {
   packShiba,
   unpackShiba,
   zipFiles,
+  type PdfImportResult,
   type PdfIssues,
 } from '@shiba/io';
 import { buildPresentationHtml } from '@shiba/player';
@@ -39,6 +40,7 @@ import { bitmapToPng, coverOf, documentThumbnail } from './templates/preview';
 import { VideoUnsupportedError, type VideoSettings } from './present/video-settings';
 import { ensurePermission, forgetRecentFile, rememberRecentFile, type RecentFile } from './storage/recent';
 import { busyToast, toast } from './ui/toast';
+import { askPdfPassword } from './components/PasswordDialog';
 
 /**
  * 文件操作：新建、打开、保存 .shiba 文件，打开 PDF，导出图片、PDF、SVG、网页和视频，导入图片。
@@ -367,9 +369,25 @@ async function loadPdf(editor: Editor, file: File): Promise<boolean> {
   try {
     // 解析库体积不小，用到时才加载
     const { importPdfBytes } = await import('./pdf');
-    const result = await importPdfBytes(new Uint8Array(await file.arrayBuffer()), (page, total) =>
-      progress.update(t('pdf.progress', { page, total })),
-    );
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const onProgress = (page: number, total: number): void => progress.update(t('pdf.progress', { page, total }));
+    // 有密码保护的：问密码，输错了再问，取消就不打开了
+    let password: string | undefined;
+    let result: PdfImportResult | null = null;
+    while (!result) {
+      try {
+        result = await importPdfBytes(bytes, onProgress, password);
+      } catch (error) {
+        const reason = error instanceof PdfImportError ? error.reason : null;
+        if (reason !== 'password' && reason !== 'wrongPassword') throw error;
+        const typed = await askPdfPassword(file.name, reason === 'wrongPassword');
+        if (typed === null) {
+          progress.close();
+          return false;
+        }
+        password = typed;
+      }
+    }
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);

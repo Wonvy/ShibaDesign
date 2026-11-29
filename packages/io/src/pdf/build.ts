@@ -6,6 +6,7 @@ import {
   DOCUMENT_VERSION,
   GLYPH_LIBRARY_MIME,
   GLYPH_PATH_ARITY,
+  DOCUMENT_FONT_PREFIX,
   createNode,
   encodeGlyphLibrary,
   invert,
@@ -36,7 +37,8 @@ import {
   type TextSpan,
 } from '@shiba/core';
 import { recoverArrows } from './arrows';
-import { fontCategory, fontItalic, fontWeight, type FontChoices } from './fonts';
+import { fontCategory, fontItalic, fontWeight, type FontChoices, type FontPair } from './fonts';
+import { addUnicodeMappings } from '../font/cmap';
 import { appendTransformed } from './geometry';
 import {
   asAxisRect,
@@ -69,9 +71,11 @@ import {
   type PdfPage,
   type PdfPathItem,
   type PdfSoftMask,
+  type PdfTextFont,
   type PdfTextItem,
   type PdfTextStyleRun,
 } from './ir';
+import { detectTables } from './tables';
 import { cleanText, groupLines, listParagraphs, plainHanzi, shapeMarker, type TextBlock } from './paragraphs';
 import { encodePng } from './png';
 
@@ -99,6 +103,15 @@ const MAX_NAME = 80;
 type Draft = SceneNode;
 
 const round = (v: number): number => Math.round(v * 1000) / 1000;
+
+/** 字体文件的类型：OpenType（CFF 轮廓，以 OTTO 开头）、TrueType；认不出的不要 */
+function sniffFont(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null;
+  const tag = String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!);
+  if (tag === 'OTTO') return 'font/otf';
+  if (tag === 'true' || (bytes[0] === 0 && bytes[1] === 1 && bytes[2] === 0 && bytes[3] === 0)) return 'font/ttf';
+  return null;
+}
 /** 方向这类单位长度的量多留几位小数 */
 const fine = (v: number): number => Math.round(v * 1e6) / 1e6;
 
@@ -119,6 +132,12 @@ interface Library {
   outlines: ArrayLike<number>[];
   text: string[];
   advances: number[];
+  /** 每个字形在内嵌字体里对应的字符（没有内嵌字体时都是空串） */
+  chars: string[];
+  /** 内嵌字体转换好的文件：画布上直接用它画字（见 core 的 GlyphRun.font） */
+  fontData: Uint8Array | null;
+  /** 这个字体画过的字：Unicode → 字符码，补 Unicode 映射用 */
+  fontUnicode: Map<number, number> | null;
 }
 
 function sameColor(a: Color, b: Color): boolean {
@@ -340,6 +359,8 @@ export class PdfDocumentBuilder {
   private readonly encoded = new WeakMap<PdfImageSource, Map<string, Promise<string | null>>>();
   private readonly seq = new Map<string, number>();
   private readonly fonts: FontChoices;
+  /** 内嵌字体的家族名占位（"embedded:字体标识"）→ 换不成文档字体时用的西文替代字体，见 familyFor */
+  private readonly embeddedFamilies = new Map<string, string>();
   /** 按字体分的字形库，键是解析库给字体的标识 */
   private readonly libraries = new Map<string, Library>();
   /** 当成列表符号的小图形的字形轮廓，同样的图形共用一个（字形库按轮廓去重） */
@@ -398,7 +419,8 @@ export class PdfDocumentBuilder {
     this.nextX = round(this.nextX + width + this.gap);
 
     for (const key of Object.keys(page.issues) as (keyof PdfIssues)[]) this.issues[key] += page.issues[key];
-    await this.addItems(items, board.id);
+    // 画了格子线的表格：格子线和格子里的字放进一个编组，见 tables.ts
+    await this.addItems(detectTables(items), board.id);
   }
 
   /** 不透明、没有描边、正常混合、铺满整页的矩形 */
@@ -415,15 +437,71 @@ export class PdfDocumentBuilder {
   async finish(): Promise<{ document: DocumentData; assets: Asset[] }> {
     // 字形库要等所有页都转换完才完整，这时才编码成资源，再把文字里的临时标识换成资源 id
     const ids = new Map<string, string>();
+    /** 字形库 → 内嵌字体文件的资源 id（有的话） */
+    const fonts = new Map<string, string>();
     for (const library of this.libraries.values()) {
-      const bytes = encodeGlyphLibrary(library.outlines, { text: library.text, advances: library.advances });
+      // 内嵌字体：转换好的文件也放进资源库，字形库记下每个字形对应的字符，画布上直接用这个字体画。
+      // 字体里的字符常常是私用区的码，补上每个字形代表的那个字（Unicode），改字之后排版引擎也找得到原来的字形
+      const fontMime = library.fontData ? sniffFont(library.fontData) : null;
+      if (library.fontData && fontMime) {
+        const added = new Map<number, number>(library.fontUnicode ?? []);
+        library.text.forEach((text, i) => {
+          const chars = Array.from(text);
+          const code = library.chars[i]?.codePointAt(0);
+          if (chars.length === 1 && code !== undefined && !added.has(chars[0]!.codePointAt(0)!)) {
+            added.set(chars[0]!.codePointAt(0)!, code);
+          }
+        });
+        let fontBytes: Uint8Array = library.fontData.slice();
+        try {
+          if (added.size > 0) fontBytes = addUnicodeMappings(library.fontData, added);
+        } catch {
+          // 字符映射表读不懂：照样能按字形画，只是改字之后用不上
+        }
+        const meta = await this.assets.add(fontBytes, { mime: fontMime, width: 0, height: 0 });
+        fonts.set(library.key, meta.id);
+      }
+      const bytes = encodeGlyphLibrary(library.outlines, {
+        text: library.text,
+        advances: library.advances,
+        ...(fonts.has(library.key) ? { chars: library.chars } : {}),
+      });
       const meta = await this.assets.add(bytes, { mime: GLYPH_LIBRARY_MIME, width: 0, height: 0 });
       ids.set(library.key, meta.id);
     }
+    // 内嵌字体的家族名占位换成文档字体（"asset:资源 id"）；没放进资源库的换回替代字体
+    const familyName = (name: string): string => {
+      if (!name.startsWith('embedded:')) return name;
+      const asset = fonts.get(`font:${name.slice('embedded:'.length)}`);
+      return asset ? `${DOCUMENT_FONT_PREFIX}${asset}` : (this.embeddedFamilies.get(name) ?? name);
+    };
+    const family = <T extends { latin: string; cjk: string } | undefined>(pair: T): T =>
+      (pair ? { latin: familyName(pair.latin), cjk: familyName(pair.cjk) } : pair) as T;
     for (const [id, node] of Object.entries(this.nodes)) {
-      if (node.type !== 'text' || !node.appearance) continue;
-      const runs = node.appearance.runs.map((run) => ({ ...run, library: ids.get(run.library) ?? run.library }));
-      this.nodes[id] = { ...node, appearance: { ...node.appearance, runs } };
+      if (node.type !== 'text') continue;
+      let text: TextNode = {
+        ...node,
+        style: { ...node.style, fontFamily: family(node.style.fontFamily) },
+        ...(node.spans
+          ? {
+              spans: node.spans.map((span) =>
+                span.style.fontFamily
+                  ? { ...span, style: { ...span.style, fontFamily: family(span.style.fontFamily) } }
+                  : span,
+              ),
+            }
+          : {}),
+      };
+      if (text.appearance) {
+        const runs = text.appearance.runs.map((run) => {
+          const font = fonts.get(run.library);
+          return { ...run, library: ids.get(run.library) ?? run.library, ...(font ? { font } : {}) };
+        });
+        // 字体家族换了名字，指纹跟着更新（外观本身不变）
+        text = { ...text, appearance: { ...text.appearance, runs } };
+        text = { ...text, appearance: { ...text.appearance!, basis: textAppearanceBasis(text) } };
+      }
+      this.nodes[id] = text;
     }
     return {
       document: { version: DOCUMENT_VERSION, rootId: this.rootId, nodes: this.nodes },
@@ -832,7 +910,7 @@ export class PdfDocumentBuilder {
       blendMode: item.blendMode,
       text,
       style: {
-        fontFamily: this.fonts[fontCategory(item.font)],
+        fontFamily: this.familyFor(item.font),
         fontSize: size,
         fontWeight: fontWeight(item.font),
         lineHeight,
@@ -868,6 +946,18 @@ export class PdfDocumentBuilder {
     return { ...node, appearance: { runs, basis: textAppearanceBasis(node), baseline: 0 } };
   }
 
+  /**
+   * 文字用的字体：有内嵌字体时西文字体就是它（先记一个占位的名字，生成完把字体文件放进资源库后换成 "asset:资源 id"，
+   * 改字之后照样用原来的字体，原字体里没有的字依次落到中文字体、后备字体），中文字体还是替代的；没有内嵌字体时按类别换成替代字体
+   */
+  private familyFor(font: PdfTextFont): FontPair {
+    const fallback = this.fonts[fontCategory(font)];
+    if (!font.embedded) return fallback;
+    const key = `embedded:${font.embedded}`;
+    this.embeddedFamilies.set(key, fallback.latin);
+    return { latin: key, cjk: fallback.cjk };
+  }
+
   /** 字体的类别和粗细：不同的不拼成一段 */
   private readonly styleOf = (item: PdfTextItem): string =>
     `${fontCategory(item.font)}/${fontWeight(item.font) >= 600 ? 'bold' : 'regular'}`;
@@ -875,7 +965,16 @@ export class PdfDocumentBuilder {
   private library(font: string): Library {
     let library = this.libraries.get(font);
     if (!library) {
-      library = { key: `font:${font}`, index: new Map(), outlines: [], text: [], advances: [] };
+      library = {
+        key: `font:${font}`,
+        index: new Map(),
+        outlines: [],
+        text: [],
+        advances: [],
+        chars: [],
+        fontData: null,
+        fontUnicode: null,
+      };
       this.libraries.set(font, library);
     }
     return library;
@@ -944,7 +1043,7 @@ export class PdfDocumentBuilder {
       blendMode: first.blendMode,
       text,
       style: {
-        fontFamily: this.fonts[fontCategory(font)],
+        fontFamily: this.familyFor(font),
         fontSize: size,
         fontWeight: fontWeight(font),
         lineHeight,
@@ -1001,7 +1100,7 @@ export class PdfDocumentBuilder {
               : ('sub' as const)
             : null;
         style = {
-          fontFamily: this.fonts[fontCategory(run.font)],
+          fontFamily: this.familyFor(run.font),
           fontWeight: fontWeight(run.font),
           italic: fontItalic(run.font),
           fontSize: script ? size : runSize,
@@ -1052,8 +1151,11 @@ export class PdfDocumentBuilder {
           // 和文本内容一样把部首码位换回普通汉字，导出的 PDF 里才搜得到"小""页"这样的字
           library.text.push(plainHanzi(glyph.text).slice(0, 32));
           library.advances.push(Number.isFinite(glyph.advance) ? glyph.advance : 0);
+          library.chars.push(glyph.char ?? '');
           library.index.set(glyph.outline, index);
         }
+        if (glyph.fontData && !library.fontData) library.fontData = glyph.fontData;
+        if (glyph.fontUnicode && !library.fontUnicode) library.fontUnicode = glyph.fontUnicode;
         const local = multiply(inverse, glyph.matrix);
         if (!isFiniteData(local)) continue;
         const matrix: [number, number, number, number] = [
@@ -1068,8 +1170,8 @@ export class PdfDocumentBuilder {
         let run = runs[runs.length - 1];
         if (run?.key !== key) runs.push((run = { key, library: library.key, matrix, glyphs: [], color }));
         run.glyphs.push(index, round(local[4]), round(local[5]));
-        // 画的时候每个字形的每个点都要算一遍，按点数记进总量
-        this.anchors += pointCount(glyph.outline);
+        // 按轮廓画的字每一帧每个点都要算一遍，按点数记进总量；用内嵌字体画的字有字形缓存，不算
+        if (!glyph.fontData) this.anchors += pointCount(glyph.outline);
       }
     }
     return runs.length > 0
@@ -1169,7 +1271,30 @@ export class PdfDocumentBuilder {
       this.objects = before;
       return null;
     }
+    if (item.cells) this.fitCells(group.id, item.cells);
     return group;
+  }
+
+  /**
+   * 表格一行里的字：宽度固定成所在格子的宽度（左右留一样的边），改字时在格子里折行，不会伸到旁边的格子里。
+   * 保真外观按原来的字形照样画（指纹跟着更新）
+   */
+  private fitCells(rowId: NodeId, cells: readonly Box[]): void {
+    for (const [id, node] of Object.entries(this.nodes)) {
+      if (node.parent !== rowId || node.type !== 'text' || node.vertical) continue;
+      const [a, b, , , x, y] = node.transform;
+      if (Math.abs(b) > 1e-6 || a <= 0) continue;
+      const cx = x + node.size[0] / 2;
+      const cy = y + node.size[1] / 2;
+      const cell = cells.find((c) => cx >= c.x0 && cx <= c.x1 && cy >= c.y0 && cy <= c.y1);
+      if (!cell) continue;
+      const inset = Math.max(1, x - cell.x0);
+      const width = round(cell.x1 - inset - x);
+      if (!(width > 1) || width < node.size[0] - 0.5) continue;
+      let text: TextNode = { ...node, sizing: 'fixed', size: [width, node.size[1]] };
+      if (text.appearance) text = { ...text, appearance: { ...text.appearance, basis: textAppearanceBasis(text) } };
+      this.nodes[id] = text;
+    }
   }
 
   /** 把一张图片编码后放进资源库，返回资源 id。同一张图片只处理一次 */

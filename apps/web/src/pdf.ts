@@ -20,6 +20,7 @@ function assetUrl(directory: string): string {
 export function importPdfBytes(
   bytes: Uint8Array,
   onProgress: (done: number, total: number) => void,
+  password?: string,
 ): Promise<PdfImportResult> {
   return importPdf(
     {
@@ -30,6 +31,6 @@ export function importPdfBytes(
       iccUrl: assetUrl('iccs'),
     },
     bytes,
-    { fonts: PDF_FONTS, onProgress },
+    { fonts: PDF_FONTS, onProgress, ...(password !== undefined ? { password } : {}) },
   );
 }

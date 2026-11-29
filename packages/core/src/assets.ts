@@ -92,8 +92,34 @@ export function assetIdsOf(node: SceneNode): string[] {
     if (node.fill.lut) ids.push(node.fill.lut.assetId);
     if (node.fill.matte) ids.push(node.fill.matte.assetId);
   }
-  if (node.type === 'text' && node.appearance) for (const run of node.appearance.runs) ids.push(run.library);
+  if (node.type === 'text' && node.appearance) {
+    for (const run of node.appearance.runs) {
+      ids.push(run.library);
+      if (run.font) ids.push(run.font);
+    }
+  }
+  if (node.type === 'text') {
+    // 字体是文档里的资源（打开 PDF 时带来的内嵌字体）
+    const families = [node.style.fontFamily, ...(node.spans ?? []).map((span) => span.style.fontFamily)];
+    for (const family of families) {
+      for (const name of family ? [family.latin, family.cjk] : []) {
+        const id = documentFontAsset(name);
+        if (id) ids.push(id);
+      }
+    }
+  }
   return ids;
+}
+
+/**
+ * 文档里自带的字体（资源库里的一个字体文件，比如打开 PDF 时带来的内嵌字体）当字体家族用时的名字：
+ * "asset:" 加资源 id。排版时由宿主按这个名字从资源库里取字体文件（见 renderer 的 FontManager.setResolver）
+ */
+export const DOCUMENT_FONT_PREFIX = 'asset:';
+
+/** 字体家族名是文档里自带的字体时，返回它的资源 id */
+export function documentFontAsset(family: string | undefined): string | null {
+  return family?.startsWith(DOCUMENT_FONT_PREFIX) ? family.slice(DOCUMENT_FONT_PREFIX.length) || null : null;
 }
 
 /** 文档里实际用到的资源 id */

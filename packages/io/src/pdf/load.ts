@@ -56,6 +56,8 @@ export interface PdfImportOptions extends PdfBuildOptions {
   maxAnchors?: number;
   /** 每转换完一页调用一次 */
   onProgress?(done: number, total: number): void;
+  /** 打开有密码保护的 PDF 用的密码（用户输入的）；没有密码时省略 */
+  password?: string;
 }
 
 export interface PdfImportReport {
@@ -74,8 +76,11 @@ export interface PdfImportResult {
   report: PdfImportReport;
 }
 
-/** password：有密码保护；invalid：不是有效的 PDF；empty：没有页；failed：其他原因 */
-export type PdfImportErrorReason = 'password' | 'invalid' | 'empty' | 'failed';
+/**
+ * password：有密码保护（没给密码）；wrongPassword：给了密码但不对；invalid：不是有效的 PDF；empty：没有页；
+ * failed：其他原因
+ */
+export type PdfImportErrorReason = 'password' | 'wrongPassword' | 'invalid' | 'empty' | 'failed';
 
 export class PdfImportError extends Error {
   constructor(
@@ -213,6 +218,10 @@ class DocumentResources {
           ? (matrix as unknown as Matrix)
           : DEFAULT_FONT_MATRIX,
       charProc: procs instanceof Map ? (key) => (procs.get(key) as PdfOperatorList | undefined) ?? null : undefined,
+      // 内嵌字体转换好的文件：画布上直接用它画字（见 core 的 GlyphRun.font）
+      ...(raw.data instanceof Uint8Array && raw.data.length > 0 && !raw.isType3Font && !raw.missingFile
+        ? { data: raw.data }
+        : {}),
     };
   }
 }
@@ -250,7 +259,11 @@ function classify(error: unknown): PdfImportError {
   if (error instanceof PdfImportError) return error;
   const name = error instanceof Error ? error.name : '';
   const detail = error instanceof Error ? error.message : String(error);
-  if (name === 'PasswordException') return new PdfImportError('password', detail);
+  // pdf.js 的密码错误：code 1 是要密码，2 是密码不对
+  if (name === 'PasswordException') {
+    const code = (error as { code?: unknown }).code;
+    return new PdfImportError(code === 2 ? 'wrongPassword' : 'password', detail);
+  }
   if (name === 'InvalidPDFException' || name === 'FormatError') return new PdfImportError('invalid', detail);
   return new PdfImportError('failed', detail);
 }
@@ -268,6 +281,8 @@ export async function importPdf(
   const task = pdfjs.getDocument({
     // pdf.js 会把这块内存转交给工作线程，所以给它一份拷贝，调用方手里的数据不受影响
     data: bytes.slice(),
+    // 有密码保护的 PDF：pdf.js 按密码解密（用户密码和所有者密码都行）。只在内存里用，不记下来
+    ...(options.password !== undefined ? { password: options.password } : {}),
     cMapUrl: environment.cMapUrl,
     cMapPacked: true,
     standardFontDataUrl: environment.standardFontDataUrl,

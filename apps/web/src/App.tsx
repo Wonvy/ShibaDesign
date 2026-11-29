@@ -23,6 +23,7 @@ import { EditorProvider, useEditor, useEditorState } from './editor/context';
 import { Presenter } from './present/Presenter';
 import { AnimationPreviewHost } from './present/AnimationPreview';
 import { Toasts } from './ui/toast';
+import { PasswordDialogHost } from './components/PasswordDialog';
 
 function Workspace(): ReactNode {
   const editor = useEditor();
@@ -70,6 +71,7 @@ function Workspace(): ReactNode {
       <TopBar onPlay={play} />
       <DockHost />
       <Toasts />
+      <PasswordDialogHost />
       <ContextMenuHost />
       <OffsetPathDialogHost />
       <AnchorRadiusDialogHost />

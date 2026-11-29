@@ -4,6 +4,8 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import {
   ContentStream,
+  addUnicodeMappings,
+  readCmap,
   EmbeddedFont,
   OutlineFont,
   PdfWriter,
@@ -203,5 +205,29 @@ describe('JPEG', () => {
     expect(writeJpeg(writer, jpeg(3))).not.toBeNull();
     expect(writeJpeg(writer, jpeg(4))).toBeNull();
     expect(writeJpeg(writer, jpeg(3, 6))).toBeNull();
+  });
+});
+
+describe('字符映射表（cmap）', () => {
+  it('读出字符 → 字形；补上新的映射后写回去，原来的照留、新加的找得到原来的字形', () => {
+    const font = toSfnt(fontFile('@fontsource/inter/files/inter-latin-400-normal.woff'));
+    const original = readCmap(font);
+    const a = original.get(0x41)!;
+    expect(a).toBeGreaterThan(0);
+    // 把私用区的 U+E001 和一个基本平面以外的字（U+1F600）都指到 A 的字形
+    const remapped = addUnicodeMappings(
+      font,
+      new Map([
+        [0xe001, 0x41],
+        [0x1f600, 0x41],
+      ]),
+    );
+    const after = readCmap(remapped);
+    expect(after.get(0x41)).toBe(a);
+    expect(after.get(0xe001)).toBe(a);
+    expect(after.get(0x1f600)).toBe(a);
+    expect(after.size).toBe(original.size + 2);
+    // 别的表原样留着，还是一个能读的字体
+    expect(parseSfnt(remapped).numGlyphs).toBe(parseSfnt(font).numGlyphs);
   });
 });

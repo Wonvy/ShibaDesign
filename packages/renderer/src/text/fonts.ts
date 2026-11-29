@@ -99,6 +99,9 @@ export class FontManager {
   private _epoch = 0;
 
   private fallbacks: string[] = [];
+  /** 文档里自带的字体：按名字现找（见 setResolver），找到过的和它显示的名字 */
+  private resolver: ((name: string) => (FontFamilySource & { label?: string }) | null) | null = null;
+  private readonly resolved = new Map<string, string | null>();
   private emojiSource: ColorEmojiSource | null = null;
   /** 问过的彩色表情（画不出的是 null） */
   private emojiPngs = new Map<string, Uint8Array | null>();
@@ -153,7 +156,33 @@ export class FontManager {
   }
 
   familyNames(): string[] {
-    return [...this.families.keys()].filter((name) => !this.fallbacks.includes(name));
+    return [...this.families.keys()].filter((name) => !this.fallbacks.includes(name) && !this.resolved.has(name));
+  }
+
+  /**
+   * 文档里自带的字体（比如打开 PDF 时带来的内嵌字体，家族名是 "asset:资源 id"）：排版用到一个没登记过的家族时问 resolver，
+   * 它给出字体文件就登记上。宿主（网页）从资源库里取文件。这些家族不出现在字体菜单的列表里，显示的名字见 label
+   */
+  setResolver(resolver: ((name: string) => (FontFamilySource & { label?: string }) | null) | null): void {
+    this.resolver = resolver;
+    this.resolved.clear();
+  }
+
+  /** 字体家族显示的名字：文档里自带的字体用它自己的名字，别的就是家族名 */
+  label(name: string): string {
+    this.family(name);
+    return this.resolved.get(name) ?? name;
+  }
+
+  /** 按名字找家族，没登记过的问 resolver（每个名字只问一次） */
+  private family(name: string): Family | undefined {
+    const known = this.families.get(name);
+    if (known || !this.resolver || this.resolved.has(name)) return known;
+    const source = this.resolver(name);
+    this.resolved.set(name, source ? (source.label ?? name) : null);
+    if (!source) return undefined;
+    this.addFamily({ name, faces: source.faces });
+    return this.families.get(name);
   }
 
   /**
@@ -202,12 +231,12 @@ export class FontManager {
 
   /** 某个家族有哪些字重可选 */
   weightsOf(family: string): number[] {
-    return this.families.get(family)?.weights ?? [];
+    return this.family(family)?.weights ?? [];
   }
 
   /** 某个家族有没有斜体。没有时设成斜体也按正体显示（中文字体通常都没有斜体） */
   hasItalic(family: string): boolean {
-    return this.families.get(family)?.italic ?? false;
+    return this.family(family)?.italic ?? false;
   }
 
   /**
@@ -273,7 +302,7 @@ export class FontManager {
   loadedFaces(families: readonly string[], weight: number, italic = false): LoadedFace[] {
     const out: LoadedFace[] = [];
     for (const name of this.withFallbacks(families)) {
-      for (const chunk of this.families.get(name)?.chunks ?? []) {
+      for (const chunk of this.family(name)?.chunks ?? []) {
         const face = this.loadedFace(chunk.skFamily, weight, italic);
         if (face) out.push(face);
       }
@@ -305,7 +334,7 @@ export class FontManager {
     };
 
     for (const name of this.withFallbacks(families)) {
-      const family = this.families.get(name);
+      const family = this.family(name);
       if (!family) continue;
       // 没声明区间的字体文件不知道到底覆盖哪些字符：总是带上它，但不把任何字符算作"已解决"，
       // 这样后面的家族仍会为这些字符准备回退

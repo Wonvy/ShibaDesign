@@ -4,7 +4,7 @@ import { createEditor, type Editor } from '@shiba/editor';
 import { loadCanvasKit } from '@shiba/renderer';
 import { createStarterDocument, supportsRecentFiles, trackChanges } from '../files';
 import { loadRecentFiles } from '../storage/recent';
-import { DEFAULT_FONTS, registerFonts } from '../fonts';
+import { DEFAULT_FONTS, registerDocumentFonts, registerFonts } from '../fonts';
 import { i18n } from '../i18n';
 import { displayName } from '../names';
 import { loadOverrides } from '../shortcuts';
@@ -20,6 +20,8 @@ export async function createApp(): Promise<Editor> {
   const store = DocStore.fromJSON(draft?.document ?? createStarterDocument());
   const editor = createEditor({ ck, store, assets, theme: currentTheme().canvas, defaultFonts: DEFAULT_FONTS });
   registerFonts(editor.fonts);
+  // 文档里自带的字体（打开 PDF 时带来的内嵌字体）从资源库里取
+  registerDocumentFonts(editor.fonts, assets);
   // 大图的代理图在 Worker 里解码，不卡界面
   editor.images.decoder = createImageDecoder();
   // 用户在快捷键表里改过的快捷键

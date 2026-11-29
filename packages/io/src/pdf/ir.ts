@@ -139,12 +139,19 @@ export interface PdfGlyph {
   advance: number;
   /** 这个字的填充色。一行字中间可能换颜色，所以每个字各记一份；还没确定时省略 */
   fill?: Color | null;
+  /** 原文件内嵌的字体（解析库转换好的文件）和这个字在里面对应的字符；Type3、没内嵌的字体省略 */
+  char?: string;
+  fontData?: Uint8Array;
+  /** 这个字体画过的字：Unicode → 字符码（同一个字体共用一张表，见 PdfFont.unicode） */
+  fontUnicode?: Map<number, number>;
 }
 
 /** 一段文字主要用的字体：混排时取字数最多的那种 */
 export interface PdfTextFont {
   /** PDF 里的字体名，比如 "ABCDEF+Helvetica-Bold" */
   name: string;
+  /** 有内嵌字体（解析库转换好的文件）时，字体对象的标识（和 PdfGlyph.font 一样）：改字之后还能用这个字体 */
+  embedded?: string;
   bold: boolean;
   italic: boolean;
   serif: boolean;
@@ -222,6 +229,10 @@ export interface PdfGroupItem extends PdfItemBase {
   name?: string;
   opacity: number;
   items: PdfItem[];
+  /** 认出来的表格（见 tables.ts）：这个编组是一整个表格 */
+  table?: boolean;
+  /** 表格的一行：这一行每一格的范围（页面坐标），里面的字宽度固定成格子的宽度 */
+  cells?: Box[];
 }
 
 export type PdfItem = PdfPathItem | PdfTextItem | PdfImageItem | PdfGroupItem;

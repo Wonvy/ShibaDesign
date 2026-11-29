@@ -108,6 +108,11 @@ export interface GlyphLibrary {
   text: string[] | null;
   /** 每个字形的步进宽度，以字号为 1 个单位 */
   advances: number[] | null;
+  /**
+   * 每个字形在原文件内嵌的字体（GlyphRun.font）里对应的字符：有它时画布上直接用那个字体画字，比按轮廓画快得多
+   * （见 renderer 的 TextAppearances.blobs）。没有时是 null
+   */
+  chars: string[] | null;
 }
 
 /** 一个字形代表的文字最长多少个字符：连字最多也就几个字母 */
@@ -116,7 +121,7 @@ const MAX_GLYPH_TEXT = 32;
 /** 把一组字形轮廓编码成字形库文件 */
 export function encodeGlyphLibrary(
   glyphs: readonly ArrayLike<number>[],
-  extra: { text?: readonly string[]; advances?: readonly number[] } = {},
+  extra: { text?: readonly string[]; advances?: readonly number[]; chars?: readonly string[] } = {},
 ): Uint8Array {
   const round = (v: number): number => Math.round(v * 10_000) / 10_000;
   const json = JSON.stringify({
@@ -125,6 +130,7 @@ export function encodeGlyphLibrary(
     glyphs: glyphs.map((g) => Array.from(g, round)),
     text: extra.text,
     advances: extra.advances?.map(round),
+    chars: extra.chars,
   });
   return new TextEncoder().encode(json);
 }
@@ -138,7 +144,7 @@ export function decodeGlyphLibrary(bytes: Uint8Array): GlyphLibrary | null {
     return null;
   }
   if (typeof raw !== 'object' || raw === null) return null;
-  const { format, version, glyphs, text, advances } = raw as Record<string, unknown>;
+  const { format, version, glyphs, text, advances, chars } = raw as Record<string, unknown>;
   if (format !== FORMAT || typeof version !== 'number' || version > FORMAT_VERSION) return null;
   if (!Array.isArray(glyphs) || glyphs.length > MAX_GLYPHS) return null;
   let total = 0;
@@ -157,7 +163,10 @@ export function decodeGlyphLibrary(bytes: Uint8Array): GlyphLibrary | null {
     sameLength(advances) && advances.every((a) => typeof a === 'number' && Number.isFinite(a))
       ? (advances as number[])
       : null;
-  return { glyphs: glyphs as number[][], text: validText, advances: validAdvances };
+  // 字符只是画得快一点的办法，不对时丢掉，照样按轮廓画
+  const validChars =
+    sameLength(chars) && chars.every((c) => typeof c === 'string' && c.length <= 4) ? (chars as string[]) : null;
+  return { glyphs: glyphs as number[][], text: validText, advances: validAdvances, chars: validChars };
 }
 
 /** 每个命令码都认识、后面跟的坐标个数正好、坐标都是有限的数 */
