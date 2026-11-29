@@ -5,7 +5,7 @@ import { fromPathData } from '../path-data';
 import type { TextAppearances } from './appearance';
 import type { FontManager, LoadedFace } from './fonts';
 import type { TextLayouts } from './layout';
-import { TextShaper, decorationData, type ShapedRun } from './shaped';
+import { TextShaper, decorationData, type ShapedEmoji, type ShapedRun } from './shaped';
 
 /**
  * 文字转轮廓：把文本节点画出来的字变成路径，和画布上的样子一致，之后可以当普通形状改。
@@ -23,6 +23,9 @@ export interface TextOutlineContext {
 }
 
 /** 同一种颜色的字转成的一条路径，节点本地坐标。由调用方 delete */
+export type { ShapedEmoji } from './shaped';
+export type { EmojiPlace } from './emoji';
+
 export interface TextOutlinePart {
   color: Color;
   path: Path;
@@ -40,9 +43,13 @@ interface PreparedFace {
  * 读不出字形的（字体文件取不到、不是 TrueType 轮廓、认不出排版用的是哪个文件）得到 null。
  * 调用之前字体要已经加载完（见 Editor.fontsReady），否则排版结果不是最终的
  */
+/**
+ * @param emoji 给了的话，彩色表情（不在字形轮廓里）按节点记在这里：转轮廓时放成图片
+ */
 export async function outlineTexts(
   context: TextOutlineContext,
   nodes: readonly TextNode[],
+  emoji?: Map<NodeId, readonly ShapedEmoji[]>,
 ): Promise<Map<NodeId, TextOutlinePart[] | null>> {
   const { ck } = context;
   const shaper = new TextShaper(ck, context.layouts, context.fonts, context.appearances);
@@ -62,6 +69,7 @@ export async function outlineTexts(
           continue;
         }
         shapedNodes.push({ node, runs: shaped.runs });
+        if (emoji && shaped.emoji.length > 0) emoji.set(node.id, shaped.emoji);
         for (const run of shaped.runs) needed.set(run.face.key, run.face);
       }
     }

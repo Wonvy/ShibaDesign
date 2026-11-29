@@ -44,7 +44,14 @@ import { toSkColor } from '../skia';
 import { emojiSquare, isColorEmoji, isRegionalIndicator, mergeFlag, type EmojiPlace } from './emoji';
 import type { FontManager } from './fonts';
 import { TextPathPlacer } from './path-text';
-import { placeTateChuYoko, placeVertical, tateChuYokoGroups, verticalLineRect, type GlyphPlace } from './vertical';
+import {
+  placeTateChuYoko,
+  placeVertical,
+  tateChuYokoGroups,
+  tateChuYokoScale,
+  verticalLineRect,
+  type GlyphPlace,
+} from './vertical';
 
 /** 排版一个文本节点要用到的字体：每种样式的字体家族、字重、正斜体，以及用这种样式的那些字 */
 export interface TextFontRequest {
@@ -757,6 +764,13 @@ export class TextLayouts {
             while (next < to && !breaks.has(next)) next++;
             const text = node.text.slice(at, next);
             let style = run.style;
+            // 纵中横（竖排时）：三个字以上按字数缩小，整组大约一个字宽
+            if (node.vertical && style.tcy) {
+              style = {
+                ...style,
+                fontSize: style.fontSize * tateChuYokoScale([...node.text.slice(run.start, run.end)].length),
+              };
+            }
             // 挤压：这个标点的字距减半个字，后面的字往前挪（字本身不动，见 architecture.md 的"标点挤压"）
             if (squeezeSet.has(at))
               style = { ...style, letterSpacing: style.letterSpacing - SQUEEZE_EM * style.fontSize };
@@ -1130,7 +1144,20 @@ export class TextLayouts {
             const from = toUtf16.get(run.offsets[i]!) ?? 0;
             runChars.push(text.slice(from, toUtf16.get(run.offsets[i + 1]!) ?? from + 1));
           }
-          const groups = layout.vertical ? tateChuYokoGroups(runChars) : null;
+          // 设了纵中横的字：连着的几个是一组（按每个字自己的样式认，排版引擎的一段字里可能有设了的、没设的）；
+          // 别的按自动的规矩（两位的数字）
+          let groups: Map<number, { start: number; count: number }> | null = null;
+          if (layout.vertical) {
+            groups = tateChuYokoGroups(runChars);
+            const forced = runChars.map((_, i) => styleAt(toUtf16.get(run.offsets[i]!) ?? 0).tcy === true);
+            for (let i = 0; i < count; i++) {
+              if (!forced[i]) continue;
+              let end = i;
+              while (end + 1 < count && forced[end + 1]) end++;
+              for (let k = i; k <= end; k++) groups.set(k, { start: i, count: end - i + 1 });
+              i = end;
+            }
+          }
           const advanceAt = (i: number): number =>
             (run.positions[i * 2 + 2] ?? run.positions[i * 2]!) - run.positions[i * 2]!;
           const center = (layout.lineTops[lineNumber] ?? 0) + (layout.lineHeights[lineNumber] ?? 0) / 2;

@@ -219,6 +219,8 @@ class PdfExporter {
   private readonly alphaMasks = new Map<string, PdfRef>();
   /** 字体文件 → 嵌入的字体 */
   private readonly embedded = new Map<string, { name: string; ref: PdfRef; font: EmbeddedFont }>();
+  /** 彩色表情的看不见的字：表情 → 在 Type3 字体里的序号（见 emojiText） */
+  private readonly emojiKeys = new Map<string, number>();
   /** 嵌入字体的加宽变体（见 fontVariant）：字体对象 → 资源名 */
   private readonly variantNames = new Map<PdfRef, string>();
   /** 字形库 → 用它的字形做的 Type3 字体（一个字体只能放 256 个字形，所以可能有好几个） */
@@ -1380,7 +1382,20 @@ class PdfExporter {
         const embedded = this.embedded.get(shaped.runs[r]!.face.key);
         return embedded ? embedded.font.width(glyph) : 0;
       });
+      // 彩色表情是图片，复制、搜索时没有字：按文字里的先后在它的位置写一个看不见的字（渲染模式 3），
+      // 夹在前后的字中间，复制出来的顺序才对。渐变文字（裁剪模式）里不写
+      const emoji = setColor ? [...shaped.emoji].sort((a, b) => a.at - b.at) : [];
+      let nextEmoji = 0;
+      const writeEmojiBefore = (offset: number): void => {
+        while (nextEmoji < emoji.length && emoji[nextEmoji]!.at < offset) {
+          this.emojiText(content, emoji[nextEmoji]!);
+          nextEmoji++;
+          textState.font = undefined;
+          textState.spacing = 0;
+        }
+      };
       for (const run of shaped.runs) {
+        writeEmojiBefore(run.start);
         const embedded = this.embedded.get(run.face.key);
         if (!embedded || !run.color) continue;
         setColor?.(run.color);
@@ -1419,6 +1434,7 @@ class PdfExporter {
         writer?.flush();
         if (run.embolden > 0 && setColor) content.raw('0 Tr');
       }
+      writeEmojiBefore(Infinity);
     };
     if (gradient) {
       const lines = shaped.runs.flatMap((run) => (run.color ? run.lines : []));
@@ -1478,6 +1494,24 @@ class PdfExporter {
         .xobject(name);
       content.restore();
     }
+  }
+
+  /**
+   * 彩色表情的看不见的字（在 BT / ET 之间）：一个只有宽度、没有轮廓的 Type3 字形，ToUnicode 是这个表情，
+   * 字号是表情的边长，放在那个字的原点和角度上，渲染模式 3（不画）。写完 Tc 回到 0
+   */
+  private emojiText(content: ContentStream, item: ShapedEmoji): void {
+    let key = this.emojiKeys.get(item.cluster);
+    if (key === undefined) this.emojiKeys.set(item.cluster, (key = this.emojiKeys.size));
+    const target = this.outlineFont('emoji', key);
+    const code = target.font.use(key, { outline: [], advance: 1, text: item.cluster });
+    const cos = Math.cos(item.angle);
+    const sin = Math.sin(item.angle);
+    content.raw('3 Tr 0 Tc');
+    content.font(target.name, item.square.side);
+    content.textMatrix([cos, sin, sin, -cos, item.x, item.y]);
+    content.showText([code]);
+    content.raw('0 Tr');
   }
 
   /** 设置填充色和它的透明度；和上一次一样时不重复写 */

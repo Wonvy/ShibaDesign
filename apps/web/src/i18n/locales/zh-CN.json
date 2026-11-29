@@ -397,7 +397,8 @@
       "linkHint": "这几个字链到一个网址：导出 PDF、SVG 和演示、导出的网页里能点。字的样子不变，要下划线、换颜色自己设",
       "linkPlaceholder": "网址，比如 example.com",
       "linkMixed": "选中的字链到了不同的网址",
-      "unlink": "去掉链接"
+      "unlink": "去掉链接",
+      "tcy": "纵中横：竖排时这几个字横着排成一个字（三个字以上会缩小）"
     },
     "file": {
       "menu": "文件",
@@ -1245,7 +1246,7 @@
       "deselect": "取消选择",
       "nudge": "微移",
       "resizeBy": "改大小",
-      "duplicateNudge": "复制一份并挪动",
+      "duplicateNudge": "复制一份并挪动（选中的都是文本时改字距、行高）",
       "select": "选择",
       "selectLayer": "选择图层",
       "selectChildren": "选择子级",
@@ -1779,7 +1780,8 @@
       "redefine_grid_style": "更新网格样式",
       "remove_grid_style": "删除网格样式",
       "detach_grid_style": "断开网格样式",
-      "alt_text": "改替代文字"
+      "alt_text": "改替代文字",
+      "text_spacing": "改字距和行高"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

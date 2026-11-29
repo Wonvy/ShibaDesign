@@ -1124,6 +1124,54 @@ describe('竖排', () => {
   });
 });
 
+describe('按字设置的纵中横', () => {
+  const style = {
+    fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+    fontSize: 40,
+    fontWeight: 400,
+    lineHeight: 1.5,
+    letterSpacing: 0,
+  };
+
+  it('设了纵中横的四位数立着并排、字号缩小，整组不超过一个字宽、居中在列的中线上；画布和导出一样', async () => {
+    const env = setup();
+    const added = addText(env.store, '2024年', {
+      vertical: true,
+      style,
+      spans: [{ start: 0, end: 4, style: { tcy: true } }],
+    });
+    await env.fonts.ensure(FAMILIES, '2024年', 400);
+    const node = env.store.get(added.id) as TextNode;
+    const shaper = new TextShaper(ck, env.layouts, env.fonts, env.appearances);
+    const shaped = shaper.shape(node);
+    if (shaped === 'raster') throw new Error('raster');
+    const digits = shaped.runs.flatMap((run) =>
+      run.text.flatMap((char, i) =>
+        /[0-9]/.test(char)
+          ? [{ x: run.positions[i * 2]!, y: run.positions[i * 2 + 1]!, angle: run.angles?.[i] ?? 0, size: run.size }]
+          : [],
+      ),
+    );
+    expect(digits).toHaveLength(4);
+    // 立着（不转），同一条基线，从左到右
+    expect(digits.every((d) => d.angle === 0)).toBe(true);
+    expect(digits.every((d) => Math.abs(d.y - digits[0]!.y) < 1e-3)).toBe(true);
+    for (let i = 1; i < 4; i++) expect(digits[i]!.x).toBeGreaterThan(digits[i - 1]!.x);
+    // 字号缩小到 40 × 1 / (0.65 × 4) ≈ 15.4；整组宽不超过一个字（40）
+    expect(digits[0]!.size).toBeCloseTo(40 / 2.6, 1);
+    const right = digits[3]!.x + (digits[1]!.x - digits[0]!.x);
+    expect(right - digits[0]!.x).toBeLessThan(40);
+    // 整组的中心在列的中线（x = −30）上，差不到 2
+    expect(Math.abs((digits[0]!.x + right) / 2 + 30)).toBeLessThan(2);
+    // 没设的时候四位数横过来
+    const plain = addText(env.store, '2024年', { vertical: true, style });
+    const plainShaped = shaper.shape(env.store.get(plain.id) as TextNode);
+    if (plainShaped === 'raster') throw new Error('raster');
+    expect(plainShaped.runs.some((run) => run.angles?.some((a) => Math.abs(a - Math.PI / 2) < 1e-6))).toBe(true);
+    shaper.dispose();
+  });
+});
+
 describe('沿路径排列', () => {
   const style = {
     fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },

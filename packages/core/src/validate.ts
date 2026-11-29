@@ -553,6 +553,7 @@ function isSpans(value: unknown, length: number): boolean {
     if (style.colorStyle !== undefined && typeof style.colorStyle !== 'string') return false;
     // 超链接：只认 http、https、mailto、tel（文件是不可信的输入，javascript: 这类不认）
     if (style.link !== undefined && !isSafeLinkUrl(style.link)) return false;
+    if (style.tcy !== undefined && typeof style.tcy !== 'boolean') return false;
   }
   return true;
 }

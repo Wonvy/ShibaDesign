@@ -62,9 +62,17 @@ export function verticalLineRect(
 }
 
 /**
+ * 设了纵中横（字符样式的 tcy）的一段字按多大的字号排：两个字以内照原样（和自动的两位数一样），三个字以上按字数缩小，
+ * 整组不超过一个字宽（按一个字 0.65 个字宽估，数字和大多数西文字母都不比这宽）
+ */
+export function tateChuYokoScale(count: number): number {
+  return count <= 2 ? 1 : Math.min(1, 1 / (0.65 * count));
+}
+
+/**
  * 纵中横：竖排时前后都不是数字的两位数（"12 月"里的 12）横着排成一个字的样子：两个数字立着、并排，
  * 整组的中心落在列的中线上、这两个字占的那一段的正中（沿着列占的地方不变，后面的字照旧往下排）。
- * 只认两位（三位并排太宽，会伸到列外面）。返回每个字所在的组（组里第一个字的下标和个数）；不是纵中横的字不在里面
+ * 自动的只认两位（三位并排太宽，会伸到列外面；要的话按字设纵中横，见 tateChuYokoScale）。返回每个字所在的组（组里第一个字的下标和个数）；不是纵中横的字不在里面
  */
 export function tateChuYokoGroups(chars: readonly string[]): Map<number, { start: number; count: number }> {
   const out = new Map<number, { start: number; count: number }>();

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { rgba, solid, type SceneNode } from '@shiba/core';
+import { createNode, paragraphStyles, rgba, solid, type SceneNode, type TextNode } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
 import { DEFAULT_BINDINGS, dragRect, resizeBounds, steppedFontSize } from '../src';
 import { canvasKit, pointer, scene } from './helpers';
@@ -119,6 +119,46 @@ describe('对象命令', () => {
     s.editor.commands.run('mask.toggle');
     const released = s.store.get(group.id)!;
     expect(released.type === 'group' && released.mask).toBeUndefined();
+  });
+
+  it('只选中文本时 ⌥ 方向键改字距、行高，不复制；竖排时反过来；和别的对象一起选中时照旧复制', () => {
+    const s = scene(ck, [[100, 100, 50, 50]]);
+    const text = s.store.transact('text', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: s.board,
+          index: s.store.indexOnTop(s.board),
+          seq: 1,
+          text: '字距 Spacing',
+          style: {
+            fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+            fontSize: 20,
+            fontWeight: 400,
+            lineHeight: 1.4,
+            letterSpacing: 0,
+          },
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(0, 0, 0)),
+        }),
+      ),
+    ) as TextNode;
+    s.editor.select([text.id]);
+    s.editor.commands.run('edit.duplicateNudge', { dx: 1, dy: 0 });
+    s.editor.commands.run('edit.duplicateNudge', { dx: 10, dy: 0 });
+    expect(s.editor.selection).toEqual([text.id]);
+    expect((s.store.get(text.id) as TextNode).style.letterSpacing).toBe(3);
+    s.editor.commands.run('edit.duplicateNudge', { dx: 0, dy: -1 });
+    expect(paragraphStyles(s.store.get(text.id) as TextNode)[0]!.lineHeight).toBeCloseTo(1.35, 9);
+    // 竖排：↑↓ 是字距
+    s.store.transact('vertical', (tx) => tx.update(text.id, { vertical: true }));
+    s.editor.commands.run('edit.duplicateNudge', { dx: 0, dy: 1 });
+    expect((s.store.get(text.id) as TextNode).style.letterSpacing).toBe(3.5);
+    // 和矩形一起选中：照旧复制
+    s.editor.select([text.id, s.rects[0]!]);
+    s.editor.commands.run('edit.duplicateNudge', { dx: 0, dy: 10 });
+    expect(s.editor.selection).toHaveLength(2);
+    expect(s.editor.selection).not.toContain(text.id);
   });
 
   it('字号按档位跳', () => {

@@ -218,3 +218,31 @@ describe('文字里的超链接', () => {
     expect(textAppearanceBasis(bold)).toBe(textAppearanceBasis(styled(node, 0, 5, { fontWeight: 700 })));
   });
 });
+
+describe('纵中横', () => {
+  it('只记在区间里（全部文字也是）；关掉时去掉；保真外观的指纹包含它；文件校验要是布尔值', () => {
+    const node = text('令和2024年');
+    const part = styled(node, 2, 6, { tcy: true });
+    expect(part.spans).toEqual([{ start: 2, end: 6, style: { tcy: true } }]);
+    expect(part.style).toEqual(node.style);
+    const all = styled(node, 0, node.text.length, { tcy: true });
+    expect(all.spans).toEqual([{ start: 0, end: 7, style: { tcy: true } }]);
+    expect(rangeStyle(part, 0, 7).mixed.has('tcy')).toBe(true);
+    expect(rangeStyle(part, 2, 6).style.tcy).toBe(true);
+    const off = styled(part, 0, node.text.length, { tcy: false });
+    expect(off.spans).toBeUndefined();
+    // 纵中横改了字怎么排，保真外观要重新排
+    expect(textAppearanceBasis(part)).not.toBe(textAppearanceBasis(node));
+    const doc = (n: TextNode) => ({
+      version: 1,
+      rootId: 'p',
+      nodes: {
+        p: { ...createNode('page', { parent: null, index: 'a0', seq: 1 }), id: 'p' },
+        [n.id]: { ...n, parent: 'p' },
+      },
+    });
+    expect(() => validateDocument(doc(part))).not.toThrow();
+    const bad = { ...part, spans: [{ start: 2, end: 6, style: { tcy: 'yes' } }] } as unknown as TextNode;
+    expect(() => validateDocument(doc(bad))).toThrow(DocumentError);
+  });
+});

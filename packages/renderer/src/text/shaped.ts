@@ -309,8 +309,22 @@ export class TextShaper {
           const keep: number[] = [];
           const placedPositions: number[] = [];
           const placedAngles: number[] = [];
-          // 竖排时两位的数字横着排成一个字（纵中横），和画布上一样
-          const groups = layout.vertical ? tateChuYokoGroups(chars) : null;
+          // 竖排时两位的数字、设了纵中横的字横着排成一个字（纵中横），和画布上一样
+          let groups: Map<number, { start: number; count: number }> | null = null;
+          if (layout.vertical) {
+            groups = tateChuYokoGroups(chars);
+            const forced = chars.map((_, i) => {
+              const from = toUtf16.get(run.offsets[i]!) ?? 0;
+              return toNode !== null && styleOfChar(node, toNode(from)).tcy === true;
+            });
+            for (let i = 0; i < count; i++) {
+              if (!forced[i]) continue;
+              let last = i;
+              while (last + 1 < count && forced[last + 1]) last++;
+              for (let k = i; k <= last; k++) groups.set(k, { start: i, count: last - i + 1 });
+              i = last;
+            }
+          }
           const advanceAt = (i: number): number => (i + 1 < count ? positions[i * 2 + 2]! : end) - positions[i * 2]!;
           const center = (layout.lineTops[lineNumber] ?? 0) + (layout.lineHeights[lineNumber] ?? 0) / 2;
           for (let i = 0; i < count; i++) {

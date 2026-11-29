@@ -1434,9 +1434,10 @@ describe('导出 PDF：彩色表情', () => {
     env.fonts.setFallbacks(['Noto Emoji']);
     const png = checkerPng();
     env.fonts.setColorEmoji({ png: () => png });
-    text(env, '笑😀😀');
+    text(env, '笑😀😀好');
     const { bytes, textContent, ops } = await exportAndOpen(env);
-    expect(textContent).toBe('笑');
+    // 表情的位置上有看不见的字：复制出来按先后是"笑😀😀好"
+    expect(textContent.replace(/\s+/g, '')).toBe('笑😀😀好');
     expect(ops.fnArray.filter((fn) => fn === pdfjs.OPS.paintImageXObject)).toHaveLength(2);
     // 图片资源只有一个
     expect(new TextDecoder('latin1').decode(bytes).match(/\/Subtype\s*\/Image/g)).toHaveLength(1);

@@ -1288,7 +1288,7 @@ describe('导出 SVG：彩色表情', () => {
     env.fonts.setFallbacks(['Noto Emoji']);
     const png = checkerPng();
     env.fonts.setColorEmoji({ png: () => png });
-    text(env, '笑😀😀');
+    text(env, '笑😀😀好');
     const svg = await exportBoard(env);
     const uses = elements(svg, 'use').filter((use) => use['aria-label'] === '😀');
     expect(uses).toHaveLength(2);
@@ -1296,8 +1296,9 @@ describe('导出 SVG：彩色表情', () => {
     const images = elements(svg, 'image').filter((image) => `#${image.id}` === uses[0]!['xlink:href']);
     expect(images).toHaveLength(1);
     expect(images[0]!['xlink:href']).toMatch(/^data:image\/png;base64,/);
-    // 文字里只剩"笑"
-    expect(svg).toContain('笑');
-    expect(svg.match(/<text[\s\S]*?<\/text>/)![0]).not.toContain('😀');
+    // 文字里表情是透明的字，按先后夹在中间：复制出来是"笑😀😀好"
+    expect(texts(svg)).toEqual(['笑😀😀好']);
+    const transparent = elements(svg, 'tspan').filter((span) => span['fill-opacity'] === '0');
+    expect(transparent).toHaveLength(2);
   });
 });

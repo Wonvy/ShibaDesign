@@ -2,7 +2,10 @@ import {
   cloneSubtree,
   isInstanceCopy,
   keyBetween,
+  mapCharacterStyle,
   nextSeq,
+  paragraphStyles,
+  setParagraphStyle,
   topLevelOnly,
   translated,
   type NodeId,
@@ -136,6 +139,13 @@ export const duplicateNudge: Command<{ dx: number; dy: number }> = {
   enabled: (editor) => editor.selectedNodes().some((n) => !isInstanceCopy(n) && n.type !== 'artboard'),
   run(editor, { dx, dy }) {
     const { store } = editor;
+    // 选中的都是文本（没在编辑）：和编辑文字时一样，⌥←→ 改字距、⌥↑↓ 改行高（竖排时反过来），不复制。
+    // 要复制一份文本用 ⌘D 或者按住 ⌥ 拖
+    const selected = editor.selectedNodes();
+    if (selected.length > 0 && selected.every((n) => n.type === 'text')) {
+      adjustTextSpacing(editor, dx, dy);
+      return;
+    }
     const ids = editor
       .selectedNodes()
       .filter((n) => n.type !== 'artboard')
@@ -145,6 +155,30 @@ export const duplicateNudge: Command<{ dx: number; dy: number }> = {
     editor.select([...map.values()]);
   },
 };
+
+/**
+ * 选中的文本整段改字距、行高（⌥ 加方向键，按住 Shift 时 dx、dy 是 10，一次改得多一些）：沿着字排的方向改字距
+ * （每次 0.5），另一个方向改行高（每次 0.05，往上、往右是收紧）。每个文本按自己现在的值改；连续按合成一步撤销
+ */
+function adjustTextSpacing(editor: Editor, dx: number, dy: number): void {
+  const big = Math.abs(dx) >= 10 || Math.abs(dy) >= 10 ? 5 : 1;
+  editor.updateSelection(
+    'text spacing',
+    (node) => {
+      if (node.type !== 'text' || node.locked) return null;
+      const along = node.vertical ? dy !== 0 : dx !== 0;
+      if (along) {
+        const delta = (dx > 0 || dy > 0 ? 0.5 : -0.5) * big;
+        return mapCharacterStyle(node, 0, node.text.length, 'letterSpacing', (v) => Math.round((v + delta) * 10) / 10);
+      }
+      const delta = (dy < 0 || dx > 0 ? -0.05 : 0.05) * big;
+      const current = paragraphStyles(node)[0]?.lineHeight ?? node.style.lineHeight;
+      const next = Math.max(0.5, Math.round((current + delta) * 100) / 100);
+      return setParagraphStyle(node, 0, node.text.length, { lineHeight: next });
+    },
+    'text-spacing-keys',
+  );
+}
 
 /** 用键盘改大小（⌘ 加方向键）：改右边和下边，每个对象沿自己的方向改。连续按是一步撤销 */
 export const resizeBy: Command<{ dw: number; dh: number }> = {

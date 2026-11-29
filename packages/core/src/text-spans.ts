@@ -30,6 +30,7 @@ export const CHARACTER_STYLE_KEYS = [
   'colorStyle',
   'script',
   'link',
+  'tcy',
 ] as const satisfies readonly (keyof CharacterStyle)[];
 
 /** 上标、下标画多大（字号的倍数） */
@@ -216,11 +217,14 @@ export function rangeStyle(node: Source, start: number, end: number): { style: C
  * 这样"整段改成红色"之后，原来单独设了颜色的字也跟着变红。
  */
 export function setCharacterStyle(node: Source, start: number, end: number, patch: Override): NodePatch {
-  // 超链接只记在区间里（整段的默认样式里没有它）：别的几项照常改，链接另外按区间改，哪怕是全部文字
-  if ('link' in patch) {
-    const { link, ...rest } = patch;
+  // 超链接、纵中横只记在区间里（整段的默认样式里没有它们）：别的几项照常改，这两项另外按区间改，哪怕是全部文字
+  if ('link' in patch || 'tcy' in patch) {
+    const { link, tcy, ...rest } = patch;
     const changed = Object.keys(rest).length > 0 ? setCharacterStyle(node, start, end, rest) : {};
-    return { ...changed, ...rangeSpans({ ...node, ...changed } as Source, start, end, { link }) };
+    const own: Override = {};
+    if ('link' in patch) own.link = link;
+    if ('tcy' in patch) own.tcy = tcy || undefined;
+    return { ...changed, ...rangeSpans({ ...node, ...changed } as Source, start, end, own) };
   }
   const from = Math.max(0, Math.min(start, end));
   const to = Math.min(node.text.length, Math.max(start, end));

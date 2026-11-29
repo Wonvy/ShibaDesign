@@ -398,7 +398,8 @@
       "linkHint": "Links these characters to a web address: clickable in exported PDFs and SVGs, presentations and exported web pages. The text keeps its look; add an underline or color yourself",
       "linkPlaceholder": "Address, e.g. example.com",
       "linkMixed": "The selection links to different addresses",
-      "unlink": "Remove link"
+      "unlink": "Remove link",
+      "tcy": "Tate-chu-yoko: set these characters horizontally as one character in vertical text (3 or more are scaled down)"
     },
     "file": {
       "menu": "File",
@@ -1251,7 +1252,7 @@
       "deselect": "Deselect",
       "nudge": "Nudge",
       "resizeBy": "Resize",
-      "duplicateNudge": "Duplicate and nudge",
+      "duplicateNudge": "Duplicate and nudge (text only: tracking and line height)",
       "select": "Select",
       "selectLayer": "Select layer",
       "selectChildren": "Select children",
@@ -1787,7 +1788,8 @@
       "redefine_grid_style": "Update grid style",
       "remove_grid_style": "Delete grid style",
       "detach_grid_style": "Detach grid style",
-      "alt_text": "Edit alt text"
+      "alt_text": "Edit alt text",
+      "text_spacing": "Letter spacing and line height"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

@@ -431,6 +431,36 @@ describe('文字转轮廓', () => {
     expect(store.get(text.id)).toBe(text);
   });
 
+  it('彩色表情不在字形轮廓里：转出来是一个填了表情图片的方块，和字的路径放在一个编组里', async () => {
+    const { editor, store, board, add } = setup();
+    editor.fonts.addFamily({
+      name: 'Noto Emoji',
+      faces: fontsourceFaces('@fontsource/noto-emoji', 'noto-emoji', [400]),
+    });
+    editor.fonts.setFallbacks(['Noto Emoji']);
+    // 2 × 2 的 PNG 当表情的图
+    const png = Uint8Array.from(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    );
+    editor.fonts.setColorEmoji({ png: () => png });
+    const text = add(textNode(store, board, { text: 'Hi😀' }));
+    await editor.fontsReady(board.id);
+    await editor.outlineText([text.id]);
+    const group = store.get(text.id)!;
+    expect(group.type).toBe('group');
+    const kids = store.children(text.id);
+    const picture = kids.find((n) => n.type === 'rect')!;
+    expect(picture).toMatchObject({ name: '😀', fill: { type: 'image' } });
+    expect(editor.assets.has((picture as { fill: { assetId: string } }).fill.assetId)).toBe(true);
+    // 方块边长和字号差不多，在"Hi"的右边
+    expect(picture.size[0]).toBeGreaterThan(20);
+    const path = kids.find((n) => n.type === 'path')!;
+    expect(picture.transform[4]).toBeGreaterThan(editor.geometry.localBounds(path).x);
+  });
+
   it('竖排的文字：转出来的路径和画布上竖排画的一样（汉字立着、西文横过来、下划线竖着）', async () => {
     const { editor, store, board, add } = setup();
     let text = textNode(store, board, {

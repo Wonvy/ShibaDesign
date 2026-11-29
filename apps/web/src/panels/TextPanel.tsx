@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Bold,
   Italic,
   List,
@@ -279,6 +280,16 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
               <Icon size={15} />
             </IconButton>
           ))}
+          {/* 纵中横：竖排时选中的几个字横着排成一个字的样子 */}
+          {first.vertical && (
+            <IconButton
+              title={t('text.tcy')}
+              active={!mixed.has('tcy') && style.tcy === true}
+              onClick={() => setChars({ tcy: !(style.tcy === true && !mixed.has('tcy')) }, { refocus: true })}
+            >
+              <ArrowLeftRight size={15} />
+            </IconButton>
+          )}
         </div>
       </div>
 

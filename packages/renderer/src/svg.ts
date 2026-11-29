@@ -1059,7 +1059,35 @@ class SvgExporter {
     const links = linkRuns(node);
     const linkOf = (offset: number): string | undefined =>
       links.find((l) => offset >= l.start && offset < l.end && isSafeLinkUrl(l.link))?.link;
+    // 彩色表情是图片：在文字里按先后写一个透明的字，复制、搜索时还在，顺序也对
+    const emoji =
+      this.mode === 'text'
+        ? shaped.emoji
+            .filter((item) => !range || (item.at >= range.start && item.at < range.end))
+            .sort((a, b) => a.at - b.at)
+        : [];
+    let nextEmoji = 0;
+    const emojiBefore = (offset: number): void => {
+      while (nextEmoji < emoji.length && emoji[nextEmoji]!.at < offset) {
+        const item = emoji[nextEmoji++]!;
+        const degrees = (item.angle * 180) / Math.PI;
+        spans.push(
+          svgEl(
+            'tspan',
+            {
+              x: svgNumber(item.x),
+              y: svgNumber(item.y),
+              'font-size': svgNumber(item.square.side),
+              'fill-opacity': '0',
+              rotate: Math.abs(degrees) > 0.01 ? svgNumber(degrees) : null,
+            },
+            [item.cluster],
+          ),
+        );
+      }
+    };
     runs.forEach((run, index) => {
+      emojiBefore(run.start);
       if (!run.color) return;
       if (this.mode === 'outline') {
         const path = this.outlineRun(run, run.color);
@@ -1091,6 +1119,7 @@ class SvgExporter {
       }
       spans.push(...this.textRun(run, run.color, trailing, hidden, links.length > 0 ? linkOf : undefined));
     });
+    emojiBefore(Infinity);
     if (spans.length > 0) out.unshift(svgEl('text', TEXT_ATTRS, spans));
     // 下划线和删除线画在字的上面，和排版引擎一样
     for (const run of runs) {

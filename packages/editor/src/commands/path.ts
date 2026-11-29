@@ -37,6 +37,7 @@ import {
   transformed,
   trimPaths,
 } from '@shiba/renderer';
+import type { EmojiPlace } from '@shiba/renderer/text-outline';
 import type { Editor } from '../editor';
 import type { Command } from './command';
 
@@ -305,18 +306,38 @@ function textName(node: TextNode): string | undefined {
 export function replaceTextWithOutlines(
   editor: Editor,
   outlines: ReadonlyMap<TextNode, readonly { color: Color; path: Path }[]>,
+  emoji: ReadonlyMap<TextNode, readonly { assetId: string; place: EmojiPlace }[]> = new Map(),
 ): NodeId[] {
   const { store } = editor;
-  const plans: { node: TextNode; parts: PathNode[] }[] = [];
+  const plans: { node: TextNode; parts: SceneNode[] }[] = [];
   for (const [node, list] of outlines) {
     if (store.get(node.id) !== node) continue;
     // 渐变文字：每条路径都用这个渐变填，换成按路径自己的外框记（原来按文本框记），画出来的位置不变
     const gradient = node.fillGradient;
     const textBox = editor.geometry.localBounds(node);
-    const parts = list
+    const parts: SceneNode[] = list
       .map(({ color, path }) => pathNode(editor, path, IDENTITY, { fill: solid(color), stroke: null }))
       .filter((part): part is PathNode => part !== null)
       .map((part) => (gradient ? { ...part, fill: rebaseGradient(gradient, textBox, partBox(part)) } : part));
+    // 彩色表情：一个填了表情图片的方块，位置、转角和画布上一样（和导出 SVG 时放图片的算法一样）
+    for (const { assetId, place } of emoji.get(node) ?? []) {
+      const cos = Math.cos(place.angle);
+      const sin = Math.sin(place.angle);
+      const { x, y, side } = place.square;
+      parts.push(
+        createNode('rect', {
+          parent: node.parent,
+          index: '',
+          seq: 1,
+          name: place.cluster,
+          transform: [cos, sin, -sin, cos, place.x + cos * x - sin * y, place.y + sin * x + cos * y],
+          size: [side, side],
+          cornerRadius: 0,
+          fill: { type: 'image', assetId, fit: 'cover' },
+          stroke: null,
+        }),
+      );
+    }
     if (parts.length > 0) plans.push({ node, parts });
   }
   if (plans.length === 0) return [];

@@ -60,7 +60,7 @@ import {
 } from '@shiba/renderer';
 import type { PdfExportContext, PdfExportOptions } from '@shiba/renderer/pdf';
 import type { SvgExportOptions, SvgLayers, SvgTextMode } from '@shiba/renderer/svg';
-import type { TextOutlinePart } from '@shiba/renderer/text-outline';
+import type { ShapedEmoji, TextOutlinePart } from '@shiba/renderer/text-outline';
 import { autoLayoutNormalizer, relayoutAll } from './auto-layout';
 import { replaceTextWithOutlines } from './commands/path';
 import { CommandRegistry } from './commands/command';
@@ -1510,17 +1510,32 @@ export class Editor {
     const nodes = ids
       .map((id) => this.store.get(id))
       .filter((node): node is TextNode => node?.type === 'text' && node.source === undefined);
+    const emoji = new Map<NodeId, readonly ShapedEmoji[]>();
     const results = await outlineTexts(
       { ck: this.ck, layouts: this.textLayouts, fonts: this.fonts, appearances: this.textAppearances },
       nodes,
+      emoji,
     );
     const outlines = new Map<TextNode, TextOutlinePart[]>();
     for (const node of nodes) {
       const parts = results.get(node.id);
       if (parts) outlines.set(node, parts);
     }
+    // 彩色表情不在字形轮廓里：图片放进资源库，转出来是一个个填了这张图的方块
+    const pictures = new Map<string, string | null>();
+    const emojiParts = new Map<TextNode, { assetId: string; place: ShapedEmoji }[]>();
+    for (const node of nodes) {
+      for (const place of emoji.get(node.id) ?? []) {
+        if (!pictures.has(place.cluster)) {
+          const meta = await this.importImage(place.png, { mime: 'image/png', name: place.cluster });
+          pictures.set(place.cluster, meta?.id ?? null);
+        }
+        const assetId = pictures.get(place.cluster);
+        if (assetId) emojiParts.set(node, [...(emojiParts.get(node) ?? []), { assetId, place }]);
+      }
+    }
     try {
-      const replaced = replaceTextWithOutlines(this, outlines);
+      const replaced = replaceTextWithOutlines(this, outlines, emojiParts);
       if (replaced.length > 0) this.select(replaced);
       return replaced;
     } finally {
