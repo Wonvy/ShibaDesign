@@ -12,6 +12,7 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import { encodePng } from '../pdf/png';
+import { PsdImportError } from './errors';
 
 /**
  * 打开 PSD（#70）：一个画板，和画布一样大；每个像素图层一张图片（放在图层的范围上），图层组变成编组，
@@ -50,18 +51,6 @@ export interface PsdImportResult {
   document: DocumentData;
   assets: Asset[];
   report: PsdImportReport;
-}
-
-/** invalid：不是 PSD；unsupported：位深、颜色模式不支持；tooLarge：画布或者图层太大 */
-export type PsdImportErrorReason = 'invalid' | 'unsupported' | 'tooLarge';
-
-export class PsdImportError extends Error {
-  constructor(
-    readonly reason: PsdImportErrorReason,
-    detail = '',
-  ) {
-    super(detail || reason);
-  }
 }
 
 const MAX_SIDE = 30_000;

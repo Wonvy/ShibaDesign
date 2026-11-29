@@ -1,7 +1,6 @@
+export { PptxImportError, type PptxImportErrorReason } from './errors';
 export {
-  PptxImportError,
   importPptx,
-  type PptxImportErrorReason,
   type PptxImportIssues,
   type PptxImportOptions,
   type PptxImportReport,

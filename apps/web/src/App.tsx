@@ -105,6 +105,12 @@ export function App(): ReactNode {
         }
         created = instance;
         setEditor(instance.editor);
+        // 打开网页到编辑器能用花了多久（性能面板、量首屏时看这个标记）
+        try {
+          performance.mark('shiba:ready');
+        } catch {
+          // 很旧的浏览器没有 performance.mark
+        }
         // 开发时在控制台里用：只给真的在用的那个（严格模式下先建的那个会被扔掉）
         if (import.meta.env.DEV) (window as unknown as { shiba: Editor }).shiba = instance.editor;
         // 上次的草稿读不出来：已经另存了一份，告诉用户（不然看起来就是东西没了）

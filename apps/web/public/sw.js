@@ -9,7 +9,8 @@
  * 响应原样存，跨源隔离的两个响应头也在里面，断网打开时页面照样是跨源隔离的（去背景照样多线程）
  *
  * 文件名带哈希，每发一个新版本就多一批文件。联网打开网页时顺手取一次构建清单（asset-manifest.json，构建时生成），
- * 存着的文件里不在这一版、也不在上一版清单里的删掉。留着上一版：还开着的旧网页按需加载的脚本断网时还取得到
+ * 存着的文件里不在这一版、也不在上一版清单里的删掉。留着上一版：还开着的旧网页按需加载的脚本断网时还取得到。
+ * 整理推迟几秒再做：打开网页时正在下渲染引擎，清单有一百多 KB，不和它抢网速
  */
 
 const CACHE = 'shiba-app-v1';
@@ -21,6 +22,8 @@ const CACHE = 'shiba-app-v1';
 const MATCH = { ignoreVary: true };
 
 const MANIFEST = 'asset-manifest.json';
+/** 网页打开以后多久再整理存着的文件 */
+const PRUNE_DELAY = 10 * 1000;
 /** 记着最近两版的清单（{ current, previous }），存在同一个 Cache 里的这个地址下 */
 const VERSIONS = '__shiba-versions';
 
@@ -61,8 +64,10 @@ async function networkFirst(request, event) {
     const response = await fetch(request);
     if (response.ok) {
       await cache.put(request, response.clone());
-      // 网页取到了，说明联网：整理一下存着的文件（不耽误网页显示）
-      event.waitUntil(prune(cache).catch(() => {}));
+      // 网页取到了，说明联网：过一会儿整理一下存着的文件（不耽误网页显示，也不和打开网页时的下载抢网速）
+      event.waitUntil(
+        new Promise((resolve) => setTimeout(resolve, PRUNE_DELAY)).then(() => prune(cache)).catch(() => {}),
+      );
     }
     return response;
   } catch (error) {

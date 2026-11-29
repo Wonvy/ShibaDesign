@@ -55,6 +55,8 @@ import { CLOSE, LINE, MOVE, QUAD, type Box, type PathData, type PdfGradient, typ
 import { XmlError, parseXml, type XmlElement } from '../xml';
 import { parseCssColor } from './color';
 import { localName, matchSelector, parseDeclarations, parseStyleSheet, type CssRule, type Declarations } from './css';
+import { SvgImportError } from './errors';
+import { MAX_SVG_BYTES } from './sniff';
 import { readFilter } from './filters';
 import {
   ellipseData,
@@ -135,20 +137,6 @@ export interface SvgImportOptions {
   name?: string;
 }
 
-/** invalid：不是 SVG；empty：没有能画出来的东西；tooLarge：文件太大或者东西太多 */
-export type SvgImportErrorReason = 'invalid' | 'empty' | 'tooLarge';
-
-export class SvgImportError extends Error {
-  constructor(
-    readonly reason: SvgImportErrorReason,
-    detail = '',
-  ) {
-    super(detail || reason);
-  }
-}
-
-/** 文件（解压以后）最大多少字节 */
-export const MAX_SVG_BYTES = 64 * 1024 * 1024;
 /** 最多生成多少个节点：<use> 一层层引用可以把很小的文件撑得很大 */
 const MAX_NODES = 200_000;
 /** <use> 最多套几层、内嵌的 SVG 图片最多套几层 */
@@ -325,12 +313,6 @@ function decodeSvgBytes(bytes: Uint8Array): string {
   if (data[0] === 0xff && data[1] === 0xfe) return new TextDecoder('utf-16le').decode(data.subarray(2));
   if (data[0] === 0xfe && data[1] === 0xff) return new TextDecoder('utf-16be').decode(data.subarray(2));
   return new TextDecoder().decode(data).replace(/^﻿/, '');
-}
-
-/** 看起来像不像一段 SVG（粘贴的文字是不是 SVG 代码） */
-export function looksLikeSvg(text: string): boolean {
-  const head = text.slice(0, 4096).replace(/<\?xml[^>]*>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>/gi, '');
-  return /^\s*<svg[\s>]/i.test(head) && /<\/svg\s*>\s*$/i.test(text.slice(-1024));
 }
 
 function parseRoot(source: string): XmlElement {

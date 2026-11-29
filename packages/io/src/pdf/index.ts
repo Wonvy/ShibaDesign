@@ -1,12 +1,6 @@
-export { importPdf, PdfImportError } from './load';
-export type {
-  PdfEnvironment,
-  PdfImportErrorReason,
-  PdfImportOptions,
-  PdfImportReport,
-  PdfImportResult,
-  PdfJsLike,
-} from './load';
+export { importPdf } from './load';
+export { PdfImportError, type PdfImportErrorReason } from './errors';
+export type { PdfEnvironment, PdfImportOptions, PdfImportReport, PdfImportResult, PdfJsLike } from './load';
 export { interpretPage } from './interpret';
 export type { PdfFont, PdfOperatorList, PdfResources, PdfViewport } from './interpret';
 export { PdfDocumentBuilder } from './build';

@@ -32,10 +32,7 @@ import {
   MAX_SVG_BYTES,
   SHIBA_EXTENSION,
   SvgImportError,
-  importSvg,
   type SvgImportReport,
-  importPptx,
-  importPsd,
   SHIBA_MIME,
   ShibaFileError,
   packShiba,
@@ -476,6 +473,7 @@ async function loadPptx(editor: Editor, file: File): Promise<boolean> {
   const progress = busyToast(t('pptx.opening'));
   try {
     // 字体按无衬线、衬线、等宽换成我们有的，和打开 PDF 用同一组
+    const { importPptx } = await import('./importers');
     const result = await importPptx(new Uint8Array(await file.arrayBuffer()), { fonts: PDF_FONTS });
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
@@ -534,6 +532,7 @@ async function loadSvg(editor: Editor, file: File): Promise<boolean> {
   if (file.size > MAX_SVG_BYTES) return fail('svgTooLarge');
   try {
     const name = svgBaseName(file.name);
+    const { importSvg } = await import('./importers');
     const result = await importSvg(new Uint8Array(await file.arrayBuffer()), { ...SVG_OPTIONS, name });
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
@@ -560,6 +559,7 @@ export async function insertSvg(
   at?: Point,
 ): Promise<boolean> {
   try {
+    const { importSvg } = await import('./importers');
     const result = await importSvg(source, { ...SVG_OPTIONS, name });
     const fragment = documentFragment(result.document, result.assets, result.board, name);
     if (!fragment) throw new SvgImportError('empty');
@@ -593,6 +593,7 @@ async function loadPsd(editor: Editor, file: File): Promise<boolean> {
   if (file.size > MAX_PSD_BYTES) return fail('psdTooLarge');
   const progress = busyToast(t('psd.opening'));
   try {
+    const { importPsd } = await import('./importers');
     const result = await importPsd(new Uint8Array(await file.arrayBuffer()));
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);

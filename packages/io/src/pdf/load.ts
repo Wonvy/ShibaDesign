@@ -1,3 +1,4 @@
+import { PdfImportError } from './errors';
 import type { Asset, DocumentData, Matrix } from '@shiba/core';
 import { PdfDocumentBuilder, type PdfBuildOptions } from './build';
 import { interpretPage, type PdfFont, type PdfOperatorList, type PdfResources } from './interpret';
@@ -74,21 +75,6 @@ export interface PdfImportResult {
   document: DocumentData;
   assets: Asset[];
   report: PdfImportReport;
-}
-
-/**
- * password：有密码保护（没给密码）；wrongPassword：给了密码但不对；invalid：不是有效的 PDF；empty：没有页；
- * failed：其他原因
- */
-export type PdfImportErrorReason = 'password' | 'wrongPassword' | 'invalid' | 'empty' | 'failed';
-
-export class PdfImportError extends Error {
-  constructor(
-    readonly reason: PdfImportErrorReason,
-    detail = '',
-  ) {
-    super(detail ? `${reason}: ${detail}` : reason);
-  }
 }
 
 const DEFAULT_FONT_MATRIX: Matrix = [0.001, 0, 0, 0.001, 0, 0];

@@ -36,6 +36,7 @@ import {
 } from '@shiba/core';
 import { fontCategory, type FontChoices, type FontPair } from '../pdf/fonts';
 import type { PdfTextFont } from '../pdf/ir';
+import { PptxImportError } from './errors';
 import { allText, child, children, intAttr, parseXml, path, type XmlElement } from '../xml';
 
 /**
@@ -76,18 +77,6 @@ export interface PptxImportResult {
   document: DocumentData;
   assets: Asset[];
   report: PptxImportReport;
-}
-
-/** invalid：不是 PPTX；empty：没有幻灯片；encrypted：有密码；tooLarge：解压出来太大 */
-export type PptxImportErrorReason = 'invalid' | 'empty' | 'encrypted' | 'tooLarge';
-
-export class PptxImportError extends Error {
-  constructor(
-    readonly reason: PptxImportErrorReason,
-    detail = '',
-  ) {
-    super(detail || reason);
-  }
 }
 
 export interface PptxImportOptions {
