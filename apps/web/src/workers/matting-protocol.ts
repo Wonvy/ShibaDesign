@@ -10,6 +10,8 @@ export interface MattingRequest {
   /** 蒙版大小 */
   width: number;
   height: number;
+  /** 蒙版大小的原图（不预乘的 RGBA），边缘细化用（core 的 refineMatte）；没有时不细化 */
+  guide?: Uint8Array;
   modelUrl: string;
 }
 
@@ -17,5 +19,5 @@ export type MattingStage = 'download' | 'prepare' | 'run';
 
 export type MattingMessage =
   | { id: number; type: 'progress'; stage: MattingStage; loaded?: number; total?: number }
-  | { id: number; type: 'done'; alpha: Uint8Array; milliseconds: number }
+  | { id: number; type: 'done'; alpha: Uint8Array; milliseconds: number; refineMilliseconds: number }
   | { id: number; type: 'error'; reason: 'modelMissing' | 'failed'; message: string };

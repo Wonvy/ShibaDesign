@@ -171,7 +171,7 @@ function exifOrientation(view: DataView, start: number, end: number): number | n
  * 把 JPEG 原样放进 PDF。只处理灰度和 RGB、方向正常的：
  * CMYK 的 JPEG 各家软件存法不一致，带旋转方向的 PDF 阅读器不认，这两种返回 null，由调用方解码后再放。
  */
-export function writeJpeg(writer: PdfWriter, bytes: Uint8Array): PdfRef | null {
+export function writeJpeg(writer: PdfWriter, bytes: Uint8Array, smask?: PdfRef): PdfRef | null {
   const info = jpegInfo(bytes);
   if (!info || info.orientation !== 1 || (info.components !== 1 && info.components !== 3)) return null;
   if (info.width < 1 || info.height < 1) return null;
@@ -185,8 +185,28 @@ export function writeJpeg(writer: PdfWriter, bytes: Uint8Array): PdfRef | null {
       BitsPerComponent: 8,
       Filter: pdfName('DCTDecode'),
       Interpolate: true,
+      ...(smask ? { SMask: smask } : {}),
     },
     bytes,
     { compress: false },
+  );
+}
+
+/**
+ * 一张单独的透明度（软蒙版，SMask）：去背景的蒙版配原样放的 JPEG 用。大小可以和图片不一样，
+ * 阅读器把它拉伸到图片上（和画布上一样按线性插值）
+ */
+export function writeAlphaMask(writer: PdfWriter, alpha: Uint8Array, width: number, height: number): PdfRef {
+  return writer.stream(
+    {
+      Type: pdfName('XObject'),
+      Subtype: pdfName('Image'),
+      Width: width,
+      Height: height,
+      ColorSpace: pdfName('DeviceGray'),
+      BitsPerComponent: 8,
+      Interpolate: true,
+    },
+    alpha,
   );
 }

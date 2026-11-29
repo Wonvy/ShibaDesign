@@ -4,10 +4,12 @@ import { App } from './App';
 import { initI18n } from './i18n';
 import { registerBuiltinDockPanels } from './dock/panels';
 import { registerBuiltinPanels } from './panels';
+import { registerOffline } from './offline';
 import { initTheme } from './theme';
 import './styles.css';
 
 initTheme();
+registerOffline();
 registerBuiltinPanels();
 registerBuiltinDockPanels();
 

@@ -465,14 +465,18 @@
       "erase": "Erase",
       "restore": "Restore",
       "size": "Brush size",
-      "brushHint": "Paint over the image. Hold Alt to switch temporarily, press X to toggle erase and restore, [ ] to resize, Esc to finish",
+      "brushHint": "Paint over the image. Hold Alt to switch temporarily, X toggles erase and restore, [ ] change the size, Esc finishes. With several images selected, the brush paints on the one under the cursor",
       "hide": "Hide mask (show original)",
       "show": "Show mask",
       "remove": "Remove mask",
       "done": "Background removed. Use “Refine mask” to erase or restore anything it missed",
       "failed": "Background removal failed: {{reason}}",
       "modelMissing": "Model file not found. In development, run npm run fetch-models first",
-      "notReady": "The image hasn't finished loading yet. Try again in a moment"
+      "notReady": "The image hasn't finished loading yet. Try again in a moment",
+      "hardness": "Hardness",
+      "opacity": "Opacity",
+      "smart": "Smart brush (only similar colors)",
+      "smartHint": "Start the stroke on the background: only pixels close to that color are erased, so you can brush right along the subject's edge. Restoring works the same way"
     },
     "image": {
       "place": "Place image",

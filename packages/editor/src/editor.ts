@@ -806,6 +806,8 @@ export class Editor {
   setMatteBrush(patch: Partial<EditorState['matteBrush']>): void {
     const next = { ...this.state.matteBrush, ...patch };
     next.size = Math.round(Math.min(MATTE_BRUSH_SIZES.max, Math.max(MATTE_BRUSH_SIZES.min, next.size)));
+    next.hardness = Math.min(1, Math.max(0, next.hardness));
+    next.opacity = Math.min(1, Math.max(0.05, next.opacity));
     this.setState({ matteBrush: next });
   }
 

@@ -12,6 +12,7 @@ import {
   decodeGlyphLibrary,
   encodeGlyphLibrary,
   gradientColorAt,
+  matteToRgba,
   rgba,
   setCharacterStyle,
   solid,
@@ -1320,5 +1321,88 @@ describe('导出 PDF：彩色表情', () => {
     expect(ops.fnArray.filter((fn) => fn === pdfjs.OPS.paintImageXObject)).toHaveLength(2);
     // 图片资源只有一个
     expect(new TextDecoder('latin1').decode(bytes).match(/\/Subtype\s*\/Image/g)).toHaveLength(1);
+  });
+});
+
+describe('导出 PDF：去过背景的 JPEG', () => {
+  /** 32 × 32 的 JPEG：横着的红到蓝的渐变（用 macOS 的 sips 从合成的 PNG 转的，Node 里的 CanvasKit 编不了 JPEG） */
+  function gradientJpeg(): Uint8Array {
+    return Uint8Array.from(
+      Buffer.from(
+        '/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQA' +
+          'AAABAAAAIKADAAQAAAABAAAAIAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmA' +
+          'CZjs+EJ+/8AAEQgAIAAgAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQE' +
+          'AAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldY' +
+          'WVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk' +
+          '5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMR' +
+          'BAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdo' +
+          'aWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz' +
+          '9PX29/j5+v/bAEMAAgICAgICAwICAwQDAwMEBQQEBAQFBwUFBQUFBwgHBwcHBwcICAgICAgICAoKCgoKCgsLCwsLDQ0NDQ0NDQ0N' +
+          'Df/bAEMBAgICAwMDBgMDBg0JBwkNDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDf/dAAQA' +
+          'Av/aAAwDAQACEQMRAD8A+VZuprNl61pTdTWbL1rm4F+yf3Bx59oy5azpeprRlrOl6mv7P4E+yfxdx59o/9D5Vm6ms2XrWlN1NZsv' +
+          'WubgX7J/cHHn2jLlrOl6mtGWs6Xqa/s/gT7J/F3Hn2j/2Q==',
+        'base64',
+      ),
+    );
+  }
+
+  it('只去了背景的 JPEG 原样放，蒙版写成软蒙版；调过色的照旧整张烤成 RGBA', async () => {
+    const env = setup();
+    const jpeg = gradientJpeg();
+    const meta = await env.assets.add(jpeg, { mime: 'image/jpeg', width: 32, height: 32 });
+    // 蒙版：左半边留下
+    const alpha = new Uint8Array(32 * 32).map((_, i) => (i % 32 < 16 ? 255 : 0));
+    const mask = await env.assets.add(encodePng(32, 32, matteToRgba(alpha), 4), {
+      mime: 'image/png',
+      width: 32,
+      height: 32,
+    });
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 20, 20],
+        size: [100, 100],
+        fill: { type: 'image', assetId: meta.id, fit: 'cover', matte: { assetId: mask.id } },
+        stroke: null,
+        cornerRadius: 0,
+      }),
+    );
+    const { bytes } = await exportAndOpen(env);
+    const text = new TextDecoder('latin1').decode(bytes);
+    // JPEG 原样在里面，带着一张软蒙版
+    expect(text).toContain('/DCTDecode');
+    expect(text.indexOf(new TextDecoder('latin1').decode(jpeg.subarray(0, 200)))).toBeGreaterThan(0);
+    expect(text).toMatch(/\/SMask \d+ 0 R/);
+    // 读回来是一张图片填充的矩形
+    const { items } = await reimport(bytes);
+    expect(items[0]).toMatchObject({ type: 'rect', fill: { type: 'image' } });
+
+    // 调过色的：整张烤成 RGBA（没有 DCTDecode）
+    const other = setup();
+    const meta2 = await other.assets.add(jpeg, { mime: 'image/jpeg', width: 32, height: 32 });
+    const mask2 = await other.assets.add(encodePng(32, 32, matteToRgba(alpha), 4), {
+      mime: 'image/png',
+      width: 32,
+      height: 32,
+    });
+    other.add(
+      createNode('rect', {
+        ...other.on(),
+        transform: [1, 0, 0, 1, 20, 20],
+        size: [100, 100],
+        fill: {
+          type: 'image',
+          assetId: meta2.id,
+          fit: 'cover',
+          matte: { assetId: mask2.id },
+          adjust: { brightness: 10, contrast: 0, saturation: 0, temperature: 0, tint: 0, hue: 0, blur: 0 },
+        },
+        stroke: null,
+        cornerRadius: 0,
+      }),
+    );
+    const baked = await exportAndOpen(other);
+    expect(new TextDecoder('latin1').decode(baked.bytes)).not.toContain('/DCTDecode');
+    // 文件大小的差别要真的照片才看得出（32 × 32 的渐变烤成 RGBA 压缩后反而更小），在浏览器里拿照片量过
   });
 });

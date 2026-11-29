@@ -122,6 +122,17 @@ export class ImageCache {
     else this.overrides.delete(assetId);
   }
 
+  /**
+   * 放掉一张解码好的图（资源还在，下次用到时再解码）。修蒙版的画笔每一笔换一张新的蒙版，换下来的那张不再显示，
+   * 2048 见方的蒙版解码后 16 MB，一直留着的话画几十笔就是几百兆
+   */
+  release(assetId: string): void {
+    this.images.get(assetId)?.delete();
+    this.images.delete(assetId);
+    this.originals.get(assetId)?.delete();
+    this.originals.delete(assetId);
+  }
+
   /** 放掉导出时解出来的原图 */
   releaseOriginals(): void {
     for (const image of this.originals.values()) image.delete();

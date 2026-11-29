@@ -15,7 +15,7 @@ import {
   type ImageSection,
   type SceneNode,
 } from '@shiba/core';
-import { MATTE_BRUSH_SIZES, hasCopiedImageAdjustments, type Editor } from '@shiba/editor';
+import { MATTE_BRUSH_SIZES, hasCopiedImageAdjustments, hasMatteBrushTarget, type Editor } from '@shiba/editor';
 import { pickFiles } from '../files';
 import { mattingStatus, removeBackground, startManualMatte, subscribeMatting } from '../matting';
 import { IconButton, NumberField } from '../ui/controls';
@@ -395,7 +395,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
 
 /**
  * 去背景：用模型认出主体、生成蒙版（原图不动），可以隐藏蒙版看原图、用画笔擦掉或补回、去掉蒙版。
- * 模型在 Worker 里跑，见 matting.ts；画笔是编辑器的 matte-brush 工具。多选时一起去背景，画笔只修一张
+ * 模型在 Worker 里跑，见 matting.ts；画笔是编辑器的 matte-brush 工具。多选时一起去背景，画笔画在下笔处的那一张上
  */
 function MatteSection(props: {
   editor: Editor;
@@ -410,7 +410,9 @@ function MatteSection(props: {
   const brush = useEditorState((s) => s.matteBrush);
   const single = nodes.length === 1 ? nodes[0]! : null;
   const matte = first.matte;
-  const brushing = tool === 'matte-brush' && single !== null;
+  const brushing = tool === 'matte-brush';
+  // 修蒙版：选了一张（没有蒙版时先配一张全部留下的），或者选了好几张、其中有能修的
+  const canBrush = single !== null || hasMatteBrushTarget(editor);
   const ids = nodes.map((n) => n.id);
 
   const busyLabel =
@@ -459,12 +461,18 @@ function MatteSection(props: {
         >
           {status.busy ? busyLabel : matte ? t('matte.rerun') : t('matte.run')}
         </button>
-        {single && (
+        {canBrush && (
           <button
             type="button"
             className={`text-btn text-btn-small${brushing ? ' is-primary' : ''}`}
             disabled={status.busy}
-            onClick={() => (brushing ? editor.setTool('select') : void startManualMatte(editor, single.id))}
+            onClick={() =>
+              brushing
+                ? editor.setTool('select')
+                : single
+                  ? void startManualMatte(editor, single.id)
+                  : editor.setTool('matte-brush')
+            }
           >
             {brushing ? t('matte.brushDone') : matte ? t('matte.brush') : t('matte.manual')}
           </button>
@@ -480,7 +488,7 @@ function MatteSection(props: {
           </IconButton>
         )}
       </div>
-      {brushing && matte && !matte.hidden && (
+      {brushing && hasMatteBrushTarget(editor) && (
         <>
           <div className="appearance matte-brush">
             <div className="prop-row">
@@ -511,6 +519,32 @@ function MatteSection(props: {
               onChange={(size) => editor.setMatteBrush({ size })}
               onCommit={() => undefined}
             />
+            <SliderRow
+              label={t('matte.hardness')}
+              value={Math.round(brush.hardness * 100)}
+              min={0}
+              max={100}
+              fallback={80}
+              onChange={(value) => editor.setMatteBrush({ hardness: value / 100 })}
+              onCommit={() => undefined}
+            />
+            <SliderRow
+              label={t('matte.opacity')}
+              value={Math.round(brush.opacity * 100)}
+              min={5}
+              max={100}
+              fallback={100}
+              onChange={(value) => editor.setMatteBrush({ opacity: value / 100 })}
+              onCommit={() => undefined}
+            />
+            <label className="check-row" title={t('matte.smartHint')}>
+              <input
+                type="checkbox"
+                checked={brush.smart}
+                onChange={(event) => editor.setMatteBrush({ smart: event.target.checked })}
+              />
+              {t('matte.smart')}
+            </label>
           </div>
           <p className="panel-hint">{t('matte.brushHint')}</p>
         </>

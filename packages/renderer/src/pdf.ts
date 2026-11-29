@@ -46,6 +46,7 @@ import {
   pdfDate,
   pdfName,
   pdfText,
+  writeAlphaMask,
   writeJpeg,
   writeRgbaImage,
   type PdfDict,
@@ -167,6 +168,8 @@ class PdfExporter {
   private readonly shadings: Record<string, PdfRef> = {};
   private readonly stateNames = new Map<string, string>();
   private readonly imageNames = new Map<string, string>();
+  /** 写过的软蒙版：蒙版资源 id → 引用 */
+  private readonly alphaMasks = new Map<string, PdfRef>();
   /** 字体文件 → 嵌入的字体 */
   private readonly embedded = new Map<string, { name: string; ref: PdfRef; font: EmbeddedFont }>();
   /** 字形库 → 用它的字形做的 Type3 字体（一个字体只能放 256 个字形，所以可能有好几个） */
@@ -803,10 +806,13 @@ class PdfExporter {
     if (cached) return { name: cached, width, height, pad: plan.pad };
 
     let ref: PdfRef | null = null;
-    const raw = !plan.matrix && !plan.look && plan.sigma === 0 && !plan.matte;
-    if (raw && this.c.assets.meta(fill.assetId)?.mime === 'image/jpeg') {
+    // 没调过色、没模糊、没锐化的 JPEG 原样放；只去了背景的也原样放，蒙版另外写成软蒙版（SMask），
+    // 比整张烤成 RGBA 小得多（512 × 512 的鹦鹉：烤成 RGBA 446 KB，原样放加蒙版约一百 KB）
+    const untouched = !plan.matrix && !plan.look && plan.sigma === 0;
+    if (untouched && this.c.assets.meta(fill.assetId)?.mime === 'image/jpeg') {
       const bytes = this.c.assets.get(fill.assetId);
-      if (bytes) ref = writeJpeg(this.writer, bytes);
+      const smask = plan.matte ? this.alphaMask(plan.matte) : undefined;
+      if (bytes && smask !== null) ref = writeJpeg(this.writer, bytes, smask);
     }
     if (!ref) {
       const cube = fill.lut ? this.c.images.lut(fill.lut.assetId) : null;
@@ -828,6 +834,30 @@ class PdfExporter {
     this.imageNames.set(plan.key, name);
     this.xobjects[name] = ref;
     return { name, width, height, pad: plan.pad };
+  }
+
+  /** 去背景的蒙版写成软蒙版（只要它的透明度）；同一张蒙版只写一次。蒙版还没解码好时是 null */
+  private alphaMask(matteId: string): PdfRef | null {
+    const cached = this.alphaMasks.get(matteId);
+    if (cached) return cached;
+    const { ck } = this.c;
+    const matte = this.c.images.get(matteId);
+    if (!matte) return null;
+    const width = matte.width();
+    const height = matte.height();
+    const pixels = matte.readPixels(0, 0, {
+      width,
+      height,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    });
+    if (!pixels) return null;
+    const alpha = new Uint8Array(width * height);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = (pixels as Uint8Array)[i * 4 + 3]!;
+    const ref = writeAlphaMask(this.writer, alpha, width, height);
+    this.alphaMasks.set(matteId, ref);
+    return ref;
   }
 
   /** 画成图片放进去 */

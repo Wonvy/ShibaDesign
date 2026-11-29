@@ -56,8 +56,19 @@ function pdfjsAssets(): Plugin {
   };
 }
 
+/**
+ * 跨源隔离：页面有了 SharedArrayBuffer，去背景的模型才能多线程跑（见 workers/matting.worker.ts）。
+ * 代价是页面里的跨源资源都要明确允许被嵌入（CORP / CORS）；我们的字体、脚本、模型都是同源的，演讲者视图这类弹窗
+ * 是同源的 about:blank，不受影响。部署时静态服务器也要加上这两个响应头，不加时照常能用，只是去背景回到单线程
+ */
+const ISOLATION_HEADERS = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
 export default defineConfig({
   plugins: [react(), pdfjsAssets()],
-  server: { port: 5173, strictPort: true },
+  server: { port: 5173, strictPort: true, headers: ISOLATION_HEADERS },
+  preview: { headers: ISOLATION_HEADERS },
   optimizeDeps: { include: ['canvaskit-wasm'] },
 });

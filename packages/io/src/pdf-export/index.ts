@@ -14,4 +14,4 @@ export {
 } from './objects';
 export { ContentStream } from './content';
 export { EmbeddedFont, OutlineFont, TYPE3_CAPACITY, subsetTag, type OutlineGlyph } from './fonts';
-export { jpegInfo, writeJpeg, writeRgbaImage, type JpegInfo, type RgbaImage } from './images';
+export { jpegInfo, writeAlphaMask, writeJpeg, writeRgbaImage, type JpegInfo, type RgbaImage } from './images';

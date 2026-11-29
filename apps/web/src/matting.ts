@@ -3,7 +3,7 @@ import type { Editor } from '@shiba/editor';
 import type { Image } from 'canvaskit-wasm';
 import { i18n } from './i18n';
 import { toast } from './ui/toast';
-import { MODEL_SIDE, type MattingMessage, type MattingStage } from './workers/matting-protocol';
+import { MODEL_SIDE, type MattingMessage, type MattingRequest, type MattingStage } from './workers/matting-protocol';
 
 /**
  * 去背景（"日常编辑和修图"里的抠图）：用 ISNet 模型认出图片的主体，生成一张蒙版（ImageFill.matte），原图不动。
@@ -47,7 +47,10 @@ let worker: Worker | null = null;
 let nextId = 1;
 const waiting = new Map<
   number,
-  { resolve: (result: { alpha: Uint8Array; milliseconds: number }) => void; reject: (error: MattingError) => void }
+  {
+    resolve: (result: { alpha: Uint8Array; milliseconds: number; refineMilliseconds: number }) => void;
+    reject: (error: MattingError) => void;
+  }
 >();
 
 class MattingError extends Error {
@@ -72,7 +75,7 @@ function startWorker(): Worker {
       return;
     }
     waiting.delete(message.id);
-    if (message.type === 'done') pending.resolve({ alpha: message.alpha, milliseconds: message.milliseconds });
+    if (message.type === 'done') pending.resolve(message);
     else pending.reject(new MattingError(message.reason, message.message));
   };
   // Worker 整个出错（比如内存不够）：等着的全部失败，下次重新启动
@@ -87,23 +90,28 @@ function startWorker(): Worker {
 
 function inferMatte(
   pixels: Uint8Array,
+  guide: Uint8Array | null,
   width: number,
   height: number,
-): Promise<{ alpha: Uint8Array; milliseconds: number }> {
+): Promise<{ alpha: Uint8Array; milliseconds: number; refineMilliseconds: number }> {
   return new Promise((resolve, reject) => {
     const id = nextId++;
     waiting.set(id, { resolve, reject });
     worker ??= startWorker();
-    worker.postMessage({ id, pixels, width, height, modelUrl: MODEL_URL }, [pixels.buffer]);
+    const request: MattingRequest = { id, pixels, width, height, modelUrl: MODEL_URL, ...(guide ? { guide } : {}) };
+    worker.postMessage(request, guide ? [pixels.buffer, guide.buffer] : [pixels.buffer]);
   });
 }
 
 // ───────────── 准备输入、存结果 ─────────────
 
-/** 把图片拉伸成模型要的 MODEL_SIDE × MODEL_SIDE（不保持宽高比，和模型训练时一样），读出不预乘的 RGBA */
-function modelInput(editor: Editor, image: Image): Uint8Array | null {
+/**
+ * 把图片拉伸成 width × height（不保持宽高比），读出不预乘的 RGBA。
+ * 模型的输入是 MODEL_SIDE × MODEL_SIDE（和模型训练时一样）；边缘细化用的原图是蒙版大小
+ */
+function resized(editor: Editor, image: Image, width: number, height: number): Uint8Array | null {
   const { ck } = editor;
-  const surface = ck.MakeSurface(MODEL_SIDE, MODEL_SIDE);
+  const surface = ck.MakeSurface(width, height);
   if (!surface) return null;
   const canvas = surface.getCanvas();
   canvas.clear(ck.TRANSPARENT);
@@ -113,16 +121,16 @@ function modelInput(editor: Editor, image: Image): Uint8Array | null {
     ck.TileMode.Clamp,
     ck.FilterMode.Linear,
     ck.MipmapMode.Linear,
-    [MODEL_SIDE / image.width(), 0, 0, 0, MODEL_SIDE / image.height(), 0, 0, 0, 1],
+    [width / image.width(), 0, 0, 0, height / image.height(), 0, 0, 0, 1],
   );
   paint.setShader(shader);
-  canvas.drawRect(ck.LTRBRect(0, 0, MODEL_SIDE, MODEL_SIDE), paint);
+  canvas.drawRect(ck.LTRBRect(0, 0, width, height), paint);
   paint.delete();
   shader.delete();
   const snapshot = surface.makeImageSnapshot();
   const pixels = snapshot.readPixels(0, 0, {
-    width: MODEL_SIDE,
-    height: MODEL_SIDE,
+    width,
+    height,
     colorType: ck.ColorType.RGBA_8888,
     alphaType: ck.AlphaType.Unpremul,
     colorSpace: ck.ColorSpace.SRGB,
@@ -167,11 +175,14 @@ async function matteFor(editor: Editor, assetId: string): Promise<string> {
   const image = editor.images.get(assetId);
   const meta = editor.assets.meta(assetId);
   if (!image || !meta) throw new MattingError('failed', t('matte.notReady'));
-  const pixels = modelInput(editor, image);
+  const pixels = resized(editor, image, MODEL_SIDE, MODEL_SIDE);
   if (!pixels) throw new MattingError('failed', 'no surface');
   const size = matteSize(meta.width, meta.height);
-  const { alpha, milliseconds } = await inferMatte(pixels, size.width, size.height);
-  console.info(`[shiba] 去背景：${meta.width} × ${meta.height}，模型跑了 ${milliseconds} 毫秒`);
+  const guide = resized(editor, image, size.width, size.height);
+  const { alpha, milliseconds, refineMilliseconds } = await inferMatte(pixels, guide, size.width, size.height);
+  console.info(
+    `[shiba] 去背景：${meta.width} × ${meta.height}，模型跑了 ${milliseconds} 毫秒，边缘细化 ${refineMilliseconds} 毫秒`,
+  );
   const png = encodeMatte(editor, alpha, size.width, size.height);
   if (!png) throw new MattingError('failed', 'encode');
   const matte = await editor.assets.add(png, { mime: 'image/png', ...size });

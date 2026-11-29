@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 import * as ort from 'onnxruntime-web/wasm';
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
-import { matteFromScores } from '@shiba/core';
+import glueUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
+import { matteFromScores, refineMatte } from '@shiba/core';
 import { MODEL_SIDE, type MattingMessage, type MattingRequest } from './matting-protocol';
 
 /**
@@ -12,7 +13,9 @@ import { MODEL_SIDE, type MattingMessage, type MattingRequest } from './matting-
  * - 用 WASM（CPU）跑。试过 WebGPU：onnxruntime-web 1.31.1 的 WebGPU 版 MaxPool 不支持 ceil_mode，ISNet 正好用到，
  *   跑的时候报错，所以不用它（也省得多下载 15 MB 的 WebGPU 版运行时）
  * - 主线程把图片缩放成 1024 × 1024 的 RGBA 传过来，这里按模型的要求归一化：(像素 − 128) ÷ 256，排成 [1, 3, 1024, 1024]
- * - 模型输出 [1, 1, 1024, 1024]（越大越像前景，模型还有 11 个辅助输出，只取主输出），拉伸、缩放成蒙版大小，回传 0–255 的透明度
+ * - 模型输出 [1, 1, 1024, 1024]（越大越像前景，模型还有 11 个辅助输出，只取主输出），拉伸、缩放成蒙版大小，
+ *   再按原图的颜色细化软边（core 的 refineMatte），回传 0–255 的透明度
+ * - 页面跨源隔离（有 SharedArrayBuffer）时开多线程，最多 8 个
  */
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -59,9 +62,12 @@ async function loadModel(url: string, report: (loaded: number, total: number) =>
 }
 
 async function createSession(bytes: Uint8Array): Promise<ort.InferenceSession> {
-  ort.env.wasm.wasmPaths = { wasm: wasmUrl };
+  // 运行时的 JS 胶水也单独给一个文件：多线程时每个线程是一个 Worker，从这个文件启动。不给的话打包后的胶水在这个 Worker
+  // 的脚本里，线程会把整个去背景的 Worker 再启动一遍，模型永远准备不好（开发服务器里不打包，看不出来）
+  ort.env.wasm.wasmPaths = { wasm: wasmUrl, mjs: glueUrl };
   // 多线程要 SharedArrayBuffer，只有跨源隔离的页面才有；没有时用单线程
-  ort.env.wasm.numThreads = scope.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  // 512 × 512 的鹦鹉：单线程 6 秒左右，4 个线程 1.9 秒，8 个线程 1.5 秒（10 核的 Mac）
+  ort.env.wasm.numThreads = scope.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 1) : 1;
   return ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
 }
 
@@ -101,8 +107,12 @@ async function run(request: MattingRequest): Promise<MattingMessage> {
   } finally {
     input.dispose();
   }
-  const alpha = matteFromScores(scores, MODEL_SIDE, request.width, request.height);
-  return { id, type: 'done', alpha, milliseconds: Math.round(performance.now() - started) };
+  const raw = matteFromScores(scores, MODEL_SIDE, request.width, request.height);
+  const milliseconds = Math.round(performance.now() - started);
+  // 边缘细化：按原图的颜色把软边那一圈重新算一遍
+  const refineStarted = performance.now();
+  const alpha = request.guide ? refineMatte(raw, request.guide, request.width, request.height) : raw;
+  return { id, type: 'done', alpha, milliseconds, refineMilliseconds: Math.round(performance.now() - refineStarted) };
 }
 
 scope.onmessage = async (event: MessageEvent<MattingRequest>) => {

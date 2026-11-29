@@ -61,6 +61,16 @@ export class AssetStore {
     return [...this.items.values()];
   }
 
+  /**
+   * 去掉几个资源（只去掉调用方确定没人再用的：比如修蒙版的画笔自己存的、文档和撤销历史里都不再引用的中间结果）。
+   * 资源只增不改，去掉了的 id 不会再被别的内容用上（内容相同的会算出同一个 id，再加进来就又有了）
+   */
+  remove(ids: Iterable<string>): void {
+    let changed = false;
+    for (const id of ids) changed = this.items.delete(id) || changed;
+    if (changed) for (const listener of [...this.listeners]) listener();
+  }
+
   /** 整体替换，打开另一个文件时用 */
   replaceAll(assets: readonly Asset[]): void {
     this.items = new Map(assets.map((a) => [a.meta.id, a]));

@@ -214,6 +214,8 @@ interface ImageData {
   width: number;
   height: number;
   pad: number;
+  /** 去背景的蒙版（PNG 的地址）：原图原样放、用 <mask> 遮。省略表示不用遮（烤好了或者没有蒙版） */
+  mask?: string;
 }
 
 class SvgExporter {
@@ -902,6 +904,21 @@ class SvgExporter {
     if (!id) {
       id = this.id('i');
       this.imageIds.set(key, id);
+      let mask: string | null = null;
+      if (data.mask) {
+        // 蒙版拉伸到图片大小，按亮度遮（白色乘上透明度就是蒙版）
+        mask = this.id('m');
+        this.defs.push(
+          svgEl('mask', { id: mask, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: data.width, height: data.height }, [
+            svgEl('image', {
+              width: data.width,
+              height: data.height,
+              preserveAspectRatio: 'none',
+              'xlink:href': data.mask,
+            }),
+          ]),
+        );
+      }
       this.defs.push(
         svgEl('image', {
           id,
@@ -909,6 +926,7 @@ class SvgExporter {
           height: data.height,
           preserveAspectRatio: 'none',
           'xlink:href': data.href,
+          ...(mask ? { mask: `url(#${mask})` } : {}),
         }),
       );
     }
@@ -924,14 +942,24 @@ class SvgExporter {
     const plan = bakePlan(fill, image, scale);
     if (this.imageData.has(plan.key)) return this.imageData.get(plan.key)!;
     let data: ImageData | null = null;
-    if (!plan.matrix && !plan.look && plan.sigma === 0 && !plan.matte) {
+    if (!plan.matrix && !plan.look && plan.sigma === 0) {
       const mime = this.context.assets.meta(fill.assetId)?.mime;
       const bytes = this.context.assets.get(fill.assetId);
       const info = mime === 'image/jpeg' && bytes ? jpegInfo(bytes) : null;
       const usable =
         mime === 'image/png' ||
         (info !== null && info.orientation === 1 && (info.components === 1 || info.components === 3));
-      if (bytes && usable) data = { href: dataUrl(mime!, bytes), width: image.width(), height: image.height(), pad: 0 };
+      // 只去了背景的也原样放，蒙版（白色、透明度是蒙版的 PNG）用 <mask> 遮，比整张烤成 PNG 小得多
+      const matte = plan.matte ? this.context.assets.get(plan.matte) : null;
+      if (bytes && usable && (!plan.matte || matte)) {
+        data = {
+          href: dataUrl(mime!, bytes),
+          width: image.width(),
+          height: image.height(),
+          pad: 0,
+          ...(matte ? { mask: dataUrl('image/png', matte) } : {}),
+        };
+      }
     }
     if (!data) {
       const cube = fill.lut ? this.context.images.lut(fill.lut.assetId) : null;

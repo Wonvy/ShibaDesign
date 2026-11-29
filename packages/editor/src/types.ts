@@ -43,13 +43,19 @@ export interface EditorState {
   pencilTolerance: number;
 }
 
-/** 修蒙版的画笔：擦掉（去掉更多）还是补回，笔刷直径（屏幕像素） */
+/** 修蒙版的画笔：擦掉（去掉更多）还是补回，笔刷直径（屏幕像素），硬度、不透明度（0 到 1），是不是智能画笔 */
 export interface MatteBrush {
   mode: 'erase' | 'restore';
   size: number;
+  /** 1 是硬边，0 是从中心就开始变软 */
+  hardness: number;
+  /** 一笔最多改多少（来回涂也不超过） */
+  opacity: number;
+  /** 只改和下笔处颜色相近的像素（贴着主体的边擦背景） */
+  smart: boolean;
 }
 
-export const DEFAULT_MATTE_BRUSH: MatteBrush = { mode: 'erase', size: 40 };
+export const DEFAULT_MATTE_BRUSH: MatteBrush = { mode: 'erase', size: 40, hardness: 0.8, opacity: 1, smart: false };
 
 /** 笔刷直径的范围，屏幕像素 */
 export const MATTE_BRUSH_SIZES = { min: 2, max: 500 } as const;

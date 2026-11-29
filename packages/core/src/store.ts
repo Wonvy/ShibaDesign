@@ -328,6 +328,18 @@ export class DocStore {
     return this.undoStack.length > 0;
   }
 
+  /** 撤销、重做历史里记着的节点（每一步改之前、改之后的样子）。看某个资源还有没有可能被撤销回来时用 */
+  *historyNodes(): Iterable<SceneNode> {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const entry of stack) {
+        for (const patch of entry.patches.values()) {
+          if (patch.before) yield patch.before;
+          if (patch.after) yield patch.after;
+        }
+      }
+    }
+  }
+
   /** 撤销会撤掉的那一步的名字（事务的 label，比如 'move'）；没有可撤销的时为 null */
   get undoLabel(): string | null {
     return this.undoStack.at(-1)?.label ?? null;

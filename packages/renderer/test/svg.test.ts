@@ -439,37 +439,43 @@ describe('导出 SVG', () => {
     expect(groups).toEqual([`url(#${clip!.id})`, `url(#${masks[0]!.id})`, `url(#${masks[1]!.id})`]);
   });
 
-  it('去过背景的图片把蒙版烤进 PNG，隐藏蒙版时原样放', async () => {
+  it('只去了背景的图片原样放、用 <mask> 遮（蒙版也原样放），隐藏蒙版时不遮；调过色的照旧把蒙版烤进 PNG', async () => {
     const env = setup();
     const raw = checkerPng();
     const meta = await env.assets.add(raw, { mime: 'image/png', width: 2, height: 2 });
-    const mask = await env.assets.add(encodePng(2, 2, matteToRgba(new Uint8Array([255, 0, 0, 255])), 4), {
-      mime: 'image/png',
-      width: 2,
-      height: 2,
-    });
-    for (const [x, hidden] of [
-      [20, false],
-      [140, true],
+    const maskPng = encodePng(2, 2, matteToRgba(new Uint8Array([255, 0, 0, 255])), 4);
+    const mask = await env.assets.add(maskPng, { mime: 'image/png', width: 2, height: 2 });
+    const gray = { brightness: 0, contrast: 0, saturation: -100, temperature: 0, tint: 0, hue: 0, blur: 0 };
+    for (const [x, hidden, adjust] of [
+      [20, false, undefined],
+      [140, true, undefined],
+      [260, false, gray],
     ] as const) {
       env.add(
         createNode('rect', {
           ...env.on(),
           transform: [1, 0, 0, 1, x, 20],
           size: [100, 100],
-          fill: { type: 'image', assetId: meta.id, fit: 'cover', matte: { assetId: mask.id, hidden } },
+          fill: { type: 'image', assetId: meta.id, fit: 'cover', matte: { assetId: mask.id, hidden }, adjust },
           stroke: null,
           cornerRadius: 0,
         }),
       );
     }
     const svg = await exportBoard(env);
-    const images = elements(svg, 'image');
-    expect(images).toHaveLength(2);
-    const hrefs = images.map((i) => i['xlink:href']!);
     const rawHref = `data:image/png;base64,${Buffer.from(raw).toString('base64')}`;
-    expect(hrefs).toContain(rawHref);
-    const baked = hrefs.find((h) => h !== rawHref)!;
+    const maskHref = `data:image/png;base64,${Buffer.from(maskPng).toString('base64')}`;
+    const images = elements(svg, 'image');
+    // 原图两份（遮的、不遮的），蒙版一份，调过色烤好的一份
+    expect(images.filter((i) => i['xlink:href'] === rawHref)).toHaveLength(2);
+    const masked = images.find((i) => i['xlink:href'] === rawHref && i.mask)!;
+    const maskId = /url\(#(.+)\)/.exec(masked.mask!)![1]!;
+    const maskEl = elements(svg, 'mask').find((m) => m.id === maskId)!;
+    expect(maskEl).toMatchObject({ maskUnits: 'userSpaceOnUse', width: '2', height: '2' });
+    expect(images.filter((i) => i['xlink:href'] === maskHref)).toHaveLength(1);
+    expect(images.find((i) => i['xlink:href'] === rawHref && !i.mask)).toBeDefined();
+    // 调过色的：蒙版烤进像素
+    const baked = images.find((i) => i['xlink:href'] !== rawHref && i['xlink:href'] !== maskHref)!['xlink:href']!;
     const decoded = ck.MakeImageFromEncoded(Buffer.from(baked.split(',')[1]!, 'base64'))!;
     const pixels = decoded.readPixels(0, 0, {
       width: 2,
@@ -479,9 +485,8 @@ describe('导出 SVG', () => {
       colorSpace: ck.ColorSpace.SRGB,
     }) as Uint8Array;
     decoded.delete();
-    // 左上（红）、右下（白）留下，右上（绿）、左下（蓝）去掉
+    // 左上、右下留下，右上、左下去掉
     expect([pixels[3], pixels[7], pixels[11], pixels[15]]).toEqual([255, 0, 0, 255]);
-    expect([...pixels.slice(0, 3)]).toEqual([255, 0, 0]);
   });
 
   it('图片放在 defs 里，用 use 摆进形状，按形状裁剪；同一张图只放一份，调过色的另放一份', async () => {
