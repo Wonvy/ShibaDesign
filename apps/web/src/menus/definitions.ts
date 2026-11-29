@@ -745,6 +745,9 @@ export function registerBuiltinMenus(): void {
     'separator',
     cmd('present.play'),
     cmd('present.playFromStart'),
+    cmd('present.loop', undefined, {
+      checked: () => ctx.editor.store.root.type === 'page' && ctx.editor.store.root.loop === true,
+    }),
   ]);
 
   registerMenu('dock.tab', (ctx) => {

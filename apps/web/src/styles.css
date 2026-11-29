@@ -927,7 +927,9 @@ button {
 
 .anim-step {
   flex: none;
-  width: 14px;
+  /* 每段单击一次的文本动画写成"2–4"，比一个数字宽，不折行 */
+  min-width: 14px;
+  white-space: nowrap;
   text-align: right;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -957,6 +959,11 @@ button {
   width: 10px;
   height: 3px;
   border-radius: 2px;
+}
+
+/* 动画设置里单独一行的勾选框（每段单击一次） */
+.anim-check {
+  grid-column: 1 / -1;
 }
 
 .anim-hint {
@@ -994,6 +1001,10 @@ button {
 /* 幻灯片面板的自动翻页：勾选框和秒数在一行 */
 .slide-advance {
   margin-top: 8px;
+}
+
+.slide-loop {
+  margin-top: 10px;
 }
 
 .advance-check {

@@ -1,7 +1,7 @@
 import { RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { animationStep, type NodeId } from '@shiba/core';
+import { animationClicks, animationStep, textSegments, type NodeId, type SlideAnimation } from '@shiba/core';
 import { slideLayerOf, type Editor } from '@shiba/editor';
 import { runPlayer, settlePlayer, type PlayerHandle } from '@shiba/player';
 import { useEditor } from '../editor/context';
@@ -30,14 +30,26 @@ export function openAnimationPreview(slideId: NodeId, animationId: string): void
   publish({ slideId, animationId });
 }
 
-/** 这条动画在播放器里是第几步；排不进去（对象不在这一页、看不见）时 null */
+/** 一条动画占几次单击：按段落、每段单击一次的文本动画占段数次，见 core 的 animationClicks */
+export function clicksOf(editor: Editor, animation: SlideAnimation): number {
+  const target = editor.store.get(animation.target);
+  const paragraphs = target?.type === 'text' ? textSegments(target.text, 'paragraph').length : 0;
+  return animationClicks(animation, paragraphs);
+}
+
+/** 这条动画在播放器里从第几步开始；排不进去（对象不在这一页、看不见）时 null */
 export function previewStep(editor: Editor, slideId: NodeId, animationId: string): number | null {
   const slide = editor.store.get(slideId);
   if (slide?.type !== 'artboard') return null;
-  return animationStep(slide.deck?.animations ?? [], animationId, (animation) => {
-    const target = editor.store.get(animation.target);
-    return !!target && target.visible && slideLayerOf(editor.store, animation.target)?.layer.id === animation.target;
-  });
+  return animationStep(
+    slide.deck?.animations ?? [],
+    animationId,
+    (animation) => {
+      const target = editor.store.get(animation.target);
+      return !!target && target.visible && slideLayerOf(editor.store, animation.target)?.layer.id === animation.target;
+    },
+    (animation) => clicksOf(editor, animation),
+  );
 }
 
 /** 挂在 App 里：有预览请求时显示预览框 */

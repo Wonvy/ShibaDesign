@@ -162,6 +162,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'dock.toggleHidden': 'menu.hideUi',
   'present.play': 'present.play',
   'present.playFromStart': 'menu.playFromStart',
+  'present.loop': 'present.loop',
   'help.commandPalette': 'menu.commandPalette',
   'help.shortcuts': 'menu.shortcuts',
 };

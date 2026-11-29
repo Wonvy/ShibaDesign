@@ -94,3 +94,20 @@ describe('自动翻页', () => {
     expect(s.store.undoLabel).toBe(label);
   });
 });
+
+describe('循环播放', () => {
+  it('切换、指定开关都是一步撤销，没变时不多一步', () => {
+    const s = scene(ck, []);
+    const loop = () => (s.store.root as { loop?: boolean }).loop;
+    s.editor.commands.run('present.loop');
+    expect(loop()).toBe(true);
+    s.editor.commands.run('present.loop', { loop: true });
+    expect(s.store.undoLabel).toBe('presentation loop');
+    s.editor.commands.run('present.loop', { loop: false });
+    expect('loop' in s.store.root).toBe(false);
+    s.store.undo();
+    expect(loop()).toBe(true);
+    s.store.undo();
+    expect(loop()).toBeUndefined();
+  });
+});

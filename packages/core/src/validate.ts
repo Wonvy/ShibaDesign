@@ -306,6 +306,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
         fail('textStyles');
       }
       if (node.guides !== undefined && !isGuideList(node.guides)) fail('guides');
+      if (node.loop !== undefined && typeof node.loop !== 'boolean') fail('loop');
       break;
     case 'text': {
       if (typeof node.text !== 'string' || node.text.length > MAX_TEXT_LENGTH) fail('text');
@@ -457,6 +458,7 @@ function isDeck(value: unknown): boolean {
         (a.orient === undefined || typeof a.orient === 'boolean') &&
         (a.textUnit === undefined || (TEXT_UNITS as readonly unknown[]).includes(a.textUnit)) &&
         (a.textDelay === undefined || (isFiniteNumber(a.textDelay) && a.textDelay >= 0)) &&
+        (a.paragraphClick === undefined || typeof a.paragraphClick === 'boolean') &&
         (a.repeat === undefined ||
           a.repeat === UNTIL_CLICK ||
           (Number.isInteger(a.repeat) && (a.repeat as number) >= 1 && (a.repeat as number) <= MAX_REPEAT)) &&

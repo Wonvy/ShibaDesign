@@ -121,6 +121,8 @@ export interface PresentationData {
   slides: PlayerSlide[];
   /** SVG 图层里的文字用到的字体（@font-face 规则），所有图层共用一份 */
   fonts?: string;
+  /** 循环播放：最后一页播完以后前进（单击或者自动翻页）回到第一页 */
+  loop?: boolean;
 }
 
 export interface PlayerOptions {

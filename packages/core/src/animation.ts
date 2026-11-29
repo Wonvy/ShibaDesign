@@ -53,6 +53,11 @@ export interface SlideAnimation {
   /** 文本动画相邻两部分开始的间隔，毫秒。省略时按单位取默认值（DEFAULT_TEXT_DELAY） */
   textDelay?: number;
   /**
+   * 按段落时每段单击一次（PPT 的"按第一级段落"）：第一段按这条动画自己的开始方式播，后面每一段各占一次单击，
+   * 每段都先等 delay。只在 textUnit 是 paragraph 时有用，省略表示各段按间隔接着播
+   */
+  paragraphClick?: boolean;
+  /**
    * 重复：一共播几次（2 到 MAX_REPEAT），或者一直重复到下一次单击（UNTIL_CLICK，下一次单击时停在播完一遍的样子）。
    * 省略表示播一次
    */
@@ -94,6 +99,14 @@ export function finestTextUnit(animations: readonly SlideAnimation[], target: No
     if (unit) finest = Math.max(finest, UNIT_ORDER.indexOf(unit));
   }
   return finest >= 0 ? UNIT_ORDER[finest]! : null;
+}
+
+/**
+ * 一条动画占几次单击：按段落、每段单击一次时是段数（文本拆得开的话），否则是 1。
+ * paragraphs 是对象的文字有几段（不是文本时传 0）
+ */
+export function animationClicks(animation: SlideAnimation, paragraphs: number): number {
+  return animation.paragraphClick === true && textUnitOf(animation) === 'paragraph' ? Math.max(1, paragraphs) : 1;
 }
 
 /** 一条动画播几遍：loop 表示一直重复到下一次单击（排时间时按一遍算） */
@@ -454,12 +467,15 @@ export interface ScheduleInput {
 /**
  * 一条动画播放时属于第几步：第 0 步是进入页面时自动播的（第一条"单击时"之前的那些），之后每单击一次播一步。
  * `playable` 判断一条动画排不排得进去（对象还在不在这一页上、看不看得见），排不进去的不占步数，
- * 和 scheduleAnimations 跳过的一致；不认识的效果也跳过。这条动画本身排不进去时返回 null
+ * 和 scheduleAnimations 跳过的一致；不认识的效果也跳过。这条动画本身排不进去时返回 null。
+ * `clicks` 给出一条动画占几次单击（每段单击一次的文本动画占好几次，见 animationClicks），省略时都是 1；
+ * 返回的是它开始的那一步
  */
 export function animationStep(
   animations: readonly SlideAnimation[],
   id: string,
   playable: (animation: SlideAnimation) => boolean,
+  clicks?: (animation: SlideAnimation) => number,
 ): number | null {
   let step = 0;
   for (const animation of animations) {
@@ -470,6 +486,7 @@ export function animationStep(
     }
     if (animation.start === 'onClick') step += 1;
     if (animation.id === id) return step;
+    step += Math.max(1, clicks ? clicks(animation) : 1) - 1;
   }
   return null;
 }
@@ -521,6 +538,8 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
     const unit = textUnitOf(animation);
     const parts = unit ? input.parts?.get(animation.target) : undefined;
     let last = start;
+    /** 每段单击一次：第二段起每段新开一步 */
+    const stepped = unit === 'paragraph' && animation.paragraphClick === true;
     if (unit && parts && parts.length > 0) {
       // 拆开播：同一组（同一段、同一个词，逐字时每部分自己一组）的几部分一起播，效果按这一组的外框算，组与组错开
       const delay = textDelayOf(animation, unit);
@@ -533,7 +552,14 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
       });
       [...groups.values()].forEach((group, index) => {
         const frames = build(unionRects(group.map((part) => part.box)));
-        const at = start + index * delay;
+        let at = start + index * delay;
+        if (stepped) {
+          at = start;
+          if (index > 0) {
+            steps.push([]);
+            at = Math.max(0, animation.delay);
+          }
+        }
         last = at;
         for (const part of group) {
           steps[steps.length - 1]!.push({
@@ -558,7 +584,8 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         ...timing,
       });
     }
-    previous = { start, end: last + duration * iterations };
+    // 每段单击一次时，后面"与上一动画同时"的跟着最后一段
+    previous = { start: stepped ? last : start, end: last + duration * iterations };
 
     if (!seen.has(animation.target)) {
       seen.add(animation.target);

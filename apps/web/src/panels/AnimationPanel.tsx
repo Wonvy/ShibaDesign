@@ -26,7 +26,7 @@ import {
 import { setSlideNotes, slideLayerOf, type Editor } from '@shiba/editor';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
-import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
+import { clicksOf, openAnimationPreview, previewStep } from '../present/AnimationPreview';
 import { IconButton, NumberField, Section } from '../ui/controls';
 import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
@@ -85,7 +85,7 @@ function AddAnimation({ editor }: { editor: Editor }): ReactNode {
 
 /**
  * 一页幻灯片的动画列表，相当于 PPT 的动画窗格：按播放顺序排列，点一条展开它的设置。
- * 左边的数字是"第几次单击时播放"；没有数字的和上面那条属于同一次单击。
+ * 左边的数字是"第几次单击时播放"；没有数字的和上面那条属于同一次单击。每段单击一次的文本动画占好几次单击，写成"2–4"。
  */
 export function AnimationList(props: {
   editor: Editor;
@@ -111,6 +111,11 @@ export function AnimationList(props: {
     <ol className="anim-list">
       {animations.map((animation, index) => {
         if (animation.start === 'onClick') click += 1;
+        const first = click;
+        click += clicksOf(editor, animation) - 1;
+        // 这条动画占的单击：从哪一次到哪一次（不是"单击时"开始的，第一段跟着上一次单击，从下一次算起）
+        const from = animation.start === 'onClick' ? first : first + 1;
+        const clicks = click >= from ? (click > from ? `${from}–${click}` : String(from)) : '';
         const def = getEffect(animation.effect);
         const target = editor.store.get(animation.target);
         const active =
@@ -160,7 +165,7 @@ export function AnimationList(props: {
               aria-expanded={open}
               onClick={() => setOpenId(open ? null : animation.id)}
             >
-              <span className="anim-step">{animation.start === 'onClick' ? click : ''}</span>
+              <span className="anim-step">{clicks}</span>
               <span className={`anim-dot kind-${def?.kind ?? 'unknown'}`} aria-hidden="true" />
               <span className="anim-name">{t(`effect.${animation.effect}`)}</span>
               <span className="anim-target">{active && target ? displayName(target, t) : t('animation.missing')}</span>
@@ -239,8 +244,12 @@ export function AnimationList(props: {
                         value={animation.textUnit ?? ''}
                         onChange={(e) => {
                           const unit = (e.target.value || undefined) as TextUnit | undefined;
-                          // 换单位时间隔回到这个单位的默认值
-                          update(animation.id, { textUnit: unit, textDelay: undefined });
+                          // 换单位时间隔回到这个单位的默认值；每段单击一次只对按段落有用
+                          update(animation.id, {
+                            textUnit: unit,
+                            textDelay: undefined,
+                            ...(unit !== 'paragraph' ? { paragraphClick: undefined } : {}),
+                          });
                         }}
                       >
                         <option value="">{t('textUnit.whole')}</option>
@@ -253,20 +262,34 @@ export function AnimationList(props: {
                     </div>
                   </div>
                 )}
-                {target?.type === 'text' && def && def.kind !== 'motion' && animation.textUnit && (
-                  <div className="prop-row">
-                    <span className="prop-label">{t('animation.textDelay')}</span>
-                    <div className="prop-controls">
-                      <NumberField
-                        label=""
-                        value={seconds(textDelayOf(animation, animation.textUnit))}
-                        min={0}
-                        max={10}
-                        onCommit={(v) => update(animation.id, { textDelay: millis(v) })}
-                      />
-                    </div>
-                  </div>
+                {target?.type === 'text' && def && def.kind !== 'motion' && animation.textUnit === 'paragraph' && (
+                  <label className="check-row anim-check">
+                    <input
+                      type="checkbox"
+                      checked={animation.paragraphClick === true}
+                      onChange={(e) => update(animation.id, { paragraphClick: e.target.checked ? true : undefined })}
+                    />
+                    {t('animation.paragraphClick')}
+                  </label>
                 )}
+                {target?.type === 'text' &&
+                  def &&
+                  def.kind !== 'motion' &&
+                  animation.textUnit &&
+                  !(animation.textUnit === 'paragraph' && animation.paragraphClick) && (
+                    <div className="prop-row">
+                      <span className="prop-label">{t('animation.textDelay')}</span>
+                      <div className="prop-controls">
+                        <NumberField
+                          label=""
+                          value={seconds(textDelayOf(animation, animation.textUnit))}
+                          min={0}
+                          max={10}
+                          onCommit={(v) => update(animation.id, { textDelay: millis(v) })}
+                        />
+                      </div>
+                    </div>
+                  )}
                 {def && !def.instant && (
                   <div className="prop-row">
                     <span className="prop-label">{t('animation.repeat')}</span>
@@ -503,6 +526,15 @@ export function SlidePanel({ editor, slide }: { editor: Editor; slide: ArtboardN
           </div>
         </div>
         <p className="menu-hint smooth-hint">{t('slide.advanceHint')}</p>
+        <label className="check-row slide-loop">
+          <input
+            type="checkbox"
+            checked={editor.store.root.type === 'page' && editor.store.root.loop === true}
+            onChange={(e) => editor.commands.run('present.loop', { loop: e.target.checked })}
+          />
+          {t('present.loop')}
+        </label>
+        <p className="menu-hint smooth-hint">{t('present.loopHint')}</p>
       </Section>
       <Section title={t('presenterView.notes')}>
         <SlideNotes key={slide.id} editor={editor} slide={slide} />

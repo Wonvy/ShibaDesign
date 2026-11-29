@@ -587,7 +587,8 @@
       "drawPathNeedsOne": "Select a single object to draw a custom path",
       "textUnit": "Text",
       "textDelay": "Delay between (s)",
-      "repeat": "Repeat"
+      "repeat": "Repeat",
+      "paragraphClick": "One click per paragraph"
     },
     "transition": {
       "label": "Transition",
@@ -603,7 +604,9 @@
       "play": "Play from this slide",
       "loading": "Preparing the presentation…",
       "empty": "There are no slides to play",
-      "close": "Exit presentation (Esc)"
+      "close": "Exit presentation (Esc)",
+      "loop": "Loop presentation",
+      "loopHint": "For the whole presentation: after the last slide, go back to the first. Combined with automatic advance, it runs unattended. Exported web pages loop too."
     },
     "presenterView": {
       "open": "Open presenter view (in a new window)",

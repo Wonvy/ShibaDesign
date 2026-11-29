@@ -26,6 +26,8 @@ import type {
  * pfx（以这一部分中心为原点的效果），内容带着 data-layer（部分的 id）。整个图层的动画照样作用于外面的三层。
  * 导出视频时按这些标记读出每一帧的画面（见 record.ts），所以改结构时两边要一起改。
  *
+ * 触屏上左右滑动翻页：往左滑前进、往右滑回到上一页（舞台的 touch-action 不让浏览器拿横向的滑动去滚动页面）。
+ *
  * 平时按真实时间播放。options.manual 为 true 时时间不走，由 advance() 一点点推进，
  * 定时器和动画都按这个虚拟的时钟走：导出视频就是推进一帧、读一帧。
  */
@@ -69,7 +71,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   const stage = doc.createElement('div');
   stage.tabIndex = 0;
   stage.style.cssText =
-    'position:absolute;inset:0;overflow:hidden;background:#000;outline:none;user-select:none;-webkit-user-select:none;cursor:default;';
+    'position:absolute;inset:0;overflow:hidden;background:#000;outline:none;user-select:none;-webkit-user-select:none;cursor:default;touch-action:pan-y pinch-zoom;';
   const counter = doc.createElement('div');
   counter.style.cssText =
     'position:absolute;right:14px;bottom:10px;z-index:10;font:12px/1 system-ui,sans-serif;color:#fff;opacity:.45;pointer-events:none;text-shadow:0 0 3px #000;';
@@ -311,7 +313,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     if (manual || destroyed || !current || advanceTimer) return;
     const after = current.data.advance;
     if (typeof after !== 'number' || !(after >= 0)) return;
-    if (stepIndex + 1 < current.data.steps.length || isBusy() || slideIndex + 1 >= data.slides.length) return;
+    if (stepIndex + 1 < current.data.steps.length || isBusy()) return;
+    if (slideIndex + 1 >= data.slides.length && !data.loop) return;
     advanceTimer = later(() => {
       advanceTimer = 0;
       next();
@@ -568,6 +571,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       notify();
     } else if (slideIndex + 1 < data.slides.length) {
       showSlide(slideIndex + 1, true);
+    } else if (data.loop) {
+      // 循环播放：回到第一页，用第一页自己的切换效果
+      showSlide(0, true);
     }
   }
 
@@ -588,7 +594,40 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     event.stopPropagation();
   }
 
+  // ───────────── 触屏滑动 ─────────────
+
+  /** 手指按下的位置和时刻；不是触屏、不是第一根手指时不记 */
+  let touch: { id: number; x: number; y: number; at: number } | null = null;
+  /** 刚滑过一次：滑动之后浏览器可能还会补一个 click，不能再翻一页 */
+  let swipedAt = -Infinity;
+  const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+  function onPointerDown(event: PointerEvent): void {
+    touch =
+      event.pointerType === 'touch' && event.isPrimary
+        ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: now() }
+        : null;
+  }
+
+  /** 横着滑得够远（至少 50 像素，比竖着的多一半）、够快（0.8 秒内）才算翻页 */
+  function onPointerUp(event: PointerEvent): void {
+    const start = touch;
+    touch = null;
+    if (!start || event.pointerId !== start.id) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5 || now() - start.at > 800) return;
+    swipedAt = now();
+    if (dx < 0) next();
+    else previous();
+  }
+
+  function onPointerCancel(): void {
+    touch = null;
+  }
+
   function onClick(event: MouseEvent): void {
+    if (now() - swipedAt < 500) return;
     // 刚拖动鼠标选中了文字：这一下是选字，不是翻页
     const selection = doc.getSelection();
     if (selection && !selection.isCollapsed && selection.anchorNode && stage.contains(selection.anchorNode)) return;
@@ -625,6 +664,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   if (observer) observer.observe(stage);
   stage.addEventListener('click', onClick);
   stage.addEventListener('keydown', onKeyDown);
+  stage.addEventListener('pointerdown', onPointerDown);
+  stage.addEventListener('pointerup', onPointerUp);
+  stage.addEventListener('pointercancel', onPointerCancel);
   // 虚拟时钟下是在后台逐帧取画面，不要抢走焦点
   if (!manual) stage.focus();
   showSlide(Math.min(Math.max(0, options.startSlide || 0), Math.max(0, data.slides.length - 1)), false);
@@ -647,6 +689,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       if (observer) observer.disconnect();
       stage.removeEventListener('click', onClick);
       stage.removeEventListener('keydown', onKeyDown);
+      stage.removeEventListener('pointerdown', onPointerDown);
+      stage.removeEventListener('pointerup', onPointerUp);
+      stage.removeEventListener('pointercancel', onPointerCancel);
       stage.remove();
     },
   };

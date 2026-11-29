@@ -250,8 +250,10 @@ export async function compilePresentation(
     svg?.dispose();
     if (partsSvg && partsSvg !== svg) partsSvg.dispose();
   }
+  // 循环播放只在放整个演示稿时有用（预览一条动画时只放一页，不循环）
+  const loop = !options.slides && store.root.type === 'page' && store.root.loop === true;
   return {
-    data: { title, slides: compiled, fonts: fonts || undefined },
+    data: { title, slides: compiled, fonts: fonts || undefined, ...(loop ? { loop: true } : {}) },
     slideIds,
     dispose: () => urls.forEach((url) => URL.revokeObjectURL(url)),
   };

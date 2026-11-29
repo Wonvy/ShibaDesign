@@ -284,6 +284,20 @@ export const setSlideAdvance: Command<{ slideId: NodeId; advance: number | null 
   },
 };
 
+/** 演示时循环播放（整个演示稿）：打开、关上；loop 省略时切换。一步撤销 */
+export const setPresentationLoop: Command<{ loop?: boolean } | undefined> = {
+  id: 'present.loop',
+  run(editor, args) {
+    const root = editor.store.root;
+    if (root.type !== 'page') return;
+    const next = args?.loop ?? root.loop !== true;
+    if ((root.loop === true) === next) return;
+    const { loop: _previous, ...rest } = root;
+    editor.store.transact('presentation loop', (tx) => tx.replace(next ? { ...rest, loop: true } : rest));
+    editor.store.sealHistory();
+  },
+};
+
 /**
  * 清掉已经没有意义的动画：对象被删了，或者被挪到了别的幻灯片上。
  * 删除对象、跨画板拖动之后调用，和那次操作放在同一个事务里，所以撤销时动画会一起回来。

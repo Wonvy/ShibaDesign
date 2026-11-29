@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DocStore,
   UNTIL_CLICK,
+  animationClicks,
+  animationStep,
   createNode,
   finestTextUnit,
   groupOf,
@@ -201,5 +203,82 @@ describe('文件校验', () => {
     }
     expect(() => validateDocument(documentWith({}, { advance: -5 }))).toThrow(/badNode/);
     expect(() => validateDocument(documentWith({}, { advance: 'soon' }))).toThrow(/badNode/);
+  });
+});
+
+describe('按段落每段单击一次', () => {
+  const box: Rect = { x: 100, y: 100, w: 400, h: 200 };
+  const parts: TextPartBox[] = [0, 1, 2].map((i) => ({
+    id: `p${i}`,
+    box: { x: 100, y: 100 + i * 60, w: 300, h: 40 },
+    paragraph: i,
+    word: i,
+  }));
+  const input = {
+    slide: SLIDE,
+    boxes: new Map([
+      ['t', box],
+      ['r', box],
+    ]),
+    parts: new Map([['t', parts]]),
+  };
+
+  it('第一段按自己的开始方式，后面每段各占一步、都先等延迟；后面"与上一动画同时"跟着最后一段', () => {
+    const schedule = scheduleAnimations(
+      [
+        anim('t', 'entrance.fade', { textUnit: 'paragraph', paragraphClick: true, delay: 100 }),
+        anim('r', 'emphasis.pulse', { start: 'withPrevious' }),
+        anim('r', 'emphasis.spin', { start: 'afterPrevious' }),
+      ],
+      input,
+    );
+    // 第 0 步空着；第 1 步第一段；第 2 步第二段；第 3 步第三段，连同跟着它的两条
+    expect(schedule.steps).toHaveLength(4);
+    expect(schedule.steps[1]!.map((a) => [a.part, a.start])).toEqual([['p0', 100]]);
+    expect(schedule.steps[2]!.map((a) => [a.part, a.start])).toEqual([['p1', 100]]);
+    expect(schedule.steps[3]!.map((a) => [a.part ?? a.target, a.start])).toEqual([
+      ['p2', 100],
+      ['r', 100],
+      ['r', 600],
+    ]);
+  });
+
+  it('只对按段落有用；不是文本（拆不开）时整体占一步', () => {
+    expect(animationClicks(anim('t', 'entrance.fade', { textUnit: 'paragraph', paragraphClick: true }), 3)).toBe(3);
+    expect(animationClicks(anim('t', 'entrance.fade', { textUnit: 'char', paragraphClick: true }), 3)).toBe(1);
+    expect(animationClicks(anim('t', 'entrance.fade', { textUnit: 'paragraph' }), 3)).toBe(1);
+    expect(animationClicks(anim('t', 'entrance.fade', { textUnit: 'paragraph', paragraphClick: true }), 0)).toBe(1);
+    const whole = scheduleAnimations([anim('t', 'entrance.fade', { textUnit: 'paragraph', paragraphClick: true })], {
+      slide: SLIDE,
+      boxes: input.boxes,
+    });
+    expect(whole.steps).toHaveLength(2);
+  });
+
+  it('算第几步时把前面动画多占的单击算上', () => {
+    const list = [
+      anim('t', 'entrance.fade', { id: 'a', textUnit: 'paragraph', paragraphClick: true }),
+      anim('r', 'emphasis.pulse', { id: 'b' }),
+      anim('r', 'emphasis.spin', { id: 'c', start: 'withPrevious' }),
+    ];
+    const clicks = (a: SlideAnimation) => animationClicks(a, a.target === 't' ? 3 : 0);
+    expect(animationStep(list, 'a', () => true, clicks)).toBe(1);
+    // 第一条占第 1–3 次单击，第二条是第 4 次
+    expect(animationStep(list, 'b', () => true, clicks)).toBe(4);
+    expect(animationStep(list, 'c', () => true, clicks)).toBe(4);
+    // 不给 clicks 时和以前一样
+    expect(animationStep(list, 'b', () => true)).toBe(2);
+    // 和排出来的步骤一致
+    const schedule = scheduleAnimations(list, input);
+    expect(schedule.steps[4]!.map((a) => a.target)).toEqual(['r', 'r']);
+  });
+
+  it('文件校验：每段单击一次、循环播放', () => {
+    const store = DocStore.create();
+    const data = JSON.parse(JSON.stringify(store.toJSON()));
+    data.nodes[data.rootId].loop = true;
+    expect(() => validateDocument(data)).not.toThrow();
+    data.nodes[data.rootId].loop = 'yes';
+    expect(() => validateDocument(data)).toThrow(/badNode/);
   });
 });

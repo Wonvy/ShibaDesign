@@ -587,7 +587,8 @@
       "drawPathNeedsOne": "画自定义路径时只能选中一个对象",
       "textUnit": "文字",
       "textDelay": "间隔（秒）",
-      "repeat": "重复"
+      "repeat": "重复",
+      "paragraphClick": "每段单击一次"
     },
     "transition": {
       "label": "切换效果",
@@ -603,7 +604,9 @@
       "play": "从当前页播放",
       "loading": "正在准备演示…",
       "empty": "没有可以播放的幻灯片",
-      "close": "退出演示（Esc）"
+      "close": "退出演示（Esc）",
+      "loop": "循环播放",
+      "loopHint": "整个演示稿：播完最后一页回到第一页。和自动翻页一起用就是无人值守的自动放映。导出的网页也会循环。"
     },
     "presenterView": {
       "open": "打开演讲者视图（另开一个窗口）",

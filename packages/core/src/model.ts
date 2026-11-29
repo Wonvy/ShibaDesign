@@ -344,6 +344,8 @@ export interface PageNode extends BaseNode {
   colorStyles?: readonly ColorStyleDef[];
   /** 文字样式，按显示顺序。省略表示没有 */
   textStyles?: readonly TextStyleDef[];
+  /** 演示时循环播放：播完最后一页回到第一页（展台、自动放映用，和每页的自动翻页一起用）。省略表示不循环 */
+  loop?: boolean;
 }
 
 export interface SlideDeck {
