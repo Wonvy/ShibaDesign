@@ -325,6 +325,15 @@ function drawLayer(
     const opacity =
       partsAlpha * unit(partStyle.opacity) * unit(pfxStyle.opacity) * unit(getComputedStyle(content).opacity);
     if (opacity <= 0) continue;
+    // 文字的背景模糊：这一部分自己的一块，先模糊下面的画面再画字
+    const partBackdrop = part.querySelector<HTMLElement>(':scope > [data-shiba="backdrop"]');
+    if (partBackdrop) {
+      drawBackdrop(ctx, matrix.multiply(elementMatrix(partStyle)), partBackdrop, {
+        w: pw,
+        h: ph,
+        opacity: partsAlpha * unit(partStyle.opacity),
+      });
+    }
     const partMatrix = matrix.multiply(elementMatrix(partStyle)).multiply(elementMatrix(pfxStyle));
     ctx.save();
     if (clip) {

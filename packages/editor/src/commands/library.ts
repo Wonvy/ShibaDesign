@@ -53,14 +53,18 @@ export interface ImportLibraryResult {
   updated: boolean;
 }
 
-/** 节点里引用样式的字段（填充、描边、阴影、文字、效果、渐变、一部分字的颜色），按 map 换成导进来以后的 id */
+/** 节点里引用样式的字段（填充、描边、阴影、文字、效果、渐变、网格、一部分字的颜色），按 map 换成导进来以后的 id */
 function remapStyleRefs(value: unknown, map: ReadonlyMap<string, string>): unknown {
   if (Array.isArray(value)) return value.map((v) => remapStyleRefs(v, map));
   if (typeof value !== 'object' || value === null) return value;
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) {
     if (
-      (key === 'colorStyle' || key === 'textStyle' || key === 'effectStyle' || key === 'gradientStyle') &&
+      (key === 'colorStyle' ||
+        key === 'textStyle' ||
+        key === 'effectStyle' ||
+        key === 'gradientStyle' ||
+        key === 'gridStyle') &&
       typeof v === 'string'
     ) {
       out[key] = map.get(v) ?? v;
@@ -69,7 +73,7 @@ function remapStyleRefs(value: unknown, map: ReadonlyMap<string, string>): unkno
   return out;
 }
 
-const STYLE_FIELDS = ['colorStyles', 'textStyles', 'effectStyles', 'gradientStyles'] as const;
+const STYLE_FIELDS = ['colorStyles', 'textStyles', 'effectStyles', 'gradientStyles', 'gridStyles'] as const;
 
 /** 导入（或者更新）一个组件库。一步撤销。库里没有主组件也没有样式时什么都不做 */
 export function importLibrary(editor: Editor, args: ImportLibraryArgs): ImportLibraryResult {

@@ -31,6 +31,7 @@ import {
   type ImageFill,
   type Matrix,
   type NodeId,
+  type RectNode,
   type SceneNode,
   type Stroke,
   type TextNode,
@@ -195,6 +196,8 @@ interface Entry {
   draft: Draft;
   cut: PdfClip | null;
   softMask: PdfSoftMask | null;
+  /** 画这个对象时生效的裁剪，和它的路径（页面坐标，形状才有）：认回画框时用，见 recoverFrames */
+  origin: { clip: PdfClip | null; data: PathData | null };
 }
 
 /** 按某个键把连续相同的元素分成一段段 */
@@ -518,7 +521,11 @@ export class PdfDocumentBuilder {
   /** 把一组对象放进 parent，返回实际生成了几个节点 */
   private async addItems(items: readonly PdfItem[], parent: NodeId): Promise<number> {
     const entries: Entry[] = [];
-    const take = (draft: Draft | null, softMask: PdfSoftMask | undefined): void => {
+    const take = (
+      draft: Draft | null,
+      softMask: PdfSoftMask | undefined,
+      origin: Entry['origin'] = { clip: null, data: null },
+    ): void => {
       const cut = this.cut;
       this.cut = null;
       if (!draft) return;
@@ -543,7 +550,7 @@ export class PdfDocumentBuilder {
         previous!.draft = arrowed;
         return;
       }
-      entries.push({ draft, cut, softMask: softMask ?? null });
+      entries.push({ draft, cut, softMask: softMask ?? null, origin });
     };
     // 连续的几行文字先攒起来，一起拼成段落
     let lines: PdfTextItem[] = [];
@@ -553,8 +560,14 @@ export class PdfDocumentBuilder {
       for (const block of groupLines(lines, this.styleOf)) {
         this.cut = null;
         const shape = block.lines.length === 1 ? shapes.get(block.lines[0]!) : undefined;
-        if (shape) take(this.pathNode(shape.data, shape.fillRule, shape, parent), shape.softMask);
-        else take(this.textNode(block, parent), block.lines[0]!.softMask);
+        if (shape) {
+          take(this.pathNode(shape.data, shape.fillRule, shape, parent), shape.softMask, {
+            clip: shape.clip,
+            data: shape.data,
+          });
+        } else {
+          take(this.textNode(block, parent), block.lines[0]!.softMask, { clip: block.lines[0]!.clip, data: null });
+        }
       }
       lines = [];
       shapes.clear();
@@ -569,7 +582,7 @@ export class PdfDocumentBuilder {
       if (item.kind === 'text' && this.verticalEditable(item)) {
         flush();
         this.cut = null;
-        take(this.verticalTextNode(item, parent), item.softMask);
+        take(this.verticalTextNode(item, parent), item.softMask, { clip: item.clip, data: null });
         continue;
       }
       const next = items[i + 1];
@@ -589,13 +602,97 @@ export class PdfDocumentBuilder {
       }
       flush();
       this.cut = null;
-      take(await this.convert(item, parent), item.softMask);
+      take(await this.convert(item, parent), item.softMask, {
+        clip: item.clip,
+        data: item.kind === 'path' ? item.data : null,
+      });
     }
     flush();
 
-    const drafts = await this.wrapMasks(entries, parent);
+    const drafts = await this.wrapMasks(this.recoverFrames(entries), parent);
     this.place(drafts, parent);
     return drafts.length;
+  }
+
+  /**
+   * 认回画框：我们导出画框时写成"填充的矩形、按画框的轮廓裁剪的内容、描边的矩形"三样（没有填充或描边时少一样）。
+   * 读回来时里面的东西有的按裁剪切过、有的整个在里面没切，看结果认不出来，所以看画每个对象时生效的裁剪：
+   * 填充的矩形后面紧跟着一串"裁剪正好是这个矩形的轮廓"的对象（再跟着一个同样的描边矩形）时，合成一个裁剪内容的画框，
+   * 里面的东西换到画框的坐标里，不再套按这个轮廓遮的蒙版组。没有填充时从后面的描边矩形往前认。
+   * 别的软件画的"背景矩形 + 同样大小的剪切组"也会认成画框，看起来一样，还更好编辑。
+   * 里面有东西还要按别的形状裁（裁剪叠了好几层）、软蒙版不一样时不认
+   */
+  private recoverFrames(entries: readonly Entry[]): Entry[] {
+    const out = [...entries];
+    const outline = (e: Entry | undefined, part: 'fill' | 'stroke'): PathData | null =>
+      e && e.origin.data && plainRect(e.draft, part) ? e.origin.data : null;
+    for (let i = 0; i < out.length; i++) {
+      let fill: Entry | null = null;
+      let data = outline(out[i], 'fill');
+      let first = i;
+      if (data) {
+        fill = out[i]!;
+        first = i + 1;
+      } else {
+        // 没有填充：一串裁剪一样的对象后面跟着描边矩形
+        const clip = out[i]!.origin.clip;
+        let k = i;
+        while (k < out.length && out[k]!.origin.clip === clip && clip) k++;
+        data = k > i ? outline(out[k], 'stroke') : null;
+        if (!data || (i > 0 && outline(out[i - 1], 'fill'))) continue;
+      }
+      const bounds = controlBounds(data);
+      if (!bounds) continue;
+      let end = first;
+      while (end < out.length && clipIsOutline(out[end]!.origin.clip, data, bounds)) end++;
+      const contents = out.slice(first, end);
+      if (contents.length === 0) continue;
+      const softMask = (fill ?? contents[0]!).softMask;
+      // 里面的东西只按画框裁：要的蒙版组正好是这个轮廓（或者不用裁），软蒙版和外面一样
+      if (contents.some((e) => e.softMask !== softMask || (e.cut && !clipIsOutline(e.cut, data, bounds)))) continue;
+      const after = out[end];
+      const strokeData = outline(after, 'stroke');
+      const stroke =
+        after &&
+        strokeData &&
+        sameData(strokeData, data) &&
+        after.softMask === softMask &&
+        after.cut === (fill?.cut ?? null)
+          ? after
+          : null;
+      if (!fill && !stroke) continue;
+      const shape = (fill ?? stroke)!.draft as RectNode;
+      const inverse = invert(shape.transform);
+      if (!inverse) continue;
+      const frame = createNode('frame', {
+        parent: shape.parent,
+        index: '',
+        seq: this.nextSeq('frame'),
+        transform: shape.transform,
+        size: shape.size,
+        cornerRadius: shape.cornerRadius,
+        ...(shape.cornerRadii ? { cornerRadii: shape.cornerRadii } : {}),
+        ...(shape.cornerStyle ? { cornerStyle: shape.cornerStyle } : {}),
+        ...(shape.cornerSmoothing ? { cornerSmoothing: shape.cornerSmoothing } : {}),
+        fill: fill ? (fill.draft as RectNode).fill : null,
+        stroke: stroke ? (stroke.draft as RectNode).stroke : null,
+        clip: true,
+      });
+      this.place(
+        contents.map((e) => ({ ...e.draft, transform: multiply(inverse, e.draft.transform) }) as Draft),
+        frame.id,
+      );
+      const start = fill ? i : first;
+      const count = end - start + (stroke ? 1 : 0);
+      out.splice(start, count, {
+        draft: frame,
+        cut: (fill ?? stroke)!.cut,
+        softMask,
+        origin: { clip: (fill ?? stroke)!.origin.clip, data: null },
+      });
+      i = start;
+    }
+    return out;
   }
 
   /** 把一串节点按顺序放到父节点下面。最后放的这一批记在 lastPlaced 里 */
@@ -1362,6 +1459,34 @@ function sameData(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (Math.abs(a[i]! - b[i]!) > 1e-3) return false;
   return true;
+}
+
+/** 只有填充（或者只有描边）、没有特效的矩形：画框的底或者边 */
+function plainRect(draft: Draft, part: 'fill' | 'stroke'): boolean {
+  if (draft.type !== 'rect' || draft.opacity !== 1 || draft.blendMode !== 'normal') return false;
+  if ((draft.effects?.length ?? 0) > 0) return false;
+  return part === 'fill' ? draft.fill !== null && draft.stroke === null : draft.fill === null && draft.stroke !== null;
+}
+
+/**
+ * 画一个对象时生效的裁剪是不是正好是这个轮廓（页面坐标）：范围一样，矩形的轮廓是"正好是这个矩形"的裁剪，
+ * 别的形状（圆角、转过角度）是同样的路径。叠了好几层裁剪的不算
+ */
+function clipIsOutline(clip: PdfClip | null, data: PathData, bounds: Box): boolean {
+  if (!clip) return false;
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  if (
+    !near(clip.x0, bounds.x0) ||
+    !near(clip.y0, bounds.y0) ||
+    !near(clip.x1, bounds.x1) ||
+    !near(clip.y1, bounds.y1)
+  ) {
+    return false;
+  }
+  if (clip.shapes && clip.shapes.length > 1) return false;
+  const shape = clip.shape ?? clip.shapes?.[0];
+  if (!shape) return clip.exact && asAxisRect(data) !== null;
+  return sameData(shape.data, data);
 }
 
 /**

@@ -974,7 +974,7 @@ describe('导出 PDF：圆角矩形', () => {
 });
 
 describe('导出 PDF：画框', () => {
-  it('填充、裁剪过的内容、描边按顺序写出去；读回来里面的东西还是被画框裁着', async () => {
+  it('填充、裁剪过的内容、描边按顺序写出去；读回来认回成画框，里面的东西换到画框的坐标里', async () => {
     const env = setup();
     const frame = env.add(
       createNode('frame', {
@@ -997,19 +997,76 @@ describe('导出 PDF：画框', () => {
         stroke: null,
       }),
     );
+    env.add(
+      createNode('ellipse', {
+        ...env.on(frame.id),
+        transform: [1, 0, 0, 1, 10, 10],
+        size: [30, 30],
+        fill: solid(rgba(0, 0, 1)),
+        stroke: null,
+      }),
+    );
     const { bytes } = await exportAndOpen(env);
     const back = await reimport(bytes);
-    // 读回来是三个对象：画框的白底、裁到画框右边（x = 240）的红色矩形、画在最上面的描边
-    const [fill, inner, stroke] = back.items;
-    expect(back.items).toHaveLength(3);
-    expect(fill).toMatchObject({
-      type: 'rect',
+    expect(back.items).toHaveLength(1);
+    const read = back.items[0]!;
+    expect(read).toMatchObject({
+      type: 'frame',
       transform: [1, 0, 0, 1, 40, 40],
       size: [200, 120],
       fill: solid(rgba(1, 1, 1)),
+      stroke: { color: rgba(0, 0, 0), width: 2 },
+      clip: true,
     });
-    expect(inner).toMatchObject({ transform: [1, 0, 0, 1, 190, 60], size: [50, 40], fill: solid(rgba(1, 0, 0)) });
-    expect(stroke).toMatchObject({ size: [200, 120], fill: null, stroke: { color: rgba(0, 0, 0), width: 2 } });
+    // 伸出去的红色矩形读回来是裁好的（PDF 里只剩里面那一截），换到画框的坐标里；整个在里面的圆照原样
+    const [red, blue] = back.childrenOf(read.id);
+    expect(red).toMatchObject({ transform: [1, 0, 0, 1, 150, 20], size: [50, 40], fill: solid(rgba(1, 0, 0)) });
+    expect(blue).toMatchObject({ type: 'ellipse', transform: [1, 0, 0, 1, 10, 10], size: [30, 30] });
+  });
+
+  it('圆角、没有描边的画框也认得；只有一个背景矩形（后面没有按它裁的东西）时还是矩形', async () => {
+    const env = setup();
+    const frame = env.add(
+      createNode('frame', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 40, 40],
+        size: [200, 120],
+        fill: solid(rgba(0.9, 0.9, 1)),
+        stroke: null,
+        cornerRadius: 16,
+        clip: true,
+      }),
+    );
+    env.add(
+      createNode('rect', {
+        ...env.on(frame.id),
+        transform: [1, 0, 0, 1, -20, 60],
+        size: [100, 100],
+        cornerRadius: 0,
+        fill: solid(rgba(1, 0, 0)),
+        stroke: null,
+      }),
+    );
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 300, 200],
+        size: [50, 50],
+        cornerRadius: 0,
+        fill: solid(rgba(0, 1, 0)),
+        stroke: null,
+      }),
+    );
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+    const [read, plain] = back.items;
+    expect(read).toMatchObject({ type: 'frame', size: [200, 120], stroke: null, clip: true });
+    expect(Math.round((read as { cornerRadius: number }).cornerRadius)).toBe(16);
+    // 圆角裁剪下的红色方块原样在里面（画框裁它），不再套蒙版组
+    const inside = back.childrenOf(read!.id);
+    expect(inside).toHaveLength(1);
+    expect(inside[0]).toMatchObject({ type: 'rect', size: [100, 100] });
+    expect(plain).toMatchObject({ type: 'rect', size: [50, 50] });
   });
 });
 

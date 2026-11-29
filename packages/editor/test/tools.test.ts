@@ -395,6 +395,57 @@ describe('等比缩放', () => {
     expect(rect.stroke?.width).toBeCloseTo(1, 9);
   });
 
+  it('缩放工具下拖选区的控制柄也是等比缩放：对面的角（边）不动，按住 Alt 时中心不动', () => {
+    const drag = (handle: string, to: { x: number; y: number }, alt = false) => {
+      const s = strokedRect();
+      s.editor.setTool('scale');
+      // 没挂载画布时没有叠加层：换一个只会说"按在这个控制柄上"的
+      (s.editor as unknown as { overlay: unknown }).overlay = {
+        hitHandle: () => ({ kind: 'resize', handle }),
+        frameAngle: () => 0,
+      };
+      const tool = s.editor.tool;
+      tool.onPointerDown!(pointer({ x: 200, y: 200 }, { alt }), s.editor);
+      tool.onPointerMove!(pointer(to), s.editor);
+      tool.onPointerUp!(pointer(to, { down: false }), s.editor);
+      return s.store.get(s.rects[0]!) as RectNode;
+    };
+    // 右下角拖到 (300, 250)：在对角线上的投影是 1.75 倍，左上角不动
+    const corner = drag('se', { x: 300, y: 250 });
+    expect(corner.size[0]).toBeCloseTo(175, 9);
+    expect(corner.size[1]).toBeCloseTo(175, 9);
+    expect(corner.transform[4]).toBeCloseTo(100, 9);
+    expect(corner.transform[5]).toBeCloseTo(100, 9);
+    expect(corner.stroke?.width).toBeCloseTo(3.5, 9);
+    // 按住 Alt：以中心 (150, 150) 缩放，2.5 倍
+    const centered = drag('se', { x: 300, y: 250 }, true);
+    expect(centered.size[0]).toBeCloseTo(250, 9);
+    expect(centered.transform[4]).toBeCloseTo(25, 9);
+    // 右边的控制柄只看横着的方向：1.5 倍，左边不动，上下按中线
+    const edge = drag('e', { x: 250, y: 400 });
+    expect(edge.size).toEqual([150, 150]);
+    expect(edge.transform[4]).toBeCloseTo(100, 9);
+    expect(edge.transform[5]).toBeCloseTo(75, 9);
+  });
+
+  it('属性面板里输入比例：以 Alt 单击定下的中心缩放', () => {
+    const s = strokedRect();
+    s.editor.setTool('scale');
+    const tool = s.editor.tool;
+    tool.onPointerDown!(pointer({ x: 100, y: 100 }, { alt: true }), s.editor);
+    tool.onPointerUp!(pointer({ x: 100, y: 100 }, { alt: true, down: false }), s.editor);
+    s.editor.commands.run('arrange.scale', 200);
+    const rect = s.store.get(s.rects[0]!) as RectNode;
+    expect(rect.size).toEqual([200, 200]);
+    expect(rect.transform[4]).toBeCloseTo(100, 9);
+    // 换了工具就回到选区中心
+    s.editor.setTool('select');
+    s.editor.setTool('scale');
+    s.editor.commands.run('arrange.scale', 50);
+    const after = s.store.get(s.rects[0]!) as RectNode;
+    expect(after.transform[4]).toBeCloseTo(150, 9);
+  });
+
   it('Esc 取消正在进行的缩放', () => {
     const s = strokedRect();
     s.editor.setTool('scale');

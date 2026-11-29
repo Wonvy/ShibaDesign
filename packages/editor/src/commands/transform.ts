@@ -2,6 +2,7 @@ import { topLevelOnly, type Point } from '@shiba/core';
 import type { Editor } from '../editor';
 import { captureOriginals, flipNodes, rotateNodes, textBoxOf } from '../resize';
 import { scaleUniform } from '../scale';
+import { scaleOrigin } from '../tools/scale';
 import type { Command } from './command';
 
 /** 能旋转和翻转的对象：除了画板之外的一切 */
@@ -45,7 +46,10 @@ export const flipSelection: Command<'horizontal' | 'vertical'> = {
   },
 };
 
-/** 以选区中心等比缩放到 percent%（描边、圆角、字号一起变），属性面板和菜单用 */
+/**
+ * 等比缩放到 percent%（描边、圆角、字号一起变），属性面板和菜单用。
+ * 中心是选区中心；用缩放工具时 Alt 单击定过中心的话用那个
+ */
 export const scaleSelection: Command<number> = {
   id: 'arrange.scale',
   enabled: (editor, percent) => targets(editor).length > 0 && Number.isFinite(percent) && percent > 0,
@@ -55,7 +59,7 @@ export const scaleSelection: Command<number> = {
     const from = editor.selectionBounds();
     if (!from || ids.length === 0) return;
     const originals = captureOriginals(store, ids, textBoxOf(editor.textLayouts));
-    const pivot = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
+    const pivot = scaleOrigin(editor) ?? { x: from.x + from.w / 2, y: from.y + from.h / 2 };
     store.transact('scale', (tx) =>
       scaleUniform(tx, store, originals, ids, from, pivot, percent / 100, editor.view.scaleByConstraints),
     );

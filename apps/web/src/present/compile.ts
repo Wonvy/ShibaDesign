@@ -515,6 +515,8 @@ function splitText(
     h: Math.max(...pieces.map((p) => p.box.y + p.box.h)) - y,
   };
   const scale = options.scale ?? SNAPSHOT_SCALE;
+  // 文字有背景模糊：每一部分一块，是字的轮廓在这一部分盒子里的那一截
+  const blurred = backdropOf(editor, node, { x: 0, y: 0, w: 0, h: 0 }).backdrop;
   const parts: PlayerPart[] = pieces.map((piece, i) => {
     const id = `${node.id}~${i}`;
     const content = contents[i]!;
@@ -528,6 +530,7 @@ function splitText(
       height: piece.box.h,
       hidden: false,
       ...(br ? { br: true } : {}),
+      ...(blurred ? partBackdrop(editor, node, piece.box, blurred.blur) : {}),
     };
     if (options.layers !== 'png') return { ...common, svg: content };
     // 当图片用：id 的占位符换成普通的字（单独一张图，不会和别的冲突），写明像素大小，画到画布上时按这个清晰度
@@ -577,6 +580,35 @@ export function backdropOf(editor: Editor, node: SceneNode, box: Rect): { backdr
   const path = svgPath(toPathData(editor.ck, outline), (x, y) => [x - box.x, y - box.y]);
   const evenOdd = outline.getFillType() === editor.ck.FillType.EvenOdd;
   return { backdrop: { blur, path, ...(evenOdd ? { evenOdd: true } : {}) } };
+}
+
+/**
+ * 拆开的文字的一部分的背景模糊：字的轮廓和这一部分的盒子（文本的本地坐标）取交集，换到这一部分的盒子里。
+ * 没有轮廓的（交集是空的）时按整个盒子
+ */
+export function partBackdrop(
+  editor: Editor,
+  node: TextNode,
+  box: Rect,
+  blur: number,
+): { backdrop: PlayerBackdrop } | Record<string, never> {
+  const { ck } = editor;
+  const builder = new ck.PathBuilder();
+  builder.addRect(ck.XYWHRect(box.x, box.y, box.w, box.h));
+  const rect = builder.detach();
+  builder.delete();
+  const piece = ck.Path.MakeFromOp(editor.geometry.outlineOf(node), rect, ck.PathOp.Intersect);
+  rect.delete();
+  try {
+    if (!piece || piece.isEmpty()) {
+      return { backdrop: { blur, path: `M0 0h${box.w}v${box.h}h${-box.w}Z` } };
+    }
+    const path = svgPath(toPathData(ck, piece), (x, y) => [x - box.x, y - box.y]);
+    const evenOdd = piece.getFillType() === ck.FillType.EvenOdd;
+    return { backdrop: { blur, path, ...(evenOdd ? { evenOdd: true } : {}) } };
+  } finally {
+    piece?.delete();
+  }
 }
 
 /**

@@ -791,6 +791,18 @@ export function registerBuiltinMenus(): void {
     ];
   });
 
+  registerMenu('asset.gridStyle', (ctx) => {
+    const id = ctx.subject ?? '';
+    return [
+      cmd('style.grid.apply', { id }, { labelKey: 'menu.applyGridStyle' }),
+      cmd('style.grid.redefine', { id }, { labelKey: 'style.redefineGrid' }),
+      'separator',
+      renameAsset(id),
+      'separator',
+      cmd('style.grid.remove', { id }, { labelKey: 'style.delete' }),
+    ];
+  });
+
   registerMenu('asset.textStyle', (ctx) => {
     const id = ctx.subject ?? '';
     return [

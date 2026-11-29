@@ -8,8 +8,10 @@ import {
   findColorStyle,
   findEffectStyle,
   findGradientStyle,
+  findGridStyle,
   findTextStyle,
   gradientStyles,
+  gridStyles,
   hasShapeStyle,
   isShadow,
   newStyleId,
@@ -24,6 +26,8 @@ import {
   type EffectStyleDef,
   type GradientFill,
   type GradientStyleDef,
+  type GridStyleDef,
+  type LayoutGrid,
   type TextRole,
   type NodePatch,
   type SceneNode,
@@ -547,16 +551,127 @@ export const detachGradientStyle: Command = {
   },
 };
 
+// ───────────── 网格样式 ─────────────
+
+function writeGridStyles(tx: Transaction, editor: Editor, next: readonly GridStyleDef[]): void {
+  tx.update(editor.store.root.id, { gridStyles: next.length > 0 ? next : undefined });
+}
+
+/** 选中的、能放版面网格的：画板、画框 */
+function gridTargets(editor: Editor): SceneNode[] {
+  return editor.selectedNodes().filter((n) => !n.locked && (n.type === 'artboard' || n.type === 'frame'));
+}
+
+function gridsOf(node: SceneNode): readonly LayoutGrid[] {
+  return (node.type === 'artboard' || node.type === 'frame' ? node.layoutGrids : undefined) ?? [];
+}
+
+/** 给画板、画框套上网格样式：网格换成样式的，记下链接 */
+function linkGrids(def: GridStyleDef): NodePatch {
+  return { layoutGrids: def.grids.length > 0 ? def.grids : undefined, gridStyle: def.id } as NodePatch;
+}
+
+/** 用选中的第一个有网格的画板（画框）现在的网格新建网格样式，选中的画板、画框都链接上 */
+export const addGridStyle: Command<{ id?: string; name: string }> = {
+  id: 'style.grid.add',
+  enabled: (editor) =>
+    gridStyles(editor.store).length < MAX_STYLES && gridTargets(editor).some((n) => gridsOf(n).length > 0),
+  run(editor, { id, name }) {
+    const source = gridTargets(editor).find((n) => gridsOf(n).length > 0);
+    if (!source) return;
+    const def: GridStyleDef = { id: id ?? newStyleId(), name: tidyName(name), grids: gridsOf(source) };
+    editor.store.transact('add grid style', (tx) => {
+      writeGridStyles(tx, editor, [...gridStyles(editor.store), def]);
+      for (const node of gridTargets(editor)) tx.update(node.id, linkGrids(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 给选中的画板、画框套用网格样式 */
+export const applyGridStyle: Command<{ id: string }> = {
+  id: 'style.grid.apply',
+  enabled: (editor, args) => findGridStyle(editor.store, args?.id) !== null && gridTargets(editor).length > 0,
+  run(editor, { id }) {
+    const def = findGridStyle(editor.store, id);
+    if (!def) return;
+    editor.store.transact('apply grid style', (tx) => {
+      for (const node of gridTargets(editor)) tx.update(node.id, linkGrids(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 改名 */
+export const updateGridStyle: Command<{ id: string; name: string }> = {
+  id: 'style.grid.update',
+  enabled: (editor, args) => findGridStyle(editor.store, args?.id) !== null,
+  run(editor, { id, name }) {
+    const next = gridStyles(editor.store).map((s) => (s.id === id ? { ...s, name: tidyName(name) } : s));
+    editor.store.transact('grid style', (tx) => writeGridStyles(tx, editor, next));
+    editor.store.sealHistory();
+  },
+};
+
+/** 用选中的第一个画板（画框）现在的网格重新定义样式：所有链接它的跟着变，选中的也链接上 */
+export const redefineGridStyle: Command<{ id: string }> = {
+  id: 'style.grid.redefine',
+  enabled: (editor, args) => findGridStyle(editor.store, args?.id) !== null && gridTargets(editor).length > 0,
+  run(editor, { id }) {
+    const current = findGridStyle(editor.store, id);
+    const source = gridTargets(editor)[0];
+    if (!current || !source) return;
+    const def: GridStyleDef = { ...current, grids: gridsOf(source) };
+    editor.store.transact('redefine grid style', (tx) => {
+      writeGridStyles(
+        tx,
+        editor,
+        gridStyles(editor.store).map((s) => (s.id === id ? def : s)),
+      );
+      for (const node of gridTargets(editor)) tx.update(node.id, linkGrids(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 删掉样式：链接它的画板、画框断开，网格留着 */
+export const removeGridStyle: Command<{ id: string }> = {
+  id: 'style.grid.remove',
+  enabled: (editor, args) => findGridStyle(editor.store, args?.id) !== null,
+  run(editor, { id }) {
+    const next = gridStyles(editor.store).filter((s) => s.id !== id);
+    editor.store.transact('remove grid style', (tx) => writeGridStyles(tx, editor, next));
+    editor.store.sealHistory();
+  },
+};
+
+/** 断开选中的画板、画框和网格样式的链接，网格留着 */
+export const detachGridStyle: Command = {
+  id: 'style.grid.detach',
+  enabled: (editor) => gridTargets(editor).some((n) => (n.type === 'artboard' || n.type === 'frame') && !!n.gridStyle),
+  run(editor) {
+    editor.store.transact('detach grid style', (tx) => {
+      for (const node of gridTargets(editor)) {
+        if ((node.type !== 'artboard' && node.type !== 'frame') || node.gridStyle === undefined) continue;
+        const { gridStyle: _drop, ...rest } = node;
+        tx.replace(rest as SceneNode);
+      }
+    });
+    editor.store.sealHistory();
+  },
+};
+
 // ───────────── 用途、排序 ─────────────
 
-/** 样式的种类：颜色、文字、效果、渐变 */
-export type StyleKind = 'color' | 'text' | 'effect' | 'gradient';
+/** 样式的种类：颜色、文字、效果、渐变、网格 */
+export type StyleKind = 'color' | 'text' | 'effect' | 'gradient' | 'grid';
 
 const STYLE_FIELDS = {
   color: 'colorStyles',
   text: 'textStyles',
   effect: 'effectStyles',
   gradient: 'gradientStyles',
+  grid: 'gridStyles',
 } as const;
 
 function stylesOf(editor: Editor, kind: StyleKind): readonly { id: string }[] {

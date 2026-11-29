@@ -74,6 +74,12 @@ import {
   redefineGradientStyle,
   removeGradientStyle,
   updateGradientStyle,
+  addGridStyle,
+  applyGridStyle,
+  detachGridStyle,
+  redefineGridStyle,
+  removeGridStyle,
+  updateGridStyle,
   setStyleRole,
   moveStyle,
 } from './style';
@@ -242,6 +248,12 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(redefineGradientStyle)
     .register(removeGradientStyle)
     .register(detachGradientStyle)
+    .register(addGridStyle)
+    .register(applyGridStyle)
+    .register(updateGridStyle)
+    .register(redefineGridStyle)
+    .register(removeGridStyle)
+    .register(detachGridStyle)
     .register(setStyleRole)
     .register(moveStyle)
     .register(scaleSelection)

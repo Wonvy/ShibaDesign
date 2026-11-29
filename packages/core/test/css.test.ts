@@ -50,6 +50,34 @@ describe('写成 CSS', () => {
     expect(css).toContainEqual({ property: 'max-height', value: '400px' });
   });
 
+  it('竖排换列：column-gap 是列和列之间、row-gap 是一列里的；各行的放法写成 align-content', () => {
+    const frame = createNode('frame', {
+      ...base,
+      size: [300, 100],
+      cornerRadius: 0,
+      fill: null,
+      stroke: null,
+      clip: true,
+      layout: {
+        direction: 'vertical',
+        gap: 8,
+        rowGap: 16,
+        wrap: true,
+        alignContent: 'spaceBetween',
+        padding: [0, 0, 0, 0],
+        justify: 'start',
+        align: 'start',
+        sizing: { h: 'fixed', v: 'fixed' },
+      },
+    });
+    const css = nodeCss(frame, { width: 300, height: 100 });
+    expect(css).toContainEqual({ property: 'flex-direction', value: 'column' });
+    expect(css).toContainEqual({ property: 'flex-wrap', value: 'wrap' });
+    expect(css).toContainEqual({ property: 'column-gap', value: '16px' });
+    expect(css).toContainEqual({ property: 'row-gap', value: '8px' });
+    expect(css).toContainEqual({ property: 'align-content', value: 'space-between' });
+  });
+
   it('外侧描边写成 outline，内侧和居中写成 border', () => {
     const rect = (align?: 'inside' | 'outside') =>
       createNode('rect', {

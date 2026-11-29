@@ -287,6 +287,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.scroll !== undefined && !(FRAME_SCROLLS as readonly unknown[]).includes(node.scroll)) fail('scroll');
       if (node.layout !== undefined && !isAutoLayout(node.layout)) fail('layout');
       if (node.layoutGrids !== undefined && !isLayoutGridList(node.layoutGrids)) fail('layoutGrids');
+      if (node.gridStyle !== undefined && typeof node.gridStyle !== 'string') fail('layoutGrids');
       break;
     case 'polygon':
       if (!isFiniteNumber(node.sides) || node.sides < 3 || node.sides > 60) fail('sides');
@@ -310,6 +311,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.deck !== null && !isDeck(node.deck)) fail('deck');
       if (node.guides !== undefined && !isGuideList(node.guides)) fail('guides');
       if (node.layoutGrids !== undefined && !isLayoutGridList(node.layoutGrids)) fail('layoutGrids');
+      if (node.gridStyle !== undefined && typeof node.gridStyle !== 'string') fail('layoutGrids');
       break;
     case 'group':
       if (node.mask !== undefined && typeof node.mask !== 'string') fail('mask');
@@ -331,6 +333,9 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
     case 'page':
       if (node.effectStyles !== undefined && !isStyleList(node.effectStyles, (s) => isEffectList(s.effects))) {
         fail('effectStyles');
+      }
+      if (node.gridStyles !== undefined && !isStyleList(node.gridStyles, (s) => isLayoutGridList(s.grids))) {
+        fail('gridStyles');
       }
       if (node.colorStyles !== undefined && !isStyleList(node.colorStyles, (s) => isColor(s.color) && isRole(s.role))) {
         fail('colorStyles');

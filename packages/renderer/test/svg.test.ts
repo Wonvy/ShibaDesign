@@ -809,6 +809,36 @@ describe('导出 SVG', () => {
     await expect(exportSvgNodes(env.context, [], { text: 'text' })).rejects.toThrow();
   });
 
+  it('背景模糊：连同下面的东西烤成图片盖在原处（SVG 的滤镜取不到下面的画面），和导出 PDF 一样', async () => {
+    const env = setup();
+    const glass = env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 50, 60],
+        size: [100, 80],
+        cornerRadius: 0,
+        fill: solid(rgba(1, 1, 1, 0.3)),
+        stroke: null,
+        effects: [{ type: 'backgroundBlur', radius: 12 }],
+      }),
+    );
+    const asked: string[] = [];
+    env.context.rasterizeComposite = (node) => {
+      asked.push(node.id);
+      return { png: checkerPng(), box: { x: 40, y: 50, w: 120, h: 100 } };
+    };
+    const svg = await exportBoard(env);
+    expect(asked).toEqual([glass.id]);
+    // 图片的范围是世界坐标，矩形自己的平移扣掉：放在画板里 (40, 50) 那里
+    const image = elements(svg, 'image')[0]!;
+    expect(image).toMatchObject({ x: '40', y: '50', width: '120', height: '100' });
+    // 关掉背景模糊时照常写成矢量
+    env.store.transact('off', (tx) => tx.update(glass.id, { effects: [{ type: 'backgroundBlur', radius: 0 }] }));
+    asked.length = 0;
+    await exportBoard(env);
+    expect(asked).toEqual([]);
+  });
+
   it('不知道怎么写成矢量的节点画成图片放进去', async () => {
     const env = setup();
     env.context.registry.register({

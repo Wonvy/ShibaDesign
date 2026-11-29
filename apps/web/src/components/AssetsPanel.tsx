@@ -1,12 +1,15 @@
-import { Crosshair, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Crosshair, LayoutGrid as GridIcon, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   colorStyles,
   components,
   effectStyles,
   gradientCss,
   gradientStyles,
+  gridStyles,
+  type LayoutGrid,
   rgba,
   textStyles,
   toHex,
@@ -141,9 +144,14 @@ export function AssetsPanel(): ReactNode {
   const texts = textStyles(store);
   const fx = effectStyles(store);
   const gradients = gradientStyles(store);
+  const grids = gridStyles(store);
   const libraries = libraryNames(editor);
   const hasGradient = selected.some((n) => n.type !== 'text' && 'fill' in n && n.fill?.type === 'gradient');
   const hasEffects = selected.some((n) => (n.effects?.length ?? 0) > 0);
+  const hasGrids = selected.some(
+    (n) => (n.type === 'artboard' || n.type === 'frame') && (n.layoutGrids?.length ?? 0) > 0,
+  );
+  const gridHost = selected.some((n) => n.type === 'artboard' || n.type === 'frame');
   const hasSelection = selected.length > 0;
   const hasText = selected.some((n) => n.type === 'text');
 
@@ -164,6 +172,10 @@ export function AssetsPanel(): ReactNode {
 
   const addEffect = (): void => {
     editor.commands.run('style.effect.add', { name: nextName(fx, (n) => t('style.effectName', { n })) });
+  };
+
+  const addGrid = (): void => {
+    editor.commands.run('style.grid.add', { name: nextName(grids, (n) => t('style.gridName', { n })) });
   };
 
   const addGradient = (): void => {
@@ -472,6 +484,63 @@ export function AssetsPanel(): ReactNode {
       </section>
       <section className="asset-section">
         <h3 className="asset-heading">
+          {t('style.grids')}
+          <button
+            type="button"
+            className="icon-btn"
+            title={hasGrids ? t('style.addGrid') : t('style.addGridHint')}
+            aria-label={t('style.addGrid')}
+            disabled={!hasGrids}
+            onClick={addGrid}
+          >
+            <Plus size={14} />
+          </button>
+        </h3>
+        {grids.length === 0 && <p className="empty-note">{t('style.noGrids')}</p>}
+        <StyleList
+          editor={editor}
+          kind="grid"
+          items={grids}
+          row={(style, label, rename) => (
+            <div
+              key={style.id}
+              className="layer-row asset-row"
+              onContextMenu={(event) => openPanelMenu(event, editor, 'asset.gridStyle', style.id)}
+            >
+              <GridIcon size={14} className="grid-style-sample" aria-hidden="true" />
+              <EditableName
+                id={style.id}
+                value={label}
+                title={gridHost ? t('style.applyGridHint') : t('style.renameHint')}
+                onClick={() => gridHost && editor.commands.run('style.grid.apply', { id: style.id })}
+                onRename={(name) => editor.commands.run('style.grid.update', { id: style.id, name: rename(name) })}
+              />
+              <span className="asset-meta">{gridSummary(style.grids, t)}</span>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.redefineGrid')}
+                aria-label={`${t('style.redefineGrid')}: ${style.name}`}
+                disabled={!gridHost}
+                onClick={() => editor.commands.run('style.grid.redefine', { id: style.id })}
+              >
+                <RefreshCw size={13} />
+              </button>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.delete')}
+                aria-label={`${t('style.delete')}: ${style.name}`}
+                onClick={() => editor.commands.run('style.grid.remove', { id: style.id })}
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          )}
+        />
+      </section>
+      <section className="asset-section">
+        <h3 className="asset-heading">
           {t('library.title')}
           <button
             type="button"
@@ -510,6 +579,17 @@ export function AssetsPanel(): ReactNode {
       </section>
     </div>
   );
+}
+
+/** 网格样式在列表里的说明：几列、几行、多大的方格 */
+function gridSummary(grids: readonly LayoutGrid[], t: TFunction): string {
+  return grids
+    .map((g) =>
+      g.type === 'grid'
+        ? t('style.gridSquare', { size: g.size })
+        : t(g.type === 'columns' ? 'style.gridColumns' : 'style.gridRows', { count: g.count }),
+    )
+    .join(' · ');
 }
 
 /** 效果样式在列表里的小样：阴影写成 CSS 的 box-shadow（模糊在小样里看不出来，不画） */

@@ -94,6 +94,8 @@ export interface PlayerPart {
   hidden: boolean;
   /** 这一部分是一段的最后一部分：跨部分复制文字时它后面换行（别的部分之间直接接上） */
   br?: boolean;
+  /** 文字有背景模糊时这一部分自己的那一块（轮廓在这一部分的盒子坐标里），跟着这一部分一起动 */
+  backdrop?: PlayerBackdrop;
 }
 
 export interface PlayerAnimation {

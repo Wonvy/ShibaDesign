@@ -440,8 +440,10 @@ class SvgExporter {
     if (!node.visible) return [];
     const def = this.context.registry.get(node.type);
     if (!def) return [];
-    // Photoshop 独有的混合模式：SVG 里没有写法，连同下面的东西烤成图片盖在原处（图片的范围是世界坐标，换回父节点的坐标）
-    if (isExtraBlendMode(node.blendMode)) {
+    // Photoshop 独有的混合模式、背景模糊：SVG 里没有写法（滤镜取不到下面的画面），连同下面的东西烤成图片盖在原处
+    // （图片的范围是世界坐标，换回父节点的坐标），和导出 PDF 一样
+    const backdrop = activeEffects(node).some((e) => e.type === 'backgroundBlur' && e.radius > 0);
+    if (isExtraBlendMode(node.blendMode) || backdrop) {
       const patch = this.context.rasterizeComposite?.(node);
       const inverse = patch ? invert(worldTransform(this.context.store, node.id)) : null;
       if (patch && inverse) {
@@ -493,7 +495,7 @@ class SvgExporter {
    * 投影、内阴影、图层模糊写成一个 <filter>，返回 url(#id)；没有这些效果时返回 null。
    * 投影：透明度通道（扩展用 feMorphology 先扩或缩）偏移、模糊、上色；内阴影：透明度反过来再偏移、模糊、上色，
    * 只留形状里面的部分；最后按"投影、对象本身、内阴影"的顺序合起来，有图层模糊时整体再模糊一次。
-   * 背景模糊 SVG 做不了（浏览器不支持取下面的画面），不写
+   * 背景模糊在这里不写：滤镜取不到下面的画面，整个节点连同下面的东西烤成图片（见 node）；烤不了时只剩对象本身
    */
   private effectFilter(node: SceneNode): string | null {
     const effects = activeEffects(node).filter((e) => e.type !== 'backgroundBlur');

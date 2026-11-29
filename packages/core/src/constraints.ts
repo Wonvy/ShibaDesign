@@ -68,6 +68,39 @@ export function constrainAxis(
   }
 }
 
+/**
+ * 容器上有列（行）网格时按列算约束（Figma 的做法）：对象占着的那几列——从它的起点落在（或者之后的）第一列，
+ * 到终点落在（或者之前的）最后一列——当作它的容器，约束相对这几列算。容器改大小时拉伸的列跟着变宽，
+ * 占两列的按钮改完还是正好占两列。对象一列都不碰（整个在边距或者列间隔里）时返回 null，照旧按整个容器算。
+ * @param oldBands 容器原来的大小下每一列的起点和宽度（core 的 stripeBands），newBands 是新大小下的，列数一样
+ */
+export function constrainAxisInBands(
+  mode: HConstraint | VConstraint,
+  start: number,
+  length: number,
+  oldBands: readonly { start: number; size: number }[],
+  newBands: readonly { start: number; size: number }[],
+): { start: number; length: number } | null {
+  if (oldBands.length === 0 || oldBands.length !== newBands.length) return null;
+  const eps = 1e-6;
+  const end = start + length;
+  const first = oldBands.findIndex((b) => b.start + b.size > start + eps);
+  let last = -1;
+  for (let i = oldBands.length - 1; i >= 0; i--) {
+    if (oldBands[i]!.start < end - eps) {
+      last = i;
+      break;
+    }
+  }
+  if (first < 0 || last < first) return null;
+  const oldFrom = oldBands[first]!.start;
+  const oldTo = oldBands[last]!.start + oldBands[last]!.size;
+  const newFrom = newBands[first]!.start;
+  const newTo = newBands[last]!.start + newBands[last]!.size;
+  const r = constrainAxis(mode, start - oldFrom, length, oldTo - oldFrom, newTo - newFrom);
+  return { start: newFrom + r.start, length: r.length };
+}
+
 /** 画在画布上的一段约束线（容器的本地坐标）：从 from 到 to；dotted 是按比例；tick 是居中时容器中线上的短竖（横）线 */
 export interface ConstraintGuide {
   from: { x: number; y: number };

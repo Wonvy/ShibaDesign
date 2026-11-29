@@ -507,7 +507,8 @@
       "scaleByConstraints": "按约束",
       "rotate90": "顺时针旋转 90°",
       "flipH": "水平翻转",
-      "flipV": "垂直翻转"
+      "flipV": "垂直翻转",
+      "scaleBy": "缩放到"
     },
     "adjust": {
       "brightness": "亮度",
@@ -875,7 +876,18 @@
         "subtitle": "副标题",
         "body": "正文",
         "caption": "说明"
-      }
+      },
+      "grids": "网格样式",
+      "gridStyle": "网格样式",
+      "gridName": "网格 {{n}}",
+      "addGrid": "用选中画板（画框）的网格新建网格样式",
+      "addGridHint": "先选中一个有版面网格的画板或画框",
+      "noGrids": "还没有网格样式",
+      "applyGridHint": "单击套用到选中的画板、画框；双击改名",
+      "redefineGrid": "用选中画板（画框）的网格更新样式",
+      "gridColumns": "{{count}} 列",
+      "gridRows": "{{count}} 行",
+      "gridSquare": "{{size}} 方格"
     },
     "template": {
       "title": "新建",
@@ -1165,7 +1177,17 @@
       "firstOnTop": "前面的盖在上面",
       "baseline": "文字按基线对齐",
       "baselineHint": "横排时字号不同的几段字按第一行的基线对齐，不是文字的按底边算（这时不看上下的对齐）",
-      "firstOnTopHint": "排在前面的压在后面的上面（做互相压着的头像列表时用）"
+      "firstOnTopHint": "排在前面的压在后面的上面（做互相压着的头像列表时用）",
+      "wrapColumns": "换列",
+      "columnGap": "列距",
+      "wrapColumnsHugHint": "高度包住内容时没有\"放不下\"，不会换列；把高度改成固定才换列",
+      "alignRows": "各行",
+      "alignColumns": "各列",
+      "content_auto": "跟着对齐",
+      "content_start": "靠前",
+      "content_center": "居中",
+      "content_end": "靠后",
+      "content_spaceBetween": "平分空隙"
     },
     "layoutText": {
       "title": "单击添加标题",
@@ -1323,7 +1345,8 @@
       "newSlideWithLayout": "按版式新建幻灯片",
       "cornerHandles": "圆角控件",
       "modifierHints": "拖动时的按键提示",
-      "applyEffectStyle": "套用到选中的对象"
+      "applyEffectStyle": "套用到选中的对象",
+      "applyGridStyle": "套用到选中的画板、画框"
     },
     "guide": {
       "vertical": "竖辅助线",
@@ -1734,7 +1757,14 @@
       "add_slide_from_master": "用母版新建幻灯片",
       "import_library": "导入组件库",
       "text_path_start": "挪动路径文字的起点",
-      "text_path_flip": "把路径上的字翻到另一侧"
+      "text_path_flip": "把路径上的字翻到另一侧",
+      "layout_align_content": "自动布局各行的放法",
+      "add_grid_style": "新建网格样式",
+      "apply_grid_style": "套用网格样式",
+      "grid_style": "改网格样式",
+      "redefine_grid_style": "更新网格样式",
+      "remove_grid_style": "删除网格样式",
+      "detach_grid_style": "断开网格样式"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

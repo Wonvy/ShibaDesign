@@ -155,6 +155,18 @@ describe('阴影颜色链接颜色样式', () => {
   });
 });
 
+describe('网格样式', () => {
+  it('文件校验：样式里的网格要合法，节点上的链接要是字符串', () => {
+    const store = DocStore.create();
+    const grid = { type: 'columns', count: 12, gutter: 20, margin: 20, color: rgba(1, 0, 0, 0.1) } as const;
+    store.transact('ok', (tx) => tx.update(store.root.id, { gridStyles: [{ id: 'g', name: '12 列', grids: [grid] }] }));
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+    const data = store.toJSON() as unknown as { nodes: Record<string, Record<string, unknown>>; rootId: string };
+    data.nodes[data.rootId]!.gridStyles = [{ id: 'g', name: '坏', grids: [{ type: 'columns', count: 'x' }] }];
+    expect(() => validateDocument(data)).toThrow();
+  });
+});
+
 describe('效果样式', () => {
   const card = (blur: number) =>
     [{ type: 'dropShadow', color: rgba(0, 0, 0, 0.25), x: 0, y: 4, blur, spread: 0 }] as const;

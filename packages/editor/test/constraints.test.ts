@@ -171,3 +171,52 @@ describe('约束', () => {
     expect((s.store.get(s.rect) as RectNode).size).toEqual([100, 50]);
   });
 });
+
+describe('有列网格时按列算约束', () => {
+  /** 画框加一个 4 列拉伸的列网格（边距、间隔 20）：宽 400 时每列 75，列从 20、115、210、305 开始 */
+  function withColumns(constraints?: Constraints) {
+    const s = setup(constraints);
+    s.store.transact('grid', (tx) =>
+      tx.update(s.frame, {
+        layoutGrids: [{ type: 'columns', count: 4, gutter: 20, margin: 20, color: rgba(1, 0, 0, 0.1) }],
+      }),
+    );
+    return s;
+  }
+
+  it('左右都靠：占着第二、三列的对象改完还是正好占这两列', () => {
+    const s = withColumns({ h: 'leftRight', v: 'top' });
+    s.store.transact('place', (tx) => tx.update(s.rect, { transform: translation(115, 20), size: [170, 50] }));
+    // 宽 600：每列 (600 - 40 - 60) / 4 = 125，第二列从 165 开始，两列加一个间隔 270
+    resize(s, s.frame, 600, 300);
+    expect(rectOf(s, s.rect)).toEqual({ x: 165, y: 20, w: 270, h: 50 });
+  });
+
+  it('靠左：跟着所在那一列的左边走，宽度不变；在边距里的照旧按整个画框', () => {
+    const s = withColumns();
+    s.store.transact('place', (tx) => tx.update(s.rect, { transform: translation(125, 20), size: [40, 50] }));
+    resize(s, s.frame, 600, 300);
+    // 第二列的左边从 115 变成 165，对象离它 10
+    expect(rectOf(s, s.rect)).toEqual({ x: 175, y: 20, w: 40, h: 50 });
+    s.store.transact('margin', (tx) => tx.update(s.rect, { transform: translation(2, 20), size: [10, 50] }));
+    resize(s, s.frame, 800, 300);
+    expect(rectOf(s, s.rect)).toEqual({ x: 2, y: 20, w: 10, h: 50 });
+  });
+
+  it('藏起来的网格不算；按比例时按占着的列的比例', () => {
+    const s = withColumns({ h: 'scale', v: 'top' });
+    s.store.transact('place', (tx) => tx.update(s.rect, { transform: translation(20, 20), size: [75, 50] }));
+    resize(s, s.frame, 600, 300);
+    // 第一列从 75 宽变成 125
+    expect(rectOf(s, s.rect).w).toBeCloseTo(125, 9);
+    const hidden = withColumns({ h: 'leftRight', v: 'top' });
+    hidden.store.transact('hide', (tx) =>
+      tx.update(hidden.frame, {
+        layoutGrids: [{ type: 'columns', count: 4, gutter: 20, margin: 20, color: rgba(1, 0, 0, 0.1), hidden: true }],
+      }),
+    );
+    resize(hidden, hidden.frame, 600, 300);
+    // 按整个画框：右边距 280 不变
+    expect(rectOf(hidden, hidden.rect)).toEqual({ x: 20, y: 20, w: 300, h: 50 });
+  });
+});

@@ -119,6 +119,20 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
           />
         )}
       </div>
+      {tool === 'scale' && (
+        // 用缩放工具时：输入比例等比缩放（中心是选区中心，或者 Alt 单击定下的点），每次按现在的大小算
+        <div className="field-grid">
+          <NumberField
+            label={t('transform.scaleBy')}
+            value={100}
+            min={1}
+            suffix="%"
+            onCommit={(v) => {
+              if (v !== 100) editor.commands.run('arrange.scale', v);
+            }}
+          />
+        </div>
+      )}
       {tool === 'scale' && nodes.some((n) => n.type === 'frame') && (
         <div className="appearance">
           <div className="prop-row">

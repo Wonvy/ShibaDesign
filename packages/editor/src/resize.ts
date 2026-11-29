@@ -4,6 +4,8 @@ import {
   around,
   componentContentBox,
   constrainAxis,
+  constrainAxisInBands,
+  containerStripeBands,
   descendants,
   hasLiveAppearance,
   invert,
@@ -20,6 +22,7 @@ import {
   type Point,
   type Rect,
   type SceneNode,
+  type StripeGrid,
   type TextNode,
   type Transaction,
 } from '@shiba/core';
@@ -348,7 +351,7 @@ function scaleContent(
           const [cx, cy] = localFactors(t, sx, sy);
           scaleContent(tx, store, originals, child.id, cx, cy, mode);
         } else {
-          constrainChild(tx, store, originals, c, orig.size, size, mode);
+          constrainChild(tx, store, originals, c, orig.size, size, mode, gridBands(orig, orig.size, size));
         }
       }
       break;
@@ -447,9 +450,32 @@ function boxInParent(store: DocStore, originals: ReadonlyMap<NodeId, SceneNode>,
   return transformRect(node.transform, { x: 0, y: 0, w: node.size[0], h: node.size[1] });
 }
 
+/** 容器改大小前后每一列（行）的位置：用看得见的第一个列网格、行网格（自动布局的画框让出内边距）；没有时是 null */
+interface GridBands {
+  columns: { old: { start: number; size: number }[]; new: { start: number; size: number }[] } | null;
+  rows: { old: { start: number; size: number }[]; new: { start: number; size: number }[] } | null;
+}
+
+function gridBands(
+  container: SceneNode,
+  oldSize: readonly [number, number],
+  newSize: readonly [number, number],
+): GridBands {
+  const grids = container.type === 'frame' || container.type === 'artboard' ? (container.layoutGrids ?? []) : [];
+  const padding = container.type === 'frame' ? container.layout?.padding : undefined;
+  const pick = (type: 'columns' | 'rows') => {
+    const grid = grids.find((g): g is StripeGrid => g.type === type && !g.hidden);
+    return grid
+      ? { old: containerStripeBands(grid, oldSize, padding), new: containerStripeBands(grid, newSize, padding) }
+      : null;
+  };
+  return { columns: pick('columns'), rows: pick('rows') };
+}
+
 /**
  * 容器从 oldSize 变成 newSize 时，按子节点的约束挪它、改它的大小（见 core 的 constraints.ts）。
- * 外接框在两个方向上各自按约束算出新的起点和长度，再像多选缩放那样换算到子节点上（转过角度的按自己的方向近似）
+ * 外接框在两个方向上各自按约束算出新的起点和长度，再像多选缩放那样换算到子节点上（转过角度的按自己的方向近似）。
+ * 容器有列（行）网格时约束相对对象占着的那几列算（core 的 constrainAxisInBands），拉伸的列变宽，占两列的还是占两列
  */
 function constrainChild(
   tx: Transaction,
@@ -459,12 +485,18 @@ function constrainChild(
   oldSize: readonly [number, number],
   newSize: readonly [number, number],
   mode: ContentMode,
+  bands?: GridBands,
 ): void {
   const constraints = child.constraints ?? DEFAULT_CONSTRAINTS;
-  if (constraints.h === 'left' && constraints.v === 'top') return;
+  // 靠左靠上：不动（有列网格时也一样，列的起点不会因为容器变大而挪）
+  if (constraints.h === 'left' && constraints.v === 'top' && !bands?.columns && !bands?.rows) return;
   const box = boxInParent(store, originals, child);
-  const h = constrainAxis(constraints.h, box.x, box.w, oldSize[0], newSize[0]);
-  const v = constrainAxis(constraints.v, box.y, box.h, oldSize[1], newSize[1]);
+  const h =
+    (bands?.columns && constrainAxisInBands(constraints.h, box.x, box.w, bands.columns.old, bands.columns.new)) ??
+    constrainAxis(constraints.h, box.x, box.w, oldSize[0], newSize[0]);
+  const v =
+    (bands?.rows && constrainAxisInBands(constraints.v, box.y, box.h, bands.rows.old, bands.rows.new)) ??
+    constrainAxis(constraints.v, box.y, box.h, oldSize[1], newSize[1]);
   const sx = box.w > 0 ? h.length / box.w : 1;
   const sy = box.h > 0 ? v.length / box.h : 1;
   const t = child.transform;

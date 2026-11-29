@@ -140,11 +140,77 @@ describe('换行', () => {
     expect(r.boxes.get('e')!.y).toBe(60 + 60);
   });
 
-  it('一个就比一行宽时自己占一行；竖排或者宽度包住内容时不换行', () => {
+  it('一个就比一行宽时自己占一行；宽度包住内容时不换行', () => {
     const r = computeLayout([100, 100], layout({ wrap: true }), [item('a', 200, 10), item('b', 10, 10)]);
     expect(r.boxes.get('b')).toEqual({ x: 20, y: 25, w: 10, h: 10 });
     const hug = computeLayout([100, 100], layout({ wrap: true, sizing: { h: 'hug', v: 'fixed' } }), four);
     expect(hug.boxes.get('e')!.y).toBe(5);
+  });
+});
+
+describe('竖排换列、行和行之间的对齐', () => {
+  const four = [...items, item('d', 100, 50), item('e', 80, 20)];
+
+  it('竖排、高度固定时一列放不下就换到下一列，列宽是这一列最宽的', () => {
+    // 内高 100 - 10 = 90：a 20 + b 30 + c 10 + 两个间距 = 80，再放 d 50 就超了
+    const r = computeLayout([300, 100], layout({ direction: 'vertical', wrap: true }), four);
+    expect(r.boxes.get('a')).toEqual({ x: 20, y: 5, w: 40, h: 20 });
+    expect(r.boxes.get('b')).toEqual({ x: 20, y: 35, w: 60, h: 30 });
+    expect(r.boxes.get('c')).toEqual({ x: 20, y: 75, w: 20, h: 10 });
+    // 第一列最宽 60，第二列从 20 + 60 + 10 开始；d 50 + 间距 + e 20 = 80，放得下
+    expect(r.boxes.get('d')).toEqual({ x: 90, y: 5, w: 100, h: 50 });
+    expect(r.boxes.get('e')).toEqual({ x: 90, y: 65, w: 80, h: 20 });
+    expect(r.size).toEqual([300, 100]);
+  });
+
+  it('宽度包住内容时画框宽度等于所有列加列间距；高度包住内容时不换列', () => {
+    const hugW = computeLayout(
+      [300, 100],
+      layout({ direction: 'vertical', wrap: true, rowGap: 4, sizing: { h: 'hug', v: 'fixed' } }),
+      four,
+    );
+    expect(hugW.size).toEqual([20 + 60 + 4 + 100 + 20, 100]);
+    expect(hugW.boxes.get('d')!.x).toBe(20 + 60 + 4);
+    const hugH = computeLayout(
+      [300, 100],
+      layout({ direction: 'vertical', wrap: true, sizing: { h: 'fixed', v: 'hug' } }),
+      four,
+    );
+    expect(hugH.boxes.get('e')!.x).toBe(20);
+  });
+
+  it('竖排换列时宽度填满的撑到这一列的宽度，文字按新宽度重新量高度；高度填满的平分这一列剩下的', () => {
+    const r = computeLayout(
+      [300, 100],
+      layout({ direction: 'vertical', wrap: true }),
+      [item('a', 60, 20), item('t', 30, 40, { h: 'fill' }), item('f', 10, 10, { v: 'fill' })],
+      (_, width) => 1200 / width,
+    );
+    expect(r.boxes.get('t')).toEqual({ x: 20, y: 35, w: 60, h: 20 });
+    // 内高 90 - 20 - 20 - 两个间距 = 30
+    expect(r.boxes.get('f')!.h).toBe(30);
+  });
+
+  it('行和行之间单独设：靠后、居中、平分剩下的空间；省略时跟着 align', () => {
+    // 两行合计 50 + 10 + 20 = 80，内高 190
+    const at = (patch: Partial<AutoLayout>) => computeLayout([300, 200], layout({ wrap: true, ...patch }), four);
+    expect(at({ alignContent: 'end' }).boxes.get('d')!.y).toBe(5 + 110);
+    expect(at({ alignContent: 'end' }).boxes.get('e')!.y).toBe(5 + 110 + 60);
+    expect(at({ alignContent: 'center' }).boxes.get('d')!.y).toBe(5 + 55);
+    const between = at({ alignContent: 'spaceBetween' });
+    expect(between.boxes.get('d')!.y).toBe(5);
+    expect(between.boxes.get('e')!.y).toBe(200 - 5 - 20);
+    // 行合起来靠上，行里的东西还是按 align 在这一行里靠下
+    const split = at({ alignContent: 'start', align: 'end' });
+    expect(split.boxes.get('d')!.y).toBe(5);
+    expect(split.boxes.get('a')!.y).toBe(5 + 30);
+    expect(at({ align: 'end' }).boxes.get('d')!.y).toBe(5 + 110);
+    // 竖排换列也一样：列合起来靠右
+    const columns = computeLayout([300, 100], layout({ direction: 'vertical', wrap: true, alignContent: 'end' }), four);
+    // 两列合计 60 + 10 + 100 = 170，内宽 260
+    expect(columns.boxes.get('a')!.x).toBe(20 + 90);
+    expect(isAutoLayout({ ...layout(), alignContent: 'spaceBetween' })).toBe(true);
+    expect(isAutoLayout({ ...layout(), alignContent: 'stretch' })).toBe(false);
   });
 });
 

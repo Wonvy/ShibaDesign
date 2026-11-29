@@ -1,5 +1,6 @@
 import type {
   PlayerAnimation,
+  PlayerBackdrop,
   PlayerHandle,
   PlayerLayer,
   PlayerLink,
@@ -59,6 +60,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   interface PartView {
     mover: HTMLElement;
     fx: HTMLElement;
+    backdrop?: HTMLElement;
   }
   interface SlideView {
     data: PlayerSlide;
@@ -222,17 +224,17 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
    * 背景模糊的元素：和 fx 一样大、一样的变换原点。轮廓用遮罩（mask）而不是 clip-path 裁，
    * 因为擦除动画要用它自己的 clip-path。模糊的程度和轮廓也写在 data- 上，录视频时照着画
    */
-  function makeBackdrop(layerData: PlayerLayer): HTMLElement {
-    const spec = layerData.backdrop!;
+  function makeBackdrop(spec: PlayerBackdrop, width: number, height: number): HTMLElement {
     const el = doc.createElement('div');
     const svg =
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${layerData.width} ${layerData.height}" ` +
-      `width="${layerData.width}" height="${layerData.height}" preserveAspectRatio="none">` +
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" ` +
+      `width="${width}" height="${height}" preserveAspectRatio="none">` +
       `<path d="${spec.path}"${spec.evenOdd ? ' fill-rule="evenodd"' : ''}/></svg>`;
     const mask = `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0/100% 100% no-repeat`;
     const blur = `blur(${spec.blur}px)`;
+    // 写明宽高：拆开的文字每一部分的外层没有大小
     el.style.cssText =
-      `position:absolute;inset:0;transform-origin:50% 50%;pointer-events:none;` +
+      `position:absolute;left:0;top:0;width:${width}px;height:${height}px;transform-origin:50% 50%;pointer-events:none;` +
       `backdrop-filter:${blur};-webkit-backdrop-filter:${blur};mask:${mask};-webkit-mask:${mask};`;
     el.dataset.shiba = 'backdrop';
     el.dataset.blur = String(spec.blur);
@@ -297,9 +299,13 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       fx.style.cssText = `position:absolute;left:0;top:0;width:${part.width}px;height:${part.height}px;transform-origin:50% 50%;`;
       fx.dataset.shiba = 'pfx';
       fx.appendChild(makeSingle(part.id, part.svg, part.src));
+      // 文字的背景模糊：每一部分一块，放在内容下面，跟着这一部分动（和整个图层的一样，不放进 pfx：
+      // pfx 在动画里会有透明度、裁剪，那样的元素里取不到下面的画面）
+      const backdrop = part.backdrop ? makeBackdrop(part.backdrop, part.width, part.height) : undefined;
+      if (backdrop) mover.appendChild(backdrop);
       mover.appendChild(fx);
       root.appendChild(mover);
-      views.set(part.id, { mover, fx });
+      views.set(part.id, { mover, fx, backdrop });
     }
     return { root, views };
   }
@@ -334,7 +340,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       const built = layerData.parts ? buildParts(layerData.parts) : null;
       const image = built ? built.root : makeContent(layerData);
       fx.appendChild(image);
-      const backdrop = layerData.backdrop && !built ? makeBackdrop(layerData) : undefined;
+      const backdrop =
+        layerData.backdrop && !built ? makeBackdrop(layerData.backdrop, layerData.width, layerData.height) : undefined;
       if (backdrop) layer.appendChild(backdrop);
       const scroll = layerData.scroll && !built ? makeScroll(layerData.scroll) : null;
       if (scroll) {
@@ -480,8 +487,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     if (animation.duration > 0) {
       if (animation.fx) {
         out.push(animate(fxEl, animation.fx as Keyframe[], timing));
-        // 背景模糊跟着对象一起缩放、旋转、淡入淡出、擦除
-        if (!part && target.backdrop) out.push(animate(target.backdrop, animation.fx as Keyframe[], timing));
+        // 背景模糊跟着对象（拆开的文字是这一部分）一起缩放、旋转、淡入淡出、擦除
+        const backdrop = part ? part.backdrop : target.backdrop;
+        if (backdrop) out.push(animate(backdrop, animation.fx as Keyframe[], timing));
       }
       if (animation.move) {
         out.push(animate(moverEl, animation.move as Keyframe[], timing));

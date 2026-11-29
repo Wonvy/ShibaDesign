@@ -1,16 +1,60 @@
 import { Eye, EyeOff, Minus, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LAYOUT_GRID_TYPES, defaultLayoutGrid, type LayoutGrid, type SceneNode } from '@shiba/core';
+import { LAYOUT_GRID_TYPES, defaultLayoutGrid, gridStyles, type LayoutGrid, type SceneNode } from '@shiba/core';
+import type { Editor } from '@shiba/editor';
 import { ColorField, IconButton, NumberField } from '../ui/controls';
 import type { PanelProps } from './registry';
+import { nextStyleName } from './StylePickers';
 
 const gridsOf = (node: SceneNode): readonly LayoutGrid[] =>
   node.type === 'frame' || node.type === 'artboard' ? (node.layoutGrids ?? []) : [];
 
+/** 网格样式：选一个套用（选"无"断开），或者用现在的网格新建一个 */
+function GridStyleRow({ editor, node }: { editor: Editor; node: SceneNode }): ReactNode {
+  const { t } = useTranslation();
+  const styles = gridStyles(editor.store);
+  const linked = node.type === 'frame' || node.type === 'artboard' ? node.gridStyle : undefined;
+  const value = styles.some((s) => s.id === linked) ? linked! : '';
+  if (styles.length === 0 && gridsOf(node).length === 0) return null;
+  return (
+    <div className="prop-row">
+      <span className="prop-label">{t('style.gridStyle')}</span>
+      <div className="prop-controls">
+        <select
+          className="select"
+          aria-label={t('style.gridStyle')}
+          value={value}
+          onChange={(e) => {
+            if (e.target.value) editor.commands.run('style.grid.apply', { id: e.target.value });
+            else editor.commands.run('style.grid.detach');
+          }}
+        >
+          <option value="">{t('style.none')}</option>
+          {styles.map((style) => (
+            <option key={style.id} value={style.id}>
+              {style.name}
+            </option>
+          ))}
+        </select>
+        <IconButton
+          title={t('style.addGrid')}
+          disabled={gridsOf(node).length === 0}
+          onClick={() =>
+            editor.commands.run('style.grid.add', { name: nextStyleName(styles, (n) => t('style.gridName', { n })) })
+          }
+        >
+          <Plus size={14} />
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
 /**
  * 版面网格：列、行、方格，可以叠好几个。列（行）有数量、间隔、边距，宽度可以拉伸或固定（固定时选放在哪），
- * 方格有格子大小；都有颜色、开关、删除。几个画框（画板）一起选中时显示第一个的，改了统一成这一套
+ * 方格有格子大小；都有颜色、开关、删除。几个画框（画板）一起选中时显示第一个的，改了统一成这一套。
+ * 最上面一行是网格样式（几个画板共用一套网格）
  */
 export function LayoutGridPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
@@ -32,6 +76,7 @@ export function LayoutGridPanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <div className="effects">
+      <GridStyleRow editor={editor} node={first} />
       {grids.map((grid, index) => (
         <div className="effect" key={index}>
           <div className="effect-head">

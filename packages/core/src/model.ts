@@ -19,7 +19,7 @@ import type { ArrowHead } from './stroke';
 import type { SlideAnimation, SlideTransition } from './animation';
 import type { ParagraphOverride } from './paragraphs';
 import type { StrokeAlign, StrokeCap, StrokeJoin } from './stroke';
-import type { ColorStyleDef, EffectStyleDef, GradientStyleDef, TextStyleDef } from './styles';
+import type { ColorStyleDef, EffectStyleDef, GradientStyleDef, GridStyleDef, TextStyleDef } from './styles';
 
 export type NodeId = string;
 
@@ -370,6 +370,8 @@ export interface PageNode extends BaseNode {
   effectStyles?: readonly EffectStyleDef[];
   /** 渐变样式，见 styles.ts */
   gradientStyles?: readonly GradientStyleDef[];
+  /** 网格样式（一套版面网格，比如"12 列桌面"），见 styles.ts */
+  gridStyles?: readonly GridStyleDef[];
   /** 演示时循环播放：播完最后一页回到第一页（展台、自动放映用，和每页的自动翻页一起用）。省略表示不循环 */
   loop?: boolean;
 }
@@ -413,6 +415,8 @@ export interface ArtboardNode extends BaseNode {
   guides?: readonly Guide[];
   /** 版面网格（列、行、方格），只在编辑时画。省略表示没有。见 layout-grid.ts */
   layoutGrids?: readonly LayoutGrid[];
+  /** 链接的网格样式（PageNode.gridStyles 里的 id）：layoutGrids 跟着样式变，手动改了断开。省略表示没链接 */
+  gridStyle?: string;
 }
 
 export interface RectNode extends BaseNode, ShapeStyle {
@@ -447,6 +451,8 @@ export interface FrameNode extends BaseNode, ShapeStyle {
   layout?: AutoLayout;
   /** 版面网格，同画板 */
   layoutGrids?: readonly LayoutGrid[];
+  /** 链接的网格样式，同画板 */
+  gridStyle?: string;
   /**
    * 原型里内容超出画框时可以滚动：vertical 上下、horizontal 左右、both 都行。只在裁剪内容的画框、
    * 演示和导出的网页里起作用（画框要是幻灯片的直接子对象、没有转过角度）。省略表示不滚动

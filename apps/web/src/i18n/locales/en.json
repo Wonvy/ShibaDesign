@@ -509,7 +509,8 @@
       "scaleByConstraints": "Constraints",
       "rotate90": "Rotate 90° clockwise",
       "flipH": "Flip horizontal",
-      "flipV": "Flip vertical"
+      "flipV": "Flip vertical",
+      "scaleBy": "Scale to"
     },
     "adjust": {
       "brightness": "Brightness",
@@ -878,7 +879,20 @@
         "body": "Body",
         "caption": "Caption"
       },
-      "effectCount_one": "1 effect"
+      "effectCount_one": "1 effect",
+      "grids": "Grid styles",
+      "gridStyle": "Grid style",
+      "gridName": "Grid {{n}}",
+      "addGrid": "New grid style from the selected artboard's (frame's) grids",
+      "addGridHint": "Select an artboard or frame with layout grids first",
+      "noGrids": "No grid styles yet",
+      "applyGridHint": "Click to apply to the selected artboards and frames; double-click to rename",
+      "redefineGrid": "Update the style from the selected artboard's (frame's) grids",
+      "gridColumns": "{{count}} columns",
+      "gridColumns_one": "1 column",
+      "gridRows": "{{count}} rows",
+      "gridRows_one": "1 row",
+      "gridSquare": "{{size}} grid"
     },
     "template": {
       "title": "New",
@@ -1168,7 +1182,17 @@
       "firstOnTop": "First on top",
       "baseline": "Align text baselines",
       "baselineHint": "In a row, texts of different sizes line up on their first baseline; non-text items use their bottom edge (vertical alignment is ignored)",
-      "firstOnTopHint": "Earlier items overlap later ones (for overlapping avatar stacks)"
+      "firstOnTopHint": "Earlier items overlap later ones (for overlapping avatar stacks)",
+      "wrapColumns": "Wrap into columns",
+      "columnGap": "Column gap",
+      "wrapColumnsHugHint": "With hug height nothing overflows, so nothing wraps; set the height to fixed to wrap",
+      "alignRows": "Rows",
+      "alignColumns": "Columns",
+      "content_auto": "Follow alignment",
+      "content_start": "Start",
+      "content_center": "Center",
+      "content_end": "End",
+      "content_spaceBetween": "Space between"
     },
     "layoutText": {
       "title": "Click to add title",
@@ -1327,7 +1351,8 @@
       "newSlideWithLayout": "New slide with layout",
       "cornerHandles": "Corner radius handles",
       "modifierHints": "Modifier key hints while dragging",
-      "applyEffectStyle": "Apply to selection"
+      "applyEffectStyle": "Apply to selection",
+      "applyGridStyle": "Apply to the selected artboards and frames"
     },
     "guide": {
       "vertical": "Vertical guide",
@@ -1739,7 +1764,14 @@
       "add_slide_from_master": "New slide from master",
       "import_library": "Import library",
       "text_path_start": "Move text path start",
-      "text_path_flip": "Flip text on path"
+      "text_path_flip": "Flip text on path",
+      "layout_align_content": "Auto layout row placement",
+      "add_grid_style": "New grid style",
+      "apply_grid_style": "Apply grid style",
+      "grid_style": "Edit grid style",
+      "redefine_grid_style": "Update grid style",
+      "remove_grid_style": "Delete grid style",
+      "detach_grid_style": "Detach grid style"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

@@ -10,6 +10,7 @@ import {
   type TextStyle,
 } from './model';
 import type { Effect } from './effects';
+import type { LayoutGrid } from './layout-grid';
 import { paragraphStyles, setParagraphStyle, type ParagraphOverride } from './paragraphs';
 import type { DocStore, Patch, Transaction } from './store';
 import { normalizeSpans, setBaseStyle } from './text-spans';
@@ -88,6 +89,18 @@ export interface EffectStyleDef {
   library?: string;
 }
 
+/**
+ * 网格样式：一套版面网格（比如"12 列桌面""4 列手机"），在几个画板、画框上共用。画板、画框链接时记在 `gridStyle`，
+ * 同时照常存着样式当前的网格（layoutGrids），所以不认识样式的旧版本照样画得出来
+ */
+export interface GridStyleDef {
+  id: string;
+  name: string;
+  grids: readonly LayoutGrid[];
+  /** 从组件库导入的：库的名字 */
+  library?: string;
+}
+
 /** 每种样式最多几个 */
 export const MAX_STYLES = 1000;
 /** 样式名最长几个字 */
@@ -112,6 +125,28 @@ export function effectStyles(store: DocStore): readonly EffectStyleDef[] {
 
 export function gradientStyles(store: DocStore): readonly GradientStyleDef[] {
   return rootPage(store)?.gradientStyles ?? [];
+}
+
+export function gridStyles(store: DocStore): readonly GridStyleDef[] {
+  return rootPage(store)?.gridStyles ?? [];
+}
+
+export function findGridStyle(store: DocStore, id: string | undefined): GridStyleDef | null {
+  return id === undefined ? null : (gridStyles(store).find((s) => s.id === id) ?? null);
+}
+
+/** 两套网格是否一样 */
+export function sameGrids(a: readonly LayoutGrid[] | undefined, b: readonly LayoutGrid[] | undefined): boolean {
+  return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+}
+
+/** 节点上的网格（只有画板、画框有） */
+function gridsOf(node: SceneNode): readonly LayoutGrid[] | undefined {
+  return node.type === 'artboard' || node.type === 'frame' ? node.layoutGrids : undefined;
+}
+
+function gridStyleOf(node: SceneNode): string | undefined {
+  return node.type === 'artboard' || node.type === 'frame' ? node.gridStyle : undefined;
 }
 
 export function findGradientStyle(store: DocStore, id: string | undefined): GradientStyleDef | null {
@@ -276,6 +311,7 @@ function strokeStyleOf(node: SceneNode): string | undefined {
 export function hasStyleLinks(node: SceneNode): boolean {
   return (
     node.effectStyle !== undefined ||
+    gridStyleOf(node) !== undefined ||
     fillStyleOf(node) !== undefined ||
     ('fill' in node && node.fill?.type === 'gradient' && node.fill.gradientStyle !== undefined) ||
     (node.type === 'text' && !!node.spans?.some((span) => span.style.colorStyle !== undefined)) ||
@@ -299,8 +335,19 @@ function relink(
   keepEdited: boolean,
   effectSets: Lookup<readonly Effect[]> = () => undefined,
   gradients: Lookup<GradientFill> = () => undefined,
+  gridSets: Lookup<readonly LayoutGrid[]> = () => undefined,
 ): NodePatch | null {
   const patch: Record<string, unknown> = {};
+  // 网格样式：和效果样式一样，整套网格跟着样式；手动改过或者样式没了就断开
+  const gridStyle = gridStyleOf(node);
+  if (gridStyle !== undefined) {
+    const grids = gridSets(gridStyle);
+    if (grids === null || (keepEdited && grids && !sameGrids(grids, gridsOf(node)))) {
+      patch.gridStyle = undefined;
+    } else if (grids && !sameGrids(grids, gridsOf(node))) {
+      patch.layoutGrids = grids.length > 0 ? grids : undefined;
+    }
+  }
   // 渐变样式：和颜色样式一样，整个渐变跟着样式
   if ('fill' in node && node.fill?.type === 'gradient' && node.fill.gradientStyle !== undefined) {
     const gradient = gradients(node.fill.gradientStyle);
@@ -436,7 +483,14 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
     const gradientChanges = changedStyles(before.gradientStyles, after.gradientStyles, (a, b) =>
       sameGradient(a.gradient, b.gradient),
     );
-    if (colorChanges.size > 0 || textChanges.size > 0 || effectChanges.size > 0 || gradientChanges.size > 0) {
+    const gridChanges = changedStyles(before.gridStyles, after.gridStyles, (a, b) => sameGrids(a.grids, b.grids));
+    if (
+      colorChanges.size > 0 ||
+      textChanges.size > 0 ||
+      effectChanges.size > 0 ||
+      gradientChanges.size > 0 ||
+      gridChanges.size > 0
+    ) {
       const colors: Lookup<Color> = (id) => {
         const change = colorChanges.get(id);
         return change === undefined ? undefined : (change?.color ?? null);
@@ -453,9 +507,13 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
         const change = gradientChanges.get(id);
         return change === undefined ? undefined : (change?.gradient ?? null);
       };
+      const gridSets: Lookup<readonly LayoutGrid[]> = (id) => {
+        const change = gridChanges.get(id);
+        return change === undefined ? undefined : (change?.grids ?? null);
+      };
       for (const node of [...store.all()]) {
         if (!hasStyleLinks(node)) continue;
-        const patch = relink(node, colors, texts, false, effectSets, gradients);
+        const patch = relink(node, colors, texts, false, effectSets, gradients, gridSets);
         if (patch) write(tx, node, patch);
       }
     }
@@ -466,6 +524,7 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
   let textMap: Map<string, TextStyle> | null = null;
   let effectMap: Map<string, readonly Effect[]> | null = null;
   let gradientMap: Map<string, GradientFill> | null = null;
+  let gridMap: Map<string, readonly LayoutGrid[]> | null = null;
   for (const patch of userPatches) {
     if (!patch.after) continue;
     const node = tx.get(patch.id);
@@ -475,10 +534,12 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
     textMap ??= new Map(((page?.type === 'page' && page.textStyles) || []).map((s) => [s.id, s.style]));
     gradientMap ??= new Map(((page?.type === 'page' && page.gradientStyles) || []).map((s) => [s.id, s.gradient]));
     effectMap ??= new Map(((page?.type === 'page' && page.effectStyles) || []).map((s) => [s.id, s.effects]));
+    gridMap ??= new Map(((page?.type === 'page' && page.gridStyles) || []).map((s) => [s.id, s.grids]));
     const colors = colorMap;
     const texts = textMap;
     const effectSets = effectMap;
     const gradientSets = gradientMap;
+    const grids = gridMap;
     const fix = relink(
       node,
       (id) => colors.get(id) ?? null,
@@ -489,6 +550,7 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
       true,
       (id) => effectSets.get(id) ?? null,
       (id) => gradientSets.get(id) ?? null,
+      (id) => grids.get(id) ?? null,
     );
     if (fix) write(tx, node, fix);
   }

@@ -93,12 +93,18 @@ export function nodeCss(node: SceneNode, context: CssContext): CssDeclaration[] 
     add('align-items', l.baseline && l.direction === 'horizontal' ? 'baseline' : align[l.align]);
     if (wraps(l)) {
       add('flex-wrap', 'wrap');
-      // 换行时行间距可以单独设：row-gap 是行和行之间，column-gap 是一行里相邻的两个之间
-      const rowGap = l.rowGap ?? l.gap;
-      if (l.justify !== 'spaceBetween' && rowGap === l.gap) add('gap', px(l.gap));
+      // 换行时行间距可以单独设。横排时 row-gap 是行和行之间、column-gap 是一行里相邻的两个之间；
+      // 竖排换列时反过来：column-gap 是列和列之间、row-gap 是一列里相邻的两个之间
+      const lineGap = l.rowGap ?? l.gap;
+      const horizontal = l.direction === 'horizontal';
+      if (l.justify !== 'spaceBetween' && lineGap === l.gap) add('gap', px(l.gap));
       else {
-        add('row-gap', px(rowGap));
-        if (l.justify !== 'spaceBetween') add('column-gap', px(l.gap));
+        add(horizontal ? 'row-gap' : 'column-gap', px(lineGap));
+        if (l.justify !== 'spaceBetween') add(horizontal ? 'column-gap' : 'row-gap', px(l.gap));
+      }
+      if (l.alignContent) {
+        const content = { start: 'flex-start', center: 'center', end: 'flex-end', spaceBetween: 'space-between' };
+        add('align-content', content[l.alignContent]);
       }
     } else if (l.justify !== 'spaceBetween') add('gap', px(Math.max(0, l.gap)));
     const [top, right, bottom, left] = l.padding;

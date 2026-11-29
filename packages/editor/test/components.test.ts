@@ -6,6 +6,7 @@ import {
   colorStyles,
   components,
   effectStyles,
+  gridStyles,
   createNode,
   descendants,
   isComponent,
@@ -209,6 +210,113 @@ describe('组件命令', () => {
     expect((store.get(instance.id) as GroupNode).instanceBox?.[0]).toBeCloseTo(box.w);
   });
 
+  it('按约束改大小的实例里的自动布局画框按实例的大小排：子对象按画框的排法，不按自己的约束', () => {
+    const { editor, store, board } = setup();
+    // 一个横排、宽度固定、居中排的画框，里面两个 20 × 20 的方块；画框在主组件里左右拉伸
+    const frame = store.transact('frame', (tx) =>
+      tx.create(
+        createNode('frame', {
+          parent: board,
+          index: store.indexOnTop(board),
+          seq: 1,
+          transform: translation(100, 100),
+          size: [200, 40],
+          fill: solid(GREY),
+          stroke: null,
+          cornerRadius: 0,
+          clip: true,
+          constraints: { h: 'leftRight', v: 'top' },
+          layout: {
+            direction: 'horizontal',
+            gap: 10,
+            padding: [10, 10, 10, 10],
+            justify: 'center',
+            align: 'center',
+            sizing: { h: 'fixed', v: 'fixed' },
+          },
+        }),
+      ),
+    );
+    const one = addRect(store, frame.id, 0, 0, 20, 20);
+    addRect(store, frame.id, 0, 0, 20, 20);
+    // 第二个方块宽度填满：实例变宽时它跟着变宽
+    store.transact('fill', (tx) =>
+      tx.update(store.children(frame.id)[1]!.id, { layoutSizing: { h: 'fill', v: 'fixed' } }),
+    );
+    editor.select([frame.id]);
+    expect(editor.commands.run('component.create')).toBe(true);
+    const main = store.get(editor.selection[0]!) as GroupNode;
+    editor.commands.run('component.place', { componentId: main.id, at: { x: 800, y: 400 } });
+    const instance = store.get(editor.selection[0]!) as GroupNode;
+    editor.commands.run('component.resizeMode', { mode: 'constraints' });
+    const box = editor.geometry.localBounds(store.get(instance.id)!);
+    const originals = captureOriginals(store, [instance.id]);
+    store.transact('resize', (tx) => resizeLocal(tx, store, originals, instance.id, box, { ...box, w: box.w + 100 }));
+    store.sealHistory();
+    const copyFrame = store.children(instance.id)[0]!;
+    expect(copyFrame.size[0]).toBeCloseTo(300);
+    const [a, b] = store.children(copyFrame.id);
+    // 内宽 280：第一个 20、间距 10，第二个填满剩下的 250
+    expect(a!.transform[4]).toBeCloseTo(10);
+    expect(b!.size[0]).toBeCloseTo(250);
+    expect(b!.transform[4]).toBeCloseTo(40);
+    // 自动布局写出来的位置、大小不算覆盖：主组件里第一个方块变大，实例照样跟着、重新排
+    expect(a!.overrides ?? []).toEqual([]);
+    expect(b!.overrides ?? []).toEqual([]);
+    store.transact('grow', (tx) => tx.update(one.id, { size: [40, 20] }));
+    const [a2, b2] = store.children(copyFrame.id);
+    expect(a2!.size[0]).toBeCloseTo(40);
+    expect(b2!.size[0]).toBeCloseTo(230);
+    expect(b2!.transform[4]).toBeCloseTo(60);
+  });
+
+  it('按约束改大小的实例放在自动布局画框里、宽度填满：画框变宽时实例的框跟着变，里面的东西按约束摆', () => {
+    const { editor, store, board } = setup();
+    const { main, instance } = makeComponent(editor, store, board);
+    const mainRect = store.children(main.id)[0]!;
+    store.transact('constraints', (tx) => tx.update(mainRect.id, { constraints: { h: 'leftRight', v: 'top' } }));
+    editor.select([instance.id]);
+    editor.commands.run('component.resizeMode', { mode: 'constraints' });
+    const width = (store.get(instance.id) as GroupNode).instanceBox![0];
+    // 把实例放进一个横排、宽度固定的自动布局画框，宽度填满
+    const frame = store.transact('frame', (tx) =>
+      tx.create(
+        createNode('frame', {
+          parent: board,
+          index: store.indexOnTop(board),
+          seq: 1,
+          transform: translation(0, 400),
+          size: [width + 20, 200],
+          fill: null,
+          stroke: null,
+          cornerRadius: 0,
+          clip: false,
+          layout: {
+            direction: 'horizontal',
+            gap: 0,
+            padding: [10, 10, 10, 10],
+            justify: 'start',
+            align: 'start',
+            sizing: { h: 'fixed', v: 'fixed' },
+          },
+        }),
+      ),
+    );
+    store.transact('move in', (tx) =>
+      tx.update(instance.id, {
+        parent: frame.id,
+        index: store.indexOnTop(frame.id),
+        layoutSizing: { h: 'fill', v: 'fixed' },
+      }),
+    );
+    store.transact('widen', (tx) => tx.update(frame.id, { size: [width + 120, 200] }));
+    const root = store.get(instance.id) as GroupNode;
+    expect(root.instanceBox![0]).toBeCloseTo(width + 100);
+    expect(root.transform[0]).toBeCloseTo(1);
+    // 底板左右拉伸，跟着实例的框变宽
+    expect((store.children(instance.id)[0] as RectNode).size[0]).toBeCloseTo(width + 100);
+  });
+
   it('实例拖大一倍：写进变换矩阵，主组件改了照样同步，一步撤销', () => {
     const { editor, store, board } = setup();
     const { main, instance } = makeComponent(editor, store, board);
@@ -302,6 +410,50 @@ describe('样式命令', () => {
     expect(effectStyles(store)).toEqual([]);
     expect(store.get(a.id)!.effectStyle).toBeUndefined();
     expect(store.get(a.id)!.effects).toEqual([shadow(20)]);
+  });
+
+  it('网格样式：从画板的网格新建并链接，套到别的画板、画框上，改了样式都跟着变，手动改了断开，删掉留着网格', () => {
+    const { editor, store, board } = setup();
+    const columns = (count: number) => ({
+      type: 'columns' as const,
+      count,
+      gutter: 20,
+      margin: 20,
+      color: rgba(1, 0, 0, 0.1),
+    });
+    const other = store.transact('board2', (tx) =>
+      tx.create(
+        createNode('artboard', {
+          parent: store.root.id,
+          index: store.indexOnTop(store.root.id),
+          seq: 2,
+          transform: translation(2000, 0),
+          size: [800, 600],
+          fill: solid(rgba(1, 1, 1)),
+          deck: null,
+        }),
+      ),
+    );
+    store.transact('grid', (tx) => tx.update(board, { layoutGrids: [columns(12)] }));
+    editor.select([board]);
+    editor.commands.run('style.grid.add', { id: 'g1', name: ' 12 列桌面 ' });
+    expect(gridStyles(store)).toEqual([{ id: 'g1', name: '12 列桌面', grids: [columns(12)] }]);
+    expect((store.get(board) as ArtboardNode).gridStyle).toBe('g1');
+    editor.select([other.id]);
+    editor.commands.run('style.grid.apply', { id: 'g1' });
+    expect((store.get(other.id) as ArtboardNode).layoutGrids).toEqual([columns(12)]);
+    // 改成 8 列再重新定义：两张画板都变成 8 列
+    store.transact('edit', (tx) => tx.update(other.id, { layoutGrids: [columns(8)] }));
+    expect((store.get(other.id) as ArtboardNode).gridStyle).toBeUndefined();
+    editor.commands.run('style.grid.redefine', { id: 'g1' });
+    expect((store.get(board) as ArtboardNode).layoutGrids).toEqual([columns(8)]);
+    expect((store.get(other.id) as ArtboardNode).gridStyle).toBe('g1');
+    // 删掉样式：链接断开，网格留着
+    editor.commands.run('style.grid.remove', { id: 'g1' });
+    expect((store.get(board) as ArtboardNode).gridStyle).toBeUndefined();
+    expect((store.get(board) as ArtboardNode).layoutGrids).toEqual([columns(8)]);
+    // 文件校验认这两个字段
+    expect(() => DocStore.fromJSON(store.toJSON())).not.toThrow();
   });
 
   it('从选中对象的颜色新建颜色样式并链接；改样式时对象跟着变；删样式断开', () => {

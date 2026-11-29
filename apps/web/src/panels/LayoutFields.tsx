@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_ITEM_SIZING,
   LAYOUT_ALIGN,
+  LAYOUT_ALIGN_CONTENT,
   type AutoLayout,
   type FrameNode,
   type ItemLayoutSizing,
@@ -72,6 +73,9 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
   };
   const [top, right, bottom, left] = layout.padding;
   const horizontal = layout.direction === 'horizontal';
+  // 排的方向（主轴）、换行的方向（交叉轴）上画框是不是包住内容：主轴包住时不换行，交叉轴包住时行和行之间没有空余
+  const mainHug = (horizontal ? layout.sizing.h : layout.sizing.v) === 'hug';
+  const crossHug = (horizontal ? layout.sizing.v : layout.sizing.h) === 'hug';
   // 对齐小图：横排时列是主轴，竖排时行是主轴
   const cellOf = (col: LayoutAlign, row: LayoutAlign) =>
     horizontal ? { justify: col, align: row } : { justify: row, align: col };
@@ -106,27 +110,55 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
           onCommit={(v) => update('layout gap', () => ({ gap: v }))}
         />
       </div>
-      {horizontal && (
+      <div className="layout-row">
+        <label
+          className="check-row"
+          title={mainHug ? t(horizontal ? 'layout.wrapHugHint' : 'layout.wrapColumnsHugHint') : undefined}
+        >
+          <input
+            type="checkbox"
+            checked={layout.wrap === true}
+            onChange={(event) => update('layout wrap', () => ({ wrap: event.target.checked ? true : undefined }))}
+          />
+          {t(horizontal ? 'layout.wrap' : 'layout.wrapColumns')}
+        </label>
+        {layout.wrap && (
+          <NumberField
+            label={t(horizontal ? 'layout.rowGap' : 'layout.columnGap')}
+            value={layout.rowGap ?? layout.gap}
+            min={0}
+            onCommit={(v) => update('layout row gap', () => ({ rowGap: v }))}
+          />
+        )}
+      </div>
+      {layout.wrap && mainHug && (
+        <p className="menu-hint">{t(horizontal ? 'layout.wrapHugHint' : 'layout.wrapColumnsHugHint')}</p>
+      )}
+      {layout.wrap && !mainHug && !crossHug && (
+        // 所有的行（列）合起来在画框里怎么放；"跟着对齐"是以前的样子
         <div className="layout-row">
-          <label className="check-row" title={layout.sizing.h === 'hug' ? t('layout.wrapHugHint') : undefined}>
-            <input
-              type="checkbox"
-              checked={layout.wrap === true}
-              onChange={(event) => update('layout wrap', () => ({ wrap: event.target.checked ? true : undefined }))}
-            />
-            {t('layout.wrap')}
+          <label className="field layout-sizing">
+            <span className="field-label">{t(horizontal ? 'layout.alignRows' : 'layout.alignColumns')}</span>
+            <select
+              className="select"
+              value={layout.alignContent ?? 'auto'}
+              onChange={(event) => {
+                const value = event.target.value;
+                update('layout align content', () => ({
+                  alignContent: value === 'auto' ? undefined : (value as AutoLayout['alignContent']),
+                }));
+              }}
+            >
+              <option value="auto">{t('layout.content_auto')}</option>
+              {LAYOUT_ALIGN_CONTENT.map((value) => (
+                <option key={value} value={value}>
+                  {t(`layout.content_${value}`)}
+                </option>
+              ))}
+            </select>
           </label>
-          {layout.wrap && (
-            <NumberField
-              label={t('layout.rowGap')}
-              value={layout.rowGap ?? layout.gap}
-              min={0}
-              onCommit={(v) => update('layout row gap', () => ({ rowGap: v }))}
-            />
-          )}
         </div>
       )}
-      {horizontal && layout.wrap && layout.sizing.h === 'hug' && <p className="menu-hint">{t('layout.wrapHugHint')}</p>}
       <div className="layout-row">
         <div className="layout-align" role="group" aria-label={t('layout.align')}>
           {LAYOUT_ALIGN.map((row) =>

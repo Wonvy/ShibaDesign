@@ -5,7 +5,7 @@ import type { Rect } from './rect';
  * 画框自己的宽高可以固定，也可以"包住内容"；子对象的宽高可以固定，也可以"填满"剩下的空间。
  * 不参与自动布局的子对象（layoutIgnore）照常按自己的位置和约束放。
  *
- * 横排时可以换行：一行放不下就换到下一行，行和行之间按行间距排。
+ * 可以换行：一行（竖排时一列）放不下就换到下一行，行和行之间按行间距排，所有的行合起来可以单独设怎么放。
  * 填满的子对象和包住内容的画框可以有最小、最大宽高（layoutLimits）。
  *
  * 这里只有纯计算：给出画框和每个子对象现在的大小，算出画框的新大小和每个子对象的位置大小。
@@ -15,10 +15,13 @@ import type { Rect } from './rect';
 export const LAYOUT_DIRECTIONS = ['horizontal', 'vertical'] as const;
 export const LAYOUT_JUSTIFY = ['start', 'center', 'end', 'spaceBetween'] as const;
 export const LAYOUT_ALIGN = ['start', 'center', 'end'] as const;
+/** 换行时行和行之间怎么放（CSS 的 align-content） */
+export const LAYOUT_ALIGN_CONTENT = ['start', 'center', 'end', 'spaceBetween'] as const;
 
 export type LayoutDirection = (typeof LAYOUT_DIRECTIONS)[number];
 export type LayoutJustify = (typeof LAYOUT_JUSTIFY)[number];
 export type LayoutAlign = (typeof LAYOUT_ALIGN)[number];
+export type LayoutAlignContent = (typeof LAYOUT_ALIGN_CONTENT)[number];
 /** 画框自己在一个方向上的尺寸：固定，或者包住内容 */
 export type FrameSizing = 'fixed' | 'hug';
 /** 子对象在一个方向上的尺寸：固定，或者填满画框里剩下的空间 */
@@ -36,12 +39,17 @@ export interface AutoLayout {
   /** 画框的宽、高 */
   sizing: { readonly h: FrameSizing; readonly v: FrameSizing };
   /**
-   * 换行：横排、宽度固定时，一行放不下的换到下一行。省略表示不换行。
-   * 竖排或者宽度包住内容时不起作用（没有"放不下"）。换行时宽度"填满"的子对象平分它所在那一行剩下的宽度
+   * 换行：排的方向上尺寸固定时，一行（竖排时是一列）放不下的换到下一行。省略表示不换行。
+   * 排的方向上包住内容时不起作用（没有"放不下"）。换行时主轴上"填满"的子对象平分它所在那一行剩下的长度
    */
   wrap?: boolean;
-  /** 换行时行和行之间的距离。省略时和 gap 一样 */
+  /** 换行时行（列）和行之间的距离。省略时和 gap 一样 */
   rowGap?: number;
+  /**
+   * 换行、交叉轴上尺寸固定时，所有的行合起来怎么放（CSS 的 align-content）：靠前、居中、靠后，
+   * 或者行和行之间平分剩下的空间（至少隔 rowGap）。省略时跟着 align（以前的样子）
+   */
+  alignContent?: LayoutAlignContent;
   /**
    * 排在前面的盖在上面（Figma 的"First on top"，做互相压着的头像列表用）：排列的顺序和层序反过来，
    * 层序最上面的排第一个。省略时排在前面的在下层
@@ -254,17 +262,25 @@ function shareFill(limits: readonly (LayoutLimits | undefined)[], horizontal: bo
   return out;
 }
 
-/** 这套自动布局是不是真的换行：横排、宽度固定、开了换行 */
+/**
+ * 这套自动布局是不是真的换行：开了换行，排的方向上尺寸固定（横排时宽度固定、竖排时高度固定）。
+ * 包住内容时没有"放不下"，不换行
+ */
 export function wraps(layout: AutoLayout): boolean {
-  return layout.wrap === true && layout.direction === 'horizontal' && layout.sizing.h === 'fixed';
+  if (layout.wrap !== true) return false;
+  return layout.direction === 'horizontal' ? layout.sizing.h === 'fixed' : layout.sizing.v === 'fixed';
 }
 
 /**
- * 换行的横排：按顺序往一行里放，放不下就换行（一行至少放一个；断行按子对象现在的宽度算）。
- * 每一行里宽度"填满"的子对象平分这一行剩下的宽度（按最小最大宽夹住，见 shareFill；Figma 换行时的填满），
- * 宽度变了的文字重新量高度；高度"填满"的撑到这一行的高度（这一行里别的东西里最高的）。
- * 行与行之间隔 rowGap。每一行自己按 justify 在宽度里摆（有填满的时候已经占满了），行里的东西按 align
- * （或者基线）在这一行的高度里对齐；高度固定时所有的行合起来再按 align 在画框里对齐
+ * 换行：按顺序往一行（竖排时是一列）里放，放不下就换到下一行（一行至少放一个；断行按子对象现在的长度算）。
+ * 下面说的"行"竖排时都是"列"，"宽""高"反过来：横排时排的方向（主轴）是宽，换行的方向（交叉轴）是高。
+ *
+ * 每一行里主轴上"填满"的子对象平分这一行剩下的长度（按最小最大夹住，见 shareFill；Figma 换行时的填满），
+ * 横排时宽度变了的文字重新量高度；交叉轴上"填满"的撑到这一行的厚度（这一行里别的东西里最厚的），
+ * 竖排时文字宽度变了也重新量高度。行与行之间隔 rowGap。
+ * 每一行自己按 justify 在主轴上摆（有填满的时候已经占满了），行里的东西按 align（或者基线，只有横排）在这一行的
+ * 厚度里对齐。交叉轴上尺寸固定时，所有的行合起来按 alignContent 在画框里放（省略时跟着 align；
+ * spaceBetween 时行和行之间平分剩下的空间，至少隔 rowGap）
  */
 function computeWrapped(
   size: readonly [number, number],
@@ -273,84 +289,130 @@ function computeWrapped(
   measure?: (item: LayoutItem, width: number) => number,
   frameLimits?: LayoutLimits,
 ): LayoutResult {
+  const horizontal = layout.direction === 'horizontal';
   const [top, right, bottom, left] = layout.padding;
+  // 主轴两头、交叉轴两头的内边距
+  const mainStart = horizontal ? left : top;
+  const mainEnd = horizontal ? right : bottom;
+  const crossStart = horizontal ? top : left;
+  const crossEnd = horizontal ? bottom : right;
   // 间距可以是负的：相邻的互相压着（头像列表）
   const gap = layout.gap;
   const rowGap = Math.max(0, layout.rowGap ?? layout.gap);
-  const innerW = Math.max(0, size[0] - left - right);
-  const hugV = layout.sizing.v === 'hug';
-  type Entry = { item: LayoutItem; w: number; h: number };
-  const rows: { items: Entry[]; width: number; height: number }[] = [];
+  const innerMain = Math.max(0, (horizontal ? size[0] : size[1]) - mainStart - mainEnd);
+  const hugCross = (horizontal ? layout.sizing.v : layout.sizing.h) === 'hug';
+  const mainSizing = (item: LayoutItem): ItemSizing => (horizontal ? item.sizing.h : item.sizing.v);
+  const crossSizing = (item: LayoutItem): ItemSizing => (horizontal ? item.sizing.v : item.sizing.h);
+  /** main、cross 是子对象在主轴、交叉轴上的长度 */
+  type Entry = { item: LayoutItem; main: number; cross: number };
+  const rows: { items: Entry[]; length: number; thickness: number }[] = [];
   let row: (typeof rows)[number] | null = null;
   for (const item of items) {
-    if (row && row.width + gap + item.width > innerW + 1e-6) row = null;
+    const main = horizontal ? item.width : item.height;
+    if (row && row.length + gap + main > innerMain + 1e-6) row = null;
     if (!row) {
-      row = { items: [], width: -gap, height: 0 };
+      row = { items: [], length: -gap, thickness: 0 };
       rows.push(row);
     }
-    row.items.push({ item, w: item.width, h: item.height });
-    row.width += gap + item.width;
+    row.items.push({ item, main, cross: horizontal ? item.height : item.width });
+    row.length += gap + main;
   }
 
   for (const r of rows) {
-    // 宽度填满的平分这一行剩下的
-    const fillers = r.items.filter((e) => e.item.sizing.h === 'fill');
-    if (fillers.length > 0) {
-      const fixed = r.items.filter((e) => e.item.sizing.h !== 'fill').reduce((sum, e) => sum + e.w, 0);
-      const gaps = gap * (r.items.length - 1);
+    const gaps = gap * (r.items.length - 1);
+    // 主轴上填满的平分这一行剩下的
+    const fillMain = (): void => {
+      const fillers = r.items.filter((e) => mainSizing(e.item) === 'fill');
+      if (fillers.length === 0) return;
+      const fixed = r.items.filter((e) => mainSizing(e.item) !== 'fill').reduce((sum, e) => sum + e.main, 0);
       const shares = shareFill(
         fillers.map((e) => e.item.limits),
-        true,
-        innerW - fixed - gaps,
+        horizontal,
+        innerMain - fixed - gaps,
       );
       fillers.forEach((e, k) => {
-        const width = shares[k]!;
-        if (measure && width !== e.w && e.item.sizing.v !== 'fill') e.h = measure(e.item, width);
-        e.w = width;
+        const length = shares[k]!;
+        // 横排时宽度变了，文字重新折行、量高度
+        if (horizontal && measure && length !== e.main && crossSizing(e.item) !== 'fill') {
+          e.cross = measure(e.item, length);
+        }
+        e.main = length;
       });
-      r.width = r.items.reduce((sum, e) => sum + e.w, 0) + gaps;
-    }
-    // 高度填满的撑到这一行里其余东西的最高高度；一行全都是高度填满的，保持各自的高度
-    const others = r.items.filter((e) => e.item.sizing.v !== 'fill');
-    if (others.length > 0 && others.length < r.items.length) {
-      const rowHeight = others.reduce((max, e) => Math.max(max, e.h), 0);
+    };
+    // 交叉轴上填满的撑到这一行里其余东西的最大厚度；一行全都是填满的，保持各自的
+    const fillCross = (): void => {
+      const others = r.items.filter((e) => crossSizing(e.item) !== 'fill');
+      if (others.length === 0 || others.length === r.items.length) return;
+      const thickness = others.reduce((max, e) => Math.max(max, e.cross), 0);
       for (const e of r.items) {
-        if (e.item.sizing.v === 'fill') e.h = clampToLimits(e.item.limits, false, rowHeight);
+        if (crossSizing(e.item) !== 'fill') continue;
+        const cross = clampToLimits(e.item.limits, !horizontal, thickness);
+        // 竖排时宽度变了，文字重新折行、量高度（高度填满的除外）
+        if (!horizontal && measure && cross !== e.cross && mainSizing(e.item) !== 'fill') {
+          e.main = measure(e.item, cross);
+        }
+        e.cross = cross;
       }
+    };
+    // 先定宽度再分高度：宽度变了文字的高度跟着变。横排时宽度在主轴上，竖排时在交叉轴上
+    if (horizontal) {
+      fillMain();
+      fillCross();
+    } else {
+      fillCross();
+      fillMain();
     }
-    r.height = r.items.reduce((max, e) => Math.max(max, e.h), 0);
+    r.length = r.items.reduce((sum, e) => sum + e.main, 0) + gaps;
+    r.thickness = r.items.reduce((max, e) => Math.max(max, e.cross), 0);
   }
 
-  // 按基线对齐：每一行自己的基线，行高是基线以上最高的加基线以下最深的
+  // 按基线对齐（只有横排）：每一行自己的基线，行高是基线以上最高的加基线以下最深的
   const bands = alignsBaseline(layout)
     ? rows.map((r) => {
-        const band = baselineBand(r.items.map((e) => ({ baseline: e.item.baseline, h: e.h })));
-        r.height = band.above + band.below;
+        const band = baselineBand(r.items.map((e) => ({ baseline: e.item.baseline, h: e.cross })));
+        r.thickness = band.above + band.below;
         return band;
       })
     : null;
-  const content = rows.reduce((sum, r) => sum + r.height, 0) + Math.max(0, rows.length - 1) * rowGap;
-  const height = hugV ? clampToLimits(frameLimits, false, content + top + bottom) : size[1];
-  const innerH = height - top - bottom;
-  const offset = (free: number) => (layout.align === 'center' ? free / 2 : layout.align === 'end' ? free : 0);
+  const content = rows.reduce((sum, r) => sum + r.thickness, 0) + Math.max(0, rows.length - 1) * rowGap;
+  const crossSize = hugCross
+    ? clampToLimits(frameLimits, !horizontal, content + crossStart + crossEnd)
+    : horizontal
+      ? size[1]
+      : size[0];
+  const innerCross = crossSize - crossStart - crossEnd;
+  const offset = (free: number, align: LayoutAlign) => (align === 'center' ? free / 2 : align === 'end' ? free : 0);
+  // 行和行之间：交叉轴尺寸固定时按 alignContent（省略时跟着 align）
+  const contentAlign = layout.alignContent ?? layout.align;
+  let rowStep = rowGap;
+  let cursor = crossStart;
+  if (!hugCross) {
+    if (contentAlign === 'spaceBetween') {
+      if (rows.length > 1) rowStep = Math.max(rowGap, rowGap + (innerCross - content) / (rows.length - 1));
+    } else cursor += offset(innerCross - content, contentAlign);
+  }
 
   const boxes = new Map<string, Rect>();
-  let y = top + (hugV ? 0 : offset(innerH - content));
   rows.forEach((r, rowIndex) => {
     const n = r.items.length;
-    let x = left;
+    let at = mainStart;
     let step = gap;
-    if (layout.justify === 'spaceBetween' && n > 1) step = (innerW - (r.width - gap * (n - 1))) / (n - 1);
-    else if (layout.justify === 'center') x += (innerW - r.width) / 2;
-    else if (layout.justify === 'end') x += innerW - r.width;
+    if (layout.justify === 'spaceBetween' && n > 1) step = (innerMain - (r.length - gap * (n - 1))) / (n - 1);
+    else if (layout.justify === 'center') at += (innerMain - r.length) / 2;
+    else if (layout.justify === 'end') at += innerMain - r.length;
     r.items.forEach((e, i) => {
-      const dy = bands ? bands[rowIndex]!.offsets[i]! : offset(r.height - e.h);
-      boxes.set(e.item.id, { x, y: y + dy, w: e.w, h: e.h });
-      x += e.w + step;
+      const shift = bands ? bands[rowIndex]!.offsets[i]! : offset(r.thickness - e.cross, layout.align);
+      boxes.set(
+        e.item.id,
+        horizontal
+          ? { x: at, y: cursor + shift, w: e.main, h: e.cross }
+          : { x: cursor + shift, y: at, w: e.cross, h: e.main },
+      );
+      at += e.main + step;
     });
-    y += r.height + rowGap;
+    cursor += r.thickness + rowStep;
   });
-  return { size: [size[0], height], boxes };
+  return { size: horizontal ? [size[0], crossSize] : [crossSize, size[1]], boxes };
 }
 
 /**
@@ -413,7 +475,8 @@ export function isAutoLayout(value: unknown): value is AutoLayout {
     (l.wrap === undefined || typeof l.wrap === 'boolean') &&
     (l.firstOnTop === undefined || typeof l.firstOnTop === 'boolean') &&
     (l.baseline === undefined || typeof l.baseline === 'boolean') &&
-    (l.rowGap === undefined || finite(l.rowGap))
+    (l.rowGap === undefined || finite(l.rowGap)) &&
+    (l.alignContent === undefined || (LAYOUT_ALIGN_CONTENT as readonly unknown[]).includes(l.alignContent))
   );
 }
 

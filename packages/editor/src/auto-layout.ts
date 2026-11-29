@@ -2,8 +2,11 @@ import {
   DEFAULT_ITEM_SIZING,
   applyToPoint,
   computeLayout,
+  descendants,
   invert,
+  isInstance,
   keyBetween,
+  relayoutInstance,
   transformRect,
   worldTransform,
   type FrameNode,
@@ -171,6 +174,15 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
         h: target.h / t[3],
       };
       resizeLocal(tx, store, captureOriginals(store, [child.id], textWidth), child.id, local, next);
+      // 按约束改大小的实例被排列改了框：组件同步已经跑过了，这里补一次按约束摆里面的东西，
+      // 摆完里面的自动布局画框再排（实例填满一行、跟着画框变宽的时候）
+      const resized = tx.get(child.id);
+      if (isInstance(resized) && resized.instanceBox && relayoutInstance(tx, store, child.id)) {
+        const inner = descendants(store, child.id)
+          .filter((n) => isLayoutFrame(tx.get(n.id)))
+          .map((n) => n.id);
+        if (inner.length > 0) layoutFrames(editor, tx, inner);
+      }
     } else if (Math.abs(dx) > EPSILON || Math.abs(dy) > EPSILON) {
       tx.update(child.id, { transform: [t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy] });
     }
