@@ -4,6 +4,7 @@ import {
   around,
   constrainAxis,
   descendants,
+  hasLiveAppearance,
   invert,
   multiply,
   parentWorldTransform,
@@ -140,18 +141,41 @@ function normalizeBox(box: Rect): { box: Rect; flipX: boolean; flipY: boolean } 
 }
 
 /**
+ * 改大小时文本的实际大小（交给 captureOriginals）：按原文件字形显示的用文档里记的范围，
+ * 否则用排版结果，竖排时连高度一起
+ */
+export function textBoxOf(layouts: {
+  get(node: TextNode): { width: number; height: number };
+}): (node: TextNode) => number | { width: number; height: number } {
+  return (node) =>
+    hasLiveAppearance(node) ? node.size[0] : node.vertical ? layouts.get(node) : layouts.get(node).width;
+}
+
+/**
  * 变换开始时记下的原始状态：选中的节点，以及编组、布尔组、画框、画板内部的所有后代
  * （画框和画板改大小时里面的东西按约束跟着变，也要从原样算）。
- * 自动宽度的文本在文档里不存宽度，所以要靠 textWidth 把排版出来的实际宽度补上。
+ * 自动宽度的文本在文档里不存宽度，所以要靠 textWidth 把排版出来的实际宽度补上；
+ * 竖排的文本要连高度（一列的长度）一起补上，这时 textWidth 返回排版出来的宽和高。
  */
 export function captureOriginals(
   store: DocStore,
   ids: readonly NodeId[],
-  textWidth?: (node: TextNode) => number,
+  textWidth?: (node: TextNode) => number | { width: number; height: number },
 ): Map<NodeId, SceneNode> {
   const out = new Map<NodeId, SceneNode>();
   const add = (node: SceneNode): void => {
-    out.set(node.id, node.type === 'text' && textWidth ? { ...node, size: [textWidth(node), node.size[1]] } : node);
+    if (node.type !== 'text' || !textWidth) {
+      out.set(node.id, node);
+      return;
+    }
+    const box = textWidth(node);
+    const size: [number, number] =
+      typeof box === 'number'
+        ? [box, node.size[1]]
+        : node.vertical
+          ? [box.width, box.height]
+          : [box.width, node.size[1]];
+    out.set(node.id, { ...node, size });
   };
   for (const id of ids) {
     const node = store.get(id);
@@ -181,10 +205,13 @@ export function resizeLocal(
   const orig = originals.get(id);
   if (!orig) return;
   // 拖过对边：先按翻过去之后的正盒子缩放，再在这个盒子里镜像
-  const { box, flipX, flipY: flippedY } = normalizeBox(newBox);
-  // 文本的高度由排版决定，上下方向拖不动
-  const target = orig.type === 'text' ? { ...box, y: oldBox.y, h: oldBox.h } : box;
-  const flipY = flippedY && orig.type !== 'text';
+  const { box, flipX: flippedX, flipY: flippedY } = normalizeBox(newBox);
+  // 文本的高度由排版决定，上下方向拖不动；竖排的文本反过来，宽度（列数）由排版决定，左右拖不动
+  const vertical = orig.type === 'text' && orig.vertical === true;
+  const target =
+    orig.type !== 'text' ? box : vertical ? { ...box, x: oldBox.x, w: oldBox.w } : { ...box, y: oldBox.y, h: oldBox.h };
+  const flipY = flippedY && (orig.type !== 'text' || vertical);
+  const flipX = flippedX && !vertical;
   const sx = oldBox.w > 0 ? target.w / oldBox.w : 1;
   const sy = oldBox.h > 0 ? target.h / oldBox.h : 1;
   // 内容相对节点原点缩放后，盒子的左上角会落在 oldBox.x * sx，再平移到 newBox.x
@@ -343,8 +370,11 @@ function scaleContent(
       });
       break;
     case 'text':
-      // 横向拉伸文本框是改折行宽度，字号不变
-      if (sx !== 1) tx.update(id, { size: [Math.max(1, w * sx), h], sizing: 'fixed' });
+      // 横向拉伸文本框是改折行宽度，字号不变；竖排时上下拉伸是改一列的长度
+      if (orig.vertical) {
+        if (sy !== 1) tx.update(id, { size: [w, Math.max(1, h * sy)], sizing: 'fixed' });
+        else tx.update(id, { size: orig.size, sizing: orig.sizing });
+      } else if (sx !== 1) tx.update(id, { size: [Math.max(1, w * sx), h], sizing: 'fixed' });
       else tx.update(id, { size: orig.size, sizing: orig.sizing });
       break;
     case 'group':

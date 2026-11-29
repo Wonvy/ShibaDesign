@@ -487,6 +487,12 @@ export interface TextNode extends BaseNode {
   autoSpace?: boolean;
   /** 标点挤压：连着的两个全角标点（"。」""，「"）挤掉半个字。省略表示不挤。见 cjk-punctuation.ts */
   squeezePunctuation?: boolean;
+  /**
+   * 竖排：字从上往下排成一列一列，列从右往左。汉字、假名、全角标点立着（标点换成竖排的字形），西文、数字横过来。
+   * 本地坐标的原点是文本框的右上角，列往左排（x 是负的），所以多出来的列往左长，第一列不动；
+   * 固定宽度时 size[1] 是一列的长度（折列的地方），列数由排版决定。省略表示横排。见 vertical.ts
+   */
+  vertical?: boolean;
 }
 
 /**

@@ -1,4 +1,14 @@
-import type { Canvas, CanvasKit, Font, FontWeight, LineMetrics, Paint, Paragraph, Typeface } from 'canvaskit-wasm';
+import type {
+  Canvas,
+  CanvasKit,
+  Font,
+  FontWeight,
+  LineMetrics,
+  Paint,
+  Paragraph,
+  TextBlob,
+  Typeface,
+} from 'canvaskit-wasm';
 import {
   AUTO_SPACE_EM,
   SCRIPT_SCALE,
@@ -14,6 +24,7 @@ import {
   paragraphStyles,
   styleOfChar,
   styleRuns,
+  uprightInVertical,
   type CharacterStyle,
   type ParagraphStyle,
   type DocStore,
@@ -27,6 +38,7 @@ import {
 } from '@shiba/core';
 import { toSkColor } from '../skia';
 import type { FontManager } from './fonts';
+import { placeVertical, verticalLineRect } from './vertical';
 
 /** 排版一个文本节点要用到的字体：每种样式的字体家族、字重、正斜体，以及用这种样式的那些字 */
 export interface TextFontRequest {
@@ -105,9 +117,21 @@ export interface TextBlock {
 export interface TextLayout {
   /** 每一段一个，从上到下 */
   blocks: TextBlock[];
-  /** 文本框的宽度：固定宽度时是设定值，自动宽度时是最宽一段（连同左右缩进）的宽度 */
+  /**
+   * 文本框的宽度：固定宽度时是设定值，自动宽度时是最宽一段（连同左右缩进）的宽度。
+   * 竖排时是转过来以后的大小（宽度是所有列加起来，高度是一列的长度）
+   */
   width: number;
   height: number;
+  /** 文本框左边在本地坐标里的位置：横排是 0；竖排时原点在右上角、列往左排，是 −width */
+  left: number;
+  /**
+   * 竖排（见 core 的 vertical.ts）。blocks、lines、lineTops 这些都是"一列是一行"横着排的排版坐标，
+   * 编辑用的几何查询在 TextLayouts 里换算成本地坐标；画的时候用 verticalRuns
+   */
+  vertical: boolean;
+  /** 竖排时画的字：每个字自己转好角度的字形块，以及竖着的下划线、删除线（本地坐标） */
+  verticalRuns: VerticalRun[];
   /** 所有段落的行，位置换算成整个文本的字符下标，坐标换算成本地坐标 */
   lines: LineMetrics[];
   /** 每一行的上沿和高度（本地坐标）。光标、上下移动都按它算 */
@@ -122,6 +146,14 @@ export interface TextLayout {
   scripts: ScriptRun[];
 }
 
+/** 竖排时的一段字：字形块已经按每个字的位置和转角摆好（本地坐标） */
+export interface VerticalRun {
+  blob: TextBlob | null;
+  paint: Paint;
+  /** 下划线、删除线：竖着的矩形 */
+  lines: Rect[];
+}
+
 /** 一段上标或下标的字：字形、位置（本地坐标，已经挪过）、字体和颜色 */
 export interface ScriptRun {
   font: Font;
@@ -131,8 +163,15 @@ export interface ScriptRun {
   paint: Paint;
 }
 
-/** 把排好的文本画到画布上，原点是文本框的左上角 */
+/** 把排好的文本画到画布上，原点是文本框的左上角（竖排时是右上角） */
 export function drawTextLayout(canvas: Canvas, layout: TextLayout): void {
+  if (layout.vertical) {
+    for (const run of layout.verticalRuns) {
+      if (run.blob) canvas.drawTextBlob(run.blob, 0, 0, run.paint);
+      for (const line of run.lines) canvas.drawRect([line.x, line.y, line.x + line.w, line.y + line.h], run.paint);
+    }
+    return;
+  }
   for (const block of layout.blocks) {
     canvas.drawParagraph(block.paragraph, block.x, block.y);
     if (block.marker) canvas.drawParagraph(block.marker.paragraph, block.marker.x, block.marker.y);
@@ -150,6 +189,10 @@ function disposeLayout(layout: TextLayout): void {
     run.typeface?.delete();
     run.paint.delete();
   }
+  for (const run of layout.verticalRuns) {
+    run.blob?.delete();
+    run.paint.delete();
+  }
 }
 
 interface Entry {
@@ -165,6 +208,7 @@ interface Entry {
   paragraphs: TextNode['paragraphs'];
   autoSpace: boolean;
   squeeze: boolean;
+  vertical: boolean;
   epoch: number;
 }
 
@@ -182,6 +226,8 @@ const AUTO_LAYOUT_WIDTH = 1e6;
  */
 export class TextLayouts {
   private entries = new Map<NodeId, Entry>();
+  /** 正在排的是不是竖排（build 开头设，skTextStyle 用） */
+  private verticalBuild = false;
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -197,7 +243,8 @@ export class TextLayouts {
   }
 
   get(node: TextNode): TextLayout {
-    const width = node.sizing === 'fixed' ? node.size[0] : 0;
+    // 固定宽度时折行的宽度：横排是文本框的宽，竖排是一列的长度（文本框的高）
+    const width = node.sizing === 'fixed' ? node.size[node.vertical ? 1 : 0] : 0;
     const cached = this.entries.get(node.id);
     if (
       cached &&
@@ -211,7 +258,8 @@ export class TextLayouts {
       cached.spans === node.spans &&
       cached.paragraphs === node.paragraphs &&
       cached.autoSpace === (node.autoSpace === true) &&
-      cached.squeeze === (node.squeezePunctuation === true)
+      cached.squeeze === (node.squeezePunctuation === true) &&
+      cached.vertical === (node.vertical === true)
     ) {
       return cached.layout;
     }
@@ -229,6 +277,7 @@ export class TextLayouts {
       paragraphs: node.paragraphs,
       autoSpace: node.autoSpace === true,
       squeeze: node.squeezePunctuation === true,
+      vertical: node.vertical === true,
       epoch: this.fonts.epoch,
     });
     return layout;
@@ -247,9 +296,14 @@ export class TextLayouts {
 
   // ───────────── 编辑用的几何查询 ─────────────
 
-  /** 光标在某个字符位置时的矩形（宽度为 0） */
+  /** 光标在某个字符位置时的矩形（宽度为 0；竖排时是横着的，高度为 0） */
   caretRect(node: TextNode, offset: number): Rect {
     const layout = this.get(node);
+    return toLocalRect(layout, this.engineCaret(node, layout, offset));
+  }
+
+  /** 光标在排版坐标里的矩形 */
+  private engineCaret(node: TextNode, layout: TextLayout, offset: number): Rect {
     const block = blockAt(layout.blocks, offset);
     const local = toEngine(block, offset);
     const line = lineAt(block.lines, local);
@@ -280,9 +334,11 @@ export class TextLayouts {
   }
 
   /** 本地坐标里的一个点最接近哪个字符位置 */
-  offsetAt(node: TextNode, x: number, y: number): number {
+  offsetAt(node: TextNode, localX: number, localY: number): number {
     const layout = this.get(node);
     const { blocks } = layout;
+    const x = layout.vertical ? localY : localX;
+    const y = layout.vertical ? -localX : localY;
     // 落在段与段之间的空隙里时，算离得近的那一段
     let block = blocks[blocks.length - 1]!;
     for (let i = 0; i < blocks.length; i++) {
@@ -295,8 +351,8 @@ export class TextLayouts {
       }
     }
     if (block.lines.length === 0) return block.start;
-    const localY = Math.min(Math.max(y - block.y, 0), Math.max(0, block.height - 0.01));
-    const pos = block.paragraph.getGlyphPositionAtCoordinate(x - block.x, localY).pos;
+    const inBlock = Math.min(Math.max(y - block.y, 0), Math.max(0, block.height - 0.01));
+    const pos = block.paragraph.getGlyphPositionAtCoordinate(x - block.x, inBlock).pos;
     return toText(block, pos);
   }
 
@@ -307,7 +363,8 @@ export class TextLayouts {
     const from = Math.min(start, end);
     const to = Math.max(start, end);
     const rects: Rect[] = [];
-    for (const block of this.get(node).blocks) {
+    const layout = this.get(node);
+    for (const block of layout.blocks) {
       const a = Math.max(from, block.start);
       const b = Math.min(to, block.end);
       if (a >= b) continue;
@@ -317,13 +374,23 @@ export class TextLayouts {
         ck.RectHeightStyle.Max,
         ck.RectWidthStyle.Tight,
       )) {
-        rects.push({ x: block.x + rect[0]!, y: block.y + rect[1]!, w: rect[2]! - rect[0]!, h: rect[3]! - rect[1]! });
+        rects.push(
+          toLocalRect(layout, {
+            x: block.x + rect[0]!,
+            y: block.y + rect[1]!,
+            w: rect[2]! - rect[0]!,
+            h: rect[3]! - rect[1]!,
+          }),
+        );
       }
     }
     return rects;
   }
 
-  /** 光标上移或下移一行后的字符位置。x 是希望保持的横坐标 */
+  /**
+   * 光标换到上一行或下一行（竖排时是右边或左边的一列）后的字符位置。
+   * x 是希望保持的位置：横排是本地坐标的 x，竖排是本地坐标的 y（沿着列）
+   */
   verticalMove(node: TextNode, offset: number, direction: -1 | 1, x: number): number {
     const layout = this.get(node);
     const block = blockAt(layout.blocks, offset);
@@ -373,6 +440,8 @@ export class TextLayouts {
     const { ck, fonts } = this;
     const { style } = node;
     let pending = false;
+    // 竖排：标点换成竖排的字形（字体的 vert 特性），见 skTextStyle
+    this.verticalBuild = node.vertical === true;
     const resolve = (s: CharacterStyle, text: string): string[] => {
       const resolved = fonts.resolve([s.fontFamily.latin, s.fontFamily.cjk], text, s.fontWeight, s.italic);
       if (resolved.pending) pending = true;
@@ -568,7 +637,7 @@ export class TextLayouts {
 
     let width: number;
     if (node.sizing === 'fixed') {
-      width = Math.max(1, node.size[0]);
+      width = Math.max(1, node.size[node.vertical ? 1 : 0]);
     } else {
       // 先用极大的宽度排一次量出最宽的一段，再按这个宽度重排，这样居中和右对齐才有意义
       let widest = 0;
@@ -685,8 +754,133 @@ export class TextLayouts {
         y += height;
       });
     });
+    if (node.vertical) {
+      // 竖排：排出来的"宽"是一列的长度、"高"是所有列加起来；转过来以后反过来，文本框在原点左边
+      const layout: TextLayout = {
+        blocks,
+        width: y,
+        height: width,
+        left: -y,
+        vertical: true,
+        verticalRuns: [],
+        lines,
+        lineTops,
+        lineHeights,
+        pending,
+        scripts: [],
+      };
+      layout.verticalRuns = this.verticalRuns(node, layout);
+      return layout;
+    }
     const scripts = runs.some((run) => run.style.script !== 'normal') ? this.scriptRuns(node, blocks) : [];
-    return { blocks, width, height: y, lines, lineTops, lineHeights, pending, scripts };
+    return {
+      blocks,
+      width,
+      height: y,
+      left: 0,
+      vertical: false,
+      verticalRuns: [],
+      lines,
+      lineTops,
+      lineHeights,
+      pending,
+      scripts,
+    };
+  }
+
+  /**
+   * 竖排时画的字：按排版引擎给的每个字的字形和位置，一个个摆到竖排的位置上（见 vertical.ts 的 placeVertical），
+   * 做成转好角度的字形块。颜色、上标下标、下划线删除线按这个字在节点里的样式来；列表的符号跟着它那一段的第一列
+   */
+  private verticalRuns(node: TextNode, layout: TextLayout): VerticalRun[] {
+    const { ck } = this;
+    const out: VerticalRun[] = [];
+    const centerOf = (line: number): number => (layout.lineTops[line] ?? 0) + (layout.lineHeights[line] ?? 0) / 2;
+    const piece = (
+      paragraph: Paragraph,
+      text: string,
+      dx: number,
+      firstLine: number,
+      styleAt: (index: number) => CharacterStyle,
+    ): void => {
+      const toUtf16 = utf8ToUtf16(text);
+      const metrics = paragraph.getLineMetrics();
+      for (const [lineIndex, line] of paragraph.getShapedLines().entries()) {
+        const center = centerOf(firstLine + Math.min(lineIndex, metrics.length - 1));
+        for (const run of line.runs) {
+          const typeface = run.typeface as Typeface | null;
+          const count = run.glyphs.length;
+          const first = toUtf16.get(run.offsets[0]!);
+          const style = count > 0 && first !== undefined ? styleAt(first) : null;
+          if (!style?.color) {
+            typeface?.delete();
+            continue;
+          }
+          const font = new ck.Font(typeface, run.size);
+          // 字的位置不取整到整像素、不做字形微调（微调会把横笔挪到整像素上，竖排时字的位置不在整像素上），
+          // 和转轮廓、导出的字形一样
+          font.setSubpixel(true);
+          font.setHinting(ck.FontHinting.None);
+          const fontMetrics = font.getMetrics();
+          // 横躺着的字的中线在基线上方多少：上沿（负数）和下沿取平均
+          const central = -(fontMetrics.ascent + fontMetrics.descent) / 2;
+          const shift = scriptShift(style.script, style.fontSize);
+          const xforms = new Float32Array(count * 4);
+          for (let i = 0; i < count; i++) {
+            const from = toUtf16.get(run.offsets[i]!) ?? 0;
+            const char = text.slice(from, toUtf16.get(run.offsets[i + 1]!) ?? from + 1);
+            const x = run.positions[i * 2]! + dx;
+            const advance = (run.positions[i * 2 + 2] ?? run.positions[i * 2]!) - run.positions[i * 2]!;
+            const place = placeVertical(x, advance, run.size, uprightInVertical(char), center, central, shift);
+            xforms.set([Math.cos(place.angle), Math.sin(place.angle), place.x, place.y], i * 4);
+          }
+          const blob = ck.TextBlob.MakeFromRSXformGlyphs(Array.from(run.glyphs.subarray(0, count)), xforms, font);
+          const paint = new ck.Paint();
+          paint.setAntiAlias(true);
+          paint.setColor(toSkColor(ck, style.color));
+          const lines: Rect[] = [];
+          if (style.underline || style.strikethrough) {
+            const x0 = run.positions[0]! + dx;
+            const x1 = (run.positions[count * 2] ?? run.positions[count * 2 - 2]!) + dx;
+            let thickness =
+              fontMetrics.underlineThickness && fontMetrics.underlineThickness > 0
+                ? fontMetrics.underlineThickness
+                : run.size / 14;
+            if (style.strikethrough && !style.underline && fontMetrics.strikeoutThickness)
+              thickness = fontMetrics.strikeoutThickness;
+            const baseline = center + central + shift;
+            if (style.underline) {
+              const position =
+                fontMetrics.underlinePosition && fontMetrics.underlinePosition > 0
+                  ? fontMetrics.underlinePosition
+                  : thickness;
+              lines.push(verticalLineRect(x0, x1, baseline + position, thickness));
+            }
+            if (style.strikethrough) {
+              lines.push(
+                verticalLineRect(x0, x1, baseline + (fontMetrics.strikeoutPosition ?? -run.size * 0.3), thickness),
+              );
+            }
+          }
+          font.delete();
+          typeface?.delete();
+          out.push({ blob, paint, lines });
+        }
+      }
+    };
+    for (const block of layout.blocks) {
+      if (block.marker) {
+        const { marker } = block;
+        piece(marker.paragraph, marker.text, marker.x, block.firstLine, () => marker.style);
+      }
+      if (block.end === block.start) continue;
+      // 交给排版引擎的文字：占位符（首行缩进、中英文空隙）各占一个位置
+      let text = node.text.slice(block.start, block.end);
+      for (const at of [...(block.shift > 0 ? [0] : []), ...block.gaps])
+        text = `${text.slice(0, at)}\ufffc${text.slice(at)}`;
+      piece(block.paragraph, text, block.x, block.firstLine, (index) => styleOfChar(node, toText(block, index)));
+    }
+    return out;
   }
 
   /** 排好以后找出上标、下标的字（见 TextLayout.scripts）：按排版引擎给的字形和位置，挪到抬高或降低以后的地方 */
@@ -778,11 +972,19 @@ export class TextLayouts {
       heightMultiplier: lineHeight,
       halfLeading: true,
       letterSpacing: style.letterSpacing,
+      // 竖排时标点（，。「」……）换成竖排的字形，立着画的时候位置、方向才对
+      fontFeatures: this.verticalBuild ? [{ name: 'vert', value: 1 }] : [],
       decoration,
       decorationColor: color,
       decorationThickness: 1,
     };
   }
+}
+
+/** 排版坐标里的矩形 → 本地坐标。横排不变；竖排顺时针转 90 度（光标从竖线变成横线） */
+function toLocalRect(layout: TextLayout, rect: Rect): Rect {
+  if (!layout.vertical) return rect;
+  return { x: -(rect.y + rect.h), y: rect.x, w: rect.h, h: rect.w };
 }
 
 /**
@@ -836,14 +1038,14 @@ function alignedStart(align: TextAlign, width: number): number {
 }
 
 /** 前一个字符的起点。遇到代理对（比如表情符号）要整个跳过 */
-function prevBoundary(text: string, offset: number): number {
+export function prevBoundary(text: string, offset: number): number {
   const low = text.charCodeAt(offset - 1);
   const high = text.charCodeAt(offset - 2);
   const isPair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
   return Math.max(0, offset - (isPair ? 2 : 1));
 }
 
-function nextBoundary(text: string, offset: number): number {
+export function nextBoundary(text: string, offset: number): number {
   const high = text.charCodeAt(offset);
   const low = text.charCodeAt(offset + 1);
   const isPair = high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;

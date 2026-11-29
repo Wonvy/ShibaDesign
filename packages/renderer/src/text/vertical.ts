@@ -1,0 +1,62 @@
+import { VERTICAL_EM_CENTER } from '@shiba/core';
+
+/**
+ * 竖排时每个字画在哪里、转多少度。排版是"一列是一行"横着排的（见 core 的 vertical.ts），
+ * 排版坐标 (x, y) 到本地坐标是 (−y, x)：整体顺时针转 90 度。
+ *
+ * - 横躺着的字（西文、数字）跟着整体转 90 度，但不按横排的基线摆，而是让字的中线（上下沿的正中）落在列的中线上，
+ *   和 CSS 竖排里西文的摆法一样，混在汉字里才居中；
+ * - 立着的字（汉字、假名、全角标点）转回来，表意字框的中心落在列的中线、这个字那一格的正中。
+ * 画布、导出 PDF 和 SVG、转轮廓用的都是这里算出来的位置，所以几处画出来一样。
+ */
+
+/** 一个字的画法：原点（节点本地坐标）和转角（弧度，顺时针为正），字形绕原点转 */
+export interface GlyphPlace {
+  x: number;
+  y: number;
+  angle: number;
+}
+
+/**
+ * @param x 字在排版坐标里的起点（沿着列）
+ * @param advance 字宽（沿着列）
+ * @param size 字号
+ * @param upright 立着画（见 core 的 uprightInVertical）
+ * @param center 这一列的中线在排版坐标里的 y
+ * @param central 横躺着画时字的中线在基线上方多少（字体的上下沿取平均，正数）
+ * @param shift 上标、下标抬高（负数）或降低的量，排版坐标
+ */
+export function placeVertical(
+  x: number,
+  advance: number,
+  size: number,
+  upright: boolean,
+  center: number,
+  central: number,
+  shift = 0,
+): GlyphPlace {
+  if (upright) {
+    // 这一格的中心在排版坐标里是 (x + advance / 2, center)，本地坐标是 (−center, x + advance / 2)；
+    // 字不转，原点在中心往左半个字宽、往下（表意字框中心到基线的距离）
+    return {
+      x: -(center + shift) - advance / 2,
+      y: x + advance / 2 + VERTICAL_EM_CENTER * size,
+      angle: 0,
+    };
+  }
+  // 横躺着：基线放在中线往下 central 处，再整体转 90 度
+  return { x: -(center + central + shift), y: x, angle: Math.PI / 2 };
+}
+
+/**
+ * 竖排时一条下划线或删除线（排版坐标里从 x0 到 x1、中心在 y 的横线）在本地坐标里的矩形：竖着的一条
+ * @param y 线的中心（排版坐标，已经按横躺着的字的摆法挪过）
+ */
+export function verticalLineRect(
+  x0: number,
+  x1: number,
+  y: number,
+  thickness: number,
+): { x: number; y: number; w: number; h: number } {
+  return { x: -y - thickness / 2, y: Math.min(x0, x1), w: thickness, h: Math.abs(x1 - x0) };
+}

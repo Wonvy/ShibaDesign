@@ -329,7 +329,9 @@
       "squeeze": "Squeeze punctuation",
       "squeezeHint": "Remove half an em of space between two adjacent full-width punctuation marks (such as \"。」\")",
       "hanging": "Hanging indent",
-      "hangingHint": "First line at the margin, other lines indented two ems (left indent 2 em, first line −2 em)"
+      "hangingHint": "First line at the margin, other lines indented two ems (left indent 2 em, first line −2 em)",
+      "vertical": "Vertical text",
+      "verticalHint": "Top to bottom in columns that run right to left; CJK characters and full-width punctuation stay upright, Latin text and digits are rotated"
     },
     "file": {
       "menu": "File",
@@ -1419,7 +1421,9 @@
       "divide": "Divide",
       "trim": "Trim",
       "text_color": "Text color",
-      "text_squeeze": "Squeeze punctuation"
+      "text_squeeze": "Squeeze punctuation",
+      "text_vertical": "Vertical text",
+      "text_horizontal": "Horizontal text"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

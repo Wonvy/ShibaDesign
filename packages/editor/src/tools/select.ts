@@ -1,7 +1,6 @@
 import {
   hasBoxCorners,
   maxRectRadius,
-  hasLiveAppearance,
   isEnterable,
   applyToPoint,
   isInstanceCopy,
@@ -22,7 +21,6 @@ import {
   type Point,
   type Rect,
   type SceneNode,
-  type TextNode,
   withClickNavigate,
   type ArtboardNode,
   type AutoLayout,
@@ -68,6 +66,7 @@ import { dragMotionPoint, hitMotionHandle, toPathPoint, type MotionPart, type Mo
 import { reparentByPosition, translateFromOriginals, translateNode } from '../ops';
 import {
   captureOriginals,
+  textBoxOf,
   handleCursor,
   resizeBounds,
   resizeInWorld,
@@ -266,8 +265,7 @@ export function createSelectTool(): Tool {
   let drag: Drag | null = null;
 
   // 按原文件字形显示的文字，文本框就是原文件里那段字的范围，不看排版结果
-  const textWidth = (editor: Editor) => (node: TextNode) =>
-    hasLiveAppearance(node) ? node.size[0] : editor.textLayouts.get(node).width;
+  const textWidth = (editor: Editor) => textBoxOf(editor.textLayouts);
 
   /**
    * 在画布上调整填充时按下鼠标：按在手柄上就拖手柄；调整图片时按在形状或图片范围里就拖动图片。

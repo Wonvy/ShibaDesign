@@ -59,7 +59,7 @@ import { toPathData } from './path-data';
 import type { PdfExportContext } from './pdf';
 import type { LoadedFace } from './text/fonts';
 import { appendRunGlyphs } from './text/outline';
-import { TextShaper, type ShapedRun, type ShapedText } from './text/shaped';
+import { TextShaper, decorationRect, type ShapedRun, type ShapedText } from './text/shaped';
 
 /**
  * 把画板导出成 SVG，每个画板一个文件。和导出 PDF 一样是遍历节点树，只是写的是 SVG 元素：
@@ -228,12 +228,19 @@ class SvgExporter {
   async prepare(roots: readonly SceneNode[]): Promise<void> {
     const { store } = this.context;
     const needed = new Map<string, LoadedFace>();
+    // 竖排里用到的字体：竖排的标点要按字形画（见 plainText），保留为文字时也要读字形轮廓
+    const rotated = new Set<string>();
     const visit = (node: SceneNode): void => {
       if (!node.visible) return;
       if (node.type === 'text' && !this.shaper.frozen(node) && !this.shaped.has(node.id)) {
         const shaped = this.shaper.shape(node);
         this.shaped.set(node.id, shaped);
-        if (shaped !== 'raster') for (const run of shaped.runs) needed.set(run.face.key, run.face);
+        if (shaped !== 'raster') {
+          for (const run of shaped.runs) {
+            needed.set(run.face.key, run.face);
+            if (run.angles) rotated.add(run.face.key);
+          }
+        }
       }
       for (const child of store.children(node.id)) visit(child);
     };
@@ -245,7 +252,7 @@ class SvgExporter {
         .map(async (face) => {
           try {
             const font = parseSfnt(new Uint8Array(await face.embeddable()));
-            const outlines = this.mode === 'outline' ? new GlyphOutlines(font) : null;
+            const outlines = this.mode === 'outline' || rotated.has(face.key) ? new GlyphOutlines(font) : null;
             this.faces.set(face.key, { face, font, outlines });
           } catch (error) {
             console.warn(`[shiba] 字体无法写进 SVG：${face.key}`, error);
@@ -930,7 +937,17 @@ class SvgExporter {
       // 绕各自的基线，位置不变。只有一种情况不行：这个家族还用到了真正的斜体文件，浏览器会拿那个文件来画，
       // 这时斜切要写在 transform 里，而 <tspan> 上不能写变换，只能单独成一个 <text>
       const separate = run.skew > 0 && this.italicFamilies.has(run.face.family);
-      const runSpans = this.textRun(run, run.color, separate, trailing);
+      // 竖排的标点（，。「」……）是字体按 vert 特性换过的字形，嵌进去的字体子集里按字符找不到它们：
+      // 这几个字画成路径，文字里照样写着（透明的），复制、搜索时还在
+      const hidden = run.angles ? this.substitutedGlyphs(run) : new Set<number>();
+      if (hidden.size > 0) {
+        const path = this.outlineRun(
+          pickGlyphs(run, (i) => hidden.has(i)),
+          run.color,
+        );
+        if (path) out.push(path);
+      }
+      const runSpans = this.textRun(run, run.color, separate, trailing, hidden);
       if (runSpans.length === 0) return;
       if (separate) {
         out.push(svgEl('text', { ...TEXT_ATTRS, transform: `matrix(1 0 ${svgNumber(-run.skew)} 1 0 0)` }, runSpans));
@@ -940,13 +957,13 @@ class SvgExporter {
     // 下划线和删除线画在字的上面，和排版引擎一样
     for (const run of shaped.runs) {
       if (!run.color) continue;
-      for (const line of run.lines) {
+      for (const line of run.lines.map(decorationRect)) {
         out.push(
           svgEl('rect', {
-            x: line.x0,
-            y: line.y - line.thickness / 2,
-            width: line.x1 - line.x0,
-            height: line.thickness,
+            x: line.x,
+            y: line.y,
+            width: line.w,
+            height: line.h,
             fill: svgColor(run.color),
             'fill-opacity': svgOpacity(run.color.a),
           }),
@@ -962,11 +979,18 @@ class SvgExporter {
    * @param skewed 斜切写在外面 <text> 的 transform 里，位置要预先补偿
    * @param trailing 接在末尾的字（折行处没画出来的空格），放在这段字的终点
    */
-  private textRun(run: ShapedRun, color: Color, skewed: boolean, trailing: readonly string[] = []): SvgElement[] {
+  private textRun(
+    run: ShapedRun,
+    color: Color,
+    skewed: boolean,
+    trailing: readonly string[] = [],
+    hidden: ReadonlySet<number> = new Set(),
+  ): SvgElement[] {
     const chars: string[] = [];
     const xs: number[] = [];
     const ys: number[] = [];
     const count = run.glyphs.length;
+    if (run.angles) return this.rotatedTextRun(run, color, trailing, hidden);
     for (let i = 0; i < count; i++) {
       const text = visibleChars(run.text[i] ?? '');
       if (text.length === 0) continue;
@@ -1002,6 +1026,79 @@ class SvgExporter {
         : {}),
     };
     return positionedText(chars, xs, ys, attrs);
+  }
+
+  /**
+   * 每个字自己转了角度的一段字（竖排）：每个字照样逐个给位置，再用 rotate 给每个字的转角（绕各自的位置转，单位是度）。
+   * 一个字形代表几个字（连字）时这几个字放在同一个位置
+   */
+  private rotatedTextRun(
+    run: ShapedRun,
+    color: Color,
+    trailing: readonly string[],
+    hidden: ReadonlySet<number>,
+  ): SvgElement[] {
+    const chars: string[] = [];
+    const xs: number[] = [];
+    const ys: number[] = [];
+    const rotates: number[] = [];
+    /** 每个字是不是画成了路径（见 plainText），这些字写成透明的 */
+    const invisible: boolean[] = [];
+    for (let i = 0; i < run.glyphs.length; i++) {
+      for (const char of visibleChars(run.text[i] ?? '')) {
+        chars.push(char);
+        xs.push(run.positions[i * 2]!);
+        ys.push(run.positions[i * 2 + 1]!);
+        rotates.push(((run.angles![i] ?? 0) * 180) / Math.PI);
+        invisible.push(hidden.has(i));
+      }
+    }
+    if (chars.length === 0) return [];
+    const end = run.endPoint ?? { x: run.end, y: ys[ys.length - 1]! };
+    for (const char of trailing) {
+      chars.push(char);
+      xs.push(end.x);
+      ys.push(end.y);
+      rotates.push(rotates[rotates.length - 1]!);
+      invisible.push(false);
+    }
+    const prepared = this.faces.get(run.face.key)!;
+    const { face } = prepared;
+    const attrs: Attrs = {
+      'font-family': cssFamily(face.family),
+      'font-size': run.size,
+      'font-weight': face.weight !== 400 ? Math.round(face.weight) : null,
+      'font-style': face.italic || run.skew > 0 ? 'italic' : null,
+      fill: svgColor(color),
+      'fill-opacity': svgOpacity(color.a),
+      ...(run.embolden > 0
+        ? { stroke: svgColor(color), 'stroke-opacity': svgOpacity(color.a), 'stroke-width': run.embolden }
+        : {}),
+    };
+    // 按看得见、看不见分成连着的几组，顺序不变（复制出来的字顺序才对）
+    const out: SvgElement[] = [];
+    let start = 0;
+    for (let i = 1; i <= chars.length; i++) {
+      if (i < chars.length && invisible[i] === invisible[start]) continue;
+      const slice = <T>(list: T[]) => list.slice(start, i);
+      const groupAttrs = invisible[start] ? { ...attrs, 'fill-opacity': 0, stroke: null } : attrs;
+      out.push(...positionedText(slice(chars), slice(xs), slice(ys), groupAttrs, slice(rotates)));
+      start = i;
+    }
+    return out;
+  }
+
+  /** 竖排里按字符找不到的字形（字体按 vert 特性换过的竖排标点）在这段字里的位置 */
+  private substitutedGlyphs(run: ShapedRun): Set<number> {
+    const out = new Set<number>();
+    const typeface = this.shaper.embeddedTypeface(run.face);
+    if (!typeface || !this.faces.get(run.face.key)?.outlines) return out;
+    for (let i = 0; i < run.glyphs.length; i++) {
+      const text = run.text[i];
+      if (!text || [...text].length !== 1) continue;
+      if (typeface.getGlyphIDs(text)[0] !== run.glyphs[i]) out.add(i);
+    }
+    return out;
   }
 
   /** 一段字转成一条路径：字形轮廓从字体文件里读，按排版结果摆好 */
@@ -1135,19 +1232,28 @@ const TEXT_ATTRS: Attrs = { 'xml:space': 'preserve', style: 'white-space:pre' };
  * 基本平面以外的字（生僻字、表情）各自单独放一个 <tspan>：不同的浏览器对它们算一个字还是两个字有分歧，
  * 单独放就不会让后面的位置错开
  */
-function positionedText(chars: string[], xs: number[], ys: number[], attrs: Attrs = {}): SvgElement[] {
+function positionedText(
+  chars: string[],
+  xs: number[],
+  ys: number[],
+  attrs: Attrs = {},
+  /** 每个字的转角（度，绕各自的位置转），竖排用；省略表示都不转 */
+  rotates?: number[],
+): SvgElement[] {
   const out: SvgElement[] = [];
   let start = 0;
   const flush = (end: number): void => {
     if (end <= start) return;
     const ySlice = ys.slice(start, end);
     const flat = ySlice.every((y) => Math.abs(y - ySlice[0]!) < 1e-3);
+    const turned = rotates?.slice(start, end);
     out.push(
       svgEl(
         'tspan',
         {
           x: xs.slice(start, end).map(svgNumber).join(' '),
           y: flat ? svgNumber(ySlice[0]!) : ySlice.map(svgNumber).join(' '),
+          ...(turned?.some((r) => r !== 0) ? { rotate: turned.map(svgNumber).join(' ') } : {}),
           ...attrs,
         },
         [escapeText(chars.slice(start, end).join(''))],
@@ -1195,4 +1301,17 @@ function maskRegion(context: SvgExportContext, mask: SceneNode): Rect {
   const pad = Math.max(own.w, own.h) * 0.25;
   const local = { x: own.x - pad, y: own.y - pad, w: own.w + pad * 2, h: own.h + pad * 2 };
   return transformRect(mask.transform, local);
+}
+
+/** 一段字里挑出几个字（保留各自的位置和转角），画成路径时用 */
+function pickGlyphs(run: ShapedRun, keep: (index: number) => boolean): ShapedRun {
+  const indices = [...run.glyphs.keys()].filter(keep);
+  return {
+    ...run,
+    glyphs: Uint16Array.from(indices.map((i) => run.glyphs[i]!)),
+    positions: Float32Array.from(indices.flatMap((i) => [run.positions[i * 2]!, run.positions[i * 2 + 1]!])),
+    ...(run.angles ? { angles: Float32Array.from(indices.map((i) => run.angles![i]!)) } : {}),
+    text: indices.map((i) => run.text[i] ?? ''),
+    lines: [],
+  };
 }

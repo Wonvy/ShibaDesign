@@ -1,6 +1,6 @@
 import { topLevelOnly, type Point } from '@shiba/core';
 import type { Editor } from '../editor';
-import { captureOriginals, flipNodes, rotateNodes } from '../resize';
+import { captureOriginals, flipNodes, rotateNodes, textBoxOf } from '../resize';
 import { scaleUniform } from '../scale';
 import type { Command } from './command';
 
@@ -54,7 +54,7 @@ export const scaleSelection: Command<number> = {
     const ids = targets(editor).filter((id) => store.get(id)?.type !== 'artboard');
     const from = editor.selectionBounds();
     if (!from || ids.length === 0) return;
-    const originals = captureOriginals(store, ids, (node) => editor.textLayouts.get(node).width);
+    const originals = captureOriginals(store, ids, textBoxOf(editor.textLayouts));
     const pivot = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
     store.transact('scale', (tx) =>
       scaleUniform(tx, store, originals, ids, from, pivot, percent / 100, editor.view.scaleByConstraints),

@@ -304,6 +304,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.squeezePunctuation !== undefined && typeof node.squeezePunctuation !== 'boolean') {
         fail('squeezePunctuation');
       }
+      if (node.vertical !== undefined && typeof node.vertical !== 'boolean') fail('vertical');
       if (node.appearance !== undefined && !isAppearance(node.appearance)) fail('appearance');
       if (
         node.fillGradient !== undefined &&

@@ -429,6 +429,24 @@ describe('文字转轮廓', () => {
     expect(store.get(text.id)).toBe(text);
   });
 
+  it('竖排的文字：转出来的路径和画布上竖排画的一样（汉字立着、西文横过来、下划线竖着）', async () => {
+    const { editor, store, board, add } = setup();
+    let text = textNode(store, board, {
+      text: '竖排文字，「转轮廓」\nOutline 2024年',
+      vertical: true,
+      transform: [1, 0, 0, 1, 300, 20],
+    });
+    text = { ...text, ...setCharacterStyle(text, 0, 2, { underline: true }) } as TextNode;
+    add(text);
+    await editor.fontsReady(board.id);
+    const before = render(editor, board);
+    await editor.outlineText([text.id]);
+    const after = render(editor, board);
+    const diff = difference(before, after);
+    expect(diff.ratio).toBeLessThan(0.005);
+    expect(inked(editor, board, after)).toBeGreaterThan(0.005);
+  });
+
   it('几种颜色、下划线、模拟粗体：每种颜色一条路径，放在编组里', async () => {
     const { editor, store, board, add } = setup();
     let text = textNode(store, board, { text: 'Red 红色 blue 蓝色\nUnder 下划线' });

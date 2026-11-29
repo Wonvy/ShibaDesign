@@ -587,6 +587,19 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
           </label>
         </div>
       </div>
+      <div className="prop-row">
+        <span className="prop-label" />
+        <div className="prop-controls">
+          <label className="check-row" title={t('text.verticalHint')}>
+            <input
+              type="checkbox"
+              checked={nodes.every((n) => n.type !== 'text' || n.vertical === true)}
+              onChange={(event) => editor.commands.run('text.vertical', event.target.checked)}
+            />
+            {t('text.vertical')}
+          </label>
+        </div>
+      </div>
     </div>
   );
 }

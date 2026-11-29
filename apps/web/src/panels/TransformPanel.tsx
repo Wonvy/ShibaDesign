@@ -2,7 +2,7 @@ import { RotateCw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artboardOf, rotationOf, topLevelOnly } from '@shiba/core';
-import { captureOriginals, resizeInWorld, resizeLocal, translateNode } from '@shiba/editor';
+import { captureOriginals, resizeInWorld, resizeLocal, textBoxOf, translateNode } from '@shiba/editor';
 import { IconButton, NumberField } from '../ui/controls';
 import { ConstraintFields, constrainable } from './ConstraintFields';
 import { ItemLayoutFields, inAutoLayout } from './LayoutFields';
@@ -72,7 +72,7 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
   };
 
   const resizeTo = (w: number, h: number): void => {
-    const originals = captureOriginals(store, ids, (node) => editor.textLayouts.get(node).width);
+    const originals = captureOriginals(store, ids, textBoxOf(editor.textLayouts));
     store.transact('resize', (tx) => {
       if (single)
         resizeLocal(tx, store, originals, single.id, single.box, { ...single.box, w: w / scaleX, h: h / scaleY });

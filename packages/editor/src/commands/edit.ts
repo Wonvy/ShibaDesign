@@ -1,6 +1,5 @@
 import {
   cloneSubtree,
-  hasLiveAppearance,
   isInstanceCopy,
   keyBetween,
   nextSeq,
@@ -8,12 +7,11 @@ import {
   translated,
   type NodeId,
   type NodeType,
-  type TextNode,
   type Transaction,
 } from '@shiba/core';
 import type { Editor } from '../editor';
 import { translateNode } from '../ops';
-import { captureOriginals, resizeLocal } from '../resize';
+import { captureOriginals, resizeLocal, textBoxOf } from '../resize';
 import { pruneAnimations } from './animation';
 import { duplicateArtboard } from './artboard';
 import type { Command } from './command';
@@ -155,8 +153,7 @@ export const resizeBy: Command<{ dw: number; dh: number }> = {
   run(editor, { dw, dh }) {
     const { store } = editor;
     const ids = topLevelOnly(store, editor.selection);
-    const textWidth = (node: TextNode): number =>
-      hasLiveAppearance(node) ? node.size[0] : editor.textLayouts.get(node).width;
+    const textWidth = textBoxOf(editor.textLayouts);
     const originals = captureOriginals(store, ids, textWidth);
     store.transact(
       'resize',

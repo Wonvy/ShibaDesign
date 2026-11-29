@@ -418,6 +418,19 @@ describe('导出 PDF', () => {
     expect(textContent.replace(/\s+/g, '')).toBe('4.One5.Two–Three');
   });
 
+  it('竖排的文字：每个字自己转好角度，还是真正的文字，能按顺序复制出来', async () => {
+    const env = setup();
+    text(env, 'AB竖排文字', { vertical: true, transform: [1, 0, 0, 1, 300, 20] });
+    const { textContent, ops } = await exportAndOpen(env);
+    expect(textContent.replace(/\s+/g, '')).toBe('AB竖排文字');
+    // 横过来的西文用转了 90 度的文字矩阵（Tm 的前两个数是 0 1）
+    // 解析库给的参数里矩阵包在一层数组里
+    const matrices = ops.fnArray.flatMap((fn, i) =>
+      fn === pdfjs.OPS.setTextMatrix ? [Array.from((ops.argsArray[i] as ArrayLike<number>[])[0]!)] : [],
+    );
+    expect(matrices.some((m) => Math.abs(m[0]!) < 1e-6 && Math.abs(m[1]! - 1) < 1e-6)).toBe(true);
+  });
+
   it('导出的列表读回来还是列表：层级、编号、起始编号、自定义符号都在，改字之后每一行的位置和原来一样', async () => {
     const env = setup();
     const paragraphs = [

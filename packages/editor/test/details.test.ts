@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createNode, rgba, solid, translation, type PathNode, type TextNode } from '@shiba/core';
-import type { CanvasKit } from '@shiba/renderer';
-import { canvasKit, pointer, scene } from './helpers';
+import { ensureTextFonts, type CanvasKit } from '@shiba/renderer';
+import { captureOriginals, resizeLocal, textBoxOf } from '../src';
+import { addInterFont, canvasKit, pointer, scene } from './helpers';
 
 let ck: CanvasKit;
 beforeAll(async () => {
@@ -188,5 +189,80 @@ describe('阴影颜色链接颜色样式的命令', () => {
     s.editor.commands.run('style.color.detach', { target: { effect: 1 } });
     expect(effects()[1]!.colorStyle).toBeUndefined();
     expect(effects()[1]!.color).toEqual(rgba(0.2, 0.4, 0.9));
+  });
+});
+
+describe('竖排', () => {
+  async function textScene(patch: Partial<TextNode> = {}) {
+    const s = scene(ck, []);
+    addInterFont(s.editor);
+    const node = s.store.transact('t', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: s.store.root.id,
+          index: s.store.indexOnTop(s.store.root.id),
+          seq: 1,
+          transform: translation(100, 100),
+          text: 'Hello world',
+          style: {
+            fontFamily: { latin: 'Inter', cjk: 'Inter' },
+            fontSize: 20,
+            fontWeight: 400,
+            lineHeight: 1.5,
+            letterSpacing: 0,
+          },
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(0, 0, 0)),
+          ...patch,
+        }),
+      ),
+    ) as TextNode;
+    await ensureTextFonts(s.editor.fonts, node);
+    s.editor.select([node.id]);
+    return { s, id: node.id };
+  }
+
+  it('横排、竖排互换：文本框的左上角不动，竖排时一段是一列；撤销回到原样', async () => {
+    const { s, id } = await textScene();
+    const before = s.store.get(id) as TextNode;
+    const box = s.editor.geometry.worldBounds(before);
+    s.editor.commands.run('text.vertical');
+    const node = s.store.get(id) as TextNode;
+    expect(node.vertical).toBe(true);
+    const after = s.editor.geometry.worldBounds(node);
+    expect(after.x).toBeCloseTo(box.x, 3);
+    expect(after.y).toBeCloseTo(box.y, 3);
+    // 一列宽 30（20 号字、1.5 倍行高），一列的长度就是原来那一行的长度
+    expect(after.w).toBeCloseTo(30, 0);
+    expect(after.h).toBeCloseTo(s.editor.textLayouts.get(before).width, 0);
+    s.editor.commands.run('text.vertical');
+    expect(s.store.get(id)).toMatchObject({ transform: before.transform });
+    expect((s.store.get(id) as TextNode).vertical).toBeUndefined();
+    s.store.undo();
+    s.store.undo();
+    expect(s.store.get(id)).toBe(before);
+  });
+
+  it('固定宽度的文本换成竖排：折行的宽度变成一列的长度；上下拉文本框改一列的长度，宽度跟着列数变', async () => {
+    const { s, id } = await textScene({ sizing: 'fixed', size: [60, 0], text: 'one two three four' });
+    s.editor.commands.run('text.vertical', true);
+    let node = s.store.get(id) as TextNode;
+    expect(node.size).toEqual([0, 60]);
+    expect(s.editor.textLayouts.get(node).height).toBe(60);
+    const columns = s.editor.textLayouts.get(node).width;
+    const local = s.editor.geometry.localBounds(node);
+    s.store.transact('resize', (tx) =>
+      resizeLocal(tx, s.store, captureOriginals(s.store, [id], textBoxOf(s.editor.textLayouts)), id, local, {
+        ...local,
+        w: local.w + 50,
+        h: 200,
+      }),
+    );
+    node = s.store.get(id) as TextNode;
+    // 横向拖不动，竖向是一列的长度；列长了，列数变少
+    expect(node.size[1]).toBeCloseTo(200, 3);
+    expect(node.transform).toEqual(translation(100 + columns, 100));
+    expect(s.editor.textLayouts.get(node).width).toBeLessThan(columns);
   });
 });

@@ -1,15 +1,7 @@
-import {
-  hasLiveAppearance,
-  topLevelOnly,
-  type NodeId,
-  type Point,
-  type Rect,
-  type SceneNode,
-  type TextNode,
-} from '@shiba/core';
+import { topLevelOnly, type NodeId, type Point, type Rect, type SceneNode } from '@shiba/core';
 import type { Editor } from '../editor';
 import { drawPill, formatNumber } from '../overlay-guides';
-import { captureOriginals } from '../resize';
+import { captureOriginals, textBoxOf } from '../resize';
 import { scaleUniform } from '../scale';
 import type { Tool } from './tool';
 
@@ -73,8 +65,7 @@ export function createScaleTool(): Tool {
       const pivot = pivotOf(editor, from);
       const start = Math.hypot(e.world.x - pivot.x, e.world.y - pivot.y);
       if (start < 1e-6) return;
-      const textWidth = (node: TextNode): number =>
-        hasLiveAppearance(node) ? node.size[0] : editor.textLayouts.get(node).width;
+      const textWidth = textBoxOf(editor.textLayouts);
       drag = {
         pivot,
         start,

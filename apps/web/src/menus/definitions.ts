@@ -694,7 +694,7 @@ export function registerBuiltinMenus(): void {
     cmd('node.showAll'),
   ]);
 
-  registerMenu('bar.text', () => [
+  registerMenu('bar.text', (ctx) => [
     cmd('text.toggle', 'bold'),
     cmd('text.toggle', 'italic'),
     cmd('text.toggle', 'underline'),
@@ -710,6 +710,13 @@ export function registerBuiltinMenus(): void {
     'separator',
     cmd('text.list', 'bullet'),
     cmd('text.list', 'number'),
+    'separator',
+    cmd('text.vertical', undefined, {
+      checked: () => {
+        const texts = ctx.editor.selectedNodes().filter((n) => n.type === 'text');
+        return texts.length > 0 && texts.every((n) => n.type === 'text' && n.vertical === true);
+      },
+    }),
     'separator',
     cmd('text.outline'),
   ]);

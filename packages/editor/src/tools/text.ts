@@ -35,12 +35,13 @@ import {
   type Point,
   type Matrix,
   type ListKind,
+  type NodePatch,
   type ParagraphOverride,
   type Rect,
   type TextAppearance,
   type TextNode,
 } from '@shiba/core';
-import { ensureTextFonts } from '@shiba/renderer';
+import { ensureTextFonts, nextBoundary, prevBoundary } from '@shiba/renderer';
 import type { Command } from '../commands/command';
 import type { Editor } from '../editor';
 import { localOrigin } from '../ops';
@@ -386,14 +387,30 @@ export function registerTextTool(editor: Editor): void {
     return false;
   };
 
+  /** 换到上一行、下一行（竖排时是右边、左边的一列），尽量保持在原来的位置（竖排时是沿着列的位置） */
   const moveVertically = (direction: -1 | 1, extend: boolean): void => {
     const node = nodeOf();
     if (!session || !node) return;
     const { anchor, focus } = readSelection(session.textarea);
-    const x = session.desiredX ?? editor.textLayouts.caretRect(node, focus).x;
+    const caret = editor.textLayouts.caretRect(node, focus);
+    const x = session.desiredX ?? (node.vertical ? caret.y : caret.x);
     const next = editor.textLayouts.verticalMove(node, focus, direction, x);
     writeSelection(session.textarea, extend ? anchor : next, next);
     session.desiredX = x;
+    sealTyping();
+    refresh();
+  };
+
+  /** 竖排时 ↑↓ 是前一个字、后一个字（横排时这是输入框自己按 ←→ 做的）；Shift 时扩展选区 */
+  const moveByChar = (direction: -1 | 1, extend: boolean): void => {
+    const node = nodeOf();
+    if (!session || !node) return;
+    const { anchor, focus } = readSelection(session.textarea);
+    let next: number;
+    if (!extend && anchor !== focus) next = direction < 0 ? Math.min(anchor, focus) : Math.max(anchor, focus);
+    else next = direction < 0 ? prevBoundary(node.text, focus) : nextBoundary(node.text, focus);
+    writeSelection(session.textarea, extend ? anchor : next, next);
+    session.desiredX = null;
     sealTyping();
     refresh();
   };
@@ -432,12 +449,24 @@ export function registerTextTool(editor: Editor): void {
       syncFromDocument();
       return;
     }
-    // Home / End（Mac 上还有 ⌘← / ⌘→）：到画面上这一行的开头、结尾。隐藏的输入框不知道我们怎么折行，交给它会到整段的开头结尾
-    const toLineStart = event.key === 'Home' || (event.metaKey && event.key === 'ArrowLeft');
-    const toLineEnd = event.key === 'End' || (event.metaKey && event.key === 'ArrowRight');
+    // 竖排时方向键跟着转：↑↓ 沿着列走一个字，←→ 换到左边、右边的一列（换列是往左排的，所以 ← 是下一列）
+    const vertical = nodeOf()?.vertical === true;
+    // Home / End（Mac 上还有 ⌘← / ⌘→，竖排时是 ⌘↑ / ⌘↓）：到画面上这一行（列）的开头、结尾。
+    // 隐藏的输入框不知道我们怎么折行，交给它会到整段的开头结尾
+    const startKey = vertical ? 'ArrowUp' : 'ArrowLeft';
+    const endKey = vertical ? 'ArrowDown' : 'ArrowRight';
+    const toLineStart = event.key === 'Home' || (event.metaKey && event.key === startKey);
+    const toLineEnd = event.key === 'End' || (event.metaKey && event.key === endKey);
     if ((toLineStart || toLineEnd) && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
       moveToLineEdge(toLineEnd ? 'end' : 'start', event.shiftKey);
+      return;
+    }
+    if (vertical && !mod && !event.altKey && event.key.startsWith('Arrow')) {
+      event.preventDefault();
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+        moveByChar(event.key === 'ArrowUp' ? -1 : 1, event.shiftKey);
+      else moveVertically(event.key === 'ArrowLeft' ? 1 : -1, event.shiftKey);
       return;
     }
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !mod && !event.altKey) {
@@ -451,15 +480,19 @@ export function registerTextTool(editor: Editor): void {
       const current = currentStyle();
       if (!current) return;
       const big = event.shiftKey ? 5 : 1;
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        const delta = (event.key === 'ArrowRight' ? 0.5 : -0.5) * big;
+      // 竖排时沿着列的 ↑↓ 改字距、横着的 ←→ 改行高（列距）
+      const along = vertical
+        ? event.key === 'ArrowUp' || event.key === 'ArrowDown'
+        : event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+      if (along) {
+        const delta = (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 0.5 : -0.5) * big;
         const next = Math.round((current.style.letterSpacing + delta) * 10) / 10;
         applyStyle({ letterSpacing: next }, `letter-spacing:${session.nodeId}`, true);
       } else {
         // 行高按段：改选区碰到的那几段，碰到全部段落时改整个文本的
         const paragraph = currentParagraph();
         if (!paragraph) return;
-        const delta = (event.key === 'ArrowUp' ? -0.05 : 0.05) * big;
+        const delta = (event.key === 'ArrowUp' || event.key === 'ArrowRight' ? -0.05 : 0.05) * big;
         const next = Math.max(0.5, Math.round((paragraph.style.lineHeight + delta) * 100) / 100);
         applyParagraph({ lineHeight: next }, `line-height:${session.nodeId}`, true);
       }
@@ -774,8 +807,12 @@ export function registerTextTool(editor: Editor): void {
         const local = toLocal(node, e.world);
         const layout = editor.textLayouts.get(node);
         const pad = 6 / editor.camera.zoom;
+        // 竖排时文本框在原点左边（见排版的 TextLayout.left）
         const inside =
-          local.x >= -pad && local.x <= layout.width + pad && local.y >= -pad && local.y <= layout.height + pad;
+          local.x >= layout.left - pad &&
+          local.x <= layout.left + layout.width + pad &&
+          local.y >= -pad &&
+          local.y <= layout.height + pad;
         if (!inside) {
           // 点在文本外面：结束编辑。这一下点击不再做别的事
           end();
@@ -990,7 +1027,35 @@ export function registerTextTool(editor: Editor): void {
     },
   };
 
+  /**
+   * 横排、竖排互换（不给参数时切换）。固定宽度的文本把折行的宽度换成一列的长度（反过来也一样），
+   * 文本框的左上角留在原处：竖排的原点在右上角（见 core 的 TextNode.vertical），所以换过去时把节点往右挪一个新的宽度
+   */
+  const orientText: Command<boolean | undefined> = {
+    id: 'text.vertical',
+    enabled: () => session !== null || editor.selectedNodes().some((n) => n.type === 'text'),
+    run(_editor, vertical) {
+      const editing = session ? nodeOf() : null;
+      const nodes = editing ? [editing] : editor.selectedNodes().filter((n): n is TextNode => n.type === 'text');
+      const target = vertical ?? !nodes.every((node) => node.vertical === true);
+      const changing = nodes.filter((node) => (node.vertical === true) !== target);
+      if (changing.length === 0) return;
+      editor.store.transact(target ? 'text vertical' : 'text horizontal', (tx) => {
+        for (const node of changing) {
+          const before = editor.textLayouts.get(node);
+          const patch: NodePatch = { vertical: target ? true : undefined };
+          if (node.sizing === 'fixed') patch.size = [node.size[1], node.size[0]];
+          const after = editor.textLayouts.get({ ...node, ...patch } as TextNode);
+          patch.transform = multiply(node.transform, translation(before.left - after.left, 0));
+          tx.update(node.id, patch);
+        }
+      });
+      if (session) refresh();
+    },
+  };
+
   editor.tools.register(tool);
+  editor.commands.register(orientText);
   editor.commands.register(editText);
   editor.commands.register(fontStep);
   editor.commands.register(styleText);

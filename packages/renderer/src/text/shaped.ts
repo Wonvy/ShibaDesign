@@ -1,8 +1,9 @@
-import type { CanvasKit, GlyphRun as SkGlyphRun, Paragraph, Typeface } from 'canvaskit-wasm';
+import type { CanvasKit, GlyphRun as SkGlyphRun, Paragraph, Typeface, TypefaceFontProvider } from 'canvaskit-wasm';
 import {
   hasLiveAppearance,
   scriptShift,
   styleOfChar,
+  uprightInVertical,
   type CharacterStyle,
   type Color,
   type TextNode,
@@ -10,6 +11,7 @@ import {
 import type { TextAppearances } from './appearance';
 import type { FontManager, LoadedFace } from './fonts';
 import { toText, type TextLayouts } from './layout';
+import { placeVertical } from './vertical';
 
 /**
  * 把排好版的文字拆成"一段一段的字"，供导出 PDF、SVG 时按字写出：
@@ -17,12 +19,21 @@ import { toText, type TextLayouts } from './layout';
  * 两种导出写的东西不一样，但需要的排版结果是同一份。
  */
 
-/** 下划线或删除线：一条横线，y 是线的中心，坐标同字的位置 */
+/** 下划线或删除线：一条横线，y 是线的中心，坐标同字的位置。竖排时是竖线：x0、x1 是上下的范围，y 是线中心的横坐标 */
 export interface DecorationLine {
   x0: number;
   x1: number;
   y: number;
   thickness: number;
+  vertical?: boolean;
+}
+
+/** 下划线、删除线占的矩形（本地坐标） */
+export function decorationRect(line: DecorationLine): { x: number; y: number; w: number; h: number } {
+  const half = line.thickness / 2;
+  return line.vertical
+    ? { x: line.y - half, y: line.x0, w: line.thickness, h: line.x1 - line.x0 }
+    : { x: line.x0, y: line.y - half, w: line.x1 - line.x0, h: line.thickness };
 }
 
 /** 排好版的一段字：同一个字体文件、同一个字号、同一种样式 */
@@ -33,8 +44,15 @@ export interface ShapedRun {
   glyphs: Uint16Array;
   /** 每个字的位置 x0, y0, x1, y1……（节点本地坐标，y 是基线） */
   positions: Float32Array;
+  /**
+   * 每个字绕自己的原点转多少（弧度，顺时针为正）。竖排时横躺着的字是 π/2、立着的是 0（见 vertical.ts）；
+   * 省略表示都不转（横排）
+   */
+  angles?: Float32Array;
   /** 最后一个字的终点 x */
   end: number;
+  /** 竖排时最后一个字的终点（本地坐标）；横排时省略，终点是 (end, 最后一个字的 y) */
+  endPoint?: { x: number; y: number };
   /** 每个字代表的文字；一个字代表多个字符（连字）或者几个字合起来代表一个字符时，只有第一个有 */
   text: string[];
   /** 这段字在节点文字里的范围（字符串下标，左闭右开）。行尾折行处的空格排版引擎不画，不在任何一段里 */
@@ -67,6 +85,9 @@ export class TextShaper {
   private readonly typefaces = new Map<string, Typeface | null>();
   /** 嵌入用的字体文件做成的 Skia 字体，用来查它的字符映射表 */
   private readonly embeddedTypefaces = new Map<string, Typeface | null>();
+  /** 竖排字形：只装了一个字体文件的字体库（按字体文件和用途分），以及查过的结果 */
+  private readonly vertProviders = new Map<string, TypefaceFontProvider>();
+  private readonly vertGlyphs = new Map<string, number>();
 
   constructor(
     private readonly ck: CanvasKit,
@@ -89,10 +110,24 @@ export class TextShaper {
    */
   shape(node: TextNode): ShapedText {
     const runs: ShapedRun[] = [];
-    for (const block of this.layouts.get(node).blocks) {
+    const layout = this.layouts.get(node);
+    // 竖排时每一行（列）的中线，排版坐标，按整个文本的行号
+    const centerOf = (line: number): number => (layout.lineTops[line] ?? 0) + (layout.lineHeights[line] ?? 0) / 2;
+    for (const block of layout.blocks) {
+      const columns = layout.vertical ? (line: number) => centerOf(block.firstLine + line) : null;
       if (block.marker) {
         const { marker } = block;
-        const shaped = this.shapePiece(node, marker.paragraph, marker.text, marker.x, marker.y, null, marker.style);
+        const markerColumns = layout.vertical ? () => centerOf(block.firstLine) : null;
+        const shaped = this.shapePiece(
+          node,
+          marker.paragraph,
+          marker.text,
+          marker.x,
+          marker.y,
+          null,
+          marker.style,
+          markerColumns,
+        );
         if (shaped === 'raster') return 'raster';
         for (const run of shaped) runs.push({ ...run, start: block.start, stop: block.start });
       }
@@ -102,7 +137,16 @@ export class TextShaper {
       let text = node.text.slice(block.start, block.end);
       for (const at of [...(block.shift > 0 ? [0] : []), ...block.gaps])
         text = `${text.slice(0, at)}\ufffc${text.slice(at)}`;
-      const shaped = this.shapePiece(node, block.paragraph, text, block.x, block.y, (pos) => toText(block, pos), null);
+      const shaped = this.shapePiece(
+        node,
+        block.paragraph,
+        text,
+        block.x,
+        block.y,
+        (pos) => toText(block, pos),
+        null,
+        columns,
+      );
       if (shaped === 'raster') return 'raster';
       runs.push(...shaped);
     }
@@ -114,6 +158,7 @@ export class TextShaper {
    * @param text 交给排版引擎的文字
    * @param toNode 排版引擎里的位置换成节点文字里的位置（null 表示不是节点里的字，比如列表符号）
    * @param override 这些字的样式（列表符号用）；不给时按节点里的字取样式
+   * @param columns 竖排时第几行（列）的中线（排版坐标）；横排时是 null
    */
   private shapePiece(
     node: TextNode,
@@ -123,6 +168,7 @@ export class TextShaper {
     dy: number,
     toNode: ((pos: number) => number) | null,
     override: CharacterStyle | null,
+    columns: ((line: number) => number) | null,
   ): ShapedRun[] | 'raster' {
     const { ck, fonts } = this;
     const toUtf16 = utf8Offsets(text);
@@ -153,8 +199,16 @@ export class TextShaper {
         const face = this.identify(run, chars.join(''), names, families, style.fontWeight, style.italic);
         // 上标、下标：字形（排版时已经按缩小的字号排了）、下划线一起抬高或降低一截，和画布上一样
         const shift = scriptShift(style.script, style.fontSize);
-        const lines =
+        let lines =
           style.underline || style.strikethrough ? decorationLines(ck, run, style, dx, lineBaseline + shift) : [];
+        // 竖排：横躺着的字的中线在基线上方多少（见 vertical.ts），按字体的上下沿算
+        let central = 0;
+        if (columns) {
+          const font = new ck.Font(typeface, run.size);
+          const metrics = font.getMetrics();
+          font.delete();
+          central = -(metrics.ascent + metrics.descent) / 2;
+        }
         typeface?.delete();
         if (!face) return 'raster';
         const positions = Float32Array.from(run.positions.subarray(0, count * 2));
@@ -162,12 +216,45 @@ export class TextShaper {
           positions[i * 2] = positions[i * 2]! + dx;
           positions[i * 2 + 1] = positions[i * 2 + 1]! + dy + shift;
         }
+        const end = (run.positions[count * 2] ?? run.positions[Math.max(0, count * 2 - 2)] ?? 0) + dx;
+        let angles: Float32Array | undefined;
+        let endPoint: { x: number; y: number } | undefined;
+        if (columns) {
+          // 竖排：每个字摆到竖排的位置，横躺着的转 90 度；下划线、删除线变成竖线
+          const center = columns(lineIndex);
+          angles = new Float32Array(count);
+          for (let i = 0; i < count; i++) {
+            const x = positions[i * 2]!;
+            const advance = (i + 1 < count ? positions[i * 2 + 2]! : end) - x;
+            const place = placeVertical(
+              x,
+              advance,
+              run.size,
+              uprightInVertical(chars[i] ?? ''),
+              center,
+              central,
+              shift,
+            );
+            positions[i * 2] = place.x;
+            positions[i * 2 + 1] = place.y;
+            angles[i] = place.angle;
+          }
+          endPoint = { x: -(center + central + shift), y: end };
+          lines = lines.map((line) => ({
+            x0: line.x0,
+            x1: line.x1,
+            y: -(line.y - lineBaseline + center + central),
+            thickness: line.thickness,
+            vertical: true,
+          }));
+        }
         runs.push({
           face,
           size: run.size,
           glyphs: Uint16Array.from(run.glyphs.subarray(0, count)),
           positions,
-          end: (run.positions[count * 2] ?? run.positions[Math.max(0, count * 2 - 2)] ?? 0) + dx,
+          ...(angles ? { angles, endPoint } : {}),
+          end,
           text: chars,
           start: toNode ? toNode(first) : 0,
           stop: toNode ? toNode(last) : 0,
@@ -222,10 +309,55 @@ export class TextShaper {
       const text = run.text[i];
       if (!text || text.length > 2 || [...text].length !== 1) continue;
       const [from] = shaping.getGlyphIDs(text);
-      if (from !== run.glyphs[i]) continue;
-      const [to] = embedded.getGlyphIDs(text);
-      if (to) run.glyphs[i] = to;
+      if (from === run.glyphs[i]) {
+        const [to] = embedded.getGlyphIDs(text);
+        if (to) run.glyphs[i] = to;
+        continue;
+      }
+      // 竖排的标点是字体按 vert 特性换过的字形，按字符查不到。两个文件各按 vert 排一次这个字：
+      // 排版字体里排出来正是它，就换成嵌入字体里排出来的那个
+      if (run.angles) {
+        const key = run.face.key;
+        if (this.vertGlyph(`${key}|shaping`, run.face.bytes, text) !== run.glyphs[i]) continue;
+        const to = this.vertGlyph(`${key}|embedded`, sfnt, text);
+        if (to) run.glyphs[i] = to;
+      }
     }
+  }
+
+  /** 一个字在某个字体文件里按竖排特性（vert）排出来的字形编号；排不出来时是 0 */
+  private vertGlyph(key: string, bytes: ArrayBuffer | Uint8Array, char: string): number {
+    const cacheKey = `${key}|${char}`;
+    const cached = this.vertGlyphs.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const { ck } = this;
+    let provider = this.vertProviders.get(key);
+    if (!provider) {
+      provider = ck.TypefaceFontProvider.Make();
+      const copy = bytes instanceof Uint8Array ? bytes.slice().buffer : bytes.slice(0);
+      provider.registerFont(copy, 'Vert');
+      this.vertProviders.set(key, provider);
+    }
+    const builder = ck.ParagraphBuilder.MakeFromFontProvider(
+      new ck.ParagraphStyle({
+        textStyle: { fontFamilies: ['Vert'], fontSize: 16, fontFeatures: [{ name: 'vert', value: 1 }] },
+      }),
+      provider,
+    );
+    builder.addText(char);
+    const paragraph = builder.build();
+    builder.delete();
+    paragraph.layout(1000);
+    let glyph = 0;
+    for (const line of paragraph.getShapedLines()) {
+      for (const run of line.runs) {
+        if (glyph === 0 && run.glyphs.length > 0) glyph = run.glyphs[0]!;
+        (run.typeface as Typeface | null)?.delete();
+      }
+    }
+    paragraph.delete();
+    this.vertGlyphs.set(cacheKey, glyph);
+    return glyph;
   }
 
   dispose(): void {
@@ -233,6 +365,8 @@ export class TextShaper {
     this.typefaces.clear();
     for (const typeface of this.embeddedTypefaces.values()) typeface?.delete();
     this.embeddedTypefaces.clear();
+    for (const provider of this.vertProviders.values()) provider.delete();
+    this.vertProviders.clear();
   }
 
   /**

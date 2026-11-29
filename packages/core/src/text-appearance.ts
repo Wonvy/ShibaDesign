@@ -43,7 +43,16 @@ function fnv(text: string, seed: number): string {
 export function textAppearanceBasis(
   node: Pick<
     TextNode,
-    'text' | 'style' | 'align' | 'sizing' | 'size' | 'spans' | 'paragraphs' | 'autoSpace' | 'squeezePunctuation'
+    | 'text'
+    | 'style'
+    | 'align'
+    | 'sizing'
+    | 'size'
+    | 'spans'
+    | 'paragraphs'
+    | 'autoSpace'
+    | 'squeezePunctuation'
+    | 'vertical'
   >,
 ): string {
   const { style } = node;
@@ -54,7 +63,8 @@ export function textAppearanceBasis(
       : '') +
     (node.paragraphs?.length ? JSON.stringify(node.paragraphs) : '') +
     (node.autoSpace ? 'autoSpace' : '') +
-    (node.squeezePunctuation ? 'squeeze' : '');
+    (node.squeezePunctuation ? 'squeeze' : '') +
+    (node.vertical ? 'vertical' : '');
   const key =
     extra +
     JSON.stringify([

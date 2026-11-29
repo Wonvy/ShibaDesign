@@ -5,7 +5,7 @@ import { fromPathData } from '../path-data';
 import type { TextAppearances } from './appearance';
 import type { FontManager, LoadedFace } from './fonts';
 import type { TextLayouts } from './layout';
-import { TextShaper, type ShapedRun } from './shaped';
+import { TextShaper, decorationRect, type ShapedRun } from './shaped';
 
 /**
  * 文字转轮廓：把文本节点画出来的字变成路径，和画布上的样子一致，之后可以当普通形状改。
@@ -104,6 +104,10 @@ export function appendRunGlyphs(run: ShapedRun, outlines: GlyphOutlines, out: nu
     if (outline.length === 0) continue;
     const x = run.positions[i * 2]!;
     const y = run.positions[i * 2 + 1]!;
+    // 竖排时字绕自己的原点转（见 ShapedRun.angles）
+    const angle = run.angles?.[i] ?? 0;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
     for (let k = 0; k < outline.length;) {
       const command = outline[k++]!;
       const count = ARITY[command];
@@ -112,7 +116,9 @@ export function appendRunGlyphs(run: ShapedRun, outlines: GlyphOutlines, out: nu
       for (let n = 0; n < count; n += 2) {
         const u = outline[k++]!;
         const v = outline[k++]!;
-        out.push(x + size * (u + skew * v), y - size * v);
+        const px = size * (u + skew * v);
+        const py = -size * v;
+        out.push(x + px * cos - py * sin, y + px * sin + py * cos);
       }
     }
   }
@@ -156,9 +162,9 @@ function liveParts(
     } else {
       appendRunGlyphs(run, prepared.outlines, group.glyphs);
     }
-    for (const line of run.lines) {
+    for (const line of run.lines.map(decorationRect)) {
       const builder = new ck.PathBuilder();
-      builder.addRect(ck.XYWHRect(line.x0, line.y - line.thickness / 2, line.x1 - line.x0, line.thickness));
+      builder.addRect(ck.XYWHRect(line.x, line.y, line.w, line.h));
       group.extras.push(builder.detach());
       builder.delete();
     }

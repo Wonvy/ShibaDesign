@@ -29,6 +29,7 @@ import {
   type CanvasKit,
   type FontFaceSource,
 } from '../src';
+import { TextShaper } from '../src/text/shaped';
 
 const require = createRequire(import.meta.url);
 let ck: CanvasKit;
@@ -831,5 +832,78 @@ describe('后备字体（符号、表情）', () => {
     // 认字体文件（导出时用）也带上后备字体
     expect(env.fonts.loadedFaces(FAMILIES, 400).some((face) => face.family === 'Noto Emoji')).toBe(true);
     expect(env.fonts.familyNames()).toEqual(['Inter', 'Noto Sans SC']);
+  });
+});
+
+describe('竖排', () => {
+  const POEM = '春眠不觉晓处处闻啼鸟';
+  const style = {
+    fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+    fontSize: 40,
+    fontWeight: 400,
+    lineHeight: 1.5,
+    letterSpacing: 0,
+  };
+
+  async function vertical(text: string, patch: Partial<TextNode> = {}) {
+    const env = setup();
+    const node = addText(env.store, text, { vertical: true, style, ...patch });
+    await env.fonts.ensure(FAMILIES, text, 400);
+    return { ...env, node: env.store.get(node.id) as TextNode };
+  }
+
+  it('一列是一行横着排再转过来：列从右往左，文本框在原点左边；光标是横线', async () => {
+    const { layouts, node } = await vertical(POEM, { sizing: 'fixed', size: [0, 200] });
+    const layout = layouts.get(node);
+    // 一列 200 长放五个 40 号的字，十个字两列，每列宽 60（1.5 倍行高）
+    expect(layout.vertical).toBe(true);
+    expect(layout.height).toBe(200);
+    expect(layout.width).toBeCloseTo(120, 0);
+    expect(layout.left).toBeCloseTo(-120, 0);
+    expect(layouts.caretRect(node, 0)).toEqual({ x: -60, y: 0, w: 60, h: 0 });
+    expect(layouts.caretRect(node, 2).y).toBeCloseTo(80, 0);
+    // 第六个字在第二列的开头
+    const second = layouts.caretRect(node, 5);
+    expect(second.x).toBeCloseTo(-120, 0);
+    expect(second.y).toBeCloseTo(0, 0);
+    // 选区：第一列整列、第二列前两个字，每一块都是一列宽
+    const rects = layouts.selectionRects(node, 0, 7);
+    const column = (x: number) => rects.filter((r) => Math.round(r.x) === x);
+    expect(rects.every((r) => Math.round(r.w) === 60)).toBe(true);
+    expect(Math.max(...column(-60).map((r) => r.y + r.h))).toBeCloseTo(200, 0);
+    expect(Math.max(...column(-120).map((r) => r.y + r.h))).toBeCloseTo(80, 0);
+    expect(column(-60).length + column(-120).length).toBe(rects.length);
+  });
+
+  it('点击位置和光标互逆；换列时按沿着列的位置走；自动大小时一段是一列', async () => {
+    const { layouts, node } = await vertical(POEM, { sizing: 'fixed', size: [0, 200] });
+    expect(layouts.offsetAt(node, -30, 50)).toBe(1);
+    expect(layouts.offsetAt(node, -90, 90)).toBe(7);
+    expect(layouts.verticalMove(node, 2, 1, 80)).toBe(7);
+    expect(layouts.verticalMove(node, 7, -1, 80)).toBe(2);
+    const auto = await vertical('上句\n下句更长一些');
+    const layout = auto.layouts.get(auto.node);
+    expect(layout.width).toBeCloseTo(120, 0);
+    expect(layout.height).toBeGreaterThan(240);
+  });
+
+  it('导出用的字形：汉字立着、表意字框的中心在列的中线上，西文横过来转 90 度', async () => {
+    const env = await vertical('AB中文');
+    const shaper = new TextShaper(ck, env.layouts, env.fonts, env.appearances);
+    const shaped = shaper.shape(env.node);
+    if (shaped === 'raster') throw new Error('raster');
+    const latin = shaped.runs.find((run) => run.text.join('') === 'AB')!;
+    // 两个汉字在不同的分片里，各是一段
+    const zhong = shaped.runs.find((run) => run.text.join('') === '中')!;
+    const wen = shaped.runs.find((run) => run.text.join('') === '文')!;
+    expect([...latin.angles!].every((a) => Math.abs(a - Math.PI / 2) < 1e-6)).toBe(true);
+    expect([...zhong.angles!, ...wen.angles!]).toEqual([0, 0]);
+    // 列宽 60、中线在 30：40 号的汉字原点在中线往左半个字（x = −50），每个字往下 40
+    expect(zhong.positions[0]).toBeCloseTo(-50, 1);
+    expect(wen.positions[0]).toBeCloseTo(-50, 1);
+    expect(wen.positions[1]! - zhong.positions[1]!).toBeCloseTo(40, 1);
+    // 第一个汉字的格子从 A、B 后面开始，原点在格子中心往下 0.38 个字
+    expect(zhong.positions[1]).toBeCloseTo(latin.end + 20 + 0.38 * 40, 1);
+    shaper.dispose();
   });
 });

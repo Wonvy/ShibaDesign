@@ -1055,3 +1055,47 @@ describe('导出 SVG：上标', () => {
     expect(Number(rest.y) - Number(two.y)).toBeCloseTo(20 * 0.35, 1);
   });
 });
+
+describe('导出 SVG：竖排', () => {
+  it('每个字逐个给位置，横过来的西文用 rotate 转 90 度，汉字不转；下划线是竖着的；转成轮廓时是路径', async () => {
+    const env = setup();
+    let node = text(env, 'AB竖排', { vertical: true, transform: [1, 0, 0, 1, 300, 20] });
+    node = { ...node, ...setCharacterStyle(node, 2, 4, { underline: true }) } as TextNode;
+    env.store.transact('u', (tx) => tx.update(node.id, { spans: node.spans }));
+    const svg = await exportBoard(env);
+    expect(texts(svg)).toEqual(['AB竖排']);
+    const spans = elements(svg, 'tspan');
+    const latin = spans.find((span) => span.rotate)!;
+    expect(latin.rotate).toBe('90 90');
+    // 西文在同一列里往下排：x 一样、y 往下走
+    expect(new Set(latin.x!.split(' ')).size).toBe(1);
+    const ys = latin.y!.split(' ').map(Number);
+    expect(ys[1]!).toBeGreaterThan(ys[0]!);
+    // 汉字的 tspan 没有 rotate，x 在原点左边（列往左排）
+    const cjk = spans.filter((span) => !span.rotate);
+    expect(cjk.length).toBeGreaterThan(0);
+    expect(cjk.every((span) => Number(span.x!.split(' ')[0]) < 300)).toBe(true);
+    // 下划线：竖着的细长矩形
+    const line = elements(svg, 'rect').find((rect) => Number(rect.height) > Number(rect.width) * 5);
+    expect(line).toBeDefined();
+    const outline = await exportBoard(env, 'outline');
+    expect(outline).not.toContain('<text');
+    expect(elements(outline, 'path').length).toBeGreaterThan(0);
+  });
+
+  it('竖排的标点（字体换过的竖排字形）画成路径，文字里照样有，写成透明的', async () => {
+    const env = setup();
+    text(env, '竖排，「文字」', { vertical: true, transform: [1, 0, 0, 1, 300, 20] });
+    const svg = await exportBoard(env);
+    // 复制出来的字一个不少
+    expect(texts(svg)).toEqual(['竖排，「文字」']);
+    const hidden = elements(svg, 'tspan').filter((span) => span['fill-opacity'] === '0');
+    expect(hidden.length).toBeGreaterThan(0);
+    const hiddenText = [...svg.matchAll(/<tspan[^>]*fill-opacity="0"[^>]*>([^<]*)<\/tspan>/g)]
+      .map((m) => m[1])
+      .join('');
+    expect([...hiddenText].sort()).toEqual([...'，「」'].sort());
+    // 三个标点各画成路径（可能在同一条路径里，至少有一条）
+    expect(elements(svg, 'path').length).toBeGreaterThan(0);
+  });
+});

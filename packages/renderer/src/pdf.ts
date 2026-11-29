@@ -58,7 +58,7 @@ import { strokeOutline } from './path-ops';
 import type { TextAppearances } from './text/appearance';
 import type { FontManager, LoadedFace } from './text/fonts';
 import type { TextLayouts } from './text/layout';
-import { TextShaper, type ShapedText } from './text/shaped';
+import { TextShaper, decorationRect, type ShapedText } from './text/shaped';
 
 export { toPathData } from './path-data';
 
@@ -702,7 +702,7 @@ class PdfExporter {
     this.fillGradient(content, big, gradient, bounds, paint);
     content.restore();
     for (const line of lines) {
-      const rect = boxData({ x: line.x0, y: line.y - line.thickness / 2, w: line.x1 - line.x0, h: line.thickness }, 0);
+      const rect = boxData(decorationRect(line), 0);
       this.fillGradient(content, { data: rect, evenOdd: false }, gradient, bounds, paint);
     }
   }
@@ -911,15 +911,28 @@ class PdfExporter {
         content.font(embedded.name, size);
         // 模拟的粗体：填充之后再用同样的颜色描一圈边
         if (run.embolden > 0 && setColor) content.raw('2 Tr').strokeColor(run.color).lineWidth(run.embolden);
-        const writer = new GlyphWriter(content, size, textState, [1, 0, skew, -1]);
+        // 字号写在 Tf 里，文字矩阵只负责位置、把 y 轴翻回来，以及模拟斜体的斜切；
+        // 竖排时每个字还绕自己的原点转（见 ShapedRun.angles），转角相同的连着几个字共用一个文字矩阵
+        let writer: GlyphWriter | null = null;
+        let linear: [number, number, number, number] = [1, 0, skew, -1];
+        let current = NaN;
         for (let i = 0; i < glyphs.length; i++) {
           const glyph = glyphs[i]!;
           const x = positions[i * 2]!;
           const y = positions[i * 2 + 1]!;
-          // 字号写在 Tf 里，文字矩阵只负责位置、把 y 轴翻回来，以及模拟斜体的斜切
-          writer.glyph(font.use(glyph, run.text[i]!), x, y, font.width(glyph) / 1000, () => [1, 0, skew, -1, x, y]);
+          const angle = run.angles?.[i] ?? 0;
+          if (!writer || angle !== current) {
+            writer?.flush();
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            linear = [cos, sin, cos * skew + sin, sin * skew - cos];
+            writer = new GlyphWriter(content, size, textState, linear);
+            current = angle;
+          }
+          const m = linear;
+          writer.glyph(font.use(glyph, run.text[i]!), x, y, font.width(glyph) / 1000, () => [...m, x, y]);
         }
-        writer.flush();
+        writer?.flush();
         if (run.embolden > 0 && setColor) content.raw('0 Tr');
       }
     };
@@ -937,9 +950,7 @@ class PdfExporter {
     for (const run of shaped.runs) {
       if (!run.color || run.lines.length === 0) continue;
       setColor(run.color);
-      for (const line of run.lines) {
-        content.rect(line.x0, line.y - line.thickness / 2, line.x1 - line.x0, line.thickness).fill();
-      }
+      for (const line of run.lines.map(decorationRect)) content.rect(line.x, line.y, line.w, line.h).fill();
     }
     content.restore();
   }

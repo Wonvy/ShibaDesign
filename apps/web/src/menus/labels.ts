@@ -126,6 +126,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'text.paragraph|{"patch":{"align":"justify"}}': 'text.alignJustify',
   'text.list|"bullet"': 'text.bullets',
   'text.list|"number"': 'text.numbering',
+  'text.vertical': 'text.vertical',
 
   'view.zoomIn': 'action.zoomIn',
   'view.zoomOut': 'action.zoomOut',
