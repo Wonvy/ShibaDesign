@@ -20,7 +20,9 @@ import {
 import { importLibrary, playableSlides, relayoutAll, type Editor } from '@shiba/editor';
 import {
   PdfImportError,
+  PptxImportError,
   SHIBA_EXTENSION,
+  importPptx,
   SHIBA_MIME,
   ShibaFileError,
   packShiba,
@@ -43,6 +45,7 @@ import { ensurePermission, forgetRecentFile, rememberRecentFile, type RecentFile
 import { pngSize, writeFilesToFolder, type FolderHandle } from './export-helpers';
 import { busyToast, toast } from './ui/toast';
 import { askPdfPassword } from './components/PasswordDialog';
+import { PDF_FONTS } from './fonts';
 
 /**
  * 文件操作：新建、打开、保存 .shiba 文件，打开 PDF，导出图片、PDF、SVG、网页和视频，导入图片。
@@ -111,10 +114,17 @@ export function trackChanges(store: DocStore): () => void {
 const SHIBA_TYPES: PickerType[] = [{ description: 'ShibaDesign', accept: { [SHIBA_MIME]: [SHIBA_EXTENSION] } }];
 const PDF_EXTENSION = '.pdf';
 const PDF_MIME = 'application/pdf';
-/** "打开"能打开的文件：自己的格式，以及可以转换成文档的 PDF */
+const PPTX_EXTENSION = '.pptx';
+const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+/** "打开"能打开的文件：自己的格式，以及可以转换成文档的 PDF、PPTX */
 const OPEN_TYPES: PickerType[] = [
-  { description: 'ShibaDesign / PDF', accept: { [SHIBA_MIME]: [SHIBA_EXTENSION], [PDF_MIME]: [PDF_EXTENSION] } },
+  {
+    description: 'ShibaDesign / PDF / PPTX',
+    accept: { [SHIBA_MIME]: [SHIBA_EXTENSION], [PDF_MIME]: [PDF_EXTENSION], [PPTX_MIME]: [PPTX_EXTENSION] },
+  },
 ];
+/** PPTX 最大多少字节（解压出来的总大小另有上限） */
+const MAX_PPTX_BYTES = 512 * 1024 * 1024;
 const MAX_PDF_BYTES = 512 * 1024 * 1024;
 const PNG_TYPES: PickerType[] = [{ description: 'PNG', accept: { 'image/png': ['.png'] } }];
 const JPEG_TYPES: PickerType[] = [{ description: 'JPEG', accept: { 'image/jpeg': ['.jpg', '.jpeg'] } }];
@@ -421,11 +431,51 @@ async function loadPdf(editor: Editor, file: File): Promise<boolean> {
 }
 
 /**
+ * 把一个 PPTX 转成文档装进编辑器：每页幻灯片一个画板（#69，见 io 的 pptx/import.ts）。
+ * 和 PDF 一样是一份还没保存的新文档，保存时另存为 .shiba
+ */
+async function loadPptx(editor: Editor, file: File): Promise<boolean> {
+  const fail = (reason: string): false => {
+    toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
+    return false;
+  };
+  if (file.size > MAX_PPTX_BYTES) return fail('pptxTooLarge');
+  const progress = busyToast(t('pptx.opening'));
+  try {
+    // 字体按无衬线、衬线、等宽换成我们有的，和打开 PDF 用同一组
+    const result = await importPptx(new Uint8Array(await file.arrayBuffer()), { fonts: PDF_FONTS });
+    editor.setTool('select');
+    editor.assets.replaceAll(result.assets);
+    editor.store.load(result.document);
+    editor.zoomToFit();
+    handle = null;
+    setState({ name: `${file.name.replace(/\.pptx$/i, '')}${SHIBA_EXTENSION}`, dirty: true });
+    progress.close();
+    const { report } = result;
+    toast(t('pptx.opened', { name: file.name, slides: report.slides, objects: report.objects }));
+    const issues = (Object.keys(report.issues) as (keyof typeof report.issues)[])
+      .filter((key) => report.issues[key] > 0)
+      .map((key) => t(`pptx.issue.${key}`, { count: report.issues[key] }));
+    if (issues.length > 0) toast(t('pdf.lossy', { items: issues.join(t('pdf.separator')) }), 'warning');
+    return true;
+  } catch (error) {
+    progress.close();
+    const reason = error instanceof PptxImportError ? error.reason : 'failed';
+    if (reason === 'failed' || reason === 'invalid') console.error(error);
+    return fail(`pptx${reason[0]!.toUpperCase()}${reason.slice(1)}`);
+  }
+}
+
+/**
  * 按文件类型打开。from 是文件选择框给的句柄，保存时可以直接写回——只对 .shiba 文件有意义。
  * 有句柄、打开成功时记进"打开最近"（PDF 也记：再打开时重新转换一次）。返回打开成功没有
  */
 async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Promise<boolean> {
-  const ok = isPdfFile(file) ? await loadPdf(editor, file) : await loadShiba(editor, file, from);
+  const ok = isPdfFile(file)
+    ? await loadPdf(editor, file)
+    : isPptxFile(file)
+      ? await loadPptx(editor, file)
+      : await loadShiba(editor, file, from);
   if (ok && from) void rememberRecentFile(from);
   return ok;
 }
@@ -465,7 +515,7 @@ export async function openDocument(editor: Editor): Promise<void> {
       if (picked) await loadFile(editor, await picked.getFile(), picked);
       return;
     }
-    const [file] = await pickFiles(`${SHIBA_EXTENSION},${PDF_EXTENSION}`, false);
+    const [file] = await pickFiles(`${SHIBA_EXTENSION},${PDF_EXTENSION},${PPTX_EXTENSION}`, false);
     if (file) await loadFile(editor, file, null);
   } catch (error) {
     if (!isAbort(error)) throw error;
@@ -1276,9 +1326,13 @@ export function isPdfFile(file: File): boolean {
   return file.type === PDF_MIME || file.name.toLowerCase().endsWith(PDF_EXTENSION);
 }
 
+export function isPptxFile(file: File): boolean {
+  return file.type === PPTX_MIME || file.name.toLowerCase().endsWith(PPTX_EXTENSION);
+}
+
 /** 可以整个打开的文件（而不是插入到当前文档里的素材） */
 export function isDocumentFile(file: File): boolean {
-  return isShibaFile(file) || isPdfFile(file);
+  return isShibaFile(file) || isPdfFile(file) || isPptxFile(file);
 }
 
 export function isImageFile(file: File): boolean {

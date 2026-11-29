@@ -1,0 +1,1762 @@
+import { unzipSync } from 'fflate';
+import {
+  AssetStore,
+  IDENTITY,
+  MAX_LIST_LEVEL,
+  PATH_CLOSE,
+  PATH_CUBIC,
+  PATH_LINE,
+  PATH_MOVE,
+  PATH_QUAD,
+  createNode,
+  encodedImageSize,
+  keyBetween,
+  multiply,
+  rgba,
+  solid,
+  spansFromStyles,
+  toSubpaths,
+  translation,
+  validateDocument,
+  type ArtboardNode,
+  type Asset,
+  type CharacterStyle,
+  type Color,
+  type DocumentData,
+  type Fill,
+  type GradientFill,
+  type Matrix,
+  type NodeId,
+  type ParagraphOverride,
+  type SceneNode,
+  type SlideTransition,
+  type Stroke,
+  type TextNode,
+  type TextStyle,
+} from '@shiba/core';
+import { fontCategory, type FontChoices, type FontPair } from '../pdf/fonts';
+import type { PdfTextFont } from '../pdf/ir';
+import { allText, child, children, intAttr, parseXml, path, type XmlElement } from './xml';
+
+/**
+ * 打开 PPTX（#69）：每一页幻灯片一个画板，形状、图片、文本框、表格、编组变成可以编辑的对象。
+ *
+ * PPTX 是一个 ZIP，里面是 XML（Office Open XML）：presentation.xml 列出幻灯片和尺寸；每页幻灯片引用一个版式（layout），
+ * 版式引用一个母版（master），母版引用主题（theme：配色、字体）。幻灯片上的占位框（标题、正文）常常不写位置、字号，
+ * 要到版式、母版里同类型的占位框去找，文字的样式还要再往上找母版的 txStyles。母版、版式上不是占位框的东西
+ * （装饰、徽标）每页都画（除非这一页说不画）。
+ *
+ * 单位：EMU，914400 一英寸、12700 一磅；文档单位是像素（96 dpi），一像素 9525 EMU，一磅 4/3 像素。
+ * 做不到的（图表、SmartArt、视频、少见的预设形状、EMF 这类图片）跳过或者近似，数目记在报告里。
+ * 文件是不可信的输入：解压的总大小、页数有上限，XML 坏了的部件跳过，最后整份文档过一遍校验
+ */
+
+export interface PptxImportIssues {
+  /** 图表 */
+  charts: number;
+  /** SmartArt */
+  diagrams: number;
+  /** 视频、音频（只留了封面图） */
+  media: number;
+  /** 没有对应形状的预设形状（画成了矩形） */
+  shapes: number;
+  /** 读不了的图片格式（EMF、WMF、TIFF……） */
+  images: number;
+  /** 动画（没有导入） */
+  animations: number;
+}
+
+export interface PptxImportReport {
+  slides: number;
+  objects: number;
+  issues: PptxImportIssues;
+}
+
+export interface PptxImportResult {
+  document: DocumentData;
+  assets: Asset[];
+  report: PptxImportReport;
+}
+
+/** invalid：不是 PPTX；empty：没有幻灯片；encrypted：有密码；tooLarge：解压出来太大 */
+export type PptxImportErrorReason = 'invalid' | 'empty' | 'encrypted' | 'tooLarge';
+
+export class PptxImportError extends Error {
+  constructor(
+    readonly reason: PptxImportErrorReason,
+    detail = '',
+  ) {
+    super(detail || reason);
+  }
+}
+
+export interface PptxImportOptions {
+  /** 文字换用的字体，按无衬线、衬线、等宽分类（同打开 PDF）。省略的类别用无衬线那组 */
+  fonts?: Partial<FontChoices>;
+  /** 画板之间的间距 */
+  gap?: number;
+}
+
+const EMU_PER_PX = 9525;
+const PX_PER_PT = 4 / 3;
+const MAX_UNPACKED = 1024 * 1024 * 1024;
+const MAX_XML = 64 * 1024 * 1024;
+const MAX_SLIDES = 2000;
+const DEFAULT_PAIR: FontPair = { latin: 'Inter', cjk: 'Noto Sans SC' };
+
+const px = (emu: number): number => emu / EMU_PER_PX;
+const round = (n: number): number => Math.round(n * 100) / 100;
+
+interface Rel {
+  type: string;
+  target: string;
+}
+
+interface Part {
+  path: string;
+  xml: XmlElement;
+  rels: Map<string, Rel>;
+}
+
+interface Theme {
+  colors: Record<string, Color>;
+  fonts: { major: { latin: string; ea: string }; minor: { latin: string; ea: string } };
+}
+
+/** 一层：母版或版式（占位框、非占位框的形状） */
+interface Level {
+  part: Part;
+  placeholders: XmlElement[];
+}
+
+interface Scope {
+  theme: Theme;
+  /** bg1 → lt1 这样的配色映射（母版的 clrMap，版式可以覆盖） */
+  clrMap: Record<string, string>;
+  master: Level | null;
+  layout: Level | null;
+  /** 母版的 txStyles */
+  txStyles: XmlElement | null;
+  /** presentation.xml 的 defaultTextStyle */
+  defaultText: XmlElement | null;
+  /** 正在读的部件（找图片的关系用） */
+  part: Part;
+}
+
+export async function importPptx(bytes: Uint8Array, options: PptxImportOptions = {}): Promise<PptxImportResult> {
+  // 有密码的 Office 文件是 OLE 复合文档（不是 ZIP）：D0 CF 11 E0
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
+    throw new PptxImportError('encrypted');
+  }
+  let files: Record<string, Uint8Array>;
+  let total = 0;
+  let oversized = false;
+  try {
+    files = unzipSync(bytes, {
+      filter(entry) {
+        total += entry.originalSize;
+        if (total > MAX_UNPACKED) oversized = true;
+        return !oversized;
+      },
+    });
+  } catch {
+    throw new PptxImportError('invalid');
+  }
+  if (oversized) throw new PptxImportError('tooLarge');
+  return new PptxReader(files, options).read();
+}
+
+class PptxReader {
+  private readonly parts = new Map<string, Part | null>();
+  private readonly assets = new AssetStore();
+  private readonly images = new Map<string, Promise<{ id: string; width: number; height: number } | null>>();
+  private readonly nodes: Record<NodeId, SceneNode> = {};
+  private readonly fonts: FontChoices;
+  private readonly issues: PptxImportIssues = { charts: 0, diagrams: 0, media: 0, shapes: 0, images: 0, animations: 0 };
+  private objects = 0;
+  private readonly seq: Record<string, number> = {};
+  private defaultText: XmlElement | null = null;
+
+  constructor(
+    private readonly files: Record<string, Uint8Array>,
+    private readonly options: PptxImportOptions,
+  ) {
+    const sans = options.fonts?.sans ?? DEFAULT_PAIR;
+    this.fonts = { sans, serif: options.fonts?.serif ?? sans, mono: options.fonts?.mono ?? sans };
+  }
+
+  async read(): Promise<PptxImportResult> {
+    const presentation = this.part('ppt/presentation.xml');
+    if (!presentation) throw new PptxImportError('invalid');
+    this.defaultText = child(presentation.xml, 'p:defaultTextStyle');
+    const size = child(presentation.xml, 'p:sldSz');
+    const width = Math.max(1, round(px(intAttr(size, 'cx', 12192000))));
+    const height = Math.max(1, round(px(intAttr(size, 'cy', 6858000))));
+    const slidePaths = children(child(presentation.xml, 'p:sldIdLst'), 'p:sldId')
+      .map((id) => presentation.rels.get(id.attrs['r:id'] ?? '')?.target)
+      .filter((p): p is string => !!p)
+      .slice(0, MAX_SLIDES);
+    if (slidePaths.length === 0) throw new PptxImportError('empty');
+
+    const root = createNode('page', { parent: null, index: 'a0', seq: 1 });
+    this.nodes[root.id] = root;
+    const gap = this.options.gap ?? 80;
+    let index: string | null = null;
+    let order: string | null = null;
+    let slides = 0;
+    for (const slidePath of slidePaths) {
+      const slide = this.part(slidePath);
+      if (!slide) continue;
+      index = keyBetween(index, null);
+      order = keyBetween(order, null);
+      await this.addSlide(slide, root.id, index, order, slides * (width + gap), width, height);
+      slides++;
+    }
+    if (slides === 0) throw new PptxImportError('empty');
+
+    const document: DocumentData = { version: 1, rootId: root.id, nodes: this.nodes } as DocumentData;
+    let valid: DocumentData;
+    try {
+      valid = validateDocument(JSON.parse(JSON.stringify(document)));
+    } catch (error) {
+      throw new PptxImportError('invalid', String(error));
+    }
+    return {
+      document: valid,
+      assets: this.assets.all(),
+      report: { slides, objects: this.objects, issues: this.issues },
+    };
+  }
+
+  // ───────────── 包里的部件 ─────────────
+
+  /** 读一个 XML 部件和它的关系；没有、读不懂时返回 null */
+  private part(partPath: string): Part | null {
+    if (this.parts.has(partPath)) return this.parts.get(partPath)!;
+    let result: Part | null = null;
+    const data = this.files[partPath];
+    if (data && data.length <= MAX_XML) {
+      try {
+        const xml = parseXml(new TextDecoder().decode(data));
+        result = { path: partPath, xml, rels: this.rels(partPath) };
+      } catch {
+        result = null;
+      }
+    }
+    this.parts.set(partPath, result);
+    return result;
+  }
+
+  /** 部件的关系（_rels/xxx.rels）：rId → 类型、目标（换成包里的完整路径） */
+  private rels(partPath: string): Map<string, Rel> {
+    const out = new Map<string, Rel>();
+    const slash = partPath.lastIndexOf('/');
+    const dir = partPath.slice(0, slash + 1);
+    const data = this.files[`${dir}_rels/${partPath.slice(slash + 1)}.rels`];
+    if (!data || data.length > MAX_XML) return out;
+    let xml: XmlElement;
+    try {
+      xml = parseXml(new TextDecoder().decode(data));
+    } catch {
+      return out;
+    }
+    for (const rel of children(xml, 'Relationship')) {
+      const id = rel.attrs.Id;
+      const target = rel.attrs.Target;
+      if (!id || !target || rel.attrs.TargetMode === 'External') continue;
+      out.set(id, { type: rel.attrs.Type ?? '', target: resolvePath(dir, target) });
+    }
+    return out;
+  }
+
+  /** 关系里某一类的第一个目标 */
+  private relOfType(part: Part, suffix: string): string | null {
+    for (const rel of part.rels.values()) if (rel.type.endsWith(`/${suffix}`)) return rel.target;
+    return null;
+  }
+
+  private theme(master: Part | null): Theme {
+    const themePath = master ? this.relOfType(master, 'theme') : null;
+    const xml = themePath ? this.part(themePath)?.xml : null;
+    const scheme = path(xml, 'a:themeElements', 'a:clrScheme');
+    const colors: Record<string, Color> = {};
+    for (const entry of scheme?.children ?? []) {
+      const key = entry.name.replace(/^a:/, '');
+      const color = this.baseColor(entry.children[0]);
+      if (color) colors[key] = color;
+    }
+    const fontScheme = path(xml, 'a:themeElements', 'a:fontScheme');
+    const face = (which: string, script: string): string => path(fontScheme, which, script)?.attrs.typeface ?? '';
+    return {
+      colors,
+      fonts: {
+        major: { latin: face('a:majorFont', 'a:latin'), ea: face('a:majorFont', 'a:ea') },
+        minor: { latin: face('a:minorFont', 'a:latin'), ea: face('a:minorFont', 'a:ea') },
+      },
+    };
+  }
+
+  // ───────────── 幻灯片 ─────────────
+
+  private async addSlide(
+    slide: Part,
+    rootId: NodeId,
+    index: string,
+    order: string,
+    x: number,
+    width: number,
+    height: number,
+  ): Promise<void> {
+    const layoutPart = this.relOfType(slide, 'slideLayout');
+    const layout = layoutPart ? this.part(layoutPart) : null;
+    const masterPart = layout ? this.relOfType(layout, 'slideMaster') : null;
+    const master = masterPart ? this.part(masterPart) : null;
+    const clrMap: Record<string, string> = { ...(child(master?.xml, 'p:clrMap')?.attrs ?? {}) };
+    const override = path(layout?.xml, 'p:clrMapOvr', 'a:overrideClrMapping');
+    if (override) Object.assign(clrMap, override.attrs);
+    const level = (part: Part | null): Level | null =>
+      part ? { part, placeholders: placeholderShapes(path(part.xml, 'p:cSld', 'p:spTree')) } : null;
+    const scope: Scope = {
+      theme: this.theme(master),
+      clrMap,
+      master: level(master),
+      layout: level(layout),
+      txStyles: child(master?.xml, 'p:txStyles'),
+      defaultText: this.defaultText,
+      part: slide,
+    };
+
+    const notes = this.notesOf(slide);
+    const background = await this.background(slide, layout, master, scope);
+    const transition = this.transitionOf(slide.xml);
+    if (child(slide.xml, 'p:timing') && allText(child(slide.xml, 'p:timing')!).length >= 0) {
+      const timing = child(slide.xml, 'p:timing')!;
+      if (JSON.stringify(timing.children).includes('p:par')) this.issues.animations++;
+    }
+    const board = createNode('artboard', {
+      parent: rootId,
+      index,
+      seq: this.next('artboard'),
+      transform: translation(round(x), 0),
+      size: [width, height],
+      fill: background.fill,
+      deck: {
+        order,
+        notes,
+        ...(slide.xml.attrs.show === '0' ? { skip: true } : {}),
+        ...(transition ? { transition } : {}),
+      },
+    });
+    this.nodes[board.id] = board;
+
+    // 母版、版式上不是占位框的东西先画（这一页说不画母版上的形状时不画）
+    const showMaster = slide.xml.attrs.showMasterSp !== '0';
+    const layers: { tree: XmlElement | null; scope: Scope }[] = [];
+    if (showMaster && master && layout?.xml.attrs.showMasterSp !== '0') {
+      layers.push({ tree: path(master.xml, 'p:cSld', 'p:spTree'), scope: { ...scope, part: master } });
+    }
+    if (showMaster && layout)
+      layers.push({ tree: path(layout.xml, 'p:cSld', 'p:spTree'), scope: { ...scope, part: layout } });
+    const out: SceneNode[] = [];
+    if (background.image) {
+      out.push(
+        createNode('rect', {
+          parent: null,
+          index: '',
+          seq: this.next('rect'),
+          size: [width, height],
+          cornerRadius: 0,
+          fill: { type: 'image', assetId: background.image.id, fit: 'cover' },
+          stroke: null,
+          locked: true,
+        }),
+      );
+    }
+    for (const { tree, scope: s } of layers) {
+      for (const item of tree?.children ?? []) {
+        if (isPlaceholder(item)) continue;
+        out.push(...(await this.item(item, s, IDENTITY)));
+      }
+    }
+    for (const item of path(slide.xml, 'p:cSld', 'p:spTree')?.children ?? []) {
+      out.push(...(await this.item(item, scope, IDENTITY)));
+    }
+    this.place(out, board.id);
+  }
+
+  /** 把一串节点（第一层的）挂到 parent 下，按先后排层序；里面的子孙已经挂好了 */
+  private place(nodes: readonly SceneNode[], parent: NodeId): void {
+    let index: string | null = null;
+    for (const node of nodes) {
+      index = keyBetween(index, null);
+      this.nodes[node.id] = { ...node, parent, index } as SceneNode;
+    }
+  }
+
+  private next(type: string): number {
+    this.seq[type] = (this.seq[type] ?? 0) + 1;
+    return this.seq[type]!;
+  }
+
+  private notesOf(slide: Part): string {
+    const notesPath = this.relOfType(slide, 'notesSlide');
+    const notes = notesPath ? this.part(notesPath) : null;
+    if (!notes) return '';
+    for (const sp of children(path(notes.xml, 'p:cSld', 'p:spTree'), 'p:sp')) {
+      const ph = path(sp, 'p:nvSpPr', 'p:nvPr', 'p:ph');
+      if (ph?.attrs.type !== 'body') continue;
+      return children(child(sp, 'p:txBody'), 'a:p')
+        .map((p) => paragraphText(p))
+        .join('\n')
+        .trim()
+        .slice(0, 100_000);
+    }
+    return '';
+  }
+
+  private transitionOf(slide: XmlElement): SlideTransition | null {
+    const node = child(slide, 'p:transition') ?? path(slide, 'mc:AlternateContent', 'mc:Fallback', 'p:transition');
+    const choice = path(slide, 'mc:AlternateContent', 'mc:Choice', 'p:transition');
+    const source = choice ?? node;
+    if (!source) return null;
+    const speed: Record<string, number> = { slow: 1000, med: 750, fast: 500 };
+    const duration = Math.min(
+      10_000,
+      Math.max(0, intAttr(source, 'p14:dur', speed[source.attrs.spd ?? 'fast'] ?? 500)),
+    );
+    const kind = source.children[0]?.name ?? '';
+    if (/morph/.test(kind)) return { effect: 'smooth', duration };
+    if (kind === 'p:push') {
+      const dir: Record<string, SlideTransition['direction']> = { l: 'left', r: 'right', u: 'top', d: 'bottom' };
+      return { effect: 'push', duration, direction: dir[source.children[0]!.attrs.dir ?? 'l'] ?? 'left' };
+    }
+    if (kind === 'p:zoom') return { effect: 'zoom', duration };
+    if (kind) return { effect: 'fade', duration };
+    return null;
+  }
+
+  /**
+   * 这一页的背景：自己的、版式的、母版的（第一个写了的），都没有时白色。背景是图片时画板是白的，
+   * 另外返回这张图片（垫在这一页最下面）
+   */
+  private async background(
+    slide: Part,
+    layout: Part | null,
+    master: Part | null,
+    scope: Scope,
+  ): Promise<{ fill: ArtboardNode['fill']; image: { id: string } | null }> {
+    for (const part of [slide, layout, master]) {
+      const bg = path(part?.xml, 'p:cSld', 'p:bg');
+      if (!bg) continue;
+      const pr = child(bg, 'p:bgPr');
+      if (pr) {
+        const blip = path(pr, 'a:blipFill', 'a:blip');
+        if (blip) {
+          const image = await this.blip(blip, { ...scope, part: part! });
+          if (image) return { fill: solid(rgba(1, 1, 1)), image };
+        }
+        const fill = this.fill(pr, { ...scope, part: part! }, [1, 1]);
+        if (fill !== undefined) return { fill: fill?.type === 'image' ? solid(rgba(1, 1, 1)) : fill, image: null };
+      }
+      const ref = child(bg, 'p:bgRef');
+      if (ref) {
+        const color = this.color(ref.children[0], scope);
+        if (color) return { fill: solid(color), image: null };
+      }
+    }
+    return { fill: solid(rgba(1, 1, 1)), image: null };
+  }
+
+  // ───────────── 形状 ─────────────
+
+  /** 形状树里的一项变成节点（编组带着子孙）。parent 是外面编组的变换（子坐标 → 父坐标），这里只用它算不了的事不用 */
+  private async item(item: XmlElement, scope: Scope, _outer: Matrix): Promise<SceneNode[]> {
+    switch (item.name) {
+      case 'p:sp':
+      case 'p:cxnSp':
+        return this.shape(item, scope);
+      case 'p:pic':
+        return this.picture(item, scope);
+      case 'p:grpSp':
+        return this.group(item, scope);
+      case 'p:graphicFrame':
+        return this.graphicFrame(item, scope);
+      case 'mc:AlternateContent': {
+        const choice = child(item, 'mc:Choice') ?? child(item, 'mc:Fallback');
+        const out: SceneNode[] = [];
+        for (const c of choice?.children ?? []) out.push(...(await this.item(c, scope, _outer)));
+        return out;
+      }
+      default:
+        return [];
+    }
+  }
+
+  /** 占位框在版式、母版里对应的那个（类型和编号对得上的；只有类型时按类型） */
+  private inherited(sp: XmlElement, scope: Scope): XmlElement[] {
+    const ph = placeholderOf(sp);
+    if (!ph) return [];
+    const type = ph.attrs.type ?? 'body';
+    const idx = ph.attrs.idx;
+    const match = (level: Level | null): XmlElement | null => {
+      if (!level) return null;
+      const list = level.placeholders;
+      const byIdx = idx !== undefined ? list.find((p) => placeholderOf(p)?.attrs.idx === idx) : undefined;
+      if (byIdx) return byIdx;
+      const sameType = (p: XmlElement): string => placeholderOf(p)?.attrs.type ?? 'body';
+      const loose = (t: string): string => (t === 'ctrTitle' ? 'title' : t === 'subTitle' || t === 'obj' ? 'body' : t);
+      return list.find((p) => sameType(p) === type) ?? list.find((p) => loose(sameType(p)) === loose(type)) ?? null;
+    };
+    const fromLayout = match(scope.layout);
+    const fromMaster = match(scope.master);
+    return [fromLayout, fromMaster].filter((x): x is XmlElement => !!x && x !== sp);
+  }
+
+  /** 形状的位置和大小（自己没写时用版式、母版里对应占位框的） */
+  private frame(sp: XmlElement, prName: string, scope: Scope): { matrix: Matrix; w: number; h: number } | null {
+    const sources = [sp, ...this.inherited(sp, scope)];
+    for (const source of sources) {
+      const xfrm = path(source, prName, 'a:xfrm');
+      if (xfrm) return frameOf(xfrm);
+    }
+    return null;
+  }
+
+  private async shape(sp: XmlElement, scope: Scope): Promise<SceneNode[]> {
+    const box = this.frame(sp, 'p:spPr', scope);
+    if (!box) return [];
+    const { matrix, w, h } = box;
+    const spPr = child(sp, 'p:spPr');
+    const style = child(sp, 'p:style');
+    const name = path(sp, 'p:nvSpPr', 'p:cNvPr')?.attrs.name ?? path(sp, 'p:nvCxnSpPr', 'p:cNvPr')?.attrs.name;
+    const out: SceneNode[] = [];
+
+    // 填充、描边：自己写的，没写时用 p:style 里引用主题的
+    let fill = this.fill(spPr, scope, [w, h]);
+    if (fill === undefined) {
+      const ref = child(style, 'a:fillRef');
+      fill = ref && intAttr(ref, 'idx', 0) > 0 ? solidOrNull(this.color(ref.children[0], scope)) : null;
+    }
+    if (sp.name === 'p:cxnSp') fill = null;
+    // 形状里填的是图片
+    const blipFill = child(spPr, 'a:blipFill');
+    if (blipFill) {
+      const image = await this.blip(child(blipFill, 'a:blip'), scope);
+      if (image) fill = { type: 'image', assetId: image.id, fit: 'cover' };
+    }
+    const stroke = this.stroke(child(spPr, 'a:ln'), child(style, 'a:lnRef'), scope);
+    const geometry = this.geometry(spPr, w, h);
+    if ((fill || stroke) && geometry) {
+      const node = this.geometryNode(geometry, matrix, w, h, fill, stroke, name);
+      if (node) {
+        out.push(node);
+        this.objects++;
+      }
+    }
+    const text = await this.textBody(sp, scope, matrix, w, h, name);
+    if (text) {
+      out.push(text);
+      this.objects++;
+    }
+    return out;
+  }
+
+  private async picture(pic: XmlElement, scope: Scope): Promise<SceneNode[]> {
+    const box = this.frame(pic, 'p:spPr', scope);
+    if (!box) return [];
+    const nvPr = path(pic, 'p:nvPicPr', 'p:nvPr');
+    if (child(nvPr, 'a:videoFile') || child(nvPr, 'a:audioFile') || child(nvPr, 'a:quickTimeFile')) this.issues.media++;
+    const blipFill = child(pic, 'p:blipFill');
+    const image = await this.blip(child(blipFill, 'a:blip'), scope);
+    if (!image) return [];
+    const name = path(pic, 'p:nvPicPr', 'p:cNvPr')?.attrs.name;
+    const { matrix, w, h } = box;
+    const crop = child(blipFill, 'a:srcRect');
+    const l = intAttr(crop, 'l', 0) / 100000;
+    const t = intAttr(crop, 't', 0) / 100000;
+    const r = intAttr(crop, 'r', 0) / 100000;
+    const b = intAttr(crop, 'b', 0) / 100000;
+    const fill: Fill = { type: 'image', assetId: image.id, fit: 'stretch' };
+    const stroke = this.stroke(child(child(pic, 'p:spPr'), 'a:ln'), null, scope);
+    this.objects++;
+    if (Math.abs(l) + Math.abs(t) + Math.abs(r) + Math.abs(b) < 1e-4 || 1 - l - r <= 0.01 || 1 - t - b <= 0.01) {
+      return [
+        createNode('rect', {
+          parent: null,
+          index: '',
+          seq: this.next('rect'),
+          ...(name ? { name: tidyName(name) } : {}),
+          transform: matrix,
+          size: [round(w), round(h)],
+          cornerRadius: 0,
+          fill,
+          stroke,
+        }),
+      ];
+    }
+    // 裁过的图片：一个裁剪的画框，里面是整张图，按裁掉的比例放大、挪过去
+    const fullW = w / (1 - l - r);
+    const fullH = h / (1 - t - b);
+    const frame = createNode('frame', {
+      parent: null,
+      index: 'a0',
+      seq: this.next('frame'),
+      ...(name ? { name: tidyName(name) } : {}),
+      transform: matrix,
+      size: [round(w), round(h)],
+      cornerRadius: 0,
+      clip: true,
+      fill: null,
+      stroke,
+    });
+    const inner = createNode('rect', {
+      parent: frame.id,
+      index: 'a0',
+      seq: this.next('rect'),
+      transform: translation(round(-l * fullW), round(-t * fullH)),
+      size: [round(fullW), round(fullH)],
+      cornerRadius: 0,
+      fill,
+      stroke: null,
+    });
+    this.nodes[inner.id] = inner;
+    return [frame];
+  }
+
+  private async group(grp: XmlElement, scope: Scope): Promise<SceneNode[]> {
+    const xfrm = path(grp, 'p:grpSpPr', 'a:xfrm');
+    const name = path(grp, 'p:nvGrpSpPr', 'p:cNvPr')?.attrs.name;
+    const kids: SceneNode[] = [];
+    for (const item of grp.children) kids.push(...(await this.item(item, scope, IDENTITY)));
+    if (kids.length === 0) return [];
+    // 编组的变换：子坐标（chOff、chExt）→ 编组在父坐标里的位置（off、ext），再加上旋转、翻转
+    let transform: Matrix = IDENTITY;
+    if (xfrm) {
+      const { matrix, w, h } = frameOf(xfrm);
+      const chOff = child(xfrm, 'a:chOff');
+      const chExt = child(xfrm, 'a:chExt');
+      const cw = px(intAttr(chExt, 'cx', w * EMU_PER_PX));
+      const ch = px(intAttr(chExt, 'cy', h * EMU_PER_PX));
+      const sx = cw > 0 ? w / cw : 1;
+      const sy = ch > 0 ? h / ch : 1;
+      transform = multiply(matrix, [sx, 0, 0, sy, -px(intAttr(chOff, 'x', 0)) * sx, -px(intAttr(chOff, 'y', 0)) * sy]);
+    }
+    const group = createNode('group', {
+      parent: null,
+      index: '',
+      seq: this.next('group'),
+      ...(name ? { name: tidyName(name) } : {}),
+      transform,
+    });
+    this.place(kids, group.id);
+    return [group];
+  }
+
+  private async graphicFrame(frame: XmlElement, scope: Scope): Promise<SceneNode[]> {
+    const data = path(frame, 'a:graphic', 'a:graphicData');
+    const uri = data?.attrs.uri ?? '';
+    if (uri.endsWith('/chart')) {
+      this.issues.charts++;
+      return [];
+    }
+    if (uri.endsWith('/diagram')) {
+      this.issues.diagrams++;
+      return [];
+    }
+    const table = child(data, 'a:tbl');
+    const xfrm = child(frame, 'p:xfrm');
+    if (!table || !xfrm) return [];
+    return this.table(table, frameOf(xfrm).matrix, scope, path(frame, 'p:nvGraphicFramePr', 'p:cNvPr')?.attrs.name);
+  }
+
+  /**
+   * 表格：一个编组，每个格子一个矩形（填充、边框）加格子里的字。合并的格子按跨几行几列算大小。
+   * 表格样式（tableStyles.xml）没有读：格子没写填充、表格要首行和隔行变色时，按 PowerPoint 默认的样式近似
+   * （首行强调色 1、白字，隔行强调色 1 的浅色）
+   */
+  private async table(table: XmlElement, matrix: Matrix, scope: Scope, name?: string): Promise<SceneNode[]> {
+    const cols = children(child(table, 'a:tblGrid'), 'a:gridCol').map((c) => px(intAttr(c, 'w', 0)));
+    const rows = children(table, 'a:tr');
+    const tblPr = child(table, 'a:tblPr');
+    const firstRow = tblPr?.attrs.firstRow === '1';
+    const banded = tblPr?.attrs.bandRow === '1';
+    const accent = this.color(themeColorElement('accent1'), scope) ?? rgba(0.27, 0.45, 0.77);
+    const group = createNode('group', {
+      parent: null,
+      index: '',
+      seq: this.next('group'),
+      ...(name ? { name: tidyName(name) } : {}),
+      transform: matrix,
+    });
+    const kids: SceneNode[] = [];
+    let y = 0;
+    const heights = rows.map((r) => px(intAttr(r, 'h', 0)));
+    for (let ri = 0; ri < rows.length; ri++) {
+      let x = 0;
+      const cells = children(rows[ri]!, 'a:tc');
+      for (let ci = 0; ci < cells.length && ci < cols.length; ci++) {
+        const tc = cells[ci]!;
+        const w0 = cols[ci]!;
+        if (tc.attrs.hMerge === '1' || tc.attrs.vMerge === '1') {
+          x += w0;
+          continue;
+        }
+        const spanC = Math.max(1, intAttr(tc, 'gridSpan', 1));
+        const spanR = Math.max(1, intAttr(tc, 'rowSpan', 1));
+        const w = cols.slice(ci, ci + spanC).reduce((s, v) => s + v, 0);
+        const h = heights.slice(ri, ri + spanR).reduce((s, v) => s + v, 0);
+        const tcPr = child(tc, 'a:tcPr');
+        let fill = this.fill(tcPr, scope, [w, h]);
+        const header = firstRow && ri === 0;
+        if (fill === undefined) {
+          if (header) fill = solid(accent);
+          else if (banded) fill = solid(mix(accent, rgba(1, 1, 1), (ri - (firstRow ? 1 : 0)) % 2 === 0 ? 0.8 : 0.9));
+          else fill = null;
+        }
+        const border = ['a:lnB', 'a:lnT', 'a:lnL', 'a:lnR']
+          .map((n) => child(tcPr, n))
+          .find((ln) => ln && !child(ln, 'a:noFill'));
+        const stroke = this.stroke(border ?? null, null, scope) ?? (fill ? { color: rgba(1, 1, 1), width: 1 } : null);
+        const cellMatrix = translation(round(x), round(y));
+        if (fill || stroke) {
+          kids.push(
+            createNode('rect', {
+              parent: null,
+              index: '',
+              seq: this.next('rect'),
+              transform: cellMatrix,
+              size: [round(w), round(h)],
+              cornerRadius: 0,
+              fill: fill ?? null,
+              stroke,
+            }),
+          );
+        }
+        const text = await this.textBody(
+          tc,
+          scope,
+          cellMatrix,
+          w,
+          h,
+          undefined,
+          header ? rgba(1, 1, 1) : undefined,
+          tcPr,
+        );
+        if (text) kids.push(text);
+        x += w0;
+      }
+      y += heights[ri]!;
+    }
+    if (kids.length === 0) return [];
+    this.objects++;
+    this.place(kids, group.id);
+    return [group];
+  }
+
+  // ───────────── 几何 ─────────────
+
+  /** 形状的轮廓：路径数据（形状自己的坐标，0..w、0..h）；矩形、椭圆单独说 */
+  private geometry(
+    spPr: XmlElement | null,
+    w: number,
+    h: number,
+  ): { kind: 'rect'; radius: number } | { kind: 'ellipse' } | { kind: 'path'; data: number[]; open: boolean } | null {
+    const prst = child(spPr, 'a:prstGeom');
+    if (prst) {
+      const kind = prst.attrs.prst ?? 'rect';
+      const adj = (n: number, fallback: number): number => {
+        const gd = children(child(prst, 'a:avLst'), 'a:gd').find(
+          (g) => g.attrs.name === (n === 1 ? 'adj' : `adj${n}`) || (n === 1 && g.attrs.name === 'adj1'),
+        );
+        const value = /val\s+(-?\d+)/.exec(gd?.attrs.fmla ?? '');
+        return value ? Number(value[1]) : fallback;
+      };
+      const shape = presetPath(kind, w, h, adj);
+      if (shape) return shape;
+      this.issues.shapes++;
+      return { kind: 'rect', radius: 0 };
+    }
+    const cust = child(spPr, 'a:custGeom');
+    if (cust) {
+      const data: number[] = [];
+      let open = true;
+      for (const p of children(child(cust, 'a:pathLst'), 'a:path')) {
+        const pw = intAttr(p, 'w', 0);
+        const ph = intAttr(p, 'h', 0);
+        const sx = pw > 0 ? w / pw : 1 / EMU_PER_PX;
+        const sy = ph > 0 ? h / ph : 1 / EMU_PER_PX;
+        const pt = (e: XmlElement | null | undefined): [number, number] => [
+          intAttr(e, 'x', 0) * sx,
+          intAttr(e, 'y', 0) * sy,
+        ];
+        let cx = 0;
+        let cy = 0;
+        for (const cmd of p.children) {
+          const pts = children(cmd, 'a:pt').map(pt);
+          switch (cmd.name) {
+            case 'a:moveTo':
+              if (pts[0]) data.push(PATH_MOVE, ...pts[0]);
+              [cx, cy] = pts[0] ?? [cx, cy];
+              break;
+            case 'a:lnTo':
+              if (pts[0]) data.push(PATH_LINE, ...pts[0]);
+              [cx, cy] = pts[0] ?? [cx, cy];
+              break;
+            case 'a:cubicBezTo':
+              if (pts.length === 3) data.push(PATH_CUBIC, ...pts[0]!, ...pts[1]!, ...pts[2]!);
+              [cx, cy] = pts[2] ?? [cx, cy];
+              break;
+            case 'a:quadBezTo':
+              if (pts.length === 2) data.push(PATH_QUAD, ...pts[0]!, ...pts[1]!);
+              [cx, cy] = pts[1] ?? [cx, cy];
+              break;
+            case 'a:arcTo': {
+              const end = arcTo(
+                data,
+                cx,
+                cy,
+                intAttr(cmd, 'wR', 0) * sx,
+                intAttr(cmd, 'hR', 0) * sy,
+                intAttr(cmd, 'stAng', 0),
+                intAttr(cmd, 'swAng', 0),
+              );
+              [cx, cy] = end;
+              break;
+            }
+            case 'a:close':
+              data.push(PATH_CLOSE);
+              open = false;
+              break;
+          }
+        }
+      }
+      return data.length > 0 ? { kind: 'path', data, open } : null;
+    }
+    return { kind: 'rect', radius: 0 };
+  }
+
+  private geometryNode(
+    geometry: NonNullable<ReturnType<PptxReader['geometry']>>,
+    matrix: Matrix,
+    w: number,
+    h: number,
+    fill: Fill | null,
+    stroke: Stroke | null,
+    name: string | undefined,
+  ): SceneNode | null {
+    const base = {
+      parent: null,
+      index: '',
+      ...(name ? { name: tidyName(name) } : {}),
+      transform: matrix,
+      size: [round(Math.max(w, 0)), round(Math.max(h, 0))] as [number, number],
+      fill,
+      stroke,
+    };
+    if (geometry.kind === 'rect') {
+      return createNode('rect', { ...base, seq: this.next('rect'), cornerRadius: round(geometry.radius) });
+    }
+    if (geometry.kind === 'ellipse') return createNode('ellipse', { ...base, seq: this.next('ellipse') });
+    const subpaths = toSubpaths(geometry.data);
+    if (subpaths.length === 0) return null;
+    return createNode('path', {
+      ...base,
+      seq: this.next('path'),
+      subpaths,
+      fillRule: 'nonzero',
+      fill: geometry.open && subpaths.every((s) => !s.closed) ? null : fill,
+    });
+  }
+
+  // ───────────── 颜色、填充、描边 ─────────────
+
+  /** 颜色元素本身的颜色（不管调整） */
+  private baseColor(el: XmlElement | undefined): Color | null {
+    if (!el) return null;
+    switch (el.name) {
+      case 'a:srgbClr':
+        return hexColor(el.attrs.val);
+      case 'a:sysClr':
+        return hexColor(el.attrs.lastClr) ?? (el.attrs.val === 'window' ? rgba(1, 1, 1) : rgba(0, 0, 0));
+      case 'a:scrgbClr':
+        return rgba(
+          clamp01(intAttr(el, 'r', 0) / 100000),
+          clamp01(intAttr(el, 'g', 0) / 100000),
+          clamp01(intAttr(el, 'b', 0) / 100000),
+        );
+      case 'a:prstClr':
+        return PRESET_COLORS[el.attrs.val ?? ''] ?? null;
+      default:
+        return null;
+    }
+  }
+
+  /** 颜色元素（srgbClr、schemeClr……）加上它的调整（亮度、透明度……） */
+  private color(el: XmlElement | null | undefined, scope: Scope): Color | null {
+    if (!el) return null;
+    let color: Color | null;
+    if (el.name === 'a:schemeClr') {
+      const key = el.attrs.val ?? '';
+      const mapped = scope.clrMap[key] ?? DEFAULT_CLR_MAP[key] ?? key;
+      color = scope.theme.colors[mapped] ?? null;
+      if (!color && key === 'phClr') color = rgba(0, 0, 0);
+    } else color = this.baseColor(el);
+    if (!color) return null;
+    return applyModifiers(color, el.children);
+  }
+
+  /**
+   * 填充：undefined 表示这里没说（交给样式、上一层），null 表示不填充。图片填充（blipFill）要异步读图片，
+   * 这里先当成没说（形状上的图片填充少见）
+   */
+  private fill(pr: XmlElement | null, scope: Scope, size: [number, number]): Fill | null | undefined {
+    if (!pr) return undefined;
+    for (const el of pr.children) {
+      switch (el.name) {
+        case 'a:noFill':
+          return null;
+        case 'a:solidFill':
+          return solidOrNull(this.color(el.children[0], scope));
+        case 'a:gradFill':
+          return this.gradient(el, scope, size);
+        case 'a:pattFill':
+          return solidOrNull(this.color(child(el, 'a:fgClr')?.children[0], scope));
+      }
+    }
+    return undefined;
+  }
+
+  private gradient(el: XmlElement, scope: Scope, size: [number, number]): Fill | null {
+    const stops = children(child(el, 'a:gsLst'), 'a:gs')
+      .map((gs) => ({ offset: clamp01(intAttr(gs, 'pos', 0) / 100000), color: this.color(gs.children[0], scope) }))
+      .filter((s): s is { offset: number; color: Color } => !!s.color)
+      .sort((a, b) => a.offset - b.offset);
+    if (stops.length === 0) return null;
+    if (stops.length === 1) return solid(stops[0]!.color);
+    const path = child(el, 'a:path');
+    if (path) {
+      return {
+        type: 'gradient',
+        kind: 'radial',
+        start: { x: 0.5, y: 0.5 },
+        end: { x: 1, y: 0.5 },
+        stops,
+      } as GradientFill;
+    }
+    // 线性：角度（六万分之一度），顺时针，0 是从左到右；按外框的比例换成两端的相对位置
+    const angle = (intAttr(child(el, 'a:lin'), 'ang', 0) / 60000) * (Math.PI / 180);
+    const [w, h] = size;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    // 沿这个方向，外框四个角投影的范围是渐变的长度
+    const half = (Math.abs(dx) * w + Math.abs(dy) * h) / 2;
+    const cx = w / 2;
+    const cy = h / 2;
+    const rel = (x: number, y: number) => ({ x: w > 0 ? x / w : 0.5, y: h > 0 ? y / h : 0.5 });
+    return {
+      type: 'gradient',
+      kind: 'linear',
+      start: rel(cx - dx * half, cy - dy * half),
+      end: rel(cx + dx * half, cy + dy * half),
+      stops,
+    } as GradientFill;
+  }
+
+  /** 描边：自己写的线（a:ln），没写时用 p:style 的 lnRef（主题的线，粗细按 1 磅） */
+  private stroke(ln: XmlElement | null, ref: XmlElement | null, scope: Scope): Stroke | null {
+    if (ln && child(ln, 'a:noFill')) return null;
+    const width = ln?.attrs.w !== undefined ? px(intAttr(ln, 'w', 12700)) : PX_PER_PT * 0.75;
+    let color: Color | null = null;
+    const fill = child(ln, 'a:solidFill');
+    if (fill) color = this.color(fill.children[0], scope);
+    const gradient = child(ln, 'a:gradFill');
+    if (!color && gradient) {
+      const first = child(child(gradient, 'a:gsLst'), 'a:gs');
+      color = this.color(first?.children[0], scope);
+    }
+    if (!color && ref && intAttr(ref, 'idx', 0) > 0) color = this.color(ref.children[0], scope);
+    if (!color) return null;
+    const stroke: Stroke = { color, width: round(Math.max(0.1, width)) };
+    const dash = child(ln, 'a:prstDash')?.attrs.val;
+    const pattern = dash ? DASHES[dash] : undefined;
+    const out: Stroke = pattern ? { ...stroke, dash: pattern.map((d) => round(d * stroke.width)) } : stroke;
+    const head = ARROWS[child(ln, 'a:headEnd')?.attrs.type ?? ''];
+    const tail = ARROWS[child(ln, 'a:tailEnd')?.attrs.type ?? ''];
+    return { ...out, ...(head ? { arrowStart: head } : {}), ...(tail ? { arrowEnd: tail } : {}) };
+  }
+
+  // ───────────── 图片 ─────────────
+
+  private async blip(
+    blip: XmlElement | null,
+    scope: Scope,
+  ): Promise<{ id: string; width: number; height: number } | null> {
+    const id = blip?.attrs['r:embed'];
+    const target = id ? scope.part.rels.get(id)?.target : undefined;
+    if (!target) return null;
+    let pending = this.images.get(target);
+    if (!pending) {
+      pending = (async () => {
+        const bytes = this.files[target];
+        if (!bytes) return null;
+        const size = encodedImageSize(bytes);
+        const mime = sniffImageMime(bytes);
+        if (!size || !mime) {
+          this.issues.images++;
+          return null;
+        }
+        const meta = await this.assets.add(bytes, {
+          mime,
+          width: size.width,
+          height: size.height,
+          name: target.split('/').pop() ?? '',
+        });
+        return { id: meta.id, width: size.width, height: size.height };
+      })();
+      this.images.set(target, pending);
+    }
+    return pending;
+  }
+
+  // ───────────── 文字 ─────────────
+
+  /**
+   * 文本框（形状、表格格子里的 txBody）→ 一个文本节点：每一段（a:p）一个段落，每一段字（a:r）按自己的样式。
+   * 样式一层层往上找：字自己的、段落的默认、文本框自己的列表样式、版式和母版里对应占位框的、母版的 txStyles、
+   * presentation.xml 的默认文字样式。文本框的边距、自动缩小（normAutofit 的 fontScale）、竖排都算上。
+   * 垂直居中、靠下：我们的文本框没有这一项，按估出来的文字高度往下挪
+   */
+  private async textBody(
+    sp: XmlElement,
+    scope: Scope,
+    matrix: Matrix,
+    w: number,
+    h: number,
+    name?: string,
+    forceColor?: Color,
+    cellPr?: XmlElement | null,
+  ): Promise<TextNode | null> {
+    const body = child(sp, 'p:txBody') ?? child(sp, 'a:txBody');
+    if (!body) return null;
+    const paragraphs = children(body, 'a:p');
+    if (!paragraphs.some((p) => paragraphText(p).trim().length > 0)) return null;
+    const inherited = this.inherited(sp, scope);
+    const bodyPr = [child(body, 'a:bodyPr'), ...inherited.map((s) => path(s, 'p:txBody', 'a:bodyPr'))];
+    const bodyAttr = (key: string): string | undefined => {
+      for (const pr of bodyPr) if (pr?.attrs[key] !== undefined) return pr.attrs[key];
+      return undefined;
+    };
+    const inset = (key: string, fallback: number): number => {
+      const raw = cellPr
+        ? cellPr.attrs[key.replace('Ins', '').replace(/^[ltrb]/, (c) => `mar${c.toUpperCase()}`)]
+        : bodyAttr(key);
+      return px(raw !== undefined && Number.isFinite(Number(raw)) ? Number(raw) : fallback);
+    };
+    const left = inset('lIns', 91440);
+    const top = inset('tIns', 45720);
+    const right = inset('rIns', 91440);
+    const bottom = inset('bIns', 45720);
+    const autofit = bodyPr.map((pr) => child(pr, 'a:normAutofit')).find((x) => x);
+    const scale = autofit ? intAttr(autofit, 'fontScale', 100000) / 100000 : 1;
+    const spacingReduction = autofit ? intAttr(autofit, 'lnSpcReduction', 0) / 100000 : 0;
+    const wrap = bodyAttr('wrap') !== 'none';
+    const vert = bodyAttr('vert');
+    const vertical = vert === 'eaVert' || vert === 'vert' || vert === 'wordArtVertRtl' || vert === 'mongolianVert';
+    const anchor = cellPr?.attrs.anchor ?? bodyAttr('anchor') ?? 't';
+
+    // 文字样式的来源，从近到远（每一层取 lvlNpPr）
+    const phType = placeholderOf(sp)?.attrs.type ?? (inherited.length > 0 ? 'body' : null);
+    const master =
+      phType === 'title' || phType === 'ctrTitle' ? 'p:titleStyle' : phType ? 'p:bodyStyle' : 'p:otherStyle';
+    const lists = [
+      child(body, 'a:lstStyle'),
+      ...inherited.map((s) => path(s, 'p:txBody', 'a:lstStyle')),
+      child(scope.txStyles, master),
+      scope.defaultText,
+    ];
+    const levelPr = (lvl: number): (XmlElement | null)[] => lists.map((l) => child(l, `a:lvl${lvl + 1}pPr`));
+
+    let text = '';
+    const charStyles: (Partial<CharacterStyle> | null)[] = [];
+    const paraOverrides: (ParagraphOverride | null)[] = [];
+    let base: TextStyle | null = null;
+    let baseColor: Color = forceColor ?? rgba(0, 0, 0);
+    let align: TextNode['align'] = 'left';
+    let estimate = 0;
+    const contentWidth = Math.max(1, vertical ? h - top - bottom : w - left - right);
+
+    for (const [pi, p] of paragraphs.entries()) {
+      const pPr = child(p, 'a:pPr');
+      const lvl = Math.min(MAX_LIST_LEVEL, Math.max(0, intAttr(pPr, 'lvl', 0)));
+      const levels = [pPr, ...levelPr(lvl)];
+      const pAttr = (key: string): string | undefined => {
+        for (const l of levels) if (l?.attrs[key] !== undefined) return l.attrs[key];
+        return undefined;
+      };
+      const pChild = (key: string): XmlElement | null => {
+        for (const l of levels) {
+          const c = child(l, key);
+          if (c) return c;
+        }
+        return null;
+      };
+      const defaults = levels.map((l) => child(l, 'a:defRPr'));
+      const runStyle = (rPr: XmlElement | null): { style: TextStyle; color: Color } => {
+        const chain = [rPr, ...defaults];
+        const attr = (key: string): string | undefined => {
+          for (const c of chain) if (c?.attrs[key] !== undefined) return c.attrs[key];
+          return undefined;
+        };
+        const sub = (key: string): XmlElement | null => {
+          for (const c of chain) {
+            const found = child(c, key);
+            if (found) return found;
+          }
+          return null;
+        };
+        const size = (Number(attr('sz') ?? 1800) / 100) * PX_PER_PT * scale;
+        const latinSpec = sub('a:latin')?.attrs.typeface;
+        // 中文字体没写时跟着西文字体是标题字体还是正文字体
+        const eaSpec = sub('a:ea')?.attrs.typeface ?? (latinSpec === '+mj-lt' ? '+mj-ea' : undefined);
+        const latin = this.typeface(latinSpec, scope, 'latin');
+        const ea = this.typeface(eaSpec, scope, 'ea');
+        const pair = this.pair(latin, ea);
+        const fillEl = sub('a:solidFill');
+        let color = forceColor ?? (fillEl ? this.color(fillEl.children[0], scope) : null);
+        if (!color) {
+          const fontRef = path(sp, 'p:style', 'a:fontRef');
+          color =
+            this.color(fontRef?.children[0], scope) ?? this.color(themeColorElement('tx1'), scope) ?? rgba(0, 0, 0);
+        }
+        const u = attr('u');
+        const strike = attr('strike');
+        const baseline = Number(attr('baseline') ?? 0);
+        const spc = Number(attr('spc') ?? 0);
+        const style: TextStyle = {
+          fontFamily: pair,
+          fontSize: round(Math.max(1, size)),
+          fontWeight: truthy(attr('b')) ? 700 : 400,
+          lineHeight: 1.2,
+          letterSpacing: round((spc / 100) * PX_PER_PT),
+          ...(truthy(attr('i')) ? { italic: true } : {}),
+          ...(u && u !== 'none' ? { underline: true } : {}),
+          ...(strike && strike !== 'noStrike' ? { strikethrough: true } : {}),
+          ...(baseline > 0 ? { script: 'super' as const } : baseline < 0 ? { script: 'sub' as const } : {}),
+        };
+        return { style, color };
+      };
+
+      // 这一段的字：a:r、a:fld 是字，a:br 换行（我们的一段里不能换行，按另起一段算）
+      const pieces: { text: string; rPr: XmlElement | null }[] = [];
+      for (const r of p.children) {
+        if (r.name === 'a:r' || r.name === 'a:fld')
+          pieces.push({ text: child(r, 'a:t')?.text ?? '', rPr: child(r, 'a:rPr') });
+        else if (r.name === 'a:br') pieces.push({ text: '\v', rPr: child(r, 'a:rPr') });
+      }
+      if (pi > 0) {
+        text += '\n';
+        charStyles.push(null);
+      }
+      const endStyle = runStyle(child(p, 'a:endParaRPr'));
+      if (!base) {
+        const first = pieces.find((x) => x.text.length > 0);
+        const resolved = first ? runStyle(first.rPr) : endStyle;
+        base = resolved.style;
+        baseColor = resolved.color;
+      }
+      let paraChars = 0;
+      let paraWidth = 0;
+      let maxSize = 0;
+      for (const piece of pieces) {
+        const { style, color } = runStyle(piece.rPr);
+        maxSize = Math.max(maxSize, style.fontSize);
+        const diff = styleDiff(base, baseColor, style, color);
+        for (const ch of piece.text) {
+          const chars = ch === '\v' ? '\n' : ch;
+          text += chars;
+          for (let k = 0; k < chars.length; k++) charStyles.push(diff);
+          paraChars++;
+          paraWidth += (isWide(ch) ? 1 : 0.55) * style.fontSize + style.letterSpacing;
+        }
+      }
+      if (maxSize === 0) maxSize = endStyle.style.fontSize;
+
+      // 段落样式
+      const override: ParagraphOverride = {};
+      const algn = pAttr('algn');
+      const alignment =
+        algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' || algn === 'dist' ? 'justify' : 'left';
+      if (pi === 0) align = alignment;
+      else if (alignment !== align) override.align = alignment;
+      const lnSpc = pChild('a:lnSpc');
+      let lineHeight = 1.2;
+      if (lnSpc) {
+        const pct = child(lnSpc, 'a:spcPct');
+        const pts = child(lnSpc, 'a:spcPts');
+        if (pct) lineHeight = 1.2 * (intAttr(pct, 'val', 100000) / 100000);
+        else if (pts && maxSize > 0) lineHeight = ((intAttr(pts, 'val', 0) / 100) * PX_PER_PT) / maxSize;
+      }
+      lineHeight = Math.max(0.5, Math.min(10, lineHeight * (1 - spacingReduction)));
+      if (Math.abs(lineHeight - 1.2) > 1e-3) override.lineHeight = round(lineHeight);
+      const spacing = (key: string): number => {
+        const el = pChild(key);
+        const pts = child(el, 'a:spcPts');
+        if (pts) return round((intAttr(pts, 'val', 0) / 100) * PX_PER_PT);
+        const pct = child(el, 'a:spcPct');
+        if (pct) return round((intAttr(pct, 'val', 0) / 100000) * maxSize * 1.2);
+        return 0;
+      };
+      const before = spacing('a:spcBef');
+      const after = spacing('a:spcAft');
+      if (before > 0) override.spaceBefore = before;
+      if (after > 0) override.spaceAfter = after;
+      const marL = px(Number(pAttr('marL') ?? 0));
+      const indent = px(Number(pAttr('indent') ?? 0));
+      const bullet =
+        pChild('a:buNone') && !child(pPr, 'a:buChar') && !child(pPr, 'a:buAutoNum')
+          ? null
+          : (pChild('a:buChar') ?? pChild('a:buAutoNum'));
+      const listItem = bullet && paraChars > 0;
+      if (listItem && bullet!.name === 'a:buChar') {
+        override.list = 'bullet';
+        const char = bullet!.attrs.char;
+        if (char && char !== '•') override.bullet = char.slice(0, 4);
+      } else if (listItem) override.list = 'number';
+      if (listItem && lvl > 0) override.level = lvl;
+      if (!listItem && marL > 0) override.indent = round(marL);
+      if (!listItem && indent !== 0) override.firstLine = round(indent);
+      paraOverrides.push(Object.keys(override).length > 0 ? override : null);
+
+      const lines = wrap ? Math.max(1, Math.ceil(paraWidth / contentWidth)) : 1;
+      estimate += lines * maxSize * lineHeight + before + after;
+    }
+    if (!base) return null;
+
+    const box = vertical ? h - top - bottom : w - left - right;
+    let dy = top;
+    if (!vertical && anchor !== 't') {
+      const room = h - top - bottom - estimate;
+      if (room > 0) dy = top + (anchor === 'ctr' ? room / 2 : anchor === 'b' ? room : 0);
+    }
+    const nodeBase = { style: base, fill: solid(baseColor) } as Pick<TextNode, 'style' | 'fill'>;
+    const spans = spansFromStyles(nodeBase, charStyles);
+    const transform = vertical
+      ? multiply(matrix, translation(round(w - right), round(top)))
+      : multiply(matrix, translation(round(left), round(dy)));
+    return createNode('text', {
+      parent: null,
+      index: '',
+      seq: this.next('text'),
+      ...(name ? { name: tidyName(name) } : {}),
+      transform,
+      text: text.slice(0, 1_000_000),
+      style: base,
+      align,
+      sizing: wrap || vertical ? 'fixed' : 'auto',
+      size: [
+        round(Math.max(1, vertical ? w - left - right : box)),
+        round(Math.max(1, vertical ? box : h - top - bottom)),
+      ],
+      fill: solid(baseColor),
+      ...(spans ? { spans } : {}),
+      ...(paraOverrides.some((o) => o) ? { paragraphs: paraOverrides } : {}),
+      ...(vertical ? { vertical: true } : {}),
+    });
+  }
+
+  /** "+mj-lt" 这种指向主题字体的名字换成真的字体名 */
+  private typeface(name: string | undefined, scope: Scope, script: 'latin' | 'ea'): string {
+    if (!name) return script === 'latin' ? scope.theme.fonts.minor.latin : scope.theme.fonts.minor.ea;
+    const theme: Record<string, string> = {
+      '+mj-lt': scope.theme.fonts.major.latin,
+      '+mn-lt': scope.theme.fonts.minor.latin,
+      '+mj-ea': scope.theme.fonts.major.ea,
+      '+mn-ea': scope.theme.fonts.minor.ea,
+    };
+    return theme[name] ?? name;
+  }
+
+  /** 原文件的字体名换成我们有的字体（按无衬线、衬线、等宽分类，同打开 PDF） */
+  private pair(latin: string, ea: string): FontPair {
+    const category = (name: string) => fontCategory({ name } as PdfTextFont);
+    const latinPair = this.fonts[latin ? category(latin) : 'sans'];
+    const cjkPair = this.fonts[ea ? category(ea) : latin ? category(latin) : 'sans'];
+    return { latin: latinPair.latin, cjk: cjkPair.cjk };
+  }
+}
+
+// ───────────── 小工具 ─────────────
+
+/** 关系里的目标（相对部件所在的文件夹）换成包里的完整路径 */
+function resolvePath(dir: string, target: string): string {
+  const parts = (target.startsWith('/') ? target.slice(1) : dir + target).split('/');
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part === '..') out.pop();
+    else if (part && part !== '.') out.push(part);
+  }
+  return out.join('/');
+}
+
+function placeholderOf(sp: XmlElement): XmlElement | null {
+  return (
+    path(sp, 'p:nvSpPr', 'p:nvPr', 'p:ph') ??
+    path(sp, 'p:nvPicPr', 'p:nvPr', 'p:ph') ??
+    path(sp, 'p:nvGraphicFramePr', 'p:nvPr', 'p:ph')
+  );
+}
+
+function isPlaceholder(item: XmlElement): boolean {
+  return placeholderOf(item) !== null;
+}
+
+function placeholderShapes(tree: XmlElement | null): XmlElement[] {
+  return (tree?.children ?? []).filter((c) => (c.name === 'p:sp' || c.name === 'p:pic') && isPlaceholder(c));
+}
+
+/** a:xfrm → 形状自己坐标（0..w、0..h）到父坐标的变换：平移到位置，绕中心旋转、翻转 */
+function frameOf(xfrm: XmlElement): { matrix: Matrix; w: number; h: number } {
+  const off = child(xfrm, 'a:off');
+  const ext = child(xfrm, 'a:ext');
+  const x = px(intAttr(off, 'x', 0));
+  const y = px(intAttr(off, 'y', 0));
+  const w = px(intAttr(ext, 'cx', 0));
+  const h = px(intAttr(ext, 'cy', 0));
+  const angle = (intAttr(xfrm, 'rot', 0) / 60000) * (Math.PI / 180);
+  const fx = xfrm.attrs.flipH === '1' ? -1 : 1;
+  const fy = xfrm.attrs.flipV === '1' ? -1 : 1;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  // T(中心) · R · S(翻转) · T(-w/2, -h/2)
+  const a = cos * fx;
+  const b = sin * fx;
+  const c = -sin * fy;
+  const d = cos * fy;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const m: Matrix = [a, b, c, d, cx - (a * w) / 2 - (c * h) / 2, cy - (b * w) / 2 - (d * h) / 2];
+  return { matrix: m.map((v) => Math.round(v * 1e6) / 1e6) as unknown as Matrix, w, h };
+}
+
+/** 一段的纯文字 */
+function paragraphText(p: XmlElement): string {
+  return p.children
+    .map((r) =>
+      r.name === 'a:r' || r.name === 'a:fld' ? (child(r, 'a:t')?.text ?? '') : r.name === 'a:br' ? '\n' : '',
+    )
+    .join('');
+}
+
+function truthy(value: string | undefined): boolean {
+  return value === '1' || value === 'true';
+}
+
+function clamp01(n: number): number {
+  return Math.min(1, Math.max(0, n));
+}
+
+function hexColor(value: string | undefined): Color | null {
+  if (!value || !/^[0-9a-fA-F]{6}$/.test(value)) return null;
+  const n = parseInt(value, 16);
+  return rgba(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+}
+
+function solidOrNull(color: Color | null): Fill | null {
+  return color ? solid(color) : null;
+}
+
+function mix(a: Color, b: Color, t: number): Color {
+  return rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a);
+}
+
+/** 一个指向主题颜色的 schemeClr 元素 */
+function themeColorElement(val: string): XmlElement {
+  return { name: 'a:schemeClr', attrs: { val }, children: [], text: '' };
+}
+
+const DEFAULT_CLR_MAP: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' };
+
+const PRESET_COLORS: Record<string, Color> = {
+  black: rgba(0, 0, 0),
+  white: rgba(1, 1, 1),
+  red: rgba(1, 0, 0),
+  green: rgba(0, 0.5, 0),
+  blue: rgba(0, 0, 1),
+  yellow: rgba(1, 1, 0),
+  gray: rgba(0.5, 0.5, 0.5),
+  grey: rgba(0.5, 0.5, 0.5),
+};
+
+/** 颜色的调整：亮度乘、加（HSL 里），浅一点、深一点，透明度 */
+function applyModifiers(color: Color, modifiers: readonly XmlElement[]): Color {
+  let { r, g, b } = color;
+  let a = color.a;
+  const value = (m: XmlElement): number => intAttr(m, 'val', 100000) / 100000;
+  for (const m of modifiers) {
+    switch (m.name) {
+      case 'a:lumMod':
+      case 'a:lumOff': {
+        const [h, s, l] = toHsl(r, g, b);
+        const next = m.name === 'a:lumMod' ? l * value(m) : l + value(m);
+        [r, g, b] = fromHsl(h, s, clamp01(next));
+        break;
+      }
+      case 'a:satMod': {
+        const [h, s, l] = toHsl(r, g, b);
+        [r, g, b] = fromHsl(h, clamp01(s * value(m)), l);
+        break;
+      }
+      case 'a:tint': {
+        const t = value(m);
+        r = 1 - (1 - r) * t;
+        g = 1 - (1 - g) * t;
+        b = 1 - (1 - b) * t;
+        break;
+      }
+      case 'a:shade': {
+        const t = value(m);
+        r *= t;
+        g *= t;
+        b *= t;
+        break;
+      }
+      case 'a:alpha':
+        a = clamp01(value(m));
+        break;
+    }
+  }
+  return rgba(clamp01(r), clamp01(g), clamp01(b), a);
+}
+
+function toHsl(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h /= 6;
+  return [h, s, l];
+}
+
+function fromHsl(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) return [l, l, l];
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue = (t: number): number => {
+    let x = t;
+    if (x < 0) x += 1;
+    if (x > 1) x -= 1;
+    if (x < 1 / 6) return p + (q - p) * 6 * x;
+    if (x < 1 / 2) return q;
+    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+    return p;
+  };
+  return [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)];
+}
+
+/** 和这个文本框的默认样式不同的几项（相同时返回 null，同样的样式复用同一个对象由 spansFromStyles 合并） */
+function styleDiff(base: TextStyle, baseColor: Color, style: TextStyle, color: Color): Partial<CharacterStyle> | null {
+  const out: Partial<CharacterStyle> = {};
+  if (style.fontFamily.latin !== base.fontFamily.latin || style.fontFamily.cjk !== base.fontFamily.cjk) {
+    out.fontFamily = style.fontFamily;
+  }
+  if (style.fontSize !== base.fontSize) out.fontSize = style.fontSize;
+  if (style.fontWeight !== base.fontWeight) out.fontWeight = style.fontWeight;
+  if (!!style.italic !== !!base.italic) out.italic = !!style.italic;
+  if (!!style.underline !== !!base.underline) out.underline = !!style.underline;
+  if (!!style.strikethrough !== !!base.strikethrough) out.strikethrough = !!style.strikethrough;
+  if (style.letterSpacing !== base.letterSpacing) out.letterSpacing = style.letterSpacing;
+  if (style.script !== base.script) out.script = style.script;
+  if (color.r !== baseColor.r || color.g !== baseColor.g || color.b !== baseColor.b || color.a !== baseColor.a) {
+    out.color = color;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/** 汉字、假名、全角符号：估宽度时按一个字宽 */
+function isWide(ch: string): boolean {
+  const code = ch.codePointAt(0) ?? 0;
+  return code >= 0x2e80;
+}
+
+function tidyName(name: string): string {
+  return name.slice(0, 80);
+}
+
+function sniffImageMime(bytes: Uint8Array): string | null {
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57)
+    return 'image/webp';
+  return null;
+}
+
+/** 虚线：实线段、空白的长度（按线宽的倍数） */
+const DASHES: Record<string, number[]> = {
+  dash: [4, 3],
+  sysDash: [3, 1],
+  dot: [1, 3],
+  sysDot: [1, 1],
+  dashDot: [4, 3, 1, 3],
+  lgDash: [8, 3],
+  lgDashDot: [8, 3, 1, 3],
+  sysDashDot: [3, 1, 1, 1],
+};
+
+const ARROWS: Record<string, Stroke['arrowEnd']> = {
+  triangle: 'triangle',
+  stealth: 'arrow',
+  arrow: 'arrow',
+  oval: 'circle',
+  diamond: 'diamond',
+};
+
+/**
+ * 预设形状的轮廓：常用的几十种里挑了一些。adj 取调整值（十万分之一，按短边的比例），没写时用默认值。
+ * 认不出的返回 null（调用方画成矩形、记一笔）
+ */
+function presetPath(
+  kind: string,
+  w: number,
+  h: number,
+  adj: (n: number, fallback: number) => number,
+): { kind: 'rect'; radius: number } | { kind: 'ellipse' } | { kind: 'path'; data: number[]; open: boolean } | null {
+  const ss = Math.min(w, h);
+  const poly = (pts: [number, number][]): { kind: 'path'; data: number[]; open: boolean } => {
+    const data: number[] = [];
+    pts.forEach(([x, y], i) => data.push(i === 0 ? PATH_MOVE : PATH_LINE, x, y));
+    data.push(PATH_CLOSE);
+    return { kind: 'path', data, open: false };
+  };
+  switch (kind) {
+    case 'rect':
+    case 'flowChartProcess':
+    case 'snip1Rect':
+      return { kind: 'rect', radius: 0 };
+    case 'roundRect':
+    case 'flowChartAlternateProcess':
+      return { kind: 'rect', radius: (ss * adj(1, 16667)) / 100000 };
+    case 'ellipse':
+    case 'flowChartConnector':
+      return { kind: 'ellipse' };
+    case 'line':
+    case 'straightConnector1':
+    case 'bentConnector2':
+    case 'bentConnector3':
+    case 'curvedConnector3':
+      return { kind: 'path', data: [PATH_MOVE, 0, 0, PATH_LINE, w, h], open: true };
+    case 'triangle': {
+      const top = (w * adj(1, 50000)) / 100000;
+      return poly([
+        [top, 0],
+        [w, h],
+        [0, h],
+      ]);
+    }
+    case 'rtTriangle':
+      return poly([
+        [0, 0],
+        [w, h],
+        [0, h],
+      ]);
+    case 'diamond':
+    case 'flowChartDecision':
+      return poly([
+        [w / 2, 0],
+        [w, h / 2],
+        [w / 2, h],
+        [0, h / 2],
+      ]);
+    case 'parallelogram': {
+      const off = (ss * adj(1, 25000)) / 100000;
+      return poly([
+        [off, 0],
+        [w, 0],
+        [w - off, h],
+        [0, h],
+      ]);
+    }
+    case 'trapezoid': {
+      const off = (ss * adj(1, 25000)) / 100000;
+      return poly([
+        [off, 0],
+        [w - off, 0],
+        [w, h],
+        [0, h],
+      ]);
+    }
+    case 'pentagon':
+    case 'homePlate': {
+      if (kind === 'homePlate') {
+        const tip = (ss * adj(1, 50000)) / 100000;
+        return poly([
+          [0, 0],
+          [w - tip, 0],
+          [w, h / 2],
+          [w - tip, h],
+          [0, h],
+        ]);
+      }
+      return regular(5, w, h);
+    }
+    case 'hexagon': {
+      const off = (ss * adj(1, 25000)) / 100000;
+      return poly([
+        [off, 0],
+        [w - off, 0],
+        [w, h / 2],
+        [w - off, h],
+        [off, h],
+        [0, h / 2],
+      ]);
+    }
+    case 'octagon': {
+      const off = (ss * adj(1, 29289)) / 100000;
+      return poly([
+        [off, 0],
+        [w - off, 0],
+        [w, off],
+        [w, h - off],
+        [w - off, h],
+        [off, h],
+        [0, h - off],
+        [0, off],
+      ]);
+    }
+    case 'chevron': {
+      const tip = (ss * adj(1, 50000)) / 100000;
+      return poly([
+        [0, 0],
+        [w - tip, 0],
+        [w, h / 2],
+        [w - tip, h],
+        [0, h],
+        [tip, h / 2],
+      ]);
+    }
+    case 'rightArrow':
+    case 'leftArrow': {
+      const shaft = (h * adj(1, 50000)) / 100000;
+      const head = Math.min(w, (ss * adj(2, 50000)) / 100000);
+      const t = (h - shaft) / 2;
+      const pts: [number, number][] = [
+        [0, t],
+        [w - head, t],
+        [w - head, 0],
+        [w, h / 2],
+        [w - head, h],
+        [w - head, h - t],
+        [0, h - t],
+      ];
+      return poly(kind === 'leftArrow' ? pts.map(([x, y]) => [w - x, y]) : pts);
+    }
+    case 'upArrow':
+    case 'downArrow': {
+      const shaft = (w * adj(1, 50000)) / 100000;
+      const head = Math.min(h, (ss * adj(2, 50000)) / 100000);
+      const l = (w - shaft) / 2;
+      const pts: [number, number][] = [
+        [l, h],
+        [l, head],
+        [0, head],
+        [w / 2, 0],
+        [w, head],
+        [w - l, head],
+        [w - l, h],
+      ];
+      return poly(kind === 'downArrow' ? pts.map(([x, y]) => [x, h - y]) : pts);
+    }
+    case 'plus':
+    case 'mathPlus': {
+      const t = (ss * adj(1, 25000)) / 100000;
+      return poly([
+        [t, 0],
+        [w - t, 0],
+        [w - t, t],
+        [w, t],
+        [w, h - t],
+        [w - t, h - t],
+        [w - t, h],
+        [t, h],
+        [t, h - t],
+        [0, h - t],
+        [0, t],
+        [t, t],
+      ]);
+    }
+    case 'star4':
+    case 'star5':
+    case 'star6':
+    case 'star8': {
+      const points = Number(kind.slice(4));
+      const inner = adj(1, points === 5 ? 19098 : points === 4 ? 12500 : 28868) / 50000;
+      const pts: [number, number][] = [];
+      for (let i = 0; i < points * 2; i++) {
+        const angle = -Math.PI / 2 + (i * Math.PI) / points;
+        const r = i % 2 === 0 ? 1 : inner;
+        pts.push([w / 2 + (Math.cos(angle) * r * w) / 2, h / 2 + (Math.sin(angle) * r * h) / 2]);
+      }
+      return poly(pts);
+    }
+    default:
+      return null;
+  }
+}
+
+/** 正多边形，顶点朝上，撑满外框 */
+function regular(sides: number, w: number, h: number): { kind: 'path'; data: number[]; open: boolean } {
+  const pts: [number, number][] = [];
+  for (let i = 0; i < sides; i++) {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / sides;
+    pts.push([w / 2 + (Math.cos(angle) * w) / 2, h / 2 + (Math.sin(angle) * h) / 2]);
+  }
+  const data: number[] = [];
+  pts.forEach(([x, y], i) => data.push(i === 0 ? PATH_MOVE : PATH_LINE, x, y));
+  data.push(PATH_CLOSE);
+  return { kind: 'path', data, open: false };
+}
+
+/**
+ * 自定义形状的 arcTo：从当前点沿椭圆（半径 wR、hR）从 stAng 转 swAng（六万分之一度）。
+ * 当前点是起点角度在椭圆上的位置，由此推出椭圆的中心；每不到 90 度一段三次曲线。返回终点
+ */
+function arcTo(
+  data: number[],
+  x: number,
+  y: number,
+  wR: number,
+  hR: number,
+  stAng: number,
+  swAng: number,
+): [number, number] {
+  const start = (stAng / 60000) * (Math.PI / 180);
+  const sweep = (swAng / 60000) * (Math.PI / 180);
+  if (wR <= 0 || hR <= 0 || sweep === 0) return [x, y];
+  const cx = x - wR * Math.cos(start);
+  const cy = y - hR * Math.sin(start);
+  const segments = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)));
+  const step = sweep / segments;
+  const k = (4 / 3) * Math.tan(step / 4);
+  let a = start;
+  for (let i = 0; i < segments; i++) {
+    const b = a + step;
+    const x0 = cx + wR * Math.cos(a);
+    const y0 = cy + hR * Math.sin(a);
+    const x3 = cx + wR * Math.cos(b);
+    const y3 = cy + hR * Math.sin(b);
+    data.push(
+      PATH_CUBIC,
+      x0 - k * wR * Math.sin(a),
+      y0 + k * hR * Math.cos(a),
+      x3 + k * wR * Math.sin(b),
+      y3 - k * hR * Math.cos(b),
+      x3,
+      y3,
+    );
+    a = b;
+  }
+  return [cx + wR * Math.cos(start + sweep), cy + hR * Math.sin(start + sweep)];
+}

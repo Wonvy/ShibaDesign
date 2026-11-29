@@ -445,7 +445,12 @@
         "pdfEmpty": "这个 PDF 里没有页面",
         "pdfFailed": "PDF 解析失败",
         "pdfTooLarge": "文件过大",
-        "pdfWrongPassword": "密码不对"
+        "pdfWrongPassword": "密码不对",
+        "pptxInvalid": "不是有效的 PPTX 文件",
+        "pptxEmpty": "这个 PPTX 里没有幻灯片",
+        "pptxEncrypted": "这个 PPTX 有密码保护，先在 PowerPoint 里去掉密码再打开",
+        "pptxTooLarge": "PPTX 文件太大了",
+        "pptxFailed": "转换 PPTX 时出错了"
       },
       "exportHtml": "导出 HTML（可播放）",
       "exportVideo": "导出视频…",
@@ -2026,6 +2031,18 @@
       "unsupported": "这个音频文件放不出来：换成 MP3、M4A、WAV 或 OGG 试试",
       "micDenied": "没有拿到麦克风：在浏览器里允许这个网页用麦克风再试",
       "micUnavailable": "这个浏览器不能录音"
+    },
+    "pptx": {
+      "opening": "正在打开 PPTX…",
+      "opened": "打开了「{{name}}」：{{slides}} 页，{{objects}} 个对象",
+      "issue": {
+        "charts": "{{count}} 个图表没有导入",
+        "diagrams": "{{count}} 个 SmartArt 没有导入",
+        "media": "{{count}} 个视频、音频只留了封面",
+        "shapes": "{{count}} 个少见的形状画成了矩形",
+        "images": "{{count}} 张图片的格式读不了（EMF、WMF 这类）",
+        "animations": "{{count}} 页的动画没有导入"
+      }
     }
   }
 }

@@ -446,7 +446,12 @@
         "pdfEmpty": "this PDF has no pages",
         "pdfFailed": "the PDF could not be parsed",
         "pdfTooLarge": "the file is too large",
-        "pdfWrongPassword": "wrong password"
+        "pdfWrongPassword": "wrong password",
+        "pptxInvalid": "not a valid PPTX file",
+        "pptxEmpty": "this PPTX has no slides",
+        "pptxEncrypted": "this PPTX is password-protected; remove the password in PowerPoint first",
+        "pptxTooLarge": "the PPTX file is too large",
+        "pptxFailed": "something went wrong while converting the PPTX"
       },
       "exportHtml": "Export HTML (playable)",
       "exportVideo": "Export video…",
@@ -2036,6 +2041,25 @@
       "unsupported": "This audio file can't be played: try MP3, M4A, WAV or OGG",
       "micDenied": "No access to the microphone: allow this page to use it in the browser and try again",
       "micUnavailable": "This browser can't record audio"
+    },
+    "pptx": {
+      "opening": "Opening PPTX…",
+      "opened_one": "Opened “{{name}}”: {{slides}} slide, {{objects}} objects",
+      "opened": "Opened “{{name}}”: {{slides}} slides, {{objects}} objects",
+      "issue": {
+        "charts_one": "{{count}} chart wasn't imported",
+        "charts": "{{count}} charts weren't imported",
+        "diagrams_one": "{{count}} SmartArt graphic wasn't imported",
+        "diagrams": "{{count}} SmartArt graphics weren't imported",
+        "media_one": "{{count}} video or audio clip kept only its poster image",
+        "media": "{{count}} video or audio clips kept only their poster images",
+        "shapes_one": "{{count}} uncommon shape was drawn as a rectangle",
+        "shapes": "{{count}} uncommon shapes were drawn as rectangles",
+        "images_one": "{{count}} image is in a format that can't be read (EMF, WMF…)",
+        "images": "{{count}} images are in formats that can't be read (EMF, WMF…)",
+        "animations_one": "Animations on {{count}} slide weren't imported",
+        "animations": "Animations on {{count}} slides weren't imported"
+      }
     }
   }
 }
