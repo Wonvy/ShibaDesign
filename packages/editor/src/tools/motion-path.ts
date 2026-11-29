@@ -7,7 +7,7 @@ import {
   type NodeId,
   type Point,
 } from '@shiba/core';
-import { slideLayerOf } from '../commands/animation';
+import { animationTargetOf } from '../commands/animation';
 import type { Editor } from '../editor';
 import { motionOrigin } from '../motion-handles';
 import { createPathDrawingTool } from './path-drawing';
@@ -33,14 +33,14 @@ export function createMotionPathTool(): Tool {
     id: 'motion-path',
     start(editor) {
       const id = editor.selection.length === 1 ? editor.selection[0]! : null;
-      const found = id ? slideLayerOf(editor.store, id) : null;
+      const found = id ? animationTargetOf(editor.store, id) : null;
       // 已经有动作路径的话，从最后一条的终点接着画，和播放时一致
-      const center = found ? motionOrigin(editor, found.layer.id) : null;
+      const center = found ? motionOrigin(editor, found.target.id) : null;
       if (!found || !center) {
         target = null;
         return null;
       }
-      target = { slideId: found.slide.id, layerId: found.layer.id, center };
+      target = { slideId: found.slide.id, layerId: found.target.id, center };
       const [x, y] = applyToPoint(worldTransform(editor.store, found.slide.id), center.x, center.y);
       return { x, y };
     },

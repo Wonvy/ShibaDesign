@@ -644,7 +644,10 @@
       "loop": "Loop presentation",
       "loopHint": "For the whole presentation: after the last slide, go back to the first. Combined with automatic advance, it runs unattended. Exported web pages loop too.",
       "device": "View at phone size",
-      "deviceModel": "Device"
+      "deviceModel": "Device",
+      "otherScreen": "Full screen on the other display",
+      "oneScreen": "Only one display found. Connect a projector or a second display and try again.",
+      "screenFailed": "Couldn't move to the other display: window management wasn't allowed, or click once more."
     },
     "presenterView": {
       "open": "Open presenter view (in a new window)",
@@ -667,7 +670,10 @@
       "smaller": "Smaller notes text",
       "larger": "Larger notes text",
       "previous": "Back",
-      "forward": "Next"
+      "forward": "Next",
+      "nextStep": "Next step",
+      "inline": "Presenter view in this window (for rehearsing)",
+      "hide": "Back to audience view"
     },
     "pdf": {
       "opening": "Opening PDF…",
@@ -1243,7 +1249,8 @@
       "artboardGrids": "Layout grids…",
       "newSlideWithLayout": "New slide with layout",
       "cornerHandles": "Corner radius handles",
-      "modifierHints": "Modifier key hints while dragging"
+      "modifierHints": "Modifier key hints while dragging",
+      "applyEffectStyle": "Apply to selection"
     },
     "guide": {
       "vertical": "Vertical guide",
@@ -1757,6 +1764,14 @@
     },
     "notice": {
       "convertedToPath": "Converted to a path so its anchors can be edited. Undo once to get the original shape back"
+    },
+    "notes": {
+      "format": "Notes formatting",
+      "bold": "Bold (**text**)",
+      "italic": "Italic (*text*)",
+      "strike": "Strikethrough (~~text~~)",
+      "bullets": "Bulleted list (lines starting with -)",
+      "numbers": "Numbered list (lines starting with 1.)"
     }
   }
 }

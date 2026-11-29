@@ -218,3 +218,88 @@ describe('效果', () => {
     expect(above(50, 50)[3]).toBe(0);
   });
 });
+
+describe('只画一部分节点', () => {
+  it('编组拆成几块：只画选中的子对象，外面那层的变换和透明度还在；children 不画自己只往里找', () => {
+    const store = DocStore.create();
+    const registry = registerBuiltinNodeTypes(new NodeTypeRegistry());
+    const geometry = new GeometryCache(ck, store, registry);
+    const renderer = new Renderer(
+      ck,
+      {} as HTMLCanvasElement,
+      store,
+      registry,
+      geometry,
+      new ImageCache(ck, new AssetStore()),
+    );
+    const ids = store.transact('scene', (tx) => {
+      const frame = tx.create(
+        createNode('frame', {
+          parent: store.root.id,
+          index: 'a0',
+          seq: 1,
+          transform: translation(0, 0),
+          size: [100, 50],
+          cornerRadius: 0,
+          clip: true,
+          fill: solid(rgba(0, 0, 1)),
+          stroke: null,
+        }),
+      );
+      const left = tx.create(
+        createNode('rect', {
+          parent: frame.id,
+          index: 'a0',
+          seq: 2,
+          transform: translation(0, 0),
+          size: [50, 50],
+          cornerRadius: 0,
+          fill: solid(rgba(1, 0, 0)),
+          stroke: null,
+        }),
+      );
+      const right = tx.create(
+        createNode('rect', {
+          parent: frame.id,
+          index: 'a1',
+          seq: 3,
+          transform: translation(50, 0),
+          size: [50, 50],
+          cornerRadius: 0,
+          fill: solid(rgba(0, 1, 0)),
+          stroke: null,
+        }),
+      );
+      return { frame: frame.id, left: left.id, right: right.id };
+    });
+    const read = (png: Uint8Array | null) => {
+      const image = ck.MakeImageFromEncoded(png!)!;
+      const pixels = image.readPixels(0, 0, {
+        width: image.width(),
+        height: image.height(),
+        colorType: ck.ColorType.RGBA_8888,
+        alphaType: ck.AlphaType.Unpremul,
+        colorSpace: ck.ColorSpace.SRGB,
+      }) as Uint8Array;
+      const width = image.width();
+      image.delete();
+      return (x: number, y: number) => Array.from(pixels.slice((y * width + x) * 4, (y * width + x) * 4 + 4));
+    };
+    const area = { x: 0, y: 0, w: 100, h: 50 };
+    // 只画右边的绿块：画框只往里找（不画蓝底），左边的红块跳过
+    const onlyRight = read(
+      renderer.renderFilteredToPng(ids.frame, 1, area, (node) =>
+        node.id === ids.right ? 'all' : node.id === ids.frame ? 'children' : 'skip',
+      ),
+    );
+    expect(onlyRight(75, 25)).toEqual([0, 255, 0, 255]);
+    expect(onlyRight(25, 25)[3]).toBe(0);
+    // 只画画框自己和左边：右边是蓝底
+    const rest = read(
+      renderer.renderFilteredToPng(ids.frame, 1, area, (node) => (node.id === ids.right ? 'skip' : 'all')),
+    );
+    expect(rest(25, 25)).toEqual([255, 0, 0, 255]);
+    expect(rest(75, 25)).toEqual([0, 0, 255, 255]);
+    renderer.dispose();
+  });
+});

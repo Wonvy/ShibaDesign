@@ -1,5 +1,17 @@
-import { ArrowDown, ArrowUp, Copy, Play, Repeat, Trash2 } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bold,
+  Copy,
+  Italic,
+  List,
+  ListOrdered,
+  Play,
+  Repeat,
+  Strikethrough,
+  Trash2,
+} from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ANIMATION_KINDS,
@@ -23,10 +35,11 @@ import {
   type TextUnit,
   type TransitionEffect,
 } from '@shiba/core';
-import { setSlideNotes, slideLayerOf, type Editor } from '@shiba/editor';
+import { animationTargetOf, isAnimationTarget, setSlideNotes, type Editor } from '@shiba/editor';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
 import { clicksOf, openAnimationPreview, previewStep } from '../present/AnimationPreview';
+import { toggleList, toggleWrap } from '../present/notes-format';
 import { IconButton, NumberField, Section } from '../ui/controls';
 import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
@@ -118,8 +131,7 @@ export function AnimationList(props: {
         const clicks = click >= from ? (click > from ? `${from}–${click}` : String(from)) : '';
         const def = getEffect(animation.effect);
         const target = editor.store.get(animation.target);
-        const active =
-          target !== undefined && slideLayerOf(editor.store, animation.target)?.layer.id === animation.target;
+        const active = target !== undefined && isAnimationTarget(editor.store, animation.target);
         const open = openId === animation.id;
         return (
           <li
@@ -392,10 +404,10 @@ export function AnimationList(props: {
 
 /** 选中对象时的动画面板：给它加动画，并显示所在幻灯片的动画列表 */
 export function AnimationPanel({ editor, nodes }: PanelProps): ReactNode {
-  const found = nodes.map((node) => slideLayerOf(editor.store, node.id)).filter((x) => x !== null);
+  const found = nodes.map((node) => animationTargetOf(editor.store, node.id)).filter((x) => x !== null);
   const slide = found[0]?.slide;
   if (!slide) return null;
-  const highlight = new Set(found.filter((f) => f.slide.id === slide.id).map((f) => f.layer.id));
+  const highlight = new Set(found.filter((f) => f.slide.id === slide.id).map((f) => f.target.id));
   return (
     <>
       <AddAnimation editor={editor} />
@@ -407,26 +419,80 @@ export function AnimationPanel({ editor, nodes }: PanelProps): ReactNode {
 /**
  * 这一页的演讲者备注：演示时显示在演讲者视图里。打字时直接写进文档，一次编辑（从点进去到离开）是一步撤销
  */
+/**
+ * 演讲者备注：一个文本框，上面一排格式按钮（粗体、斜体、删除线、项目列表、编号列表）。
+ * 格式按 notes-format.ts 的简单写法存进文字里（**粗体** 这样），演讲者视图里按格式显示。
+ * 按钮按下时不抢文本框的焦点，所以和打字是同一段撤销
+ */
 export function SlideNotes({ editor, slide }: { editor: Editor; slide: ArtboardNode }): ReactNode {
   const { t } = useTranslation();
   const mergeKey = useRef<string | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  /** 按了格式按钮以后要恢复的选区（文字改了以后浏览器会把光标放到最后） */
+  const pending = useRef<{ start: number; end: number } | null>(null);
+  const notes = slide.deck?.notes ?? '';
+  useLayoutEffect(() => {
+    const range = pending.current;
+    if (!range || !area.current) return;
+    pending.current = null;
+    area.current.setSelectionRange(range.start, range.end);
+  }, [notes]);
   const finish = (): void => {
     if (!mergeKey.current) return;
     mergeKey.current = null;
     editor.store.sealHistory();
   };
+  const format = (
+    apply: (text: string, start: number, end: number) => { text: string; start: number; end: number },
+  ) => {
+    const el = area.current;
+    if (!el) return;
+    if (document.activeElement !== el) {
+      el.focus();
+      mergeKey.current ??= editor.newMergeKey('notes');
+    }
+    const result = apply(el.value, el.selectionStart, el.selectionEnd);
+    pending.current = { start: result.start, end: result.end };
+    setSlideNotes(editor, slide.id, result.text, mergeKey.current ?? undefined);
+  };
+  const tools: { key: string; icon: ReactNode; run: () => void }[] = [
+    { key: 'bold', icon: <Bold size={14} />, run: () => format((x, s, e) => toggleWrap(x, s, e, '**')) },
+    { key: 'italic', icon: <Italic size={14} />, run: () => format((x, s, e) => toggleWrap(x, s, e, '*')) },
+    { key: 'strike', icon: <Strikethrough size={14} />, run: () => format((x, s, e) => toggleWrap(x, s, e, '~~')) },
+    { key: 'bullets', icon: <List size={14} />, run: () => format((x, s, e) => toggleList(x, s, e, 'ul')) },
+    { key: 'numbers', icon: <ListOrdered size={14} />, run: () => format((x, s, e) => toggleList(x, s, e, 'ol')) },
+  ];
   return (
-    <textarea
-      className="slide-notes"
-      aria-label={t('presenterView.notes')}
-      placeholder={t('presenterView.notesPlaceholder')}
-      value={slide.deck?.notes ?? ''}
-      onFocus={() => {
-        mergeKey.current = editor.newMergeKey('notes');
-      }}
-      onChange={(e) => setSlideNotes(editor, slide.id, e.target.value, mergeKey.current ?? undefined)}
-      onBlur={finish}
-    />
+    <div className="slide-notes-box">
+      <div className="slide-notes-tools" role="toolbar" aria-label={t('notes.format')}>
+        {tools.map((tool) => (
+          <button
+            key={tool.key}
+            type="button"
+            className="icon-btn"
+            title={t(`notes.${tool.key}`)}
+            aria-label={t(`notes.${tool.key}`)}
+            // 按下时不让文本框失去焦点：选区还在，也还是同一段撤销
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={tool.run}
+          >
+            {tool.icon}
+          </button>
+        ))}
+      </div>
+      <textarea
+        ref={area}
+        className="slide-notes"
+        aria-label={t('presenterView.notes')}
+        placeholder={t('presenterView.notesPlaceholder')}
+        value={notes}
+        onFocus={() => {
+          mergeKey.current ??= editor.newMergeKey('notes');
+        }}
+        onChange={(e) => setSlideNotes(editor, slide.id, e.target.value, mergeKey.current ?? undefined)}
+        onBlur={finish}
+      />
+    </div>
   );
 }
 

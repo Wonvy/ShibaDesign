@@ -242,7 +242,15 @@ export { cloneNodes } from './edit';
 export type { OffsetPathArgs } from './path';
 export type { AddArtboardArgs, PlaceFrameArgs } from './artboard';
 export { iconPathData, insertIconNode, type IconNode, type InsertIconArgs } from './icon';
-export { pruneAnimations, setAnimationPath, setSlideNotes, slideLayerOf } from './animation';
+export {
+  animationTargetOf,
+  isAnimationTarget,
+  pruneAnimations,
+  setAnimationPath,
+  setSlideNotes,
+  slideLayerOf,
+  slideTransformOf,
+} from './animation';
 export { isMaskNode } from './mask';
 export { mainOf } from './component';
 export type { PlaceInstanceArgs } from './component';

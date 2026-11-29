@@ -3,6 +3,8 @@ import {
   getEffect,
   invert,
   motionPathEnds,
+  pathAngles,
+  sampleMotionPath,
   transformRect,
   worldTransform,
   type Matrix,
@@ -10,8 +12,9 @@ import {
   type Point,
   type Subpath,
 } from '@shiba/core';
-import { slideLayerOf } from './commands/animation';
+import { animationTargetOf, slideTransformOf } from './commands/animation';
 import type { Editor } from './editor';
+import { anchorKey, deleteAnchors, segmentAt, splitSegment, toggleSmooth } from './path-edit';
 
 /**
  * 在画布上显示和修改动作路径。选中一个有动作路径的对象时，它的每条路径画成虚线，起点绿色、终点红色，
@@ -44,11 +47,12 @@ export interface MotionHandle {
 
 const HANDLE_HIT = 8;
 
-/** 对象在幻灯片上的中心，和编译演示稿时算外框的方法一样（compile.ts） */
+/** 对象在幻灯片上的中心，和编译演示稿时算外框的方法一样（compile.ts）；编组、画框里的对象乘上外面几层的变换 */
 export function layerCenter(editor: Editor, id: NodeId): Point | null {
   const node = editor.store.get(id);
-  if (!node) return null;
-  const box = transformRect(node.transform, editor.geometry.localBounds(node));
+  const toSlide = node ? slideTransformOf(editor.store, id) : null;
+  if (!node || !toSlide) return null;
+  const box = transformRect(toSlide, editor.geometry.localBounds(node));
   return { x: box.x + box.w / 2, y: box.y + box.h / 2 };
 }
 
@@ -58,20 +62,20 @@ export function motionPathsOf(editor: Editor, ids: readonly NodeId[]): MotionPat
   const out: MotionPathView[] = [];
   const done = new Set<NodeId>();
   for (const id of ids) {
-    const found = slideLayerOf(store, id);
-    if (!found || done.has(found.layer.id)) continue;
-    done.add(found.layer.id);
-    const center = layerCenter(editor, found.layer.id);
+    const found = animationTargetOf(store, id);
+    if (!found || done.has(found.target.id)) continue;
+    done.add(found.target.id);
+    const center = layerCenter(editor, found.target.id);
     if (!center) continue;
     const toWorld = worldTransform(store, found.slide.id);
     let origin = center;
     for (const animation of found.slide.deck?.animations ?? []) {
-      if (animation.target !== found.layer.id || !animation.path) continue;
+      if (animation.target !== found.target.id || !animation.path) continue;
       if (getEffect(animation.effect)?.kind !== 'motion') continue;
       out.push({
         slideId: found.slide.id,
         animationId: animation.id,
-        target: found.layer.id,
+        target: found.target.id,
         path: animation.path,
         origin,
         toWorld,
@@ -176,11 +180,172 @@ export function dragMotionPoint(original: Subpath, index: number, part: MotionPa
   return { closed: original.closed, anchors };
 }
 
+/** 点中路径的线（不是手柄）时离线多远算点中，屏幕像素 */
+const SEGMENT_HIT = 6;
+
+/** 屏幕上的点落在哪条动作路径的哪一段上；后画的路径在上面，先找它的 */
+export function hitMotionSegment(
+  editor: Editor,
+  x: number,
+  y: number,
+): { view: MotionPathView; index: number; t: number } | null {
+  if (!showing(editor)) return null;
+  const views = motionPathsOf(editor, editor.selection);
+  const world = editor.screenToWorld(x, y);
+  for (let i = views.length - 1; i >= 0; i--) {
+    const view = views[i]!;
+    const p = toPathPoint(view, world);
+    if (!p) continue;
+    const scale = Math.sqrt(Math.abs(view.toWorld[0] * view.toWorld[3] - view.toWorld[1] * view.toWorld[2])) || 1;
+    const hit = segmentAt([view.path], p, SEGMENT_HIT / (editor.camera.zoom * scale));
+    if (hit) return { view, index: hit.index, t: hit.t };
+  }
+  return null;
+}
+
+/** 在第 index 段的 t 处加一个锚点（形状不变） */
+export function addMotionAnchor(path: Subpath, index: number, t: number): Subpath {
+  return splitSegment([path], 0, index, t)[0]!;
+}
+
+/** 删掉一个锚点；只剩两个锚点时不删，返回 null */
+export function deleteMotionAnchor(path: Subpath, index: number): Subpath | null {
+  if (path.anchors.length <= 2) return null;
+  return deleteAnchors([path], new Set([anchorKey(0, index)]))[0] ?? null;
+}
+
+/** 锚点在尖角和平滑之间切换（平滑时按前后锚点的方向拉出对称的控制柄） */
+export function toggleMotionAnchor(path: Subpath, index: number): Subpath {
+  return toggleSmooth([path], anchorKey(0, index))[0]!;
+}
+
+/** 整条路径挪动 (dx, dy)（路径自己的坐标）。起点也跟着挪：播放时对象先跳到路径的起点 */
+export function moveMotionPath(path: Subpath, dx: number, dy: number): Subpath {
+  return {
+    closed: path.closed,
+    anchors: path.anchors.map((a) => ({
+      ...a,
+      x: a.x + dx,
+      y: a.y + dy,
+      inX: a.inX + dx,
+      inY: a.inY + dy,
+      outX: a.outX + dx,
+      outY: a.outY + dy,
+    })),
+  };
+}
+
+/**
+ * 按住 Shift 拖：方向吸到 45° 的倍数。拖锚点时相对前一个锚点（起点相对后一个），拖控制柄时相对它的锚点
+ */
+export function constrainMotionPoint(path: Subpath, index: number, part: MotionPart, to: Point): Point {
+  const anchors = path.anchors;
+  const a = anchors[index];
+  if (!a) return to;
+  let base: Point = a;
+  if (part === 'anchor') {
+    const other = anchors[index > 0 ? index - 1 : index + 1] ?? (path.closed ? anchors[anchors.length - 1] : undefined);
+    if (!other || other === a) return to;
+    base = other;
+  }
+  const dx = to.x - base.x;
+  const dy = to.y - base.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 1e-9) return to;
+  const step = Math.PI / 4;
+  const angle = Math.round(Math.atan2(dy, dx) / step) * step;
+  // 投影到吸到的方向上，长度按鼠标在这个方向上的分量
+  const ux = Math.cos(angle);
+  const uy = Math.sin(angle);
+  const along = dx * ux + dy * uy;
+  return { x: base.x + ux * along, y: base.y + uy * along };
+}
+
+/**
+ * 动画播完时对象停在哪里（PPT 的做法）：最后一条动作路径的终点，转过的角度按沿路径转向算
+ * （最后一条转向的路径从起点到终点转过的角度）。返回幻灯片坐标里的位移和角度（度）
+ */
+export function motionEndPose(
+  views: readonly MotionPathView[],
+  animations: readonly { id: string; orient?: boolean }[],
+): {
+  dx: number;
+  dy: number;
+  angle: number;
+} | null {
+  const last = views[views.length - 1];
+  if (!last) return null;
+  const first = views[0]!;
+  const { end } = motionPathEnds(last.path);
+  let angle = 0;
+  for (const view of views) {
+    const animation = animations.find((a) => a.id === view.animationId);
+    if (!animation?.orient) continue;
+    const angles = pathAngles(sampleMotionPath(view.path));
+    angle = (angles[angles.length - 1] ?? 0) - (angles[0] ?? 0);
+  }
+  return { dx: last.origin.x + end.x - first.origin.x, dy: last.origin.y + end.y - first.origin.y, angle };
+}
+
+/** 在动作路径的终点画一个半透明的对象轮廓，看得出动画播完时停在哪里 */
+function drawEndGhost(ctx: CanvasRenderingContext2D, editor: Editor, views: readonly MotionPathView[]): void {
+  const { store } = editor;
+  const byTarget = new Map<NodeId, MotionPathView[]>();
+  for (const view of views) byTarget.set(view.target, [...(byTarget.get(view.target) ?? []), view]);
+  for (const [target, list] of byTarget) {
+    const node = store.get(target);
+    const slide = store.get(list[0]!.slideId);
+    if (!node || slide?.type !== 'artboard') continue;
+    const pose = motionEndPose(list, slide.deck?.animations ?? []);
+    if (!pose || (Math.abs(pose.dx) < 0.5 && Math.abs(pose.dy) < 0.5 && Math.abs(pose.angle) < 0.5)) continue;
+    const center = list[0]!.origin;
+    const toWorld = list[0]!.toWorld;
+    // 幻灯片坐标里：绕对象中心转过角度，再挪到终点
+    const rad = (pose.angle * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const slideMove: Matrix = [
+      cos,
+      sin,
+      -sin,
+      cos,
+      center.x + pose.dx - (cos * center.x - sin * center.y),
+      center.y + pose.dy - (sin * center.x + cos * center.y),
+    ];
+    const local = slideTransformOf(store, target) ?? node.transform;
+    const zoom = editor.camera.zoom;
+    ctx.save();
+    ctx.transform(zoom, 0, 0, zoom, editor.camera.x, editor.camera.y);
+    ctx.transform(...toWorld);
+    ctx.transform(...slideMove);
+    ctx.transform(...local);
+    const outline = editor.geometry.outlineOf(node);
+    const bounds = editor.geometry.localBounds(node);
+    let shape: Path2D;
+    if (outline.isEmpty()) {
+      shape = new Path2D();
+      shape.rect(bounds.x, bounds.y, bounds.w, bounds.h);
+    } else shape = new Path2D(outline.toSVGString());
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = editor.theme.accent;
+    ctx.fill(shape);
+    ctx.globalAlpha = 0.9;
+    // 线宽、虚线按屏幕像素，不跟着缩放
+    const scale = zoom * Math.sqrt(Math.abs(local[0] * local[3] - local[1] * local[2]) || 1);
+    ctx.lineWidth = 1.5 / scale;
+    ctx.setLineDash([4 / scale, 3 / scale]);
+    ctx.strokeStyle = editor.theme.accent;
+    ctx.stroke(shape);
+    ctx.restore();
+  }
+}
+
 /** 把选中对象的动作路径画在覆盖层上 */
 export function drawMotionPaths(ctx: CanvasRenderingContext2D, editor: Editor): void {
   if (!showing(editor)) return;
   const views = motionPathsOf(editor, editor.selection);
   if (views.length === 0) return;
+  drawEndGhost(ctx, editor, views);
   ctx.save();
   for (const view of views) {
     const { anchors } = view.path;

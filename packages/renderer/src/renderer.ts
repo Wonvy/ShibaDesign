@@ -117,6 +117,11 @@ export class Renderer {
   private isolated: { id: NodeId; part: EffectPart } | null = null;
   /** 只画这个容器自己（填充、描边、效果），不画里面的东西：原型里会滚动的画框，外壳和内容分开放（renderShellToPng） */
   private shellOnly: NodeId | null = null;
+  /**
+   * 只画一部分节点（renderFilteredToPng）：all 画自己和里面的东西，children 不画自己、只往里面找，skip 整个跳过。
+   * 编组、画框里的对象单独加了动画时，编译演示稿把外面那一层拆成几块分别画（见 compile.ts）
+   */
+  private paintFilter: ((node: SceneNode) => PaintPart) | null = null;
   private lastVersion = -1;
   private lastRoots = '';
   stats: FrameStats = { drawn: 0, ms: 0, cached: false };
@@ -405,6 +410,21 @@ export class Renderer {
     }
   }
 
+  /** 同 renderToPng，只画 filter 选中的那些节点（见 paintFilter） */
+  renderFilteredToPng(
+    id: NodeId,
+    scale: number,
+    area: Rect,
+    filter: (node: SceneNode) => PaintPart,
+  ): Uint8Array | null {
+    this.paintFilter = filter;
+    try {
+      return this.renderToPng(id, scale, area);
+    } finally {
+      this.paintFilter = null;
+    }
+  }
+
   /** 同 renderToPng，只是不画容器里面的东西（原型里会滚动的画框的外壳） */
   renderShellToPng(id: NodeId, scale: number, area: number | Rect = 0): Uint8Array | null {
     this.shellOnly = id;
@@ -522,6 +542,9 @@ export class Renderer {
     if (!node.visible || this.stopped) return;
     const def = this.registry.get(node.type);
     if (!def) return;
+    const part = this.paintFilter ? this.paintFilter(node) : 'all';
+    if (part === 'skip') return;
+    const drawSelf = part === 'all';
     const world = multiply(parentWorld, node.transform);
     const isContainer = def.children === 'draw' || def.children === 'clip';
 
@@ -552,7 +575,9 @@ export class Renderer {
     const blendMode = isolated ? 'normal' : node.blendMode;
     // 背景模糊：先把对象轮廓里、已经画好的下面的东西模糊掉
     const backdrop = isolated ? undefined : effects.find((e) => e.type === 'backgroundBlur');
-    if (backdrop?.type === 'backgroundBlur' && backdrop.radius > 0) this.blurBackdrop(canvas, node, backdrop.radius);
+    if (drawSelf && backdrop?.type === 'backgroundBlur' && backdrop.radius > 0) {
+      this.blurBackdrop(canvas, node, backdrop.radius);
+    }
     const effectFilter =
       effects.length > 0 ? buildEffectFilter(ck, effects, isolated ?? 'all', knockoutBoost(node)) : null;
 
@@ -594,7 +619,9 @@ export class Renderer {
       bounds: () => this.geometry.localBounds(node),
     };
     this.drawn += 1;
-    if (def.draw) (def as NodeTypeDef).draw!(node, ctx);
+    if (!drawSelf) {
+      // 只画里面的东西
+    } else if (def.draw) (def as NodeTypeDef).draw!(node, ctx);
     else drawShape(node, ctx, def.strokeOver ? 'fill' : 'all');
 
     if (isContainer && node.id !== this.shellOnly) {
@@ -607,7 +634,7 @@ export class Renderer {
       else for (const child of this.store.children(node.id)) this.drawNode(canvas, child, world, viewport);
       if (clip) canvas.restore();
     }
-    if (def.strokeOver && !def.draw) drawShape(node, ctx, 'stroke');
+    if (drawSelf && def.strokeOver && !def.draw) drawShape(node, ctx, 'stroke');
 
     if (blendMode === 'dissolve') applyDissolve(ck, canvas, this.geometry.drawnBounds(node), opacity);
     if (layered) canvas.restore();
@@ -675,6 +702,9 @@ export class Renderer {
     blur.delete();
   }
 }
+
+/** 只画一部分节点时每个节点怎么画：见 Renderer 的 paintFilter */
+export type PaintPart = 'all' | 'children' | 'skip';
 
 const MAX_EXPORT_SIZE = 8192;
 const MISSING_IMAGE_COLOR: Color = { r: 0.82, g: 0.83, b: 0.85, a: 1 };

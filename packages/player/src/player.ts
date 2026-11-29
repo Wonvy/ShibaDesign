@@ -96,6 +96,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   const counter = doc.createElement('div');
   counter.style.cssText =
     'position:absolute;right:14px;bottom:10px;z-index:10;font:12px/1 system-ui,sans-serif;color:#fff;opacity:.45;pointer-events:none;text-shadow:0 0 3px #000;';
+  if (options.counter === false) counter.style.display = 'none';
   stage.appendChild(counter);
   if (data.fonts) {
     // @font-face 放在哪里都对整个页面生效；放在舞台里，播放器关掉时跟着移除
@@ -616,12 +617,16 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
           play(view.mover, [{ opacity: 0 }, { opacity: 1 }], 'ease');
           continue;
         }
-        // 旧图层和新图层的盒子大小可能不同，先用缩放把新盒子"变成"旧盒子的样子
+        // 旧图层和新图层的盒子大小可能不同，先用缩放把新盒子"变成"旧盒子的样子。
+        // 旧图层此刻的样子要算上动画留下来的：动作路径挪过的位置（mover 的 translate）、沿路径转过的角度和
+        // 强调动画留下的缩放（fx 的 transform，绕盒子中心）
         const sx = source.data.width / view.data.width;
         const sy = source.data.height / view.data.height;
-        const m = source.data.matrix;
-        const start = [m[0] * sx, m[1] * sx, m[2] * sy, m[3] * sy, m[4], m[5]];
-        play(view.layer, [{ transform: matrixCss(start) }, { transform: matrixCss(view.data.matrix) }]);
+        const start = currentMatrix(source).multiply(new DOMMatrix([sx, 0, 0, sy, 0, 0]));
+        play(view.layer, [
+          { transform: matrixCss([start.a, start.b, start.c, start.d, start.e, start.f]) },
+          { transform: matrixCss(view.data.matrix) },
+        ]);
 
         if (contentKey(source.data) !== contentKey(view.data)) {
           // 内容也变了：旧内容盖在上面淡出，露出新内容
@@ -856,6 +861,27 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     const found = hotAt(event.currentTarget);
     const hover = found ? linkOf(found, 'hover') : null;
     if (found && hover && hover.link.swap) setSwap(found.view, hover.index, false);
+  }
+
+  /**
+   * 一个图层此刻在幻灯片上的变换：mover 的平移（动作路径、飞入飞出）× 图层的位置 × fx 绕盒子中心的变换（缩放、旋转）。
+   * 浏览器不认 DOMMatrix 时（很旧）只用图层的位置
+   */
+  function currentMatrix(view: LayerView): DOMMatrix {
+    const m = view.data.matrix;
+    const base = new DOMMatrix([m[0], m[1], m[2], m[3], m[4], m[5]]);
+    const win = doc.defaultView;
+    if (!win) return base;
+    const moverStyle = win.getComputedStyle(view.mover);
+    const shift = (moverStyle.translate || '').split(' ').map((v) => parseFloat(v) || 0);
+    let out = new DOMMatrix([1, 0, 0, 1, shift[0] || 0, shift[1] || 0]).multiply(base);
+    const fxTransform = win.getComputedStyle(view.fx).transform;
+    if (fxTransform && fxTransform !== 'none') {
+      const w = view.data.width / 2;
+      const h = view.data.height / 2;
+      out = out.translate(w, h).multiply(new DOMMatrix(fxTransform)).translate(-w, -h);
+    }
+    return out;
   }
 
   /** override：这次用的过渡效果（原型的热区可以指定），省略时用目标页自己的 */

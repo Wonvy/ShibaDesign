@@ -1133,6 +1133,24 @@ button {
   outline: none;
 }
 
+/* 备注上面一排格式按钮 */
+.slide-notes-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.slide-notes-tools {
+  display: flex;
+  gap: 2px;
+}
+
+.slide-notes-tools .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+
 /* ───────── 演示模式 ───────── */
 
 .presenter {
@@ -1164,6 +1182,35 @@ button {
 .anim-preview-title {
   flex: 1;
   font-weight: 600;
+}
+
+/* 在画布上直接预览：盖住画布（透明，点它关掉），舞台摆在这一页的位置 */
+.anim-canvas-preview {
+  position: fixed;
+  z-index: 60;
+  overflow: hidden;
+}
+
+.anim-canvas-stage {
+  position: absolute;
+  overflow: hidden;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.anim-canvas-stage .presenter-stage > div {
+  background: transparent !important;
+}
+
+.anim-canvas-bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 12px;
 }
 
 .anim-preview-stage {
@@ -1271,6 +1318,41 @@ button {
   margin: 0;
   overflow: hidden;
   background: #121316;
+}
+
+/* 在演示的窗口里看演讲者视图：盖住观众的画面和右上角的按钮 */
+.presenter-inline {
+  position: absolute;
+  inset: 0;
+  /* 观众画面的页码是 z-index 10，要盖过它 */
+  z-index: 20;
+}
+
+.pv-hide {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 备注的格式：段落、小标题、列表（pv-notes-text 是 pre-wrap，段落之间靠外边距分开） */
+.notes-paragraph,
+.notes-list {
+  margin: 0 0 0.6em;
+}
+
+.notes-heading {
+  margin: 0 0 0.4em;
+  font-size: 1.1em;
+  font-weight: 700;
+}
+
+.notes-list {
+  padding-left: 1.4em;
+  white-space: normal;
+}
+
+.notes-list li + li {
+  margin-top: 0.2em;
 }
 
 .pv {
@@ -2948,6 +3030,10 @@ button.template-card:hover,
 }
 
 .dock-notes textarea {
+  flex: 1;
+}
+
+.dock-notes .slide-notes-box {
   flex: 1;
 }
 

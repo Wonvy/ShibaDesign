@@ -10,7 +10,7 @@ import {
   type NodeId,
   type SceneNode,
 } from '@shiba/core';
-import { slideLayerOf, type Editor } from '@shiba/editor';
+import { animationTargetOf, type Editor } from '@shiba/editor';
 import { useEditor, useEditorState } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
@@ -472,9 +472,9 @@ function descendantsOf(store: DocStore, id: NodeId): NodeId[] {
 
 /** 这个对象在它那一页上有没有动画（图层上标一个小星星） */
 function hasAnimation(editor: Editor, node: SceneNode): boolean {
-  const layer = slideLayerOf(editor.store, node.id);
-  if (!layer || layer.layer.id !== node.id) return false;
-  return layer.slide.deck?.animations?.some((a) => a.target === node.id) ?? false;
+  const found = animationTargetOf(editor.store, node.id);
+  if (!found || found.target.id !== node.id) return false;
+  return found.slide.deck?.animations?.some((a) => a.target === node.id) ?? false;
 }
 
 /** 拖影最多列出几层，再多写"还有 n 个" */

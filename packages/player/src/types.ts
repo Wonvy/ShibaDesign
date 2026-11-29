@@ -216,6 +216,8 @@ export interface PlayerOptions {
    * 这时动画按虚拟的时钟播放，播放器也不会抢焦点
    */
   manual?: boolean;
+  /** 右下角显示页码，默认显示。演讲者视图里的镜像自己有标签，不要它 */
+  counter?: boolean;
   /** 用户按了 Esc */
   onExit?: () => void;
   /** 页码或步骤变化时 */

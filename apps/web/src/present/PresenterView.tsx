@@ -1,9 +1,10 @@
-import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, MonitorPlay, Pause, Play, Plus, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { NodeId } from '@shiba/core';
 import { runPlayer, settlePlayer, type PlayerHandle, type PlayerState, type PresentationData } from '@shiba/player';
 import { useEditor, useEditorState } from '../editor/context';
+import { NotesText } from './NotesText';
 
 /** 备注的字号：默认、最小、最大，单位像素。上次的设置记在浏览器里 */
 const NOTES_SIZE_KEY = 'shiba.presenterNotesSize';
@@ -67,11 +68,20 @@ function useStopwatch(startedAt: number): {
 }
 
 /**
- * 一个只用来看的播放器：停在指定的页和步骤上（这一步播完的样子），自己不响应点击和按键。
- * 演讲者视图里的"当前页"和"下一页"各是一个
+ * 一个只用来看的播放器：停在指定的页和步骤上，自己不响应点击和按键，不显示页码（外面有标签）。
+ * 演讲者视图里的"当前页"和"下一页"各是一个。live 时跟着观众那边播动画：观众那边正好往前走了一步
+ * （这一页的下一步，或者翻到下一页）时这边也带着动画、切换效果播；观众那边直接播完了，这边也播完；
+ * 跳着走的（退回去、跳到别的页）直接停在那一步播完的样子。不是 live 时总是停在播完的样子
  */
-function MirrorPlayer(props: { data: PresentationData; slide: number; step: number; win: Window }): ReactNode {
-  const { data, slide, step, win } = props;
+function MirrorPlayer(props: {
+  data: PresentationData;
+  slide: number;
+  step: number;
+  busy?: boolean;
+  live?: boolean;
+  win: Window;
+}): ReactNode {
+  const { data, slide, step, busy = false, live = false, win } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<PlayerHandle | null>(null);
   const target = useRef({ slide, step });
@@ -80,7 +90,7 @@ function MirrorPlayer(props: { data: PresentationData; slide: number; step: numb
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    const handle = runPlayer(root, data, { startSlide: target.current.slide });
+    const handle = runPlayer(root, data, { startSlide: target.current.slide, counter: false });
     handleRef.current = handle;
     settlePlayer(handle, target.current.slide, target.current.step);
     // 窗口大小变了：重新进这一页让幻灯片按新的大小摆，再播到原来的步骤
@@ -97,8 +107,26 @@ function MirrorPlayer(props: { data: PresentationData; slide: number; step: numb
   }, [data, win]);
 
   useEffect(() => {
-    if (handleRef.current) settlePlayer(handleRef.current, slide, step);
-  }, [slide, step]);
+    const handle = handleRef.current;
+    if (!handle) return;
+    if (!live) {
+      settlePlayer(handle, slide, step);
+      return;
+    }
+    const now = handle.state();
+    if (now.slide === slide && now.step === step) {
+      // 观众那边把这一步直接播完了：这边也播完
+      if (!busy && now.busy) settlePlayer(handle, slide, step);
+      return;
+    }
+    // 这边还在播的先播完，再看观众那边是不是正好往前走了一步
+    if (now.busy) settlePlayer(handle, now.slide, now.step);
+    const at = handle.state();
+    const nextStep = at.slide === slide && at.step + 1 === step;
+    const nextSlide = slide === at.slide + 1 && step === 0 && at.step + 1 >= at.steps;
+    if (nextStep || nextSlide) handle.next();
+    else settlePlayer(handle, slide, step);
+  }, [slide, step, busy, live]);
 
   return <div className="pv-player" ref={rootRef} />;
 }
@@ -119,8 +147,10 @@ export function PresenterView(props: {
   onPrevious: () => void;
   onGoTo: (slide: number) => void;
   onExit: () => void;
+  /** 在演示的窗口里看演讲者视图（练习用）时：回到观众看的画面 */
+  onHide?: () => void;
 }): ReactNode {
-  const { win, data, slideIds, state, startedAt, onNext, onPrevious, onGoTo, onExit } = props;
+  const { win, data, slideIds, state, startedAt, onNext, onPrevious, onGoTo, onExit, onHide } = props;
   const { t } = useTranslation();
   const editor = useEditor();
   // 备注直接从文档里读：演示的时候在主窗口改了备注，这边也跟着变
@@ -132,6 +162,13 @@ export function PresenterView(props: {
   const notes = slideNode?.type === 'artboard' ? (slideNode.deck?.notes ?? '') : '';
   const hasNext = state.slide + 1 < data.slides.length;
   const atEnd = !hasNext && state.step + 1 >= state.steps && !state.busy;
+  // 右上角预览接下来是什么：这一页还有步骤时是下一步播完的样子，没有了是下一页进来时的样子
+  const moreSteps = state.step + 1 < state.steps;
+  const upcoming = moreSteps
+    ? { slide: state.slide, step: state.step + 1 }
+    : hasNext
+      ? { slide: state.slide + 1, step: 0 }
+      : null;
 
   // 按键挂在这个窗口的文档上，捕获阶段处理：不能让里面播放器的舞台收到，否则它会自己翻页，和观众那边对不上
   const actions = useRef({ onNext, onPrevious, onGoTo, onExit, last: data.slides.length - 1 });
@@ -194,6 +231,12 @@ export function PresenterView(props: {
           </button>
         </div>
         <div className="pv-clock">{clock}</div>
+        {onHide && (
+          <button type="button" className="pv-exit pv-hide" onClick={onHide}>
+            <MonitorPlay size={16} />
+            {t('presenterView.hide')}
+          </button>
+        )}
         <button type="button" className="pv-exit" onClick={onExit}>
           {t('presenterView.exit')}
         </button>
@@ -211,16 +254,16 @@ export function PresenterView(props: {
           </div>
           {/* 点当前页前进，和在主窗口里点一样 */}
           <div className="pv-frame is-clickable" onClick={onNext}>
-            <MirrorPlayer data={data} slide={state.slide} step={state.step} win={win} />
+            <MirrorPlayer data={data} slide={state.slide} step={state.step} busy={state.busy} live win={win} />
           </div>
         </section>
 
         <aside className="pv-side">
           <section className="pv-next" aria-label={t('presenterView.next')}>
-            <div className="pv-label">{t('presenterView.next')}</div>
+            <div className="pv-label">{t(moreSteps ? 'presenterView.nextStep' : 'presenterView.next')}</div>
             <div className="pv-frame">
-              {hasNext ? (
-                <MirrorPlayer data={data} slide={state.slide + 1} step={0} win={win} />
+              {upcoming ? (
+                <MirrorPlayer data={data} slide={upcoming.slide} step={upcoming.step} win={win} />
               ) : (
                 <div className="pv-end">{t(atEnd ? 'presenterView.ended' : 'presenterView.lastSlide')}</div>
               )}
@@ -254,7 +297,11 @@ export function PresenterView(props: {
               </span>
             </div>
             <div className="pv-notes-text" style={{ fontSize: notesSize }}>
-              {notes.trim() ? notes : <span className="pv-notes-empty">{t('presenterView.noNotes')}</span>}
+              {notes.trim() ? (
+                <NotesText text={notes} />
+              ) : (
+                <span className="pv-notes-empty">{t('presenterView.noNotes')}</span>
+              )}
             </div>
           </section>
         </aside>

@@ -1,4 +1,4 @@
-import { NotebookText, Smartphone, X } from 'lucide-react';
+import { Columns2, MonitorUp, NotebookText, Smartphone, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -8,6 +8,18 @@ import { toast } from '../ui/toast';
 import { compilePresentation, type CompiledPresentation } from './compile';
 import { openPresenterWindow } from './popup';
 import { PresenterView } from './PresenterView';
+
+/** Window Management API 里用到的部分（TypeScript 自带的类型里还没有） */
+interface ScreenLike {
+  availLeft: number;
+  availTop: number;
+  availWidth: number;
+  availHeight: number;
+}
+interface ScreenDetailsLike {
+  screens: ScreenLike[];
+  currentScreen: ScreenLike;
+}
 
 /** 按手机的大小看时的几种机型：网页里的宽高（CSS 像素，竖着拿） */
 const DEVICES = [
@@ -47,6 +59,10 @@ export function Presenter(props: { startSlide: number; onClose: () => void }): R
   const [compiled, setCompiled] = useState<CompiledPresentation | null>(null);
   const [playerState, setPlayerState] = useState<PlayerState | null>(null);
   const [popup, setPopup] = useState<{ win: Window; container: HTMLElement } | null>(null);
+  /** 在这个窗口里看演讲者视图（对着一块屏幕练习用）：盖在观众的画面上面，观众的播放器照常在下面走 */
+  const [inline, setInline] = useState(false);
+  // 放演讲者视图的容器：用回调存进 state，容器挂上以后再渲染一次把视图放进去
+  const [inlineHost, setInlineHost] = useState<HTMLDivElement | null>(null);
   /** 演示开始的时刻，演讲者视图的计时从这里算起 */
   const [startedAt] = useState(() => Date.now());
   /**
@@ -138,6 +154,33 @@ export function Presenter(props: { startSlide: number; onClose: () => void }): R
     setPopup(opened);
   };
 
+  /**
+   * 放到另一块屏幕：观众的画面全屏放到另一块屏幕上（Chromium 的 Window Management API），
+   * 开着的演讲者视图窗口挪到原来这块屏幕上。第一次要用户允许"管理窗口"；只有一块屏幕时提示一下
+   */
+  const moveToOtherScreen = async (): Promise<void> => {
+    const host = window as Window & { getScreenDetails?: () => Promise<ScreenDetailsLike> };
+    if (!host.getScreenDetails || !rootRef.current) return;
+    try {
+      const details = await host.getScreenDetails();
+      const other = details.screens.find((screen) => screen !== details.currentScreen);
+      if (!other) {
+        toast(t('present.oneScreen'));
+        return;
+      }
+      await rootRef.current.requestFullscreen({ screen: other } as FullscreenOptions);
+      const here = details.currentScreen;
+      if (popup && !popup.win.closed) {
+        popup.win.moveTo(here.availLeft, here.availTop);
+        popup.win.resizeTo(here.availWidth, here.availHeight);
+      }
+    } catch (error) {
+      console.warn('[shiba] 放不到另一块屏幕', error);
+      toast(t('present.screenFailed'), 'error');
+    }
+  };
+  const canUseScreens = typeof (window as { getScreenDetails?: unknown }).getScreenDetails === 'function';
+
   /** 演讲者视图里翻页：交给观众看的这个播放器，之后两边都按它的状态走 */
   const next = useCallback(() => handleRef.current?.next(), []);
   const previous = useCallback(() => handleRef.current?.previous(), []);
@@ -180,6 +223,28 @@ export function Presenter(props: { startSlide: number; onClose: () => void }): R
         >
           <Smartphone size={18} />
         </button>
+        {status === 'ready' && canUseScreens && (
+          <button
+            type="button"
+            className="presenter-button"
+            title={t('present.otherScreen')}
+            aria-label={t('present.otherScreen')}
+            onClick={() => void moveToOtherScreen()}
+          >
+            <MonitorUp size={18} />
+          </button>
+        )}
+        {status === 'ready' && (
+          <button
+            type="button"
+            className="presenter-button"
+            title={t('presenterView.inline')}
+            aria-label={t('presenterView.inline')}
+            onClick={() => setInline(true)}
+          >
+            <Columns2 size={18} />
+          </button>
+        )}
         {status === 'ready' && (
           <button
             type="button"
@@ -201,6 +266,26 @@ export function Presenter(props: { startSlide: number; onClose: () => void }): R
           <X size={18} />
         </button>
       </div>
+      {inline && <div className="presenter-inline presenter-view-root" ref={setInlineHost} />}
+      {inline &&
+        compiled &&
+        playerState &&
+        inlineHost &&
+        createPortal(
+          <PresenterView
+            win={window}
+            data={compiled.data}
+            slideIds={compiled.slideIds}
+            state={playerState}
+            startedAt={startedAt}
+            onNext={next}
+            onPrevious={previous}
+            onGoTo={goTo}
+            onExit={onClose}
+            onHide={() => setInline(false)}
+          />,
+          inlineHost,
+        )}
       {popup &&
         compiled &&
         playerState &&

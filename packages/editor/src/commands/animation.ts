@@ -1,13 +1,16 @@
 import {
   DEFAULT_ANIMATION_DURATION,
+  IDENTITY,
   MAX_SLIDE_ADVANCE,
   ancestors,
+  multiply,
   artboards,
   createId,
   getEffect,
   reverseMotionPath,
   type ArtboardNode,
   type DocStore,
+  type Matrix,
   type NodeId,
   type SceneNode,
   type SlideAnimation,
@@ -33,6 +36,43 @@ export function slideLayerOf(store: DocStore, id: NodeId): { slide: ArtboardNode
   const layer = chain[index - 1];
   if (!slide || slide.type !== 'artboard' || !slide.deck || !layer) return null;
   return { slide, layer };
+}
+
+/**
+ * 动画作用在哪个对象上：幻灯片的直接子对象，或者编组、画框里面的对象（编译时把外面那一层拆开，见 compile.ts）。
+ * 拆不开的时候动画加在最外层的那个对象上：在有蒙版的编组里（蒙版和被遮的内容一起画）、在会滚动的画框里。
+ * 返回所在的幻灯片、这一页上对应的图层（直接子对象）和动画的目标
+ */
+export function animationTargetOf(
+  store: DocStore,
+  id: NodeId,
+): { slide: ArtboardNode; layer: SceneNode; target: SceneNode } | null {
+  const found = slideLayerOf(store, id);
+  const node = store.get(id);
+  if (!found || !node) return null;
+  if (node.id === found.layer.id) return { ...found, target: node };
+  if (found.layer.type === 'frame' && found.layer.scroll) return { ...found, target: found.layer };
+  for (let up = node.parent ? store.get(node.parent) : undefined; up && up.id !== found.slide.id;) {
+    if (up.type === 'group' && up.mask) return { ...found, target: found.layer };
+    up = up.parent ? store.get(up.parent) : undefined;
+  }
+  return { ...found, target: node };
+}
+
+/** 这个对象能不能直接当动画的目标（动画列表里不是灰的） */
+export function isAnimationTarget(store: DocStore, id: NodeId): boolean {
+  return animationTargetOf(store, id)?.target.id === id;
+}
+
+/** 对象的本地坐标 → 所在幻灯片的坐标（直接子对象就是它自己的变换，里面的再乘上外面几层的） */
+export function slideTransformOf(store: DocStore, id: NodeId): Matrix | null {
+  let node = store.get(id);
+  let m: Matrix | null = null;
+  while (node && node.type !== 'artboard') {
+    m = m ? multiply(node.transform, m) : node.transform;
+    node = node.parent ? store.get(node.parent) : undefined;
+  }
+  return node ? (m ?? IDENTITY) : null;
 }
 
 function setAnimations(tx: Transaction, slide: ArtboardNode, animations: readonly SlideAnimation[]): void {
@@ -65,10 +105,10 @@ export const addAnimation: Command<{ effect: string; path?: Subpath }> = {
     if (def.kind === 'motion' && !path && !def.defaultPath) return;
     const targets = new Map<NodeId, NodeId[]>();
     for (const id of editor.selection) {
-      const found = slideLayerOf(store, id);
+      const found = animationTargetOf(store, id);
       if (!found) continue;
       const list = targets.get(found.slide.id) ?? [];
-      if (!list.includes(found.layer.id)) list.push(found.layer.id);
+      if (!list.includes(found.target.id)) list.push(found.target.id);
       targets.set(found.slide.id, list);
     }
     store.transact('add animation', (tx) => {
@@ -160,10 +200,10 @@ export const moveAnimation: Command<{ slideId: NodeId; id: string; delta?: -1 | 
 function copyTargets(editor: Editor, animation: SlideAnimation): Map<NodeId, NodeId[]> {
   const targets = new Map<NodeId, NodeId[]>();
   for (const id of editor.selection) {
-    const found = slideLayerOf(editor.store, id);
-    if (!found || found.layer.id === animation.target) continue;
+    const found = animationTargetOf(editor.store, id);
+    if (!found || found.target.id === animation.target) continue;
     const list = targets.get(found.slide.id) ?? [];
-    if (!list.includes(found.layer.id)) list.push(found.layer.id);
+    if (!list.includes(found.target.id)) list.push(found.target.id);
     targets.set(found.slide.id, list);
   }
   return targets;

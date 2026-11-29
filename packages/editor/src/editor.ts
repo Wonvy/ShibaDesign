@@ -56,6 +56,7 @@ import {
   type EffectPart,
   type FrameStats,
   type Ghost,
+  type PaintPart,
 } from '@shiba/renderer';
 import type { PdfExportContext, PdfExportOptions } from '@shiba/renderer/pdf';
 import type { SvgExportOptions, SvgLayers, SvgTextMode } from '@shiba/renderer/svg';
@@ -1376,6 +1377,22 @@ export class Editor {
   async snapshot(id: NodeId, scale: number): Promise<{ png: Uint8Array; box: Rect } | null> {
     await this.fontsReady(id);
     return this.rasterize(id, scale);
+  }
+
+  /**
+   * 只画一个节点里的一部分（编组、画框里的对象单独加了动画时，编译演示稿把外面那一层拆成几块），
+   * 范围是节点本地坐标里的 area。filter 见渲染器的 paintFilter
+   */
+  async snapshotPart(
+    id: NodeId,
+    scale: number,
+    area: Rect,
+    filter: (node: SceneNode) => PaintPart,
+  ): Promise<Uint8Array | null> {
+    await this.fontsReady(id);
+    if (!this.renderer || area.w <= 0 || area.h <= 0) return null;
+    const limited = Math.min(scale, 4096 / Math.max(area.w, area.h, 1));
+    return this.renderer.renderFilteredToPng(id, limited, area, filter);
   }
 
   /**

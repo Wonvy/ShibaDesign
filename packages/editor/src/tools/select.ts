@@ -63,7 +63,19 @@ import {
   zoomImage,
   type GradientPoint,
 } from '../fill-handles';
-import { dragMotionPoint, hitMotionHandle, toPathPoint, type MotionPart, type MotionPathView } from '../motion-handles';
+import {
+  addMotionAnchor,
+  constrainMotionPoint,
+  deleteMotionAnchor,
+  dragMotionPoint,
+  hitMotionHandle,
+  hitMotionSegment,
+  moveMotionPath,
+  toPathPoint,
+  toggleMotionAnchor,
+  type MotionPart,
+  type MotionPathView,
+} from '../motion-handles';
 import { reparentByPosition, translateFromOriginals, translateNode } from '../ops';
 import {
   captureOriginals,
@@ -236,6 +248,15 @@ type Drag =
       index: number;
       part: MotionPart;
       original: Subpath;
+      key: string;
+    }
+  // 按住动作路径的线拖：整条路径一起挪
+  | {
+      kind: 'motionPath';
+      view: MotionPathView;
+      original: Subpath;
+      /** 按下的位置，路径自己的坐标 */
+      start: Point;
       key: string;
     };
 
@@ -502,6 +523,29 @@ export function createSelectTool(): Tool {
       }
       // 动作路径的手柄优先：路径的起点在对象中心，终点常常落在别的控制柄附近
       const motion = hitMotionHandle(editor, e.x, e.y);
+      // 按住 Alt 点锚点：删掉它（至少留两个）
+      if (motion && e.alt && motion.part === 'anchor') {
+        const next = deleteMotionAnchor(motion.view.path, motion.index);
+        if (next) {
+          setAnimationPath(editor, motion.view.slideId, motion.view.animationId, next);
+          editor.store.sealHistory();
+        }
+        return;
+      }
+      if (!motion) {
+        const segment = hitMotionSegment(editor, e.x, e.y);
+        const start = segment ? toPathPoint(segment.view, e.world) : null;
+        if (segment && start) {
+          drag = {
+            kind: 'motionPath',
+            view: segment.view,
+            original: segment.view.path,
+            start,
+            key: editor.newMergeKey('motion-path'),
+          };
+          return;
+        }
+      }
       if (motion) {
         drag = {
           kind: 'motion',
@@ -566,7 +610,7 @@ export function createSelectTool(): Tool {
         // 按着 Alt：画出选区到鼠标下对象的距离
         editor.setMeasuring(e.alt && !e.down && editor.selection.length > 0);
         const overlay = editor.overlayLayer;
-        if (hitMotionHandle(editor, e.x, e.y)) {
+        if (hitMotionHandle(editor, e.x, e.y) || hitMotionSegment(editor, e.x, e.y)) {
           editor.setCursor('move');
           return;
         }
@@ -880,9 +924,26 @@ export function createSelectTool(): Tool {
 
       if (drag.kind === 'motion') {
         const { view, index, part, original, key } = drag;
-        const to = toPathPoint(view, e.world);
-        if (!to) return;
+        const point = toPathPoint(view, e.world);
+        if (!point) return;
+        // 按住 Shift：方向吸到 45° 的倍数
+        const to = e.shift ? constrainMotionPoint(original, index, part, point) : point;
         setAnimationPath(editor, view.slideId, view.animationId, dragMotionPoint(original, index, part, to), key);
+        return;
+      }
+
+      if (drag.kind === 'motionPath') {
+        const { view, original, start, key } = drag;
+        const point = toPathPoint(view, e.world);
+        if (!point) return;
+        let dx = point.x - start.x;
+        let dy = point.y - start.y;
+        // 按住 Shift：只横着或竖着挪
+        if (e.shift) {
+          if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+          else dx = 0;
+        }
+        setAnimationPath(editor, view.slideId, view.animationId, moveMotionPath(original, dx, dy), key);
         return;
       }
 
@@ -964,6 +1025,21 @@ export function createSelectTool(): Tool {
     },
 
     onDoubleClick(e, editor) {
+      // 双击动作路径：双击锚点在尖角和平滑之间切换，双击线上加一个锚点
+      const motionAnchor = hitMotionHandle(editor, e.x, e.y);
+      if (motionAnchor?.part === 'anchor') {
+        const { view, index } = motionAnchor;
+        setAnimationPath(editor, view.slideId, view.animationId, toggleMotionAnchor(view.path, index));
+        editor.store.sealHistory();
+        return;
+      }
+      const motionSegment = motionAnchor ? null : hitMotionSegment(editor, e.x, e.y);
+      if (motionSegment) {
+        const { view, index, t } = motionSegment;
+        setAnimationPath(editor, view.slideId, view.animationId, addMotionAnchor(view.path, index, t));
+        editor.store.sealHistory();
+        return;
+      }
       // 双击圆角控件：弹出圆角的小面板（半径、样式、平滑度）
       if (editor.cornerEditHandler && hitCornerWidget(editor, e.x, e.y)) {
         editor.cornerEditHandler({ x: e.x, y: e.y });

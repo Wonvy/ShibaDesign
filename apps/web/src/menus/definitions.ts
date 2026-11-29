@@ -742,7 +742,7 @@ export function registerBuiltinMenus(): void {
   registerMenu('asset.effectStyle', (ctx) => {
     const id = ctx.subject ?? '';
     return [
-      cmd('style.effect.apply', { id }, { labelKey: 'menu.applyStyle' }),
+      cmd('style.effect.apply', { id }, { labelKey: 'menu.applyEffectStyle' }),
       cmd('style.effect.redefine', { id }, { labelKey: 'style.redefineEffect' }),
       'separator',
       renameAsset(id),

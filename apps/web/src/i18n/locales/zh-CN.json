@@ -644,7 +644,10 @@
       "loop": "循环播放",
       "loopHint": "整个演示稿：播完最后一页回到第一页。和自动翻页一起用就是无人值守的自动放映。导出的网页也会循环。",
       "device": "按手机的大小看",
-      "deviceModel": "机型"
+      "deviceModel": "机型",
+      "otherScreen": "全屏放到另一块屏幕上",
+      "oneScreen": "只找到一块屏幕。接上投影或者第二块屏幕再试。",
+      "screenFailed": "放不到另一块屏幕上：浏览器没有允许管理窗口，或者要再点一次。"
     },
     "presenterView": {
       "open": "打开演讲者视图（另开一个窗口）",
@@ -667,7 +670,10 @@
       "smaller": "缩小备注文字",
       "larger": "放大备注文字",
       "previous": "上一步",
-      "forward": "下一步"
+      "forward": "下一步",
+      "nextStep": "下一步",
+      "inline": "在这个窗口里看演讲者视图（练习用）",
+      "hide": "回到观众的画面"
     },
     "pdf": {
       "opening": "正在打开 PDF…",
@@ -1243,7 +1249,8 @@
       "artboardGrids": "版面网格…",
       "newSlideWithLayout": "按版式新建幻灯片",
       "cornerHandles": "圆角控件",
-      "modifierHints": "拖动时的按键提示"
+      "modifierHints": "拖动时的按键提示",
+      "applyEffectStyle": "套用到选中的对象"
     },
     "guide": {
       "vertical": "竖辅助线",
@@ -1757,6 +1764,14 @@
     },
     "notice": {
       "convertedToPath": "已转成路径：可以随意改锚点了，撤销一次就回到原来的形状"
+    },
+    "notes": {
+      "format": "备注的格式",
+      "bold": "粗体（**字**）",
+      "italic": "斜体（*字*）",
+      "strike": "删除线（~~字~~）",
+      "bullets": "项目列表（- 开头）",
+      "numbers": "编号列表（1. 开头）"
     }
   }
 }

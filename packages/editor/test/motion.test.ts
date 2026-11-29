@@ -12,7 +12,17 @@ import {
   type SlideAnimation,
 } from '@shiba/core';
 import { loadCanvasKit, type CanvasKit } from '@shiba/renderer';
-import { createEditor, hitMotionHandle, motionHandles, motionPathsOf, type Editor } from '../src';
+import {
+  animationTargetOf,
+  createEditor,
+  hitMotionHandle,
+  isAnimationTarget,
+  hitMotionSegment,
+  motionEndPose,
+  motionHandles,
+  motionPathsOf,
+  type Editor,
+} from '../src';
 import type { PointerInfo } from '../src/types';
 
 const require = createRequire(import.meta.url);
@@ -191,6 +201,87 @@ describe('动作路径', () => {
     expect(motionPathEnds(animations(slide())[0]!.path)).toEqual({ start: { x: 250, y: 0 }, end: { x: 0, y: 0 } });
   });
 
+  it('画布上改路径：双击线加锚点、双击锚点切换尖角平滑、Alt 点锚点删掉、按住线拖整条挪、Shift 吸 45°', () => {
+    const { editor, store, slide } = setup();
+    editor.commands.run('animation.add', { effect: 'motion.line' });
+    store.sealHistory();
+    const select = editor.tool;
+    const path = () => animations(slide())[0]!.path!;
+    // 线从世界 (350, 250) 到 (600, 250)：双击中间加一个锚点，形状不变
+    expect(hitMotionSegment(editor, 475, 252)).toMatchObject({ index: 0 });
+    select.onDoubleClick!(pointer({ x: 475, y: 250 }), editor);
+    expect(path().anchors).toHaveLength(3);
+    expect(path().anchors[1]!.x).toBeCloseTo(125, 0);
+    expect(path().anchors[1]!.y).toBeCloseTo(0, 6);
+    // 双击新锚点：拆出来的锚点带着控制柄（平滑的），切成尖角；再双击切回平滑
+    const middle = path().anchors[1]!;
+    const smooth = (a: { x: number; outX: number }) => Math.abs(a.outX - a.x) > 1e-6;
+    expect(smooth(middle)).toBe(true);
+    select.onDoubleClick!(pointer({ x: 350 + middle.x, y: 250 }), editor);
+    expect(smooth(path().anchors[1]!)).toBe(false);
+    select.onDoubleClick!(pointer({ x: 350 + middle.x, y: 250 }), editor);
+    expect(smooth(path().anchors[1]!)).toBe(true);
+    // Alt 点它：删掉，回到两个锚点
+    select.onPointerDown!({ ...pointer({ x: 350 + middle.x, y: 250 }), alt: true }, editor);
+    select.onPointerUp!(pointer({ x: 350 + middle.x, y: 250 }, false), editor);
+    expect(path().anchors).toHaveLength(2);
+    // 只剩两个时 Alt 点终点不删
+    select.onPointerDown!({ ...pointer({ x: 600, y: 250 }), alt: true }, editor);
+    select.onPointerUp!(pointer({ x: 600, y: 250 }, false), editor);
+    expect(path().anchors).toHaveLength(2);
+    // 按住线拖：整条路径往下挪 50，一步撤销
+    store.sealHistory();
+    select.onPointerDown!(pointer({ x: 450, y: 250 }), editor);
+    select.onPointerMove!(pointer({ x: 450, y: 280 }), editor);
+    select.onPointerMove!(pointer({ x: 452, y: 300 }), editor);
+    select.onPointerUp!(pointer({ x: 452, y: 300 }, false), editor);
+    expect(path().anchors.map((a) => [a.x, a.y])).toEqual([
+      [2, 50],
+      [252, 50],
+    ]);
+    store.undo();
+    expect(path().anchors.map((a) => [a.x, a.y])).toEqual([
+      [0, 0],
+      [250, 0],
+    ]);
+    // Shift 拖终点：相对起点吸到 45°
+    select.onPointerDown!(pointer({ x: 600, y: 250 }), editor);
+    select.onPointerMove!({ ...pointer({ x: 560, y: 400 }), shift: true }, editor);
+    select.onPointerUp!(pointer({ x: 560, y: 400 }, false), editor);
+    // 鼠标在 (210, 150)，方向约 35°，吸到 45°：投影到对角线上是 (180, 180)
+    const end = path().anchors[1]!;
+    expect(end.x).toBeCloseTo(180, 6);
+    expect(end.y).toBeCloseTo(180, 6);
+  });
+
+  it('播完停在哪里：最后一条路径的终点，沿路径转向时算上转过的角度', () => {
+    const { editor, store, slide, rect } = setup();
+    editor.commands.run('animation.add', { effect: 'motion.line' });
+    const [line] = animations(slide());
+    // 改成往右下 45° 走的路径，转向打开
+    editor.commands.run('animation.update', {
+      slideId: slide().id,
+      id: line!.id,
+      patch: {
+        orient: true,
+        path: {
+          closed: false,
+          anchors: [
+            { x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 },
+            { x: 100, y: 0, inX: 100, inY: 0, outX: 100, outY: 0 },
+            { x: 100, y: 100, inX: 100, inY: 100, outX: 100, outY: 100 },
+          ],
+        },
+      },
+    });
+    const pose = motionEndPose(motionPathsOf(editor, [rect]), animations(slide()))!;
+    expect(pose.dx).toBeCloseTo(100, 6);
+    expect(pose.dy).toBeCloseTo(100, 6);
+    // 从朝右转到朝下：90°
+    expect(pose.angle).toBeCloseTo(90, 0);
+    expect(store.get(rect)).toBeDefined();
+  });
+
   it('没选中对象、或者换了别的工具时不显示路径手柄', () => {
     const { editor } = setup();
     editor.commands.run('animation.add', { effect: 'motion.line' });
@@ -304,5 +395,94 @@ describe('动画的右键菜单', () => {
     expect(editor.commands.canRun('animation.move', { slideId, id: first!.id, delta: -1 })).toBe(false);
     expect(editor.commands.canRun('animation.move', { slideId, id: first!.id, delta: 1 })).toBe(true);
     expect(editor.commands.canRun('animation.move', { slideId, id: second!.id, delta: 1 })).toBe(false);
+  });
+});
+
+describe('编组、画框里的对象单独加动画', () => {
+  it('深选中编组里的对象加动画：动画作用在它自己身上；蒙版组、会滚动的画框里的照旧加在最外层', () => {
+    const { editor, store, slide } = setup();
+    const board = slide().id;
+    let group = '';
+    let child = '';
+    let masked = '';
+    let maskedChild = '';
+    let frame = '';
+    let frameChild = '';
+    store.transact('build', (tx) => {
+      group = tx.create(
+        createNode('group', { parent: board, index: 'b0', seq: 10, transform: translation(300, 0) }),
+      ).id;
+      child = tx.create(
+        createNode('rect', {
+          parent: group,
+          index: 'a0',
+          seq: 11,
+          transform: translation(20, 40),
+          size: [60, 60],
+          cornerRadius: 0,
+          fill: solid(rgba(0, 0, 1)),
+          stroke: null,
+        }),
+      ).id;
+      masked = tx.create(
+        createNode('group', { parent: board, index: 'b1', seq: 12, transform: translation(0, 300), mask: 'shape' }),
+      ).id;
+      maskedChild = tx.create(
+        createNode('rect', {
+          parent: masked,
+          index: 'a0',
+          seq: 13,
+          size: [10, 10],
+          cornerRadius: 0,
+          fill: null,
+          stroke: null,
+        }),
+      ).id;
+      frame = tx.create(
+        createNode('frame', {
+          parent: board,
+          index: 'b2',
+          seq: 14,
+          transform: translation(600, 300),
+          size: [100, 100],
+          cornerRadius: 0,
+          clip: true,
+          scroll: 'vertical',
+          fill: null,
+          stroke: null,
+        }),
+      ).id;
+      frameChild = tx.create(
+        createNode('rect', {
+          parent: frame,
+          index: 'a0',
+          seq: 15,
+          size: [10, 10],
+          cornerRadius: 0,
+          fill: null,
+          stroke: null,
+        }),
+      ).id;
+    });
+    expect(animationTargetOf(store, child)?.target.id).toBe(child);
+    expect(animationTargetOf(store, maskedChild)?.target.id).toBe(masked);
+    expect(animationTargetOf(store, frameChild)?.target.id).toBe(frame);
+    expect(isAnimationTarget(store, child)).toBe(true);
+    expect(isAnimationTarget(store, maskedChild)).toBe(false);
+
+    editor.select([child]);
+    editor.commands.run('animation.add', { effect: 'motion.line' });
+    const added = animations(slide()).at(-1)!;
+    expect(added.target).toBe(child);
+    // 动作路径从它在幻灯片上的中心出发：编组在 (300, 0)，它在编组里 (20, 40)，中心 (350, 70)
+    expect(motionPathsOf(editor, [child])[0]!.origin).toEqual({ x: 350, y: 70 });
+    // 编进组以后原来的动画还算数（#50）：给最外层的矩形加一条，再把它编进组
+    const rect = store.children(board).find((n) => n.type === 'rect')!.id;
+    editor.select([rect]);
+    editor.commands.run('animation.add', { effect: 'entrance.fade' });
+    expect(animations(slide()).at(-1)!.target).toBe(rect);
+    editor.commands.run('group.create');
+    expect(store.get(rect)!.parent).not.toBe(board);
+    expect(isAnimationTarget(store, rect)).toBe(true);
   });
 });
