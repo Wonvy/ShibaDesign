@@ -193,6 +193,21 @@ describe('TextLayouts', () => {
     expect(after).not.toBe(before);
   });
 
+  it('固定宽度正好等于一行字长时不折行（排版引擎默认把行宽向上取整再比，这里关掉了）', async () => {
+    const { store, fonts, layouts } = setup();
+    const words = 'Alpha item that is long';
+    await fonts.ensure(FAMILIES, words + ' wrap', 400);
+    const measured = addText(store, words);
+    const width = layouts.caretRect(measured, words.length).x;
+    // 宽度不是整数：取整后会比实际宽度大，默认的做法会把最后一个词挤下去
+    expect(width % 1).not.toBe(0);
+    const fixed = addText(store, words + ' wrap', { sizing: 'fixed', size: [width, 0] });
+    expect(layouts.lineRange(fixed, 0)).toEqual({ start: 0, end: words.length });
+    // 窄一点点就放不下了
+    const narrower = addText(store, words + ' wrap', { sizing: 'fixed', size: [width - 0.05, 0] });
+    expect(layouts.lineRange(narrower, 0).end).toBeLessThan(words.length);
+  });
+
   it('光标位置随字符递增，且与点击位置互逆', async () => {
     const { store, fonts, layouts } = setup();
     const node = addText(store, TEXT);

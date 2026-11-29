@@ -418,6 +418,40 @@ describe('导出 PDF', () => {
     expect(textContent.replace(/\s+/g, '')).toBe('4.One5.Two–Three');
   });
 
+  it('导出的列表读回来还是列表：层级、编号、起始编号、自定义符号都在，改字之后每一行的位置和原来一样', async () => {
+    const env = setup();
+    const paragraphs = [
+      { list: 'number' as const, listStart: 3 },
+      { list: 'bullet' as const, level: 1 },
+      { list: 'bullet' as const, level: 1, bullet: '–' },
+      { list: 'number' as const },
+    ];
+    const original = text(env, 'Alpha item that is long enough to wrap\nNested one\nNested two\nBeta', {
+      sizing: 'fixed',
+      size: [300, 0],
+      paragraphs,
+    });
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+    const texts = back.items.filter((n): n is TextNode => n.type === 'text');
+    expect(texts).toHaveLength(1);
+    const node = texts[0]!;
+    expect(node.text).toBe(original.text);
+    expect(node.paragraphs).toEqual(paragraphs);
+    expect(node.appearance).toBeDefined();
+
+    // 改字之后按我们的排版画：每一段的开头、折行处的位置都和原来的一样
+    const edited: TextNode = { ...node, appearance: undefined };
+    await ensureTextFonts(env.fonts, edited);
+    const wrapAt = env.layouts.lineRange(original, 0).end + 1;
+    for (const offset of [0, wrapAt, 39, 50, 61]) {
+      const a = env.layouts.caretRect(original, offset);
+      const b = env.layouts.caretRect(edited, offset);
+      expect(b.x + edited.transform[4]).toBeCloseTo(a.x + original.transform[4], 0);
+      expect(b.y + edited.transform[5]).toBeCloseTo(a.y + original.transform[5], 0);
+    }
+  });
+
   it('排版用的 WOFF2 和嵌入用的 WOFF 字形编号不一致时，按字符换成嵌入文件里的字形（全角冒号）', async () => {
     const env = setup();
     text(env, '：', { style: { ...text(setup(), '').style, fontSize: 100 } });

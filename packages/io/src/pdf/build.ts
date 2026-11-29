@@ -11,6 +11,7 @@ import {
   invert,
   isGlyphPath,
   multiply,
+  normalizeParagraphs,
   spansFromStyles,
   textAppearanceBasis,
   keyBetween,
@@ -70,7 +71,7 @@ import {
   type PdfTextItem,
   type PdfTextStyleRun,
 } from './ir';
-import { cleanText, groupLines, plainHanzi, type TextBlock } from './paragraphs';
+import { cleanText, groupLines, listParagraphs, plainHanzi, shapeMarker, type TextBlock } from './paragraphs';
 import { encodePng } from './png';
 
 /**
@@ -340,6 +341,8 @@ export class PdfDocumentBuilder {
   private readonly fonts: FontChoices;
   /** 按字体分的字形库，键是解析库给字体的标识 */
   private readonly libraries = new Map<string, Library>();
+  /** 当成列表符号的小图形的字形轮廓，同样的图形共用一个（字形库按轮廓去重） */
+  private readonly shapeOutlines = new Map<string, ArrayLike<number>>();
   private readonly gap: number;
   private readonly maxImageSide: number;
   private nextX = 0;
@@ -456,17 +459,38 @@ export class PdfDocumentBuilder {
     };
     // 连续的几行文字先攒起来，一起拼成段落
     let lines: PdfTextItem[] = [];
+    // 当成列表符号的小图形（见 shapeMarker）：没配上对、单独成了一段时还原成图形
+    const shapes = new Map<PdfTextItem, PdfPathItem>();
     const flush = (): void => {
       for (const block of groupLines(lines, this.styleOf)) {
         this.cut = null;
-        take(this.textNode(block, parent), block.lines[0]!.softMask);
+        const shape = block.lines.length === 1 ? shapes.get(block.lines[0]!) : undefined;
+        if (shape) take(this.pathNode(shape.data, shape.fillRule, shape, parent), shape.softMask);
+        else take(this.textNode(block, parent), block.lines[0]!.softMask);
       }
       lines = [];
+      shapes.clear();
     };
-    for (const item of items) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!;
       if (item.kind === 'text' && this.editable(item)) {
         lines.push(item);
         continue;
+      }
+      const next = items[i + 1];
+      if (item.kind === 'path' && next?.kind === 'text' && this.editable(next)) {
+        const marker = shapeMarker(item, next);
+        if (marker) {
+          // 同样的图形共用一个字形轮廓，字形库里只存一份
+          const glyph = marker.glyphs[0]!;
+          const key = Array.from(glyph.outline, (v) => Math.round(v * 1000)).join(',');
+          let outline = this.shapeOutlines.get(key);
+          if (!outline) this.shapeOutlines.set(key, (outline = glyph.outline));
+          marker.glyphs[0] = { ...glyph, outline };
+          shapes.set(marker, item);
+          lines.push(marker);
+          continue;
+        }
       }
       flush();
       this.cut = null;
@@ -765,7 +789,13 @@ export class PdfDocumentBuilder {
     const count = block.lines.length;
     const lineHeight = count > 1 ? Math.min(4, Math.max(0.8, round(block.spacing / size))) : 1.2;
     const width = round(Math.max(block.right - block.left, size * 0.5));
-    const height = round(count > 1 ? block.spacing * (count - 1) + lineHeight * size : lineHeight * size);
+    // 列表项之间多出来的距离是段前距，也算进高度
+    const itemSpace = round(block.itemSpace ?? 0);
+    const items = block.list?.length ?? 0;
+    const height = round(
+      (count > 1 ? block.spacing * (count - 1) + lineHeight * size : lineHeight * size) +
+        itemSpace * Math.max(0, items - 1),
+    );
     const baseline = round(size * ((lineHeight - (ASCENT + DESCENT)) / 2 + ASCENT));
     // 文本框左上角：从第一行基线的起点沿文字方向走到最左边，再往上退一个"顶边到基线"的距离
     const transform: Matrix = [
@@ -798,7 +828,7 @@ export class PdfDocumentBuilder {
 
     const font = first.font;
     const fill = first.fill ?? rgba(0, 0, 0);
-    const plain: TextNode = createNode('text', {
+    let plain: TextNode = createNode('text', {
       parent,
       index: '',
       seq: this.nextSeq('text'),
@@ -815,9 +845,15 @@ export class PdfDocumentBuilder {
         ...(fontItalic(font) ? { italic: true } : {}),
       },
       align: block.align,
-      sizing: count > 1 ? 'fixed' : 'auto',
+      // 每项只有一行的列表和单独一行的字一样按内容定宽：换成我们的字体后稍宽一点也不会折行
+      sizing: count > 1 && items < count ? 'fixed' : 'auto',
       fill: solid(fill),
     });
+    // 列表：每一项一段，符号由列表生成
+    const paragraphs = block.list
+      ? normalizeParagraphs(listParagraphs(block.list, itemSpace), block.list.length, plain)
+      : undefined;
+    if (paragraphs) plain = { ...plain, paragraphs };
     // 和这一段主要样式不同的字（加粗或换色的词、换了字体的字、上标）变成字符级样式
     let node: TextNode = { ...plain, spans: this.characterSpans(plain, block) };
     // 用渐变填的字：换算到文本框里，成为渐变文字
@@ -896,8 +932,10 @@ export class PdfDocumentBuilder {
       glyphs: number[];
       color?: Color;
     }[] = [];
-    for (const line of block.lines) {
-      for (const glyph of line.glyphs) {
+    // 列表符号不是文字的一部分，但改字之前照原样画
+    const sources = [...block.lines.map((line) => line.glyphs), block.markerGlyphs ?? []];
+    for (const glyphs of sources) {
+      for (const glyph of glyphs) {
         const library = this.library(glyph.font);
         let index = library.index.get(glyph.outline);
         if (index === undefined) {

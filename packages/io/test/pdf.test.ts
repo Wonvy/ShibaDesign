@@ -22,7 +22,8 @@ import {
   type PdfImportResult,
 } from '../src';
 import { asEllipse, asRectangle, asRoundedRect, tightBounds, toSubpaths } from '../src/pdf/geometry';
-import { CLOSE, CUBIC, LINE, MOVE, QUAD } from '../src/pdf/ir';
+import { CLOSE, CUBIC, LINE, MOVE, QUAD, type PdfTextItem } from '../src/pdf/ir';
+import { groupLines, listParagraphs } from '../src/pdf/paragraphs';
 import { environment, makePdf, stream, type PageSpec } from './pdf-fixtures';
 
 // ───────────── 工具 ─────────────
@@ -607,6 +608,198 @@ describe('PDF 导入：文字', () => {
     expect(asText(sub.on()[0]).spans).toEqual([{ start: 1, end: 2, style: { script: 'sub' } }]);
     const small = await convert('BT /F1 10 Tf 20 80 Td (big) Tj /F1 6 Tf (small) Tj ET');
     expect(asText(small.on()[0]).spans).toEqual([{ start: 3, end: 8, style: { fontSize: 6 } }]);
+  });
+
+  // 列表：Helvetica 内置编码里 \267 是项目符号（•），宽 0.35 个字
+  it('单独画的项目符号和右边的正文拼成一个列表，符号的字形留在保真外观里', async () => {
+    const line = (x: number, y: number, text: string): string => `1 0 0 1 ${x} ${y} Tm (${text}) Tj `;
+    const result = await convert(
+      'BT /F1 10 Tf ' +
+        line(25, 80, '\\267') +
+        line(45, 80, 'First item') +
+        line(25, 66, '\\267') +
+        line(45, 66, 'Second item that') +
+        line(45, 52, 'wraps around') +
+        line(25, 38, '\\267') +
+        line(45, 38, 'Third') +
+        'ET',
+    );
+    expect(result.on()).toHaveLength(1);
+    const text = asText(result.on()[0]);
+    expect(text.text).toBe('First item\nSecond item that wraps around\nThird');
+    // 正文从 45 开始：文本框的左边退到 25（符号的起点），第一级缩进一档 18，再加 2 的左缩进正好落在 45
+    expect(position(text)[0]).toBe(25);
+    expect(text.paragraphs).toEqual([
+      { list: 'bullet', indent: 2 },
+      { list: 'bullet', indent: 2 },
+      { list: 'bullet', indent: 2 },
+    ]);
+    expect(text).toMatchObject({ sizing: 'fixed', align: 'left' });
+    expect(text.style.lineHeight).toBeCloseTo(1.4, 3);
+    expect(text.size[1]).toBeCloseTo(14 * 3 + 14, 3);
+    // 三个符号 + 正文的字（空格不算）都在外观里
+    expect(glyphCount(text)).toBe(3 + 'FirstitemSeconditemthatwrapsaroundThird'.length);
+    expect(hasLiveAppearance(text)).toBe(true);
+  });
+
+  it('一行开头的符号和编号也拆出来：多级编号、层级按正文的起点分', async () => {
+    // "1." 和正文只隔小半个字，解释时已经接成了一行"1. Alpha"
+    const line = (x: number, y: number, text: string): string => `1 0 0 1 ${x} ${y} Tm (${text}) Tj `;
+    const result = await convert(
+      'BT /F1 10 Tf ' +
+        line(20, 80, '1.') +
+        line(32, 80, 'Alpha') +
+        line(40, 66, 'a.') +
+        line(52, 66, 'Sub item') +
+        line(20, 52, '2.') +
+        line(32, 52, 'Beta') +
+        'ET',
+    );
+    expect(result.on()).toHaveLength(1);
+    const text = asText(result.on()[0]);
+    expect(text.text).toBe('Alpha\nSub item\nBeta');
+    // 第一级正文在 32、第二级在 52：文本框左边在 14，第二级多 2 的左缩进
+    expect(position(text)[0]).toBe(14);
+    expect(text.paragraphs).toEqual([{ list: 'number' }, { list: 'number', level: 1, indent: 2 }, { list: 'number' }]);
+    expect(glyphCount(text)).toBe('1.Alphaa.Subitem2.Beta'.length);
+  });
+
+  it('编号的样式和我们生成的不一样时写死成符号；接不上的编号记下起始编号', async () => {
+    const line = (x: number, y: number, text: string): string => `1 0 0 1 ${x} ${y} Tm (${text}) Tj `;
+    const parens = await convert(
+      'BT /F1 10 Tf ' + line(20, 80, '1\\)') + line(45, 80, 'One') + line(20, 66, '2\\)') + line(45, 66, 'Two') + 'ET',
+    );
+    expect(asText(parens.on()[0]).paragraphs).toEqual([
+      { list: 'bullet', bullet: '1)', indent: 7 },
+      { list: 'bullet', bullet: '2)', indent: 7 },
+    ]);
+    const later = await convert(
+      'BT /F1 10 Tf ' + line(20, 80, '3.') + line(45, 80, 'Three') + line(20, 66, '4.') + line(45, 66, 'Four') + 'ET',
+    );
+    expect(asText(later.on()[0]).paragraphs).toEqual([
+      { list: 'number', listStart: 3, indent: 7 },
+      { list: 'number', indent: 7 },
+    ]);
+  });
+
+  it('破折号这类符号要两项对得齐才算列表；项与项之间多出来的距离成为段前距', async () => {
+    const line = (x: number, y: number, text: string): string => `1 0 0 1 ${x} ${y} Tm (${text}) Tj `;
+    const single = await convert('BT /F1 10 Tf ' + line(20, 80, '-') + line(45, 80, 'Note') + 'ET');
+    expect(single.on().map((n) => asText(n).text)).toEqual(['-', 'Note']);
+    expect(asText(single.on()[1]).paragraphs).toBeUndefined();
+
+    // 一项之内行距 12，项与项之间 18：段前距 6
+    const spaced = await convert(
+      'BT /F1 10 Tf ' +
+        line(20, 90, '-') +
+        line(45, 90, 'First item') +
+        line(45, 78, 'continues') +
+        line(20, 60, '-') +
+        line(45, 60, 'Second') +
+        line(20, 42, '-') +
+        line(45, 42, 'Third') +
+        'ET',
+    );
+    expect(spaced.on()).toHaveLength(1);
+    const text = asText(spaced.on()[0]);
+    expect(text.text).toBe('First item continues\nSecond\nThird');
+    expect(text.paragraphs).toEqual([
+      { list: 'bullet', bullet: '-', indent: 7, spaceBefore: 6 },
+      { list: 'bullet', bullet: '-', indent: 7, spaceBefore: 6 },
+      { list: 'bullet', bullet: '-', indent: 7, spaceBefore: 6 },
+    ]);
+    expect(text.style.lineHeight).toBeCloseTo(1.2, 3);
+    // 四行、两处段前距
+    expect(text.size[1]).toBeCloseTo(12 * 3 + 12 + 6 * 2, 3);
+  });
+
+  it('Word 的符号：私有区码位的圆点、第二级的 o 换成普通的项目符号', () => {
+    const black = { r: 0, g: 0, b: 0, a: 1 };
+    const font = { name: 'Calibri', bold: false, italic: false, serif: false, monospace: false };
+    const item = (text: string, x: number, y: number, length: number): PdfTextItem => ({
+      kind: 'text',
+      text,
+      glyphs: [],
+      fill: black,
+      stroke: null,
+      font,
+      styles: [{ length: text.length, font, size: 11, fill: black }],
+      size: 11,
+      x,
+      y,
+      dirX: 1,
+      dirY: 0,
+      length,
+      vertical: false,
+      blendMode: 'normal',
+      clip: null,
+    });
+    const blocks = groupLines(
+      [
+        item('\uf0b7', 36, 100, 4),
+        item('First', 54, 100, 25),
+        item('o', 54, 113.4, 6),
+        item('Nested', 72, 113.4, 33),
+        item('\uf0b7', 36, 126.8, 4),
+        item('Second', 54, 126.8, 35),
+      ],
+      () => 'sans',
+    );
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.text).toBe('First\nNested\nSecond');
+    expect(blocks[0]!.list!.map((entry) => [entry.marker, entry.level])).toEqual([
+      ['•', 0],
+      ['◦', 1],
+      ['•', 0],
+    ]);
+    // 都是这一级默认的符号，不用写死
+    expect(listParagraphs(blocks[0]!.list!, 0).map((p) => p.bullet)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('网页打印的 PDF 里画出来的项目符号（实心圆、空心圆、实心方块）也认，图形留在保真外观里', async () => {
+    // Chrome 的写法：每项先画一个小图形，再画字；PDF 的 y 向上，基线 80、65、50、35，图形的中心在基线上方 3.5
+    const text = (x: number, y: number, value: string): string => `BT /F1 10 Tf 1 0 0 1 ${x} ${y} Tm (${value}) Tj ET `;
+    const content =
+      `0 g ${circle(28, 83.5, 1.6)} f ` +
+      text(36, 80, 'First') +
+      `0 g ${circle(28, 68.5, 1.6)} f ` +
+      text(36, 65, 'Second') +
+      `0 G 0.6 w ${circle(46, 53.5, 1.6)} S ` +
+      text(54, 50, 'Nested') +
+      `0 g 62.4 36.9 3.2 3.2 re f ` +
+      text(72, 35, 'Deep');
+    const result = await convert(content);
+    expect(result.on().map((n) => n.type)).toEqual(['text']);
+    const node = asText(result.on()[0]);
+    expect(node.text).toBe('First\nSecond\nNested\nDeep');
+    // 都是各级默认的符号（• ◦ ▪），不用写死
+    expect(node.paragraphs!.map((p) => [p!.list, p!.level ?? 0, p!.bullet])).toEqual([
+      ['bullet', 0, undefined],
+      ['bullet', 0, undefined],
+      ['bullet', 1, undefined],
+      ['bullet', 2, undefined],
+    ]);
+    // 四个图形各是一个字形，同样的实心圆共用一个轮廓
+    expect(glyphCount(node)).toBe(4 + 'FirstSecondNestedDeep'.length);
+    const run = node.appearance!.runs.find((r) => {
+      const library = decodeGlyphLibrary(result.assets.find((a) => a.meta.id === r.library)!.bytes)!;
+      return library.text?.includes('•');
+    })!;
+    const library = decodeGlyphLibrary(result.assets.find((a) => a.meta.id === run.library)!.bytes)!;
+    expect(library.text).toEqual(['•', '◦', '▪']);
+    // 只有一项、后面没有别的字时不确定是不是列表：照旧是一个圆和一段字
+    const lone = await convert(`0 g ${circle(28, 83.5, 1.6)} f ` + text(36, 80, 'Online'));
+    expect(lone.on().map((n) => n.type)).toEqual(['ellipse', 'text']);
+    expect(asText(lone.on()[1]).text).toBe('Online');
+  });
+
+  it('列表后面接着的普通段落另起一个文本', async () => {
+    const line = (x: number, y: number, text: string): string => `1 0 0 1 ${x} ${y} Tm (${text}) Tj `;
+    const result = await convert(
+      'BT /F1 10 Tf ' + line(25, 80, '\\267') + line(45, 80, 'Item') + line(20, 66, 'After the list') + 'ET',
+    );
+    expect(result.on().map((n) => asText(n).text)).toEqual(['Item', 'After the list']);
+    expect(asText(result.on()[0]).paragraphs).toEqual([{ list: 'bullet', indent: 2 }]);
   });
 
   it('一行里加粗、换色的词变成字符级样式；原样显示时换色的字单独成组，带着自己的颜色', async () => {

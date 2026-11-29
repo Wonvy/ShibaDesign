@@ -428,6 +428,9 @@ export class TextLayouts {
           textAlign: toSkAlign(ck, paragraphStyle.align),
           strutStyle: strutStyle(paragraphStyle.lineHeight),
           textStyle: this.skTextStyle(base, baseNames, paragraphStyle.lineHeight),
+          // 排版引擎默认把每行的宽度向上取整再判断放不放得下（Flutter 留下来的做法），宽度正好等于一行字长的文本框
+          // （打开 PDF 时文本框的宽度就是最长那一行）会把这一行的最后一个词挤到下一行。按实际宽度判断
+          applyRoundingHack: false,
         }),
         fonts.provider,
       );
