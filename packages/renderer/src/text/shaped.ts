@@ -8,8 +8,10 @@ import {
   type TextNode,
 } from '@shiba/core';
 import type { TextAppearances } from './appearance';
+import { emojiSquare, isColorEmoji, isRegionalIndicator, mergeFlag, type EmojiPlace } from './emoji';
 import type { FontManager, LoadedFace } from './fonts';
-import { placeGlyph, toText, type TextLayout, type TextLayouts } from './layout';
+import { placeGlyph, toLocalPolygon, toText, type TextLayout, type TextLayouts } from './layout';
+import { placeTateChuYoko, tateChuYokoGroups } from './vertical';
 
 /**
  * 把排好版的文字拆成"一段一段的字"，供导出 PDF、SVG 时按字写出：
@@ -24,9 +26,23 @@ export interface DecorationLine {
   y: number;
   thickness: number;
   vertical?: boolean;
+  /** 沿路径时：弯成沿着路径的多边形，x0, y0, x1, y1……（本地坐标）。有它时按它画，上面几项只是排版坐标里的样子 */
+  polygon?: readonly number[];
 }
 
-/** 下划线、删除线占的矩形（本地坐标） */
+/** 下划线、删除线的轮廓（路径数据，见 path-data.ts）：矩形，沿路径时是沿着路径弯的多边形 */
+export function decorationData(line: DecorationLine): number[] {
+  if (line.polygon && line.polygon.length >= 6) {
+    const data = [0, line.polygon[0]!, line.polygon[1]!];
+    for (let i = 2; i + 1 < line.polygon.length; i += 2) data.push(1, line.polygon[i]!, line.polygon[i + 1]!);
+    data.push(4);
+    return data;
+  }
+  const r = decorationRect(line);
+  return [0, r.x, r.y, 1, r.x + r.w, r.y, 1, r.x + r.w, r.y + r.h, 1, r.x, r.y + r.h, 4];
+}
+
+/** 下划线、删除线占的矩形（本地坐标；沿路径时是排版坐标里的样子，画的时候用 decorationData） */
 export function decorationRect(line: DecorationLine): { x: number; y: number; w: number; h: number } {
   const half = line.thickness / 2;
   return line.vertical
@@ -66,8 +82,15 @@ export interface ShapedRun {
   embolden: number;
 }
 
-/** 文字怎么写：按排版结果写字，或者因为认不出字体文件只能画成图片 */
-export type ShapedText = { runs: ShapedRun[] } | 'raster';
+/** 一个画成彩色位图的表情（见 emoji.ts）：它的字形不在 runs 里，导出时把这张 PNG 放在这个位置 */
+export interface ShapedEmoji extends EmojiPlace {
+  png: Uint8Array;
+  /** 它在节点文字里的位置（字符串下标）；列表符号里的表情是那一段的段首 */
+  at: number;
+}
+
+/** 文字怎么写：按排版结果写字（彩色表情另外放图片），或者因为认不出字体文件只能画成图片 */
+export type ShapedText = { runs: ShapedRun[]; emoji: ShapedEmoji[] } | 'raster';
 
 /** 排版引擎模拟斜体时的斜切量，和 Skia 的一致 */
 export const FAKE_ITALIC_SKEW = 0.25;
@@ -108,6 +131,7 @@ export class TextShaper {
    */
   shape(node: TextNode): ShapedText {
     const runs: ShapedRun[] = [];
+    const emoji: ShapedEmoji[] = [];
     const layout = this.layouts.get(node);
     // 竖排、沿路径时每个字要摆到自己的位置上（见 placeGlyph），这里给出这一段里第几行在整个文本里是第几行
     const placed = layout.vertical || layout.placer !== null;
@@ -125,9 +149,12 @@ export class TextShaper {
           null,
           marker.style,
           markerColumns,
+          emoji,
+          () => block.rows[0]?.shift ?? 0,
         );
         if (shaped === 'raster') return 'raster';
         for (const run of shaped) runs.push({ ...run, start: block.start, stop: block.start });
+        for (const item of emoji) if (item.at < 0) item.at = block.start;
       }
       // 空的一段里只有一个零宽空格，没有要写出去的字
       if (block.end === block.start) continue;
@@ -144,11 +171,13 @@ export class TextShaper {
         (pos) => toText(block, pos),
         null,
         columns,
+        emoji,
+        (line) => block.rows[line]?.shift ?? 0,
       );
       if (shaped === 'raster') return 'raster';
       runs.push(...shaped);
     }
-    return { runs };
+    return { runs, emoji };
   }
 
   /**
@@ -167,6 +196,10 @@ export class TextShaper {
     toNode: ((pos: number) => number) | null,
     override: CharacterStyle | null,
     columns: { layout: TextLayout; line: (line: number) => number } | null,
+    /** 彩色表情放到这里（字形从 runs 里拿掉） */
+    emoji: ShapedEmoji[],
+    /** 横排时每一行要往下挪多少（排版引擎把行高取整了，按精确的行位置摆，见 TextBlock.rows） */
+    rowShift: (line: number) => number = () => 0,
   ): ShapedRun[] | 'raster' {
     const { ck, fonts } = this;
     const toUtf16 = utf8Offsets(text);
@@ -174,7 +207,8 @@ export class TextShaper {
     const metrics = paragraph.getLineMetrics();
     for (const [lineIndex, line] of paragraph.getShapedLines().entries()) {
       // 下划线、删除线按排版引擎记的基线画。画字时基线取整到了整数（字的位置里是取整后的），画线时没有取整
-      const lineBaseline = (metrics[lineIndex]?.baseline ?? line.baseline) + dy;
+      const moved = rowShift(lineIndex);
+      const lineBaseline = (metrics[lineIndex]?.baseline ?? line.baseline) + dy + moved;
       for (const run of line.runs) {
         const typeface = run.typeface as Typeface | null;
         const count = run.glyphs.length;
@@ -209,10 +243,57 @@ export class TextShaper {
         }
         typeface?.delete();
         if (!face) return 'raster';
+        /**
+         * 彩色表情从这段字里拿出来（见 emoji.ts）：位置、转角和画布上一样，正方形按单色字形的墨迹算
+         * （用认出来的字体文件查，字形编号和排版用的一样）。剩下的字照常写
+         */
+        const takeEmoji = (
+          glyphs: Uint16Array,
+          positions: Float32Array,
+          angles: Float32Array | undefined,
+          chars: string[],
+          /** 每个字是这段字里原来的第几个字（沿路径时落在路径外的字已经去掉了） */
+          sources: readonly number[] | null,
+        ): { glyphs: Uint16Array; positions: Float32Array; angles: Float32Array | undefined; chars: string[] } => {
+          if (!fonts.colorEmoji || !chars.some((char) => isColorEmoji(char)))
+            return { glyphs, positions, angles, chars };
+          const font = new ck.Font(this.typeface(face), run.size);
+          const placeOf = (i: number) => {
+            const glyph = [glyphs[i]!];
+            return {
+              x: positions[i * 2]!,
+              y: positions[i * 2 + 1]!,
+              angle: angles?.[i] ?? 0,
+              square: emojiSquare(font.getGlyphBounds(glyph), font.getGlyphWidths(glyph)[0] ?? run.size, run.size),
+            };
+          };
+          const keep: number[] = [];
+          for (let i = 0; i < glyphs.length; i++) {
+            // 国旗：两个区域指示符合成一个（见 mergeFlag），和画布上一样
+            const flag = isRegionalIndicator(chars[i]) && isRegionalIndicator(chars[i + 1]);
+            const cluster = flag ? chars[i]! + chars[i + 1]! : chars[i]!;
+            const png = isColorEmoji(cluster) ? fonts.emojiPng(cluster) : null;
+            if (!png) {
+              keep.push(i);
+              continue;
+            }
+            const from = toUtf16.get(run.offsets[sources ? sources[i]! : i]!) ?? 0;
+            const at = flag ? mergeFlag(placeOf(i), placeOf(i + 1)) : placeOf(i);
+            emoji.push({ at: toNode ? toNode(from) : -1, cluster, ...at, png });
+            if (flag) i += 1;
+          }
+          font.delete();
+          return {
+            glyphs: Uint16Array.from(keep.map((i) => glyphs[i]!)),
+            positions: Float32Array.from(keep.flatMap((i) => [positions[i * 2]!, positions[i * 2 + 1]!])),
+            angles: angles ? Float32Array.from(keep.map((i) => angles[i]!)) : undefined,
+            chars: keep.map((i) => chars[i]!),
+          };
+        };
         const positions = Float32Array.from(run.positions.subarray(0, count * 2));
         for (let i = 0; i < count; i++) {
           positions[i * 2] = positions[i * 2]! + dx;
-          positions[i * 2 + 1] = positions[i * 2 + 1]! + dy + shift;
+          positions[i * 2 + 1] = positions[i * 2 + 1]! + dy + moved + shift;
         }
         const end = (run.positions[count * 2] ?? run.positions[Math.max(0, count * 2 - 2)] ?? 0) + dx;
         let glyphs = Uint16Array.from(run.glyphs.subarray(0, count));
@@ -227,20 +308,23 @@ export class TextShaper {
           const keep: number[] = [];
           const placedPositions: number[] = [];
           const placedAngles: number[] = [];
+          // 竖排时两位的数字横着排成一个字（纵中横），和画布上一样
+          const groups = layout.vertical ? tateChuYokoGroups(chars) : null;
+          const advanceAt = (i: number): number => (i + 1 < count ? positions[i * 2 + 2]! : end) - positions[i * 2]!;
+          const center = (layout.lineTops[lineNumber] ?? 0) + (layout.lineHeights[lineNumber] ?? 0) / 2;
           for (let i = 0; i < count; i++) {
             const x = positions[i * 2]!;
-            const advance = (i + 1 < count ? positions[i * 2 + 2]! : end) - x;
-            const place = placeGlyph(
-              layout,
-              lineNumber,
-              x,
-              advance,
-              run.size,
-              chars[i] ?? '',
-              central,
-              shift,
-              lineBaseline,
-            );
+            const advance = advanceAt(i);
+            const group = groups?.get(i);
+            const place = group
+              ? placeTateChuYoko(
+                  positions[group.start * 2]!,
+                  Array.from({ length: group.count }, (_, k) => advanceAt(group.start + k)),
+                  run.size,
+                  center,
+                  shift,
+                )[i - group.start]!
+              : placeGlyph(layout, lineNumber, x, advance, run.size, chars[i] ?? '', central, shift, lineBaseline);
             if (!place) continue;
             keep.push(i);
             placedPositions.push(place.x, place.y);
@@ -262,16 +346,23 @@ export class TextShaper {
               thickness: line.thickness,
               vertical: true,
             }));
-          } else lines = [];
+          } else {
+            // 沿路径：排版坐标里横着的一条弯成沿着路径的多边形，和画布上一样
+            lines = lines.map((line) => ({
+              ...line,
+              polygon: toLocalPolygon(layout, decorationRect(line)).flatMap((p) => [p.x, p.y]),
+            }));
+          }
+          const kept = takeEmoji(glyphs, Float32Array.from(placedPositions), angles, runText, keep);
           runs.push({
             face,
             size: run.size,
-            glyphs,
-            positions: Float32Array.from(placedPositions),
-            angles,
+            glyphs: kept.glyphs,
+            positions: kept.positions,
+            angles: kept.angles,
             ...(endPoint ? { endPoint } : {}),
             end,
-            text: runText,
+            text: kept.chars,
             start: toNode ? toNode(first) : 0,
             stop: toNode ? toNode(last) : 0,
             color: style.color,
@@ -284,13 +375,14 @@ export class TextShaper {
           });
           continue;
         }
+        const kept = takeEmoji(glyphs, positions, undefined, runText, null);
         runs.push({
           face,
           size: run.size,
-          glyphs,
-          positions,
+          glyphs: kept.glyphs,
+          positions: kept.positions,
           end,
-          text: runText,
+          text: kept.chars,
           start: toNode ? toNode(first) : 0,
           stop: toNode ? toNode(last) : 0,
           color: style.color,

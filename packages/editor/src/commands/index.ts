@@ -78,7 +78,7 @@ import {
   moveStyle,
 } from './style';
 import { DEFAULT_REASONS } from './reasons';
-import { placeTextOnPath, releaseTextPath } from './text-path';
+import { flipTextPath, placeTextOnPath, releaseTextPath } from './text-path';
 import { flipSelection, rotateSelection, scaleSelection } from './transform';
 import {
   deleteSelection,
@@ -126,6 +126,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(redo)
     .register(placeTextOnPath)
     .register(releaseTextPath)
+    .register(flipTextPath)
     .register(deleteSelection)
     .register(duplicate)
     .register(selectAll)

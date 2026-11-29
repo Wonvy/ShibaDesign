@@ -37,7 +37,15 @@ export interface ParagraphStyle {
   listStart: number | null;
   /** 项目符号用什么字；null 按层级用默认的（• ◦ ▪） */
   bullet: string | null;
+  /**
+   * 列表项折行后续行从哪里接着排：text 和正文对齐（默认）；marker 退回到符号的位置（"A. 正文……"的条款，
+   * 第一行是符号加正文，其余几行从符号底下开始）
+   */
+  listWrap: ListWrap;
 }
+
+export const LIST_WRAPS = ['text', 'marker'] as const;
+export type ListWrap = (typeof LIST_WRAPS)[number];
 
 export type ParagraphOverride = Partial<ParagraphStyle>;
 type Key = keyof ParagraphStyle;
@@ -57,6 +65,7 @@ export const PARAGRAPH_KEYS: readonly Key[] = [
   'level',
   'listStart',
   'bullet',
+  'listWrap',
 ];
 
 /** 编号最大从几开始 */
@@ -84,6 +93,7 @@ export function defaultParagraphStyle(node: Defaults): ParagraphStyle {
     level: 0,
     listStart: null,
     bullet: null,
+    listWrap: 'text',
   };
 }
 
@@ -249,6 +259,8 @@ function cleanValue(key: Key, value: unknown): unknown {
       return value === null ? null : clampStart(value as number);
     case 'bullet':
       return cleanBullet(value as string | null);
+    case 'listWrap':
+      return value === 'marker' ? 'marker' : 'text';
     case 'firstLine':
       // 负的是悬挂缩进：第一行往左伸出去，见渲染器的排版
       return typeof value === 'number' && Number.isFinite(value) ? Math.min(10_000, Math.max(-10_000, value)) : 0;
@@ -383,6 +395,10 @@ export function paragraphGeometry(
 ): { left: number; right: number; firstLine: number; markerRight: number | null } {
   const right = style.indentRight;
   if (!style.list) return { left: style.indent, right, firstLine: style.firstLine, markerRight: null };
-  const left = style.indent + (style.level + 1) * LIST_STEP_EM * em;
+  const step = LIST_STEP_EM * em;
+  const left = style.indent + (style.level + 1) * step;
+  // 续行退回到符号的位置：整段往左让出一档，第一行再缩进一档（第一行的正文、符号都和平常一样）
+  if (style.listWrap === 'marker')
+    return { left: left - step, right, firstLine: step, markerRight: left - LIST_GAP_EM * em };
   return { left, right, firstLine: 0, markerRight: left - LIST_GAP_EM * em };
 }

@@ -907,6 +907,7 @@ export function registerBuiltinMenus(): void {
     }),
     cmd('text.onPath'),
     cmd('text.releasePath'),
+    cmd('text.flipPath'),
     'separator',
     cmd('text.outline'),
   ]);

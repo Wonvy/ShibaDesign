@@ -17,6 +17,7 @@ import {
   type ImageFill,
   type Matrix,
   type Subpath,
+  type TextPath,
   type NodeId,
   type Point,
   type Rect,
@@ -49,6 +50,7 @@ import {
 import { hitSpacingHandle, setHoveredSpacingHandle, spacingDeltas, type SelectionSpacing } from '../spacing-handles';
 import { drawPill, formatNumber } from '../overlay-guides';
 import { hitPolygonHandle, innerRatioAt, sidesFromDrag, type PolygonHandle } from '../polygon-handles';
+import { hitTextPathHandle, textPathFromDrag, type TextPathHandle } from '../text-path-handles';
 import { snapMove, snapPoint, snapSize, snapValue, type GuideLine, type SnapTargets, type SpacingMark } from '../snap';
 import type { PointerInfo } from '../types';
 import type { Editor, LayoutDragPreview } from '../editor';
@@ -249,6 +251,8 @@ type Drag =
     }
   // 拖多边形、星形的边数或内径控件，见 polygon-handles.ts
   | { kind: 'polygon'; handle: PolygonHandle; start: Point; sides: number; key: string }
+  // 拖沿路径排列的文字的起点控件，见 text-path-handles.ts
+  | { kind: 'textPath'; handle: TextPathHandle; original: TextPath; key: string }
   // 拖动作路径上的锚点或控制柄
   | {
       kind: 'motion';
@@ -492,6 +496,17 @@ export function createSelectTool(): Tool {
         drag = { kind: 'link', id: linked.id, from: linkHandle(editor)!.at, to: at, target: null, moved: false };
         return;
       }
+      // 沿路径排列的文字的起点控件
+      const textPath = hitTextPathHandle(editor, e.x, e.y);
+      if (textPath?.node.onPath) {
+        drag = {
+          kind: 'textPath',
+          handle: textPath,
+          original: textPath.node.onPath,
+          key: editor.newMergeKey('text-path'),
+        };
+        return;
+      }
       // 多边形、星形的边数和内径控件
       const polygon = hitPolygonHandle(editor, e.x, e.y);
       if (polygon) {
@@ -634,6 +649,11 @@ export function createSelectTool(): Tool {
         setHoveredSpacingHandle(editor, row !== null);
         if (row) {
           editor.setCursor(row.axis === 'x' ? 'ew-resize' : 'ns-resize');
+          editor.setHover(null);
+          return;
+        }
+        if (hitTextPathHandle(editor, e.x, e.y)) {
+          editor.setCursor('move');
           editor.setHover(null);
           return;
         }
@@ -887,6 +907,13 @@ export function createSelectTool(): Tool {
         const node = store.get(drag.id);
         drag.target = node ? linkTargetAt(editor, e.world, node) : null;
         editor.requestRender();
+        return;
+      }
+
+      if (drag.kind === 'textPath') {
+        const { handle, key } = drag;
+        const onPath = textPathFromDrag(editor, handle, drag.original, e.world);
+        if (onPath) store.transact('text path start', (tx) => tx.update(handle.node.id, { onPath }), { mergeKey: key });
         return;
       }
 

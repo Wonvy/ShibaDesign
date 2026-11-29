@@ -60,7 +60,14 @@ import { toPathData } from './path-data';
 import type { PdfExportContext } from './pdf';
 import type { LoadedFace } from './text/fonts';
 import { appendRunGlyphs } from './text/outline';
-import { TextShaper, decorationRect, type ShapedRun, type ShapedText } from './text/shaped';
+import {
+  TextShaper,
+  decorationData,
+  decorationRect,
+  type ShapedEmoji,
+  type ShapedRun,
+  type ShapedText,
+} from './text/shaped';
 
 /**
  * 把画板导出成 SVG，每个画板一个文件。和导出 PDF 一样是遍历节点树，只是写的是 SVG 元素：
@@ -1034,20 +1041,54 @@ class SvgExporter {
     // 下划线和删除线画在字的上面，和排版引擎一样
     for (const run of runs) {
       if (!run.color) continue;
-      for (const line of run.lines.map(decorationRect)) {
-        out.push(
-          svgEl('rect', {
-            x: line.x,
-            y: line.y,
-            width: line.w,
-            height: line.h,
-            fill: svgColor(run.color),
-            'fill-opacity': svgOpacity(run.color.a),
-          }),
-        );
+      for (const decoration of run.lines) {
+        const fill = { fill: svgColor(run.color), 'fill-opacity': svgOpacity(run.color.a) };
+        // 沿路径时是沿着路径弯的多边形
+        if (decoration.polygon) {
+          out.push(svgEl('path', { d: svgPath(decorationData(decoration)), ...fill }));
+          continue;
+        }
+        const line = decorationRect(decoration);
+        out.push(svgEl('rect', { x: line.x, y: line.y, width: line.w, height: line.h, ...fill }));
       }
     }
+    // 彩色表情：放成图片（同一个表情的 PNG 只在 <defs> 里放一份），位置、转角和画布上一样
+    for (const item of shaped.emoji) {
+      if (range && (item.at < range.start || item.at >= range.end)) continue;
+      out.push(this.emojiImage(item));
+    }
     return out;
+  }
+
+  /** 一个彩色表情：<defs> 里的图片缩放、转到那个字的位置上 */
+  private emojiImage(item: ShapedEmoji): SvgElement {
+    const key = `emoji:${item.cluster}`;
+    let id = this.imageIds.get(key);
+    const size = 1000;
+    if (!id) {
+      id = this.id('i');
+      this.imageIds.set(key, id);
+      this.defs.push(
+        svgEl('image', {
+          id,
+          width: size,
+          height: size,
+          preserveAspectRatio: 'none',
+          'xlink:href': dataUrl('image/png', item.png),
+        }),
+      );
+    }
+    const cos = Math.cos(item.angle);
+    const sin = Math.sin(item.angle);
+    const { x, y, side } = item.square;
+    const k = side / size;
+    // 先缩放、挪到字形坐标里的正方形，再转到那个字的原点和角度上
+    const matrix = [cos * k, sin * k, -sin * k, cos * k, item.x + cos * x - sin * y, item.y + sin * x + cos * y];
+    return svgEl('use', {
+      'xlink:href': `#${id}`,
+      transform: `matrix(${matrix.map(svgNumber).join(' ')})`,
+      'aria-label': item.cluster,
+    });
   }
 
   /**

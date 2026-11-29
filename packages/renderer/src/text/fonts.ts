@@ -1,4 +1,5 @@
 import type { CanvasKit, TypefaceFontProvider } from 'canvaskit-wasm';
+import type { ColorEmojiSource } from './emoji';
 
 /**
  * 字体管理：登记可用的字体，按需加载，告诉排版引擎一段文字该用哪些字体文件。
@@ -98,6 +99,9 @@ export class FontManager {
   private _epoch = 0;
 
   private fallbacks: string[] = [];
+  private emojiSource: ColorEmojiSource | null = null;
+  /** 问过的彩色表情（画不出的是 null） */
+  private emojiPngs = new Map<string, Uint8Array | null>();
 
   constructor(private readonly ck: CanvasKit) {
     this.provider = ck.TypefaceFontProvider.Make();
@@ -158,6 +162,37 @@ export class FontManager {
    */
   setFallbacks(names: readonly string[]): void {
     this.fallbacks = [...names];
+  }
+
+  /**
+   * 彩色表情的位图从哪来（见 emoji.ts）。设了以后表情画成彩色的位图（排版不变，还按单色的 Noto Emoji 排），
+   * null 表示照旧画单色的字形。换了以后排版结果的缓存作废，重画一遍
+   */
+  setColorEmoji(source: ColorEmojiSource | null): void {
+    this.emojiSource = source;
+    this.emojiPngs.clear();
+    this._epoch += 1;
+    this.notify();
+  }
+
+  /** 有没有彩色表情 */
+  get colorEmoji(): boolean {
+    return this.emojiSource !== null;
+  }
+
+  /** 一个表情的彩色位图（PNG），画不出来或者没设彩色表情时 null */
+  emojiPng(cluster: string): Uint8Array | null {
+    if (!this.emojiSource) return null;
+    let png = this.emojiPngs.get(cluster);
+    if (png === undefined) {
+      try {
+        png = this.emojiSource.png(cluster);
+      } catch {
+        png = null;
+      }
+      this.emojiPngs.set(cluster, png);
+    }
+    return png;
   }
 
   /** 一串家族接上后备字体（已经在里面的不重复） */

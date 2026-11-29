@@ -22,6 +22,7 @@ import {
   TextLayouts,
   createTextNodeType,
   TextAppearances,
+  drawTextLayout,
   ensureTextFonts,
   loadCanvasKit,
   parseUnicodeRange,
@@ -835,6 +836,189 @@ describe('后备字体（符号、表情）', () => {
   });
 });
 
+describe('彩色表情', () => {
+  /** 假的彩色表情来源用的图：一张纯红的正方形 */
+  function redSquare(): Uint8Array {
+    const surface = ck.MakeSurface(16, 16)!;
+    surface.getCanvas().clear(ck.Color(255, 0, 0, 1));
+    const image = surface.makeImageSnapshot();
+    const png = image.encodeToBytes()!;
+    image.delete();
+    surface.delete();
+    return png;
+  }
+
+  async function emojiEnv(text: string, patch: Partial<TextNode> = {}, color = true) {
+    const env = setup();
+    env.fonts.addFamily({
+      name: 'Noto Emoji',
+      faces: fontsourceFaces('@fontsource/noto-emoji', 'noto-emoji', env.loaded),
+    });
+    env.fonts.setFallbacks(['Noto Emoji']);
+    const asked: string[] = [];
+    const png = redSquare();
+    if (color) {
+      env.fonts.setColorEmoji({
+        png: (cluster) => {
+          asked.push(cluster);
+          return png;
+        },
+      });
+    }
+    await env.fonts.ensure(FAMILIES, text, 400);
+    const node = addText(env.store, text, patch);
+    return { ...env, node: env.store.get(node.id) as TextNode, asked, png };
+  }
+
+  /** 画出来，数一数红的、深色的像素，以及某一点的颜色 */
+  function paint(layout: ReturnType<TextLayouts['get']>, at: { x: number; y: number }, dx = 0) {
+    const surface = ck.MakeSurface(400, 120)!;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.WHITE);
+    canvas.translate(dx, 10);
+    drawTextLayout(canvas, layout);
+    const image = surface.makeImageSnapshot();
+    const pixels = image.readPixels(0, 0, {
+      width: 400,
+      height: 120,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    }) as Uint8Array;
+    image.delete();
+    surface.delete();
+    let red = 0;
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i]! > 200 && pixels[i + 1]! < 60) red += 1;
+    const k = (Math.round(at.y + 10) * 400 + Math.round(at.x + dx)) * 4;
+    return { red, center: [pixels[k]!, pixels[k + 1]!, pixels[k + 2]!] };
+  }
+
+  it('表情的单色字形换成位图，摆在单色字形墨迹的位置、一样大；★ 这类默认按文字显示的不换', async () => {
+    const env = await emojiEnv('A😀★B');
+    const layout = env.layouts.get(env.node);
+    expect(layout.straight).toBe(true);
+    expect(layout.emoji.map((e) => e.cluster)).toEqual(['😀']);
+    expect(env.asked).toEqual(['😀']);
+    const [emoji] = layout.emoji;
+    // 和单色字形一样大：边长接近一个字号（40）
+    expect(emoji!.square.side).toBeGreaterThan(30);
+    expect(emoji!.square.side).toBeLessThan(50);
+    // 在 A 后面、★ 前面；中心在基线上方
+    const middle = emoji!.x + emoji!.square.x + emoji!.square.side / 2;
+    expect(middle).toBeGreaterThan(env.layouts.caretRect(env.node, 1).x);
+    expect(middle).toBeLessThan(env.layouts.caretRect(env.node, 3).x);
+    const centerY = emoji!.y + emoji!.square.y + emoji!.square.side / 2;
+    expect(centerY).toBeLessThan(emoji!.y);
+    // 画出来：正方形是红的，红的面积就是这个正方形
+    const drawn = paint(layout, { x: middle, y: centerY });
+    expect(drawn.center).toEqual([255, 0, 0]);
+    expect(drawn.red).toBeGreaterThan(emoji!.square.side ** 2 * 0.9);
+    expect(drawn.red).toBeLessThan((emoji!.square.side + 2) ** 2);
+
+    // 没设彩色表情时照旧画单色的字形，排版一样
+    const mono = await emojiEnv('A😀★B', {}, false);
+    const monoLayout = mono.layouts.get(mono.node);
+    expect(monoLayout.emoji).toEqual([]);
+    expect(monoLayout.straight).toBe(false);
+    expect(mono.layouts.caretRect(mono.node, 3)).toEqual(env.layouts.caretRect(env.node, 3));
+    expect(paint(monoLayout, { x: middle, y: centerY }).red).toBe(0);
+  });
+
+  it('国旗：两个区域指示符合成一面旗，画在两个字的正中', async () => {
+    const env = await emojiEnv('A🇨🇳B');
+    const layout = env.layouts.get(env.node);
+    expect(layout.emoji.map((e) => e.cluster)).toEqual(['🇨🇳']);
+    expect(env.asked).toEqual(['🇨🇳']);
+    const [flag] = layout.emoji;
+    // 正中在两个字（🇨 从 1 到 3，🇳 从 3 到 5）的中间：A 后面那个位置和 B 前面那个位置之间的正中附近
+    const left = env.layouts.caretRect(env.node, 1).x;
+    const right = env.layouts.caretRect(env.node, 5).x;
+    // 国旗是一个字：光标只停在它前后，旗后面的位置照常
+    expect(right).toBeGreaterThan(left + 40);
+    expect(flag!.x).toBeCloseTo((left + right) / 2, 0);
+    // 旗和两个带框字母一样高，不比两个字加起来宽
+    expect(flag!.square.side).toBeLessThan(right - left);
+    const shaper = new TextShaper(ck, env.layouts, env.fonts, env.appearances);
+    const shaped = shaper.shape(env.node);
+    if (shaped === 'raster') throw new Error('raster');
+    expect(shaped.emoji.map((e) => e.cluster)).toEqual(['🇨🇳']);
+    expect(shaped.emoji[0]!.x).toBeCloseTo(flag!.x, 3);
+    expect(shaped.runs.flatMap((run) => run.text).join('')).toBe('AB');
+    shaper.dispose();
+  });
+
+  it('导出用的字：表情从字里拿出来，单独给出位置和 PNG；竖排时表情立着', async () => {
+    const env = await emojiEnv('A😀B');
+    const shaper = new TextShaper(ck, env.layouts, env.fonts, env.appearances);
+    const shaped = shaper.shape(env.node);
+    if (shaped === 'raster') throw new Error('raster');
+    expect(shaped.runs.flatMap((run) => run.text).join('')).toBe('AB');
+    expect(shaped.emoji).toHaveLength(1);
+    const [emoji] = shaped.emoji;
+    const [onCanvas] = env.layouts.get(env.node).emoji;
+    expect(emoji!.at).toBe(1);
+    expect(emoji!.png).toBe(env.png);
+    expect(emoji!.x).toBeCloseTo(onCanvas!.x, 3);
+    expect(emoji!.y).toBeCloseTo(onCanvas!.y, 3);
+    expect(emoji!.square.side).toBeCloseTo(onCanvas!.square.side, 3);
+    shaper.dispose();
+
+    const vertical = await emojiEnv('中😀文', { vertical: true });
+    const layout = vertical.layouts.get(vertical.node);
+    expect(layout.emoji).toHaveLength(1);
+    expect(layout.emoji[0]!.angle).toBe(0);
+    // 竖排的一列在原点左边：表情的中心在列的中线上（列宽 40 × 1.4 = 56，中线在 −28）
+    const middle = layout.emoji[0]!.x + layout.emoji[0]!.square.x + layout.emoji[0]!.square.side / 2;
+    expect(middle).toBeCloseTo(-28, 0);
+  });
+});
+
+describe('自己摆字时模拟的斜体、粗体', () => {
+  /** 画出来，返回每个像素深不深 */
+  function ink(layout: ReturnType<TextLayouts['get']>, dx: number): Uint8Array {
+    const surface = ck.MakeSurface(200, 200)!;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.WHITE);
+    canvas.translate(dx, 10);
+    drawTextLayout(canvas, layout);
+    const image = surface.makeImageSnapshot();
+    const pixels = image.readPixels(0, 0, {
+      width: 200,
+      height: 200,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    }) as Uint8Array;
+    image.delete();
+    surface.delete();
+    return Uint8Array.from({ length: 200 * 200 }, (_, i) => (pixels[i * 4]! < 128 ? 1 : 0));
+  }
+  const differ = (a: Uint8Array, b: Uint8Array): number => a.reduce((n, v, i) => n + (v !== b[i] ? 1 : 0), 0);
+  const count = (a: Uint8Array): number => a.reduce((n, v) => n + v, 0);
+
+  it('中文字体没有斜体、粗体文件：竖排时也斜切、描粗，和横排时排版引擎画的一样', async () => {
+    const env = setup();
+    const style = {
+      fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+      fontSize: 40,
+      fontWeight: 400,
+      lineHeight: 1.4,
+      letterSpacing: 0,
+    };
+    await env.fonts.ensure(FAMILIES, '中文', 400);
+    await env.fonts.ensure(FAMILIES, '中文', 700);
+    const upright = env.layouts.get(addText(env.store, '中文', { vertical: true, style }));
+    const italic = env.layouts.get(addText(env.store, '中文', { vertical: true, style: { ...style, italic: true } }));
+    const bold = env.layouts.get(addText(env.store, '中文', { vertical: true, style: { ...style, fontWeight: 800 } }));
+    const plain = ink(upright, 100);
+    // 斜切过：有相当一部分像素不一样，深的像素差不多一样多
+    expect(differ(ink(italic, 100), plain)).toBeGreaterThan(count(plain) * 0.3);
+    expect(count(ink(italic, 100))).toBeCloseTo(count(plain), -2);
+    // 描粗过：深的像素多了
+    expect(count(ink(bold, 100))).toBeGreaterThan(count(plain) * 1.1);
+  });
+});
+
 describe('竖排', () => {
   const POEM = '春眠不觉晓处处闻啼鸟';
   const style = {
@@ -904,6 +1088,38 @@ describe('竖排', () => {
     expect(wen.positions[1]! - zhong.positions[1]!).toBeCloseTo(40, 1);
     // 第一个汉字的格子从 A、B 后面开始，原点在格子中心往下 0.38 个字
     expect(zhong.positions[1]).toBeCloseTo(latin.end + 20 + 0.38 * 40, 1);
+    shaper.dispose();
+  });
+
+  it('纵中横：两位数立着并排，整组居中在列的中线上；三位数照旧横过来', async () => {
+    // 用两个一样的数字：Inter 的数字默认不等宽，一样的字才好算整组的中心
+    const env = await vertical('11月345');
+    const shaper = new TextShaper(ck, env.layouts, env.fonts, env.appearances);
+    const shaped = shaper.shape(env.node);
+    if (shaped === 'raster') throw new Error('raster');
+    const glyphs = shaped.runs.flatMap((run) =>
+      run.text.map((char, i) => ({
+        char,
+        x: run.positions[i * 2]!,
+        y: run.positions[i * 2 + 1]!,
+        angle: run.angles?.[i] ?? 0,
+      })),
+    );
+    const [one, two] = glyphs;
+    expect(one!.char).toBe('1');
+    expect(two!.char).toBe('1');
+    expect([one!.angle, two!.angle]).toEqual([0, 0]);
+    // 并排：同一条基线，第二个字在第一个右边
+    expect(two!.y).toBeCloseTo(one!.y, 3);
+    expect(two!.x).toBeGreaterThan(one!.x);
+    // 整组的中心在列的中线（x = −30）上
+    const width = two!.x - one!.x;
+    expect(one!.x + width).toBeCloseTo(-30, 0);
+    // 三位数不并排：还是转 90 度
+    const rest = glyphs.filter((g) => '345'.includes(g.char));
+    expect(rest.every((g) => Math.abs(g.angle - Math.PI / 2) < 1e-6)).toBe(true);
+    // 画布上的画法和导出一致：placedRuns 里字形块不为空
+    expect(env.layouts.get(env.node).placedRuns.some((run) => run.blob)).toBe(true);
     shaper.dispose();
   });
 });
@@ -978,5 +1194,86 @@ describe('沿路径排列', () => {
     // 点在第三个字（v）的右半边上：光标在它后面
     const [a] = moved.layouts.caretShape(moved.node, 3);
     expect(moved.layouts.offsetAt(moved.node, a.x - 1, 45)).toBe(3);
+  });
+});
+
+describe('行高按精确的值摆（不取整）', () => {
+  it('12 号字 1.125 倍：每行 13.5，8 行一共 108（排版引擎取整成 14 时是 112）；光标、点击、选区、导出的字都按精确的行', async () => {
+    const { store, fonts, layouts, appearances } = setup();
+    const lines = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+    const node = addText(store, lines.join('\n'), {
+      style: {
+        fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+        fontSize: 12,
+        fontWeight: 400,
+        lineHeight: 1.125,
+        letterSpacing: 0,
+      },
+    });
+    await fonts.ensure(FAMILIES, node.text, 400);
+    const layout = layouts.get(store.require(node.id) as TextNode);
+    expect(layout.straight).toBe(true);
+    expect(layout.height).toBeCloseTo(108, 6);
+    expect(layout.lineTops.map((y) => Math.round(y * 10) / 10)).toEqual([0, 13.5, 27, 40.5, 54, 67.5, 81, 94.5]);
+    // 相邻两行的基线差 13.5
+    const baselines = layout.lines.map((line) => line.baseline);
+    for (let i = 1; i < baselines.length; i++) expect(baselines[i]! - baselines[i - 1]!).toBeCloseTo(13.5, 6);
+    const current = store.require(node.id) as TextNode;
+    // 第 6 行（"six"）的开头：光标在精确的位置；点它的中间回到这一行
+    const six = current.text.indexOf('six');
+    const caret = layouts.caretRect(current, six);
+    expect(caret.y).toBeCloseTo(67.5, 6);
+    expect(caret.h).toBeCloseTo(13.5, 6);
+    expect(layouts.offsetAt(current, 1, 67.5 + 6)).toBe(six);
+    // 选中整行：矩形在精确的行里
+    const rects = layouts.selectionRects(current, six, six + 3);
+    expect(rects[0]!.y).toBeCloseTo(67.5, 6);
+    expect(rects[0]!.h).toBeCloseTo(13.5, 6);
+    // 往下一行
+    expect(layouts.verticalMove(current, six, 1, caret.x)).toBe(current.text.indexOf('seven'));
+    // 导出（PDF、SVG、转轮廓）用的字的基线也按精确的行
+    const shaper = new TextShaper(ck, layouts, fonts, appearances);
+    const shaped = shaper.shape(current);
+    if (shaped === 'raster') throw new Error('raster');
+    const ys = shaped.runs.map((run) => run.positions[1]!);
+    for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeCloseTo(13.5, 1);
+    shaper.dispose();
+  });
+
+  it('行高乘字号是整数时照旧用排版引擎画（不用自己摆）', async () => {
+    const { store, fonts, layouts } = setup();
+    const node = addText(store, 'a\nb');
+    await fonts.ensure(FAMILIES, node.text, 400);
+    const layout = layouts.get(store.require(node.id) as TextNode);
+    // 40 × 1.4 = 56
+    expect(layout.straight).toBe(false);
+    expect(layout.height).toBeCloseTo(112, 6);
+  });
+});
+
+describe('列表项的续行退回到符号的位置', () => {
+  it('第一行的正文和平常一样，第二行从符号那一档开始；符号的位置不变', async () => {
+    const { store, fonts, layouts } = setup();
+    const text = 'Clause text that is long enough to wrap onto a second line in this box';
+    const normal = addText(store, text, { sizing: 'fixed', size: [400, 0], paragraphs: [{ list: 'number' }] });
+    const wrap = addText(store, text, {
+      sizing: 'fixed',
+      size: [400, 0],
+      paragraphs: [{ list: 'number', listWrap: 'marker' }],
+    });
+    await fonts.ensure(FAMILIES, text + '1.', 400);
+    const a = layouts.get(store.require(normal.id) as TextNode);
+    const b = layouts.get(store.require(wrap.id) as TextNode);
+    expect(a.lines.length).toBeGreaterThan(1);
+    // 第一行正文的起点一样
+    expect(layouts.caretRect(store.require(wrap.id) as TextNode, 0).x).toBeCloseTo(
+      layouts.caretRect(store.require(normal.id) as TextNode, 0).x,
+      3,
+    );
+    // 第二行往左一档（40 号字一档 72）
+    const second = (layout: typeof a) => layout.lines[1]!.left;
+    expect(second(a) - second(b)).toBeCloseTo(1.8 * 40, 0);
+    // 符号在同一个地方
+    expect(b.blocks[0]!.marker!.x).toBeCloseTo(a.blocks[0]!.marker!.x, 3);
   });
 });

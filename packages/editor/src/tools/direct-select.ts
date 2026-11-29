@@ -8,7 +8,6 @@ import {
   worldTransform,
   type AlignMode,
   type NodeId,
-  type PathNode,
   type Point,
   type SceneNode,
   type Subpath,
@@ -60,9 +59,11 @@ type Drag =
 
 type HandleHit = { kind: 'anchor'; key: string } | { kind: 'handle'; key: string; which: 'in' | 'out' };
 
-/** 能改锚点的对象：钢笔路径；矩形、椭圆这类形状拖锚点时先转成路径 */
+/** 能改锚点的对象：钢笔路径；矩形、椭圆这类形状拖锚点时先转成路径；沿路径排列的文字改的是它沿着的路径 */
 function editable(node: SceneNode | undefined): node is SceneNode {
-  return !!node && !node.locked && hasShapeStyle(node) && node.type !== 'boolean';
+  if (!node || node.locked) return false;
+  if (node.type === 'text' && node.onPath) return true;
+  return hasShapeStyle(node) && node.type !== 'boolean';
 }
 
 /**
@@ -92,9 +93,10 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
     return anchorCornerTarget(editor, n, picked);
   };
 
-  /** 这个对象的锚点（本地坐标）：钢笔路径就是它的；别的形状按轮廓换算一份预览 */
+  /** 这个对象的锚点（本地坐标）：钢笔路径就是它的；沿路径排列的文字是它沿着的路径；别的形状按轮廓换算一份预览 */
   const anchorsOf = (editor: Editor, n: SceneNode): readonly Subpath[] => {
     if (n.type === 'path') return n.subpaths;
+    if (n.type === 'text' && n.onPath) return n.onPath.subpaths;
     const geometry = pathGeometry(editor.ck, editor.geometry.outlineOf(n));
     if (!geometry) return [];
     const { box } = geometry;
@@ -155,17 +157,19 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
   /** 这一次改锚点之前把矩形、椭圆转成了路径：转换和改锚点合成一步撤销（store 的一组），改完时结束这一组 */
   let grouped: string | null = null;
 
-  const ensurePath = (editor: Editor): PathNode | null => {
+  const ensurePath = (editor: Editor): { node: SceneNode; subpaths: readonly Subpath[] } | null => {
     const n = node(editor);
     if (!n) return null;
-    if (n.type === 'path') return n;
+    if (n.type === 'path') return { node: n, subpaths: n.subpaths };
+    // 沿路径排列的文字：直接改它沿着的路径，文字跟着重排
+    if (n.type === 'text' && n.onPath) return { node: n, subpaths: n.onPath.subpaths };
     editor.select([n.id]);
     grouped = editor.store.beginGroup();
     editor.commands.run('path.flatten');
     const converted = editor.store.get(n.id);
     // 画布底部提示一下：矩形、椭圆已经变成了路径（不再有矩形的圆角、尺寸这些属性）
     if (converted?.type === 'path') editor.notice('convertedToPath');
-    return converted?.type === 'path' ? converted : null;
+    return converted?.type === 'path' ? { node: converted, subpaths: converted.subpaths } : null;
   };
 
   /** 结束"转成路径 + 改锚点"这一组 */
@@ -177,14 +181,26 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
   };
 
   const write = (editor: Editor, subpaths: readonly Subpath[], key: string): void => {
-    if (!target) return;
-    editor.store.transact('edit anchors', (tx) => tx.update(target!, { subpaths }), { mergeKey: key });
+    const n = node(editor);
+    if (!n) return;
+    editor.store.transact(
+      'edit anchors',
+      (tx) => {
+        if (n.type === 'text' && n.onPath) tx.update(n.id, { onPath: { ...n.onPath, subpaths } });
+        else tx.update(n.id, { subpaths });
+      },
+      { mergeKey: key },
+    );
   };
 
   /** 松手时把节点的外框重新对齐到路径的范围（同一步撤销） */
   const finish = (editor: Editor, key: string): void => {
     const n = node(editor);
-    if (n?.type !== 'path') return;
+    if (n?.type !== 'path') {
+      // 文字沿着的路径不用对齐外框（文本框由排好的字和路径算出来）
+      editor.store.sealHistory();
+      return;
+    }
     const normalized = normalizePath(editor, n, n.subpaths);
     editor.store.transact('edit anchors', (tx) => tx.update(n.id, normalized), { mergeKey: key });
     editor.store.sealHistory();
@@ -211,6 +227,8 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
     const path = ensurePath(editor);
     if (!path) return;
     const result = change(path.subpaths);
+    // 文字沿着的路径不能删光（要取消沿路径排列用文本面板里的按钮）
+    if (result.subpaths.length === 0 && path.node.type === 'text') return;
     picked = new Set(result.picked ?? []);
     if (result.subpaths.length === 0) {
       editor.commands.run('edit.delete');
@@ -437,7 +455,7 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
           drag = null;
           return;
         }
-        const start = toLocal(editor, path, drag.start);
+        const start = toLocal(editor, path.node, drag.start);
         if (!start) return;
         drag = { kind: 'anchors', start, original: path.subpaths, key: editor.newMergeKey('anchors') };
       }

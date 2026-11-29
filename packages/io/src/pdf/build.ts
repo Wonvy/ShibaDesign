@@ -487,6 +487,13 @@ export class PdfDocumentBuilder {
         lines.push(item);
         continue;
       }
+      // 竖排的一列：单独成一个竖排的文本节点
+      if (item.kind === 'text' && this.verticalEditable(item)) {
+        flush();
+        this.cut = null;
+        take(this.verticalTextNode(item, parent), item.softMask);
+        continue;
+      }
       const next = items[i + 1];
       if (item.kind === 'path' && next?.kind === 'text' && this.editable(next)) {
         const marker = shapeMarker(item, next);
@@ -779,6 +786,86 @@ export class PdfDocumentBuilder {
   /** 能变成可编辑文本的行：横排或者斜着排，只有填充 */
   private editable(item: PdfTextItem): boolean {
     return !item.vertical && item.fill !== null && item.stroke === null;
+  }
+
+  /** 能变成可编辑竖排文本的一列：从上往下排（没转过角度），只有填充 */
+  private verticalEditable(item: PdfTextItem): boolean {
+    return (
+      item.vertical &&
+      item.fill !== null &&
+      item.stroke === null &&
+      Math.abs(item.dirX) < 1e-3 &&
+      item.dirY > 0.999 &&
+      item.text.trim().length > 0
+    );
+  }
+
+  /**
+   * 竖排的一列 → 竖排的文本节点（见 core 的 TextNode.vertical）。PDF 竖排时每个字的原点在字框顶边的正中，
+   * 一列从上往下排：这一列的中线就是起点的 x，第一个字的字框从起点的 y 开始。竖排文本节点的原点在文本框的右上角，
+   * 一列宽 1.2 个字号，所以原点放在中线往右半列宽处。有字形时带上保真外观。
+   * 每一列单独一个节点（几列拼成一段还没做）
+   */
+  private verticalTextNode(item: PdfTextItem, parent: NodeId): Draft | null {
+    const size = round(item.size);
+    const { text } = item;
+    if (!(size > 0) || !isFiniteData([item.x, item.y, item.length])) return null;
+    const lineHeight = 1.2;
+    const width = round(size * lineHeight);
+    const height = round(Math.max(item.length, size));
+    const transform: Matrix = [1, 0, 0, 1, round(item.x + width / 2), round(item.y)];
+    const verdict = this.clipVerdict(item.clip, {
+      x0: item.x - width / 2,
+      y0: item.y,
+      x1: item.x + width / 2,
+      y1: item.y + height,
+    });
+    if (verdict === 'outside') return null;
+    if (verdict === 'cut') this.cut = item.clip;
+    const fill = item.fill ?? rgba(0, 0, 0);
+    const plain: TextNode = createNode('text', {
+      parent,
+      index: '',
+      seq: this.nextSeq('text'),
+      transform,
+      size: [width, height],
+      blendMode: item.blendMode,
+      text,
+      style: {
+        fontFamily: this.fonts[fontCategory(item.font)],
+        fontSize: size,
+        fontWeight: fontWeight(item.font),
+        lineHeight,
+        letterSpacing: 0,
+        ...(fontItalic(item.font) ? { italic: true } : {}),
+      },
+      align: 'left',
+      sizing: 'auto',
+      vertical: true,
+      fill: solid(fill),
+    });
+    // 按单独一行的块来换算字符级样式和字形（每个字一份样式）
+    const styles = item.styles.flatMap((run) => Array.from({ length: run.length }, () => run));
+    const block: TextBlock = {
+      lines: [item],
+      dirX: item.dirX,
+      dirY: item.dirY,
+      originX: item.x,
+      originY: item.y,
+      left: 0,
+      right: item.length,
+      spacing: 0,
+      align: 'left',
+      text,
+      styles,
+    };
+    const node: TextNode = { ...plain, spans: this.characterSpans(plain, block) };
+    const runs = this.glyphRuns(block, transform, fill);
+    if (!runs) {
+      this.issues.fallbackText++;
+      return node;
+    }
+    return { ...node, appearance: { runs, basis: textAppearanceBasis(node), baseline: 0 } };
   }
 
   /** 字体的类别和粗细：不同的不拼成一段 */

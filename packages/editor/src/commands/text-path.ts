@@ -15,6 +15,7 @@ import {
 } from '@shiba/core';
 import { TextPathPlacer, pathGeometry } from '@shiba/renderer';
 import type { Editor } from '../editor';
+import { flippedTextPath } from '../text-path-handles';
 import type { Command } from './command';
 
 /**
@@ -128,5 +129,21 @@ export const releaseTextPath: Command = {
       }
     });
     editor.select([...texts.map((t) => t.id), ...created]);
+  },
+};
+
+/** 把选中的沿路径排列的文字翻到路径的另一边（见 TextPath.flip），第一行的正中还在原来的位置，一步撤销 */
+export const flipTextPath: Command = {
+  id: 'text.flipPath',
+  enabled: (editor) => editor.selectedNodes().some((n) => n.type === 'text' && n.onPath !== undefined),
+  run(editor) {
+    const texts = editor.selectedNodes().filter((n): n is TextNode => n.type === 'text' && n.onPath !== undefined);
+    if (texts.length === 0) return;
+    editor.store.transact('text path flip', (tx) => {
+      for (const text of texts) {
+        const onPath = flippedTextPath(editor, text);
+        if (onPath) tx.update(text.id, { onPath });
+      }
+    });
   },
 };

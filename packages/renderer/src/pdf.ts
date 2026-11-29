@@ -60,7 +60,7 @@ import { strokeOutline } from './path-ops';
 import type { TextAppearances } from './text/appearance';
 import type { FontManager, LoadedFace } from './text/fonts';
 import type { TextLayouts } from './text/layout';
-import { TextShaper, decorationRect, type ShapedText } from './text/shaped';
+import { TextShaper, decorationData, type DecorationLine, type ShapedEmoji, type ShapedText } from './text/shaped';
 
 export { toPathData } from './path-data';
 
@@ -712,7 +712,7 @@ class PdfExporter {
     gradient: GradientFill,
     paint: Paint,
     writeText: () => void,
-    lines: readonly { x0: number; x1: number; y: number; thickness: number }[],
+    lines: readonly DecorationLine[],
   ): void {
     const bounds = this.c.geometry.localBounds(node);
     const big = { data: boxData(bounds, Math.max(bounds.w, bounds.h)), evenOdd: false };
@@ -724,8 +724,7 @@ class PdfExporter {
     this.fillGradient(content, big, gradient, bounds, paint);
     content.restore();
     for (const line of lines) {
-      const rect = boxData(decorationRect(line), 0);
-      this.fillGradient(content, { data: rect, evenOdd: false }, gradient, bounds, paint);
+      this.fillGradient(content, { data: decorationData(line), evenOdd: false }, gradient, bounds, paint);
     }
   }
 
@@ -964,6 +963,7 @@ class PdfExporter {
     if (gradient) {
       const lines = shaped.runs.flatMap((run) => (run.color ? run.lines : []));
       this.gradientText(content, node, gradient, paint, () => writeRuns(null), lines);
+      this.drawEmoji(content, shaped.emoji, paint);
       return;
     }
     content.save();
@@ -975,9 +975,49 @@ class PdfExporter {
     for (const run of shaped.runs) {
       if (!run.color || run.lines.length === 0) continue;
       setColor(run.color);
-      for (const line of run.lines.map(decorationRect)) content.rect(line.x, line.y, line.w, line.h).fill();
+      for (const line of run.lines) content.path(decorationData(line)).fill();
     }
     content.restore();
+    this.drawEmoji(content, shaped.emoji, paint);
+  }
+
+  /** 彩色表情：PNG 做成图片资源（同一个表情只放一份），放在那个字的位置、转角上，和画布上一样 */
+  private drawEmoji(content: ContentStream, emoji: readonly ShapedEmoji[], paint: Paint): void {
+    for (const item of emoji) {
+      const key = `emoji:${item.cluster}`;
+      let name = this.imageNames.get(key);
+      if (!name) {
+        const { ck } = this.c;
+        const image = ck.MakeImageFromEncoded(item.png);
+        if (!image) continue;
+        const width = image.width();
+        const height = image.height();
+        const pixels = image.readPixels(0, 0, {
+          width,
+          height,
+          colorType: ck.ColorType.RGBA_8888,
+          alphaType: ck.AlphaType.Unpremul,
+          colorSpace: ck.ColorSpace.SRGB,
+        });
+        image.delete();
+        if (!pixels) continue;
+        name = `I${this.imageNames.size + 1}`;
+        this.imageNames.set(key, name);
+        this.xobjects[name] = writeRgbaImage(this.writer, { width, height, pixels: pixels as Uint8Array });
+      }
+      const cos = Math.cos(item.angle);
+      const sin = Math.sin(item.angle);
+      const { x, y, side } = item.square;
+      content.save();
+      const state = this.state(paint.opacity, 1, paint.blend);
+      if (state) content.graphicsState(state);
+      // 转到那个字的原点和角度上，再把图片（单位正方形，第一行在上面）铺到正方形里
+      content
+        .transform([cos, sin, -sin, cos, item.x, item.y])
+        .transform([side, 0, 0, -side, x, y + side])
+        .xobject(name);
+      content.restore();
+    }
   }
 
   /** 设置填充色和它的透明度；和上一次一样时不重复写 */

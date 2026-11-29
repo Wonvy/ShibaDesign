@@ -584,6 +584,8 @@ function isParagraphs(value: unknown, text: string): boolean {
       } else if (key === 'bullet') {
         if (v !== null && (typeof v !== 'string' || v.length === 0 || v.length > MAX_BULLET_LENGTH || /[\r\n]/.test(v)))
           return false;
+      } else if (key === 'listWrap') {
+        if (v !== 'text' && v !== 'marker') return false;
       } else {
         return false;
       }
@@ -638,7 +640,8 @@ function isTextPath(value: unknown): boolean {
     value.subpaths.length > 0 &&
     value.subpaths.length <= 1000 &&
     value.subpaths.every(isSubpath) &&
-    (value.offset === undefined || isFiniteNumber(value.offset))
+    (value.offset === undefined || isFiniteNumber(value.offset)) &&
+    (value.flip === undefined || typeof value.flip === 'boolean')
   );
 }
 

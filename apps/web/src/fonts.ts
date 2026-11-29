@@ -8,6 +8,7 @@ import symbolsRanges from '@fontsource/noto-sans-symbols-2/unicode.json';
 import tinosRanges from '@fontsource/tinos/unicode.json';
 import type { FontChoices } from '@shiba/io';
 import { parseUnicodeRange, type FontFaceSource, type FontManager } from '@shiba/renderer';
+import { browserColorEmoji } from './emoji';
 
 /**
  * 内置字体。字体文件来自 fontsource 的 npm 包，随应用一起发布，不依赖任何外部字体服务。
@@ -127,6 +128,9 @@ export function registerFonts(fonts: FontManager): void {
   });
   fonts.addFamily({ name: 'Noto Emoji', faces: buildFaces('noto-emoji', emojiRanges, emojiFiles) });
   fonts.setFallbacks(FALLBACK_FONTS);
+  // 表情画成彩色的（用浏览器自带的彩色表情字体画的位图，见 emoji.ts）；排版还是按单色的 Noto Emoji
+  const emoji = browserColorEmoji();
+  if (emoji) fonts.setColorEmoji(emoji);
 }
 
 /** 后备字体的家族名，见 FontManager.setFallbacks */

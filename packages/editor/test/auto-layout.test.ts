@@ -610,3 +610,44 @@ describe('字体晚到时重新排', () => {
     expect(copyPill.size[0]).toBeCloseTo(textW + 20, 3);
   });
 });
+
+describe('竖排的文字放进自动布局', () => {
+  it('按竖排文本框的真实外框排（原点在右上角、文本框在原点左边），不和别的东西叠在一起', async () => {
+    const s = scene(ck, [[100, 100, 40, 40]]);
+    const vertical = s.store.transact('text', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: s.board,
+          index: 'b1',
+          seq: 1,
+          transform: translation(300, 100),
+          text: '竖排\n两列',
+          style: {
+            fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+            fontSize: 20,
+            fontWeight: 400,
+            lineHeight: 1.5,
+            letterSpacing: 0,
+          },
+          align: 'left',
+          sizing: 'auto',
+          vertical: true,
+          fill: solid(rgba(0, 0, 0)),
+        }),
+      ),
+    ).id;
+    addInterFont(s.editor);
+    await s.editor.fontsReady(s.board);
+    s.editor.select([s.rects[0]!, vertical]);
+    s.editor.commands.run('frame.autoLayout');
+    const frame = s.editor.selection[0]!;
+    setLayout(s, frame, { direction: 'horizontal', gap: 10, padding: [0, 0, 0, 0] });
+    const rect = s.editor.geometry.worldBounds(s.store.get(s.rects[0]!)!);
+    const text = s.editor.geometry.worldBounds(s.store.get(vertical)!);
+    const box = s.editor.geometry.worldBounds(s.store.get(frame)!);
+    // 文字的外框在方块右边隔 10，整个在画框里
+    expect(text.x).toBeCloseTo(rect.x + rect.w + 10, 3);
+    expect(text.x + text.w).toBeLessThanOrEqual(box.x + box.w + 0.01);
+    expect(text.y).toBeGreaterThanOrEqual(box.y - 0.01);
+  });
+});

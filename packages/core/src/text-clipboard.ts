@@ -2,12 +2,14 @@ import { parseColorText, toCssColor } from './color';
 import { TEXT_ALIGNS, type CharacterStyle, type TextNode, type TextSpan } from './model';
 import {
   LIST_KINDS,
+  LIST_WRAPS,
   normalizeParagraphs,
   paragraphIndexAt,
   paragraphRanges,
   paragraphStyles,
   paragraphsAfterEdit,
   type ParagraphOverride,
+  type ListWrap,
   type ParagraphStyle,
 } from './paragraphs';
 import { spansFromStyles, styleRuns } from './text-spans';
@@ -157,6 +159,7 @@ function parseParagraphStyle(value: unknown): ParagraphOverride | null {
   }
   if (value.listStart === null || finite(value.listStart, -1e6, 1e6)) out.listStart = value.listStart as number | null;
   if (value.bullet === null || typeof value.bullet === 'string') out.bullet = value.bullet as string | null;
+  if ((LIST_WRAPS as readonly unknown[]).includes(value.listWrap)) out.listWrap = value.listWrap as ListWrap;
   return out;
 }
 

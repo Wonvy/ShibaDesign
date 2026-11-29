@@ -5,7 +5,7 @@ import { fromPathData } from '../path-data';
 import type { TextAppearances } from './appearance';
 import type { FontManager, LoadedFace } from './fonts';
 import type { TextLayouts } from './layout';
-import { TextShaper, decorationRect, type ShapedRun } from './shaped';
+import { TextShaper, decorationData, type ShapedRun } from './shaped';
 
 /**
  * 文字转轮廓：把文本节点画出来的字变成路径，和画布上的样子一致，之后可以当普通形状改。
@@ -162,12 +162,8 @@ function liveParts(
     } else {
       appendRunGlyphs(run, prepared.outlines, group.glyphs);
     }
-    for (const line of run.lines.map(decorationRect)) {
-      const builder = new ck.PathBuilder();
-      builder.addRect(ck.XYWHRect(line.x, line.y, line.w, line.h));
-      group.extras.push(builder.detach());
-      builder.delete();
-    }
+    // 下划线、删除线（沿路径时是沿着路径弯的多边形）
+    for (const line of run.lines) group.extras.push(fromPathData(ck, decorationData(line)));
   }
 
   const parts: TextOutlinePart[] = [];

@@ -12,6 +12,7 @@ export * from './text/fonts';
 export * from './text/layout';
 export { TextPathPlacer } from './text/path-text';
 export * from './text/appearance';
+export { isColorEmoji, type ColorEmojiSource } from './text/emoji';
 export * from './path-ops';
 export {
   clipperCombine,

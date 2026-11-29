@@ -20,7 +20,8 @@ import {
   type TextNode,
 } from '@shiba/core';
 import { Renderer, loadCanvasKit, parseUnicodeRange, type CanvasKit, type FontFaceSource } from '@shiba/renderer';
-import { createEditor, type Editor } from '../src';
+import { createEditor, textPathHandle, type Editor } from '../src';
+import { pointer } from './helpers';
 
 const require = createRequire(import.meta.url);
 let ck: CanvasKit;
@@ -420,8 +421,9 @@ describe('文字转轮廓', () => {
     expect(editor.selection).toEqual([text.id]);
     const after = render(editor, board);
     const diff = difference(before, after);
-    // 字形轮廓来自同一个字体，只在字的边缘有抗锯齿上的差别
-    expect(diff.ratio).toBeLessThan(0.005);
+    // 字形轮廓来自同一个字体，只在字的边缘有抗锯齿上的差别。行高 28 × 1.4 = 39.2 不是整数，字按精确的行位置摆在
+    // 不是整像素的基线上（见 TextBlock.rows），字形和路径的抗锯齿差别比摆在整像素上时多一点
+    expect(diff.ratio).toBeLessThan(0.008);
     expect(diff.max).toBeLessThan(224);
     expect(inked(editor, board, after)).toBeGreaterThan(0.01);
 
@@ -513,10 +515,11 @@ describe('文字转轮廓', () => {
     const parts = store.children(text.id);
     expect(parts.map((p) => p.type)).toEqual(['path', 'path', 'path']);
     const afterPx = render(editor, board);
-    // 模拟粗体、下划线、删除线都和画布上一致：差别只在边缘的抗锯齿上
+    // 模拟粗体、下划线、删除线都和画布上一致：差别只在边缘的抗锯齿上（行高不是整数，字摆在不是整像素的基线上，见上一个测试）
     const diff = difference(before, afterPx);
-    expect(diff.ratio).toBeLessThan(0.005);
-    expect(diff.max).toBeLessThan(224);
+    expect(diff.ratio).toBeLessThan(0.01);
+    // 模拟粗体：画布上是字体引擎加粗，转出来的轮廓按估算的宽度描边，个别边缘的像素差得多一点
+    expect(diff.max).toBeLessThan(240);
   });
 
   it('从 PDF 导入、没改过的文字用原文件的字形转：每种颜色一条路径', async () => {
@@ -555,6 +558,118 @@ describe('文字转轮廓', () => {
     const text = add(textNode(store, board, { fill: null }));
     expect(await editor.outlineText([text.id])).toEqual([]);
     expect(store.get(text.id)).toBe(text);
+  });
+});
+
+describe('沿路径排列的文字：起点控件、翻到另一侧、直接改路径', () => {
+  const point = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
+  /** 一条从 (0, 0) 到 (300, 0) 的直线（文字的本地坐标），文字放在画板的 (10, 100) */
+  async function lineText() {
+    const env = setup();
+    const subpaths = [{ closed: false, anchors: [point(0, 0), point(300, 0)] }];
+    const text = env.add(
+      createNode('text', {
+        ...on(env.store, env.board.id),
+        transform: [1, 0, 0, 1, 10, 100],
+        text: 'Path',
+        style: {
+          fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+          fontSize: 20,
+          fontWeight: 400,
+          lineHeight: 1.2,
+          letterSpacing: 0,
+        },
+        align: 'left',
+        sizing: 'auto',
+        fill: solid(rgba(0.1, 0.1, 0.1)),
+        onPath: { subpaths },
+      }),
+    );
+    await env.editor.fontsReady(env.board.id);
+    env.editor.select([text.id]);
+    const current = () => (env.store.get(text.id) as TextNode).onPath!;
+    return { ...env, text, subpaths, current };
+  }
+
+  it('拖起点控件：沿着路径挪起点，拖到路径另一边翻过去；一次拖动是一步撤销', async () => {
+    const { editor, store, text, current, subpaths } = await lineText();
+    const handle = textPathHandle(editor)!;
+    expect(handle.base.x).toBeCloseTo(10, 3);
+    expect(handle.base.y).toBeCloseTo(100, 3);
+    // 控件朝字的上方
+    expect(handle.tip.y).toBeLessThan(handle.base.y - 15);
+    const tool = editor.tools.get('select')!;
+    tool.onPointerDown!(pointer({ x: 10, y: 90 }), editor);
+    tool.onPointerMove!(pointer({ x: 60, y: 95 }), editor);
+    expect(current()).toEqual({ subpaths, offset: 50 });
+    // 拖到路径下面：翻过去，起点从终点往前量
+    tool.onPointerMove!(pointer({ x: 80, y: 130 }), editor);
+    expect(current()).toEqual({ subpaths, offset: 230, flip: true });
+    tool.onPointerUp!(pointer({ x: 80, y: 130 }, { down: false }), editor);
+    // 翻过去的字在路径下面：文本框往上只伸出字的下沿那一点（没翻时往上伸出一整个上沿）
+    const layout = editor.textLayouts.get(store.get(text.id) as TextNode);
+    expect(layout.top).toBeGreaterThan(-8);
+    expect(layout.top + layout.height).toBeGreaterThan(15);
+    store.undo();
+    expect(current()).toEqual({ subpaths });
+  });
+
+  it('翻到另一侧的命令：第一行的正中还在原来的位置，再翻一次回来', async () => {
+    const { editor, store, text, current, subpaths } = await lineText();
+    store.transact('offset', (tx) => tx.update(text.id, { onPath: { subpaths, offset: 50 } }));
+    const width = editor.textLayouts.get({ ...(store.get(text.id) as TextNode), onPath: undefined }).lines[0]!.width;
+    editor.commands.run('text.flipPath');
+    expect(current().flip).toBe(true);
+    // 正中在 50 + width / 2 处，翻过来从终点量是 300 − 50 − width / 2，起点再往前半个宽度
+    expect(current().offset).toBeCloseTo(250 - width, 1);
+    editor.commands.run('text.flipPath');
+    expect(current().flip).toBeUndefined();
+    expect(current().offset).toBeCloseTo(50, 1);
+  });
+
+  it('直接选择工具改文字沿着的路径：拖锚点，文字还是文字，一步撤销', async () => {
+    const { editor, store, text, current, subpaths } = await lineText();
+    editor.setTool('direct');
+    const direct = editor.tools.get('direct')!;
+    // 终点在画板上 (310, 100)
+    direct.onPointerDown!(pointer({ x: 310, y: 100 }), editor);
+    direct.onPointerMove!(pointer({ x: 312, y: 96 }), editor);
+    direct.onPointerMove!(pointer({ x: 310, y: 60 }), editor);
+    direct.onPointerUp!(pointer({ x: 310, y: 60 }, { down: false }), editor);
+    expect(store.get(text.id)!.type).toBe('text');
+    expect(current().subpaths[0]!.anchors[1]).toMatchObject({ x: 300, y: -40 });
+    expect(current().subpaths[0]!.anchors[0]).toEqual(subpaths[0]!.anchors[0]);
+    store.undo();
+    expect(current().subpaths).toEqual(subpaths);
+  });
+
+  it('下划线沿着路径弯：画布上、转轮廓都有', async () => {
+    const { editor, store, text, board } = await lineText();
+    const circle = {
+      subpaths: [
+        {
+          closed: true,
+          anchors: [
+            { x: 150, y: -60, inX: 100, inY: -60, outX: 200, outY: -60 },
+            { x: 210, y: 0, inX: 210, inY: -40, outX: 210, outY: 40 },
+            { x: 150, y: 60, inX: 200, inY: 60, outX: 100, outY: 60 },
+            { x: 90, y: 0, inX: 90, inY: 40, outX: 90, outY: -40 },
+          ],
+        },
+      ],
+    };
+    store.transact('underline', (tx) =>
+      tx.update(text.id, {
+        onPath: circle,
+        ...setCharacterStyle(store.get(text.id) as TextNode, 0, 4, { underline: true }),
+      }),
+    );
+    const layout = editor.textLayouts.get(store.get(text.id) as TextNode);
+    expect(layout.placedRuns.some((run) => run.outlines.length > 0)).toBe(true);
+    const before = render(editor, board);
+    await editor.outlineText([text.id]);
+    const after = render(editor, board);
+    expect(difference(before, after).ratio).toBeLessThan(0.005);
   });
 });
 

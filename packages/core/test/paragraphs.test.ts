@@ -160,6 +160,7 @@ describe('段落', () => {
       level: 1,
       listStart: null,
       bullet: null,
+      listWrap: 'text',
     };
     expect(paragraphGeometry(style, 20)).toEqual({
       left: 10 + 2 * 1.8 * 20,
@@ -173,6 +174,18 @@ describe('段落', () => {
       firstLine: 24,
       markerRight: null,
     });
+  });
+
+  it('续行退回到符号的位置：整段往左让一档，第一行再缩进一档，符号的位置不变', () => {
+    const base = {
+      ...paragraphStyles({ text: 'a', align: 'left', style: { lineHeight: 1 } } as never)[0]!,
+      list: 'number' as const,
+    };
+    const normal = paragraphGeometry(base, 20);
+    const wrap = paragraphGeometry({ ...base, listWrap: 'marker' }, 20);
+    expect(wrap.left).toBeCloseTo(normal.left - 1.8 * 20, 6);
+    expect(wrap.firstLine).toBeCloseTo(1.8 * 20, 6);
+    expect(wrap.markerRight).toBe(normal.markerRight);
   });
 
   it('打开文件时检查段落样式', () => {

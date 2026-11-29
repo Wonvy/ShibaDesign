@@ -616,8 +616,13 @@ export interface TextNode extends BaseNode {
 export interface TextPath {
   /** 路径，文本节点的本地坐标。只用第一条子路径 */
   subpaths: readonly Subpath[];
-  /** 第一个字从路径起点往后多远开始；省略是 0 */
+  /** 第一个字从路径起点往后多远开始；省略是 0。翻到另一侧时从路径的终点往前量 */
   offset?: number;
+  /**
+   * 字翻到路径的另一侧：从路径的终点往起点读，字站在路径原来的另一边（圆上的字从外圈翻到内圈）。
+   * 省略表示不翻
+   */
+  flip?: boolean;
 }
 
 /**

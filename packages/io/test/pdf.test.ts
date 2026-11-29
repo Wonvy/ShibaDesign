@@ -187,6 +187,9 @@ const OBJECTS: Record<string, string | Uint8Array> = {
   songCid:
     '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /DW 1000 ' +
     '/CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /FontDescriptor {songDescriptor} >>',
+  // 同一个字体的竖排编码
+  songV:
+    '<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-V /DescendantFonts [{songCid}] >>',
   songDescriptor:
     '<< /Type /FontDescriptor /FontName /STSong-Light /Flags 6 /FontBBox [0 -200 1000 900] ' +
     '/ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 880 /StemV 80 >>',
@@ -194,7 +197,7 @@ const OBJECTS: Record<string, string | Uint8Array> = {
 };
 
 const RESOURCES =
-  '/Font << /F1 {helvetica} /HB {helveticaBold} /TR {times} /T3 {type3} /Song {song} >> ' +
+  '/Font << /F1 {helvetica} /HB {helveticaBold} /TR {times} /T3 {type3} /Song {song} /SongV {songV} >> ' +
   '/XObject << /Im {image} /Wide {wide} /Mask {mask} /Pair {pair} /Single {single} >> ' +
   '/ExtGState << /Half {half} /Multiply {multiply} /Soft {soft} /Alpha {alphaSoft} >> /Shading << /Sh {shading} /Radial {whiteBlack} >> /Pattern << /Glow {glow} >> ' +
   '/Properties << /Layer {layer} >>';
@@ -582,6 +585,18 @@ describe('PDF 导入：文字', () => {
     expect(result.report.issues.fallbackText).toBe(1);
   });
 
+  it('竖排的一列变成竖排的文本节点：列的中线在起点处，第一个字从起点往下排', async () => {
+    const result = await convert('BT /SongV 20 Tf 100 90 Td <66257720> Tj ET');
+    const nodes = result.on();
+    expect(nodes).toHaveLength(1);
+    const text = asText(nodes[0]);
+    expect(text).toMatchObject({ text: '春眠', vertical: true, sizing: 'auto' });
+    expect(text.style.fontSize).toBe(20);
+    // 起点在页面上 (100, 10)（y 向下）：竖排文本节点的原点是文本框的右上角，列宽 1.2 × 20 = 24，中线在原点左边 12
+    expect(text.transform).toEqual([1, 0, 0, 1, 112, 10]);
+    expect(text.size).toEqual([24, 40]);
+  });
+
   it('字号或颜色不同的行不拼在一起', async () => {
     const result = await convert('BT /F1 18 Tf 20 80 Td (Title) Tj /F1 10 Tf 0 -24 Td (Body) Tj ET');
     expect(result.on().map((n) => asText(n).text)).toEqual(['Title', 'Body']);
@@ -680,6 +695,25 @@ describe('PDF 导入：文字', () => {
       { list: 'number', listStart: 3, indent: 7 },
       { list: 'number', indent: 7 },
     ]);
+  });
+
+  it('"A. 正文"折行后从符号底下接着排的条款：还原成续行退回到符号位置的列表项', async () => {
+    const line = (x: number, y: number, text: string): string => `1 0 0 1 ${x} ${y} Tm (${text}) Tj `;
+    const result = await convert(
+      'BT /F1 10 Tf ' +
+        line(20, 90, 'A.') +
+        line(35, 90, 'The supplier shall deliver') +
+        line(20, 78, 'the goods on time.') +
+        line(20, 60, 'B.') +
+        line(35, 60, 'Payment is due') +
+        line(20, 48, 'within thirty days.') +
+        'ET',
+    );
+    expect(result.on()).toHaveLength(1);
+    const text = asText(result.on()[0]);
+    expect(text.text).toBe('The supplier shall deliver the goods on time.\nPayment is due within thirty days.');
+    expect(text.paragraphs?.every((p) => p?.list === 'bullet' && p.listWrap === 'marker')).toBe(true);
+    expect(text.paragraphs?.map((p) => p?.bullet)).toEqual(['A.', 'B.']);
   });
 
   it('破折号这类符号要两项对得齐才算列表；项与项之间多出来的距离成为段前距', async () => {

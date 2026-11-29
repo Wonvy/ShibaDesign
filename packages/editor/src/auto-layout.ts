@@ -99,7 +99,8 @@ const PREVIEW_SLOT = '\u0000preview-slot';
  * 别的东西没有基线（排列算法按底边算）。只认没转角度的文字
  */
 function baselineOf(editor: Editor, node: SceneNode): { baseline?: number } {
-  if (node.type !== 'text') return {};
+  // 竖排、沿路径的字没有横着的基线，按底边算
+  if (node.type !== 'text' || node.vertical || node.onPath) return {};
   const t = node.transform;
   if (Math.abs(t[1]) > EPSILON || Math.abs(t[2]) > EPSILON || t[3] <= 0) return {};
   const first = editor.textLayouts.get(node).lines[0];
@@ -140,10 +141,10 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
     }));
     items.splice(at, 0, ...slots);
   }
-  // 宽度变了的文字重新量高度
+  // 宽度变了的文字重新量高度。竖排的字高度是一列的长度，不跟着宽度变（宽度是列数排出来的），沿路径的也不变
   const measure = (item: LayoutItem, width: number): number => {
     const node = tx.get(item.id);
-    if (node?.type !== 'text') return item.height;
+    if (node?.type !== 'text' || node.vertical || node.onPath) return item.height;
     return editor.textLayouts.get({ ...node, size: [width, node.size[1]], sizing: 'fixed' }).height;
   };
   const result = computeLayout(frame.size, frame.layout, items, measure, frame.layoutLimits);

@@ -385,7 +385,11 @@
       "onPath": "Type on path",
       "onPathRow": "On path",
       "onPathOffset": "Start",
-      "releasePath": "Release from path"
+      "releasePath": "Release from path",
+      "listWrap": "Wrap lines under the marker",
+      "listWrapHint": "Common in clauses: the first line is the marker and text, following lines start back at the marker instead of aligning with the text",
+      "flipPath": "Flip side",
+      "flipPathHint": "Move the text to the other side of the path, reading from its end. You can also drag the start handle across the path on the canvas"
     },
     "file": {
       "menu": "File",
@@ -1709,7 +1713,9 @@
       "instance_resize_mode": "Instance resize mode",
       "make_master": "Make master",
       "add_slide_from_master": "New slide from master",
-      "import_library": "Import library"
+      "import_library": "Import library",
+      "text_path_start": "Move text path start",
+      "text_path_flip": "Flip text on path"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

@@ -1176,3 +1176,24 @@ describe('导出 SVG：竖排', () => {
     expect(elements(svg, 'path').length).toBeGreaterThan(0);
   });
 });
+
+describe('导出 SVG：彩色表情', () => {
+  it('表情放成图片（同一个表情只放一份），别的字照常写成文字', async () => {
+    const env = setup();
+    env.fonts.addFamily({ name: 'Noto Emoji', faces: fontsourceFaces('@fontsource/noto-emoji', 'noto-emoji') });
+    env.fonts.setFallbacks(['Noto Emoji']);
+    const png = checkerPng();
+    env.fonts.setColorEmoji({ png: () => png });
+    text(env, '笑😀😀');
+    const svg = await exportBoard(env);
+    const uses = elements(svg, 'use').filter((use) => use['aria-label'] === '😀');
+    expect(uses).toHaveLength(2);
+    expect(uses[0]!['xlink:href']).toBe(uses[1]!['xlink:href']);
+    const images = elements(svg, 'image').filter((image) => `#${image.id}` === uses[0]!['xlink:href']);
+    expect(images).toHaveLength(1);
+    expect(images[0]!['xlink:href']).toMatch(/^data:image\/png;base64,/);
+    // 文字里只剩"笑"
+    expect(svg).toContain('笑');
+    expect(svg.match(/<text[\s\S]*?<\/text>/)![0]).not.toContain('😀');
+  });
+});

@@ -706,7 +706,10 @@ export function registerTextTool(editor: Editor): void {
     if (node?.type !== 'text' || !hasLiveAppearance(node) || !node.appearance) return null;
     const appearance = node.appearance;
     const baseline = editor.textLayouts.get(node).lines[0]?.baseline ?? appearance.baseline;
-    const transform = multiply(node.transform, translation(0, appearance.baseline - baseline));
+    // 竖排的文字按列排，第一列从文本框的右上角开始，不用按基线对齐
+    const transform = node.vertical
+      ? node.transform
+      : multiply(node.transform, translation(0, appearance.baseline - baseline));
     editor.store.sealHistory();
     editor.store.transact('edit text', (tx) => tx.update(id, { appearance: undefined, transform }), { mergeKey });
     return { appearance, transform: node.transform };

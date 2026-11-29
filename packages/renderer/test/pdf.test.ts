@@ -1306,3 +1306,19 @@ describe('导出 PDF：内侧、外侧描边', () => {
     expect(ellipse!.stroke!.dash).toEqual([10, 4]);
   });
 });
+
+describe('导出 PDF：彩色表情', () => {
+  it('表情放成图片（同一个表情只放一份图片资源），别的字照常写成文字', async () => {
+    const env = setup();
+    env.fonts.addFamily({ name: 'Noto Emoji', faces: fontsourceFaces('@fontsource/noto-emoji', 'noto-emoji') });
+    env.fonts.setFallbacks(['Noto Emoji']);
+    const png = checkerPng();
+    env.fonts.setColorEmoji({ png: () => png });
+    text(env, '笑😀😀');
+    const { bytes, textContent, ops } = await exportAndOpen(env);
+    expect(textContent).toBe('笑');
+    expect(ops.fnArray.filter((fn) => fn === pdfjs.OPS.paintImageXObject)).toHaveLength(2);
+    // 图片资源只有一个
+    expect(new TextDecoder('latin1').decode(bytes).match(/\/Subtype\s*\/Image/g)).toHaveLength(1);
+  });
+});

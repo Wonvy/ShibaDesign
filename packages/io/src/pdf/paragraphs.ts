@@ -58,6 +58,8 @@ export interface ListItem {
   level: number;
   /** 这一级的左缩进：让正文的起点和原文件一样（列表本身每级缩进 LIST_STEP_EM 个字） */
   indent: number;
+  /** 续行退回到符号的位置（"A. 正文……"的条款，见 ParagraphStyle.listWrap） */
+  wrap?: boolean;
 }
 
 /** 一行正文左边的列表符号 */
@@ -66,6 +68,8 @@ interface Marker {
   glyphs: PdfGlyph[];
   /** 符号的起点相对于正文起点的位置（沿基线方向，在左边是负的） */
   offset: number;
+  /** 这一项的续行退回到符号的位置（不和正文对齐） */
+  wrap?: boolean;
 }
 
 /** 参与拼段落的一行：正文，以及它左边的列表符号（有的话） */
@@ -259,7 +263,9 @@ function acceptListLine(draft: Draft, placed: Placed, gap: number): boolean {
     return gap >= draft.lineSpacing - size * 0.12 && gap <= draft.lineSpacing + size * 1.5;
   }
   const item = items[items.length - 1]!;
-  if (Math.abs(placed.start - item.start) > tolerance) return false;
+  // 续行和这一项的正文对齐；条款那样的项退回到符号的位置
+  const start = item.marker?.wrap ? item.start + item.marker.offset : item.start;
+  if (Math.abs(placed.start - start) > tolerance) return false;
   if (draft.lineSpacing > 0) return near(gap, draft.lineSpacing);
   // 第一次见到续行：行距由它定，不能比已知的项与项的距离大
   return draft.itemGap === 0 || gap <= draft.itemGap + size * 0.12;
@@ -323,7 +329,7 @@ function finishList(draft: Draft): TextBlock {
     if (line.marker) {
       const level = levelOf(line.start);
       const indent = Math.round(Math.max(0, line.start - left - (level + 1) * step) * 100) / 100;
-      list.push({ marker: line.marker.text, level, indent });
+      list.push({ marker: line.marker.text, level, indent, ...(line.marker.wrap ? { wrap: true } : {}) });
       for (const glyph of line.marker.glyphs) markerGlyphs.push(glyph);
       if (i > 0) {
         text += '\n';
@@ -654,8 +660,8 @@ function pairMarkers(items: readonly PdfTextItem[]): Source[] {
     );
   });
 
-  // 符号后面接着的一行退回到符号的位置（"A. 正文……"折行后从符号底下接着排，条款里常见）：这是普通的段落，
-  // 符号就是字，不当列表（列表的续行和正文对齐）。两者都是段落的左边，起点几乎完全一样，所以容差很小
+  // 符号后面接着的一行退回到符号的位置（"A. 正文……"折行后从符号底下接着排，条款里常见）：
+  // 当成续行退回到符号位置的列表项（ParagraphStyle.listWrap 是 marker）。两者都是段落的左边，起点几乎完全一样，所以容差很小
   const starts = new Set(accepted.flatMap((candidate) => [candidate.index, candidate.consumed]));
   const runIn = (candidate: Candidate): boolean => {
     const { source } = candidate;
@@ -676,7 +682,11 @@ function pairMarkers(items: readonly PdfTextItem[]): Source[] {
   // 前面有同一个列表里的项撑着才认，不然照旧当普通的字
   const kept: Candidate[] = [];
   for (const candidate of accepted) {
-    if (runIn(candidate)) continue;
+    if (runIn(candidate)) {
+      candidate.source = { ...candidate.source, marker: { ...candidate.source.marker!, wrap: true } };
+      kept.push(candidate);
+      continue;
+    }
     if (candidate.index === items.length - 1) {
       const { source } = candidate;
       const size = source.item.size;
@@ -730,8 +740,9 @@ export function listParagraphs(items: readonly ListItem[], itemSpace: number): P
     const markers = listMarkers(styles);
     const wrong = styles.flatMap((style, i) => (style.list === 'number' && markers[i] !== items[i]!.marker ? [i] : []));
     if (wrong.length === 0) {
-      return styles.map((style) => {
+      return styles.map((style, i) => {
         const out: ParagraphOverride = { list: style.list, level: style.level, indent: style.indent };
+        if (items[i]!.wrap) out.listWrap = 'marker';
         if (style.spaceBefore > 0) out.spaceBefore = style.spaceBefore;
         if (style.listStart !== null) out.listStart = style.listStart;
         if (style.bullet !== null) out.bullet = style.bullet;

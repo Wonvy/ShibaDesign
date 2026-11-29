@@ -3,9 +3,13 @@ import type {
   CanvasKit,
   Font,
   FontWeight,
+  FilterMode,
+  Image,
   LineMetrics,
+  MipmapMode,
   Paint,
   Paragraph,
+  Path,
   TextBlob,
   Typeface,
 } from 'canvaskit-wasm';
@@ -37,9 +41,10 @@ import {
   type TextStyle,
 } from '@shiba/core';
 import { toSkColor } from '../skia';
+import { emojiSquare, isColorEmoji, isRegionalIndicator, mergeFlag, type EmojiPlace } from './emoji';
 import type { FontManager } from './fonts';
 import { TextPathPlacer } from './path-text';
-import { placeVertical, verticalLineRect, type GlyphPlace } from './vertical';
+import { placeTateChuYoko, placeVertical, tateChuYokoGroups, verticalLineRect, type GlyphPlace } from './vertical';
 
 /** 排版一个文本节点要用到的字体：每种样式的字体家族、字重、正斜体，以及用这种样式的那些字 */
 export interface TextFontRequest {
@@ -113,6 +118,50 @@ export interface TextBlock {
   lines: LineMetrics[];
   /** 第一行在整个文本的行里排第几 */
   firstLine: number;
+  /**
+   * 每一行在这一段里的位置：排版引擎给的（行高取整过的，12 号字 1.125 倍排成 14）和精确的（按引擎给的没取整的上下沿，13.5），
+   * 以及这一行的字要往下挪多少（精确的基线 − 引擎的基线）。横排时按精确的摆；竖排、沿路径时两份一样、不挪
+   */
+  rows: TextRow[];
+}
+
+export interface TextRow {
+  engineTop: number;
+  engineHeight: number;
+  top: number;
+  height: number;
+  shift: number;
+}
+
+/**
+ * 这一段里排版引擎的 y（取整过的行）换成精确的 y：落在哪一行就挪这一行的字挪的那么多（row.shift），
+ * 再夹在这一行精确的范围里（引擎取整多出来的空白在基线上面，挪过去以后落在行外，夹回来）
+ */
+export function toExactY(block: Pick<TextBlock, 'rows'>, y: number): number {
+  const { rows } = block;
+  if (rows.length === 0) return y;
+  let row = rows[rows.length - 1]!;
+  for (const r of rows) {
+    if (y < r.engineTop + r.engineHeight) {
+      row = r;
+      break;
+    }
+  }
+  return Math.min(Math.max(y + row.shift, row.top), row.top + row.height);
+}
+
+/** toExactY 反过来：精确的 y 换成排版引擎的 y（点击、上下移动光标时用） */
+export function toEngineY(block: Pick<TextBlock, 'rows'>, y: number): number {
+  const { rows } = block;
+  if (rows.length === 0) return y;
+  let row = rows[rows.length - 1]!;
+  for (const r of rows) {
+    if (y < r.top + r.height) {
+      row = r;
+      break;
+    }
+  }
+  return Math.min(Math.max(y - row.shift, row.engineTop), row.engineTop + row.engineHeight - 0.01);
 }
 
 export interface TextLayout {
@@ -136,8 +185,13 @@ export interface TextLayout {
   placer: TextPathPlacer | null;
   /** 第一行的基线（排版坐标），沿路径时它就是路径 */
   firstBaseline: number;
-  /** 竖排、沿路径时画的字：每个字自己转好角度的字形块，以及竖排时竖着的下划线、删除线（本地坐标） */
+  /** 竖排、沿路径、按精确行高摆的横排（straight）时画的字：每个字自己摆好（转好角度）的字形块，以及下划线、删除线（本地坐标） */
   placedRuns: VerticalRun[];
+  /**
+   * 横排的字不用排版引擎画、按精确的行位置自己摆（见 TextBlock.rows）：行高乘字号不是整数时，引擎把每行的高度取整，
+   * 行越多差得越多（8 行差 4），这时按引擎给的字形和横向位置，每一行挪到精确的位置上画
+   */
+  straight: boolean;
   /** 所有段落的行，位置换算成整个文本的字符下标，坐标换算成本地坐标 */
   lines: LineMetrics[];
   /** 每一行的上沿和高度（本地坐标）。光标、上下移动都按它算 */
@@ -150,14 +204,29 @@ export interface TextLayout {
    * 画的时候再按这里记的字形抬高或降低一截画出来。排版引擎没有"基线偏移"，只能这样做
    */
   scripts: ScriptRun[];
+  /**
+   * 彩色表情（见 emoji.ts）：设了彩色表情的来源时，表情的单色字形不画，换成这些位图。
+   * 有彩色表情时横排的字也自己摆（straight），所以这里的位置总是和 placedRuns 一起算出来的
+   */
+  emoji: PlacedEmoji[];
+}
+
+/** 摆好的一个彩色表情和它的位图（位图归 TextLayouts 的缓存管，排版结果作废时不用释放） */
+export interface PlacedEmoji extends EmojiPlace {
+  image: Image;
+  /** 取样方式（CanvasKit 的枚举，画的时候没有 CanvasKit 对象可查，排的时候放进来） */
+  filter: FilterMode;
+  mipmap: MipmapMode;
 }
 
 /** 竖排时的一段字：字形块已经按每个字的位置和转角摆好（本地坐标） */
 export interface VerticalRun {
   blob: TextBlob | null;
   paint: Paint;
-  /** 下划线、删除线：竖着的矩形 */
+  /** 下划线、删除线：竖着的矩形（自己摆的横排是横着的） */
   lines: Rect[];
+  /** 沿路径时的下划线、删除线：沿着路径弯的多边形 */
+  outlines: Path[];
 }
 
 /** 一段上标或下标的字：字形、位置（本地坐标，已经挪过）、字体和颜色 */
@@ -171,11 +240,13 @@ export interface ScriptRun {
 
 /** 把排好的文本画到画布上，原点是文本框的左上角（竖排时是右上角） */
 export function drawTextLayout(canvas: Canvas, layout: TextLayout): void {
-  if (layout.vertical || layout.placer) {
+  if (layout.vertical || layout.placer || layout.straight) {
     for (const run of layout.placedRuns) {
       if (run.blob) canvas.drawTextBlob(run.blob, 0, 0, run.paint);
       for (const line of run.lines) canvas.drawRect([line.x, line.y, line.x + line.w, line.y + line.h], run.paint);
+      for (const outline of run.outlines) canvas.drawPath(outline, run.paint);
     }
+    drawEmoji(canvas, layout);
     return;
   }
   for (const block of layout.blocks) {
@@ -183,6 +254,26 @@ export function drawTextLayout(canvas: Canvas, layout: TextLayout): void {
     if (block.marker) canvas.drawParagraph(block.marker.paragraph, block.marker.x, block.marker.y);
   }
   for (const run of layout.scripts) canvas.drawGlyphs(run.glyphs, run.positions, 0, 0, run.font, run.paint);
+}
+
+/** 画彩色表情：转到那个字的原点和角度上，位图铺满那个正方形（缩小时按多级纹理取样，小字也不发虚、不起锯齿） */
+function drawEmoji(canvas: Canvas, layout: TextLayout): void {
+  for (const emoji of layout.emoji) {
+    const { image, square } = emoji;
+    const cos = Math.cos(emoji.angle);
+    const sin = Math.sin(emoji.angle);
+    canvas.save();
+    canvas.concat([cos, -sin, emoji.x, sin, cos, emoji.y, 0, 0, 1]);
+    canvas.drawImageRectOptions(
+      image,
+      [0, 0, image.width(), image.height()],
+      [square.x, square.y, square.x + square.side, square.y + square.side],
+      emoji.filter,
+      emoji.mipmap,
+      null,
+    );
+    canvas.restore();
+  }
 }
 
 function disposeLayout(layout: TextLayout): void {
@@ -198,6 +289,7 @@ function disposeLayout(layout: TextLayout): void {
   for (const run of layout.placedRuns) {
     run.blob?.delete();
     run.paint.delete();
+    for (const outline of run.outlines) outline.delete();
   }
   layout.placer?.dispose();
 }
@@ -302,6 +394,68 @@ export class TextLayouts {
   dispose(): void {
     this.unsubscribe();
     this.clear();
+    for (const cached of this.emojiImages.values()) cached.image?.delete();
+    this.emojiImages.clear();
+    for (const typeface of this.faceTypefaces.values()) typeface?.delete();
+    this.faceTypefaces.clear();
+  }
+
+  /** 解码好的彩色表情位图，按表情缓存；PNG 换了（换了来源）时重新解码 */
+  private emojiImages = new Map<string, { png: Uint8Array; image: Image | null }>();
+
+  private emojiImage(cluster: string): Image | null {
+    const png = this.fonts.emojiPng(cluster);
+    if (!png) return null;
+    const cached = this.emojiImages.get(cluster);
+    if (cached?.png === png) return cached.image;
+    cached?.image?.delete();
+    const image = this.ck.MakeImageFromEncoded(png);
+    this.emojiImages.set(cluster, { png, image });
+    return image;
+  }
+
+  /** 认字体文件用的 Skia 字体，按字体文件缓存（syntheticStyle 用） */
+  private faceTypefaces = new Map<string, Typeface | null>();
+
+  /**
+   * 自己摆字时排版引擎有没有模拟斜体、粗体：0.42 版的排版结果里不填 fakeItalic、fakeBold（见 shaped.ts），
+   * 按"要斜体但用的字体文件不是斜体""要的字重至少 600、比字体文件重 200 以上"推断，和导出时一样。
+   * 用的是哪个文件：这段字的字形编号和候选文件里一样的那个（先比按区间该用的分片，再比这几个家族已加载的全部分片）
+   */
+  private syntheticStyle(
+    typeface: Typeface | null,
+    chars: string,
+    style: CharacterStyle,
+  ): { italic: boolean; bold: boolean } {
+    const none = { italic: false, bold: false };
+    if (!typeface || !chars || (!style.italic && style.fontWeight < 600)) return none;
+    const families = [style.fontFamily.latin, style.fontFamily.cjk];
+    const actual = typeface.getGlyphIDs(chars);
+    const candidates = [
+      ...this.fonts
+        .resolve(families, chars, style.fontWeight, style.italic)
+        .names.map((name) => this.fonts.loadedFace(name, style.fontWeight, style.italic)),
+      ...this.fonts.loadedFaces(families, style.fontWeight, style.italic),
+    ];
+    for (const face of candidates) {
+      if (!face) continue;
+      if (!this.faceTypefaces.has(face.key)) {
+        this.faceTypefaces.set(face.key, this.ck.Typeface.MakeTypefaceFromData(face.bytes.slice(0)));
+      }
+      const ids = this.faceTypefaces.get(face.key)?.getGlyphIDs(chars);
+      if (!ids || ids.length !== actual.length || ids.some((id, i) => id !== actual[i])) continue;
+      return {
+        italic: style.italic && !face.italic,
+        bold: style.fontWeight >= 600 && style.fontWeight - face.weight >= 200,
+      };
+    }
+    return none;
+  }
+
+  /** 文字里有没有要画成彩色的表情（包括列表符号） */
+  private hasColorEmoji(node: TextNode, blocks: readonly TextBlock[]): boolean {
+    if (!this.fonts.colorEmoji) return false;
+    return isColorEmoji(node.text) || blocks.some((block) => block.marker && isColorEmoji(block.marker.text));
   }
 
   // ───────────── 编辑用的几何查询 ─────────────
@@ -379,7 +533,7 @@ export class TextLayouts {
     }
     if (block.lines.length === 0) return block.start;
     const inBlock = Math.min(Math.max(y - block.y, 0), Math.max(0, block.height - 0.01));
-    const pos = block.paragraph.getGlyphPositionAtCoordinate(x - block.x, inBlock).pos;
+    const pos = block.paragraph.getGlyphPositionAtCoordinate(x - block.x, toEngineY(block, inBlock)).pos;
     return toText(block, pos);
   }
 
@@ -426,11 +580,13 @@ export class TextLayouts {
         ck.RectHeightStyle.Max,
         ck.RectWidthStyle.Tight,
       )) {
+        // 排版引擎的行是取整过的：换到精确的行位置上
+        const top = toExactY(block, rect[1]!);
         rects.push({
           x: block.x + rect[0]!,
-          y: block.y + rect[1]!,
+          y: block.y + top,
           w: rect[2]! - rect[0]!,
-          h: rect[3]! - rect[1]!,
+          h: toExactY(block, rect[3]!) - top,
         });
       }
     }
@@ -453,7 +609,10 @@ export class TextLayouts {
     if (target >= layout.lines.length) return node.text.length;
     const targetBlock = layout.blocks.find((b) => target >= b.firstLine && target < b.firstLine + b.lines.length)!;
     const middle = layout.lineTops[target]! + layout.lineHeights[target]! / 2;
-    const pos = targetBlock.paragraph.getGlyphPositionAtCoordinate(x - targetBlock.x, middle - targetBlock.y).pos;
+    const pos = targetBlock.paragraph.getGlyphPositionAtCoordinate(
+      x - targetBlock.x,
+      toEngineY(targetBlock, middle - targetBlock.y),
+    ).pos;
     return toText(targetBlock, pos);
   }
 
@@ -762,8 +921,33 @@ export class TextLayouts {
       pieces.forEach((piece, k) => {
         if (k === 0 && i > 0) y += drafts[i - 1]!.style.spaceAfter + draft.style.spaceBefore;
         const { built } = piece;
-        const height = built.paragraph.getHeight();
         const metrics = built.paragraph.getLineMetrics();
+        // 横排：按引擎给的没取整的上下沿重新摆每一行（见 TextBlock.rows）；竖排、沿路径照引擎的
+        const exact = !node.vertical && !node.onPath;
+        const rows: TextRow[] = [];
+        let engineTop = 0;
+        let exactTop = 0;
+        for (const line of metrics) {
+          const engineHeight = line.height;
+          // 精确的行高：支柱把每行强制成一样高时是 字号 × 这一段的行高；否则是引擎给的没取整的上下沿
+          const height = !exact
+            ? engineHeight
+            : forced
+              ? style.fontSize * draft.style.lineHeight
+              : Math.max(0.01, line.ascent + line.descent);
+          // 引擎取整多出来（或少掉）的高度都在基线上面：精确的基线 = 精确的上沿 +（引擎的基线 − 引擎的上沿 − 取整差）
+          const rounding = engineHeight - height;
+          rows.push({
+            engineTop,
+            engineHeight,
+            top: exact ? exactTop : engineTop,
+            height,
+            shift: exact ? exactTop - engineTop - rounding : 0,
+          });
+          engineTop += engineHeight;
+          exactTop += height;
+        }
+        const height = exact && metrics.length > 0 ? exactTop : built.paragraph.getHeight();
         const block: TextBlock = {
           paragraph: built.paragraph,
           x: piece.x,
@@ -778,13 +962,16 @@ export class TextLayouts {
           marker: null,
           lines: metrics,
           firstLine: lines.length,
+          rows,
         };
-        // 行高被强制成一样时每行等分这一块的高度；否则按各行自己的高度（排版引擎给的是取整过的，按总高度缩放回去）
+        // 竖排、沿路径：行高被强制成一样时每行等分这一块的高度；否则按各行自己的高度（排版引擎给的是取整过的，按总高度缩放回去）。
+        // 横排按精确的行位置
         const raw = metrics.map((line) => (forced ? 1 : Math.max(1, line.height)));
         const total = raw.reduce((sum, h) => sum + h, 0) || 1;
         let top = y;
         metrics.forEach((line, n) => {
-          const h = (raw[n]! / total) * height;
+          const h = exact ? rows[n]!.height : (raw[n]! / total) * height;
+          if (exact) top = y + rows[n]!.top;
           const map = (index: number): number => toText(block, index);
           lines.push({
             ...line,
@@ -793,7 +980,7 @@ export class TextLayouts {
             endIndex: map(line.endIndex),
             endExcludingWhitespaces: map(line.endExcludingWhitespaces),
             endIncludingNewline: map(line.endIncludingNewline),
-            baseline: line.baseline + y,
+            baseline: line.baseline + y + rows[n]!.shift,
             left: line.left + block.x,
           });
           lineTops.push(top);
@@ -820,11 +1007,13 @@ export class TextLayouts {
         placer,
         firstBaseline: lines[0]?.baseline ?? 0,
         placedRuns: [],
+        straight: false,
         lines,
         lineTops,
         lineHeights,
         pending,
         scripts: [],
+        emoji: [],
       };
       const box = [...placer.bounds];
       layout.placedRuns = this.placedRuns(node, layout, box);
@@ -846,17 +1035,22 @@ export class TextLayouts {
         placer: null,
         firstBaseline: 0,
         placedRuns: [],
+        straight: false,
         lines,
         lineTops,
         lineHeights,
         pending,
         scripts: [],
+        emoji: [],
       };
       layout.placedRuns = this.placedRuns(node, layout, null);
       return layout;
     }
-    const scripts = runs.some((run) => run.style.script !== 'normal') ? this.scriptRuns(node, blocks) : [];
-    return {
+    // 有哪一行被引擎的取整挪开了，或者有要画成彩色的表情：横排的字也自己摆（上标、下标一起摆好，不另外画）
+    const straight =
+      blocks.some((block) => block.rows.some((row) => Math.abs(row.shift) > 1e-3)) || this.hasColorEmoji(node, blocks);
+    const scripts = !straight && runs.some((run) => run.style.script !== 'normal') ? this.scriptRuns(node, blocks) : [];
+    const layout: TextLayout = {
       blocks,
       width,
       height: y,
@@ -866,12 +1060,16 @@ export class TextLayouts {
       placer: null,
       firstBaseline: 0,
       placedRuns: [],
+      straight,
       lines,
       lineTops,
       lineHeights,
       pending,
       scripts,
+      emoji: [],
     };
+    if (straight) layout.placedRuns = this.placedRuns(node, layout, null);
+    return layout;
   }
 
   /**
@@ -889,13 +1087,16 @@ export class TextLayouts {
       dy: number,
       firstLine: number,
       styleAt: (index: number) => CharacterStyle,
+      rowShiftOf: (lineIndex: number) => number | undefined = () => 0,
     ): void => {
       const toUtf16 = utf8ToUtf16(text);
       const metrics = paragraph.getLineMetrics();
       for (const [lineIndex, line] of paragraph.getShapedLines().entries()) {
         const lineNumber = firstLine + Math.min(lineIndex, metrics.length - 1);
         const center = (layout.lineTops[lineNumber] ?? 0) + (layout.lineHeights[lineNumber] ?? 0) / 2;
-        const baseline = (metrics[lineIndex]?.baseline ?? line.baseline) + dy;
+        // 横排按精确的行位置：这一行的字往下挪多少（列表符号跟着它那一段的第一行）
+        const rowShift = layout.straight ? (rowShiftOf(lineIndex) ?? 0) : 0;
+        const baseline = (metrics[lineIndex]?.baseline ?? line.baseline) + dy + rowShift;
         for (const run of line.runs) {
           const typeface = run.typeface as Typeface | null;
           const count = run.glyphs.length;
@@ -907,33 +1108,94 @@ export class TextLayouts {
           }
           const font = new ck.Font(typeface, run.size);
           // 字的位置不取整到整像素、不做字形微调（微调会把横笔挪到整像素上，竖排时字的位置不在整像素上），
-          // 和转轮廓、导出的字形一样
+          // 和转轮廓、导出的字形一样。字体没有粗体、斜体文件时排版引擎模拟的加粗、斜切照样带上
           font.setSubpixel(true);
           font.setHinting(ck.FontHinting.None);
+          const fake = this.syntheticStyle(
+            typeface,
+            text.slice(first!, toUtf16.get(run.offsets[count]!) ?? text.length),
+            style,
+          );
+          if (fake.bold) font.setEmbolden(true);
+          if (fake.italic) font.setSkewX(-0.25);
           const fontMetrics = font.getMetrics();
           // 横躺着的字的中线在基线上方多少：上沿（负数）和下沿取平均
           const central = -(fontMetrics.ascent + fontMetrics.descent) / 2;
           const shift = scriptShift(style.script, style.fontSize);
           const xforms: number[] = [];
           const glyphs: number[] = [];
+          // 竖排时两位的数字横着排成一个字（纵中横）
+          const runChars: string[] = [];
           for (let i = 0; i < count; i++) {
             const from = toUtf16.get(run.offsets[i]!) ?? 0;
-            const char = text.slice(from, toUtf16.get(run.offsets[i + 1]!) ?? from + 1);
+            runChars.push(text.slice(from, toUtf16.get(run.offsets[i + 1]!) ?? from + 1));
+          }
+          const groups = layout.vertical ? tateChuYokoGroups(runChars) : null;
+          const advanceAt = (i: number): number =>
+            (run.positions[i * 2 + 2] ?? run.positions[i * 2]!) - run.positions[i * 2]!;
+          const center = (layout.lineTops[lineNumber] ?? 0) + (layout.lineHeights[lineNumber] ?? 0) / 2;
+          /** 第 i 个字画在哪里、转多少度 */
+          const placeAt = (i: number): GlyphPlace | null => {
+            const group = groups?.get(i);
             const x = run.positions[i * 2]! + dx;
-            const advance = (run.positions[i * 2 + 2] ?? run.positions[i * 2]!) - run.positions[i * 2]!;
-            const place = placeGlyph(layout, lineNumber, x, advance, run.size, char, central, shift, baseline);
+            return group
+              ? placeTateChuYoko(
+                  run.positions[group.start * 2]! + dx,
+                  Array.from({ length: group.count }, (_, k) => advanceAt(group.start + k)),
+                  run.size,
+                  center,
+                  shift,
+                )[i - group.start]!
+              : layout.straight
+                ? { x, y: run.positions[i * 2 + 1]! + dy + rowShift + shift, angle: 0 }
+                : placeGlyph(layout, lineNumber, x, advanceAt(i), run.size, runChars[i]!, central, shift, baseline);
+          };
+          const squareOf = (i: number) => emojiSquare(font.getGlyphBounds([run.glyphs[i]!]), advanceAt(i), run.size);
+          /** 和前一个字合成国旗、已经画了的字 */
+          let merged = -1;
+          for (let i = 0; i < count; i++) {
+            const char = runChars[i]!;
+            const advance = advanceAt(i);
+            const place = placeAt(i);
             if (!place) continue;
             const cos = Math.cos(place.angle);
             const sin = Math.sin(place.angle);
-            xforms.push(cos, sin, place.x, place.y);
-            glyphs.push(run.glyphs[i]!);
+            // 彩色表情：单色的字形不画，换成位图，摆在单色字形墨迹的位置上。国旗是两个字合成一个
+            const flag = i !== merged && isRegionalIndicator(char) && isRegionalIndicator(runChars[i + 1]);
+            const cluster = flag ? char + runChars[i + 1]! : char;
+            const image =
+              i !== merged && this.fonts.colorEmoji && isColorEmoji(cluster) ? this.emojiImage(cluster) : null;
+            const square = image ? squareOf(i) : null;
+            if (image && square) {
+              const next = flag ? placeAt(i + 1) : null;
+              const at = next
+                ? mergeFlag({ ...place, square }, { ...next, square: squareOf(i + 1) })
+                : { x: place.x, y: place.y, angle: place.angle, square };
+              if (next) merged = i + 1;
+              layout.emoji.push({
+                cluster,
+                ...at,
+                image,
+                filter: ck.FilterMode.Linear,
+                mipmap: ck.MipmapMode.Linear,
+              });
+            } else if (i !== merged) {
+              xforms.push(cos, sin, place.x, place.y);
+              glyphs.push(run.glyphs[i]!);
+            }
             if (box) {
-              // 这个字的格子（字宽 × 上下沿）转过以后的四个角
+              // 这个字的格子（字宽 × 上下沿）转过以后的四个角；表情再加上位图的正方形
               for (const [u, v] of [
                 [0, fontMetrics.ascent],
                 [advance, fontMetrics.ascent],
                 [0, fontMetrics.descent],
                 [advance, fontMetrics.descent],
+                ...(square
+                  ? ([
+                      [square.x, square.y],
+                      [square.x + square.side, square.y + square.side],
+                    ] as const)
+                  : []),
               ] as const) {
                 const px = place.x + u * cos - v * sin;
                 const py = place.y + u * sin + v * cos;
@@ -950,6 +1212,48 @@ export class TextLayouts {
           paint.setAntiAlias(true);
           paint.setColor(toSkColor(ck, style.color));
           const lines: Rect[] = [];
+          // 横排自己摆的时候下划线、删除线也自己画：和排版引擎（以及导出时的 decorationLines）一样，
+          // 粗细取字体里记的下划线粗细（没有时字号的 1/14，只有删除线时用删除线的粗细），线的中心在基线往下字体记的位置处
+          // 沿路径时按同样的位置算好（排版坐标里横着的一条），再弯成沿着路径的多边形
+          if ((layout.straight || layout.placer) && (style.underline || style.strikethrough)) {
+            const x0 = run.positions[0]! + dx;
+            const x1 = (run.positions[count * 2] ?? run.positions[count * 2 - 2]!) + dx;
+            const lineBaseline = baseline + shift;
+            let thickness =
+              fontMetrics.underlineThickness && fontMetrics.underlineThickness > 0
+                ? fontMetrics.underlineThickness
+                : run.size / 14;
+            if (
+              style.strikethrough &&
+              !style.underline &&
+              fontMetrics.strikeoutThickness &&
+              fontMetrics.strikeoutThickness > 0
+            ) {
+              thickness = fontMetrics.strikeoutThickness;
+            }
+            if (style.underline) {
+              const position =
+                fontMetrics.underlinePosition && fontMetrics.underlinePosition > 0
+                  ? fontMetrics.underlinePosition
+                  : thickness;
+              lines.push({ x: x0, y: lineBaseline + position - thickness / 2, w: x1 - x0, h: thickness });
+            }
+            if (style.strikethrough) {
+              const position = fontMetrics.strikeoutPosition ?? -run.size * 0.3;
+              lines.push({ x: x0, y: lineBaseline + position - thickness / 2, w: x1 - x0, h: thickness });
+            }
+          }
+          const outlines: Path[] = [];
+          if (layout.placer) {
+            for (const rect of lines.splice(0)) {
+              const builder = new ck.PathBuilder();
+              builder.addPolygon(
+                toLocalPolygon(layout, rect).flatMap((p) => [p.x, p.y]),
+                true,
+              );
+              outlines.push(builder.detachAndDelete());
+            }
+          }
           if (layout.vertical && (style.underline || style.strikethrough)) {
             const x0 = run.positions[0]! + dx;
             const x1 = (run.positions[count * 2] ?? run.positions[count * 2 - 2]!) + dx;
@@ -975,22 +1279,36 @@ export class TextLayouts {
           }
           font.delete();
           typeface?.delete();
-          out.push({ blob, paint, lines });
+          out.push({ blob, paint, lines, outlines });
         }
       }
     };
     for (const block of layout.blocks) {
       if (block.marker) {
         const { marker } = block;
-        piece(marker.paragraph, marker.text, marker.x, marker.y, block.firstLine, () => marker.style);
+        piece(
+          marker.paragraph,
+          marker.text,
+          marker.x,
+          marker.y,
+          block.firstLine,
+          () => marker.style,
+          () => block.rows[0]?.shift,
+        );
       }
       if (block.end === block.start) continue;
       // 交给排版引擎的文字：占位符（首行缩进、中英文空隙）各占一个位置
       let text = node.text.slice(block.start, block.end);
       for (const at of [...(block.shift > 0 ? [0] : []), ...block.gaps])
         text = `${text.slice(0, at)}\ufffc${text.slice(at)}`;
-      piece(block.paragraph, text, block.x, block.y, block.firstLine, (index) =>
-        styleOfChar(node, toText(block, index)),
+      piece(
+        block.paragraph,
+        text,
+        block.x,
+        block.y,
+        block.firstLine,
+        (index) => styleOfChar(node, toText(block, index)),
+        (lineIndex) => block.rows[lineIndex]?.shift,
       );
     }
     return out;
@@ -1063,7 +1381,7 @@ export class TextLayouts {
     paragraph.layout(AUTO_LAYOUT_WIDTH);
     const width = paragraph.getMaxIntrinsicWidth();
     const own = paragraph.getLineMetrics()[0]?.baseline ?? 0;
-    const first = block.lines[0]?.baseline ?? own;
+    const first = (block.lines[0]?.baseline ?? own) + (block.rows[0]?.shift ?? 0);
     return { paragraph, x: right - width, y: block.y + first - own, text, style };
   }
 
@@ -1137,7 +1455,7 @@ function toLocalRect(layout: TextLayout, rect: Rect): Rect {
 }
 
 /** 排版坐标里的矩形 → 本地坐标里的多边形。沿路径时上下两条边沿着路径取点（每 4 个单位一个） */
-function toLocalPolygon(layout: TextLayout, rect: Rect): { x: number; y: number }[] {
+export function toLocalPolygon(layout: TextLayout, rect: Rect): { x: number; y: number }[] {
   const steps = layout.placer ? Math.min(200, Math.max(1, Math.ceil(rect.w / 4))) : 1;
   const top: { x: number; y: number }[] = [];
   const bottom: { x: number; y: number }[] = [];
@@ -1199,8 +1517,20 @@ function alignedStart(align: TextAlign, width: number): number {
   return 0;
 }
 
-/** 前一个字符的起点。遇到代理对（比如表情符号）要整个跳过 */
+/**
+ * 按"字"（字素簇）切分：国旗（两个区域指示符）、带肤色的表情、用零宽连接符连起来的表情、带变体选择符的字
+ * 都是几个码位合成一个字，光标不能停在它们中间（排版引擎也不给中间的位置）。没有 Intl.Segmenter 时按码位切
+ */
+const graphemes =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+/** 前一个字的起点。代理对（比如表情符号）、几个码位合成的字要整个跳过 */
 export function prevBoundary(text: string, offset: number): number {
+  if (offset <= 0) return 0;
+  const segment = graphemes?.segment(text).containing(offset - 1);
+  if (segment) return segment.index;
   const low = text.charCodeAt(offset - 1);
   const high = text.charCodeAt(offset - 2);
   const isPair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
@@ -1208,6 +1538,9 @@ export function prevBoundary(text: string, offset: number): number {
 }
 
 export function nextBoundary(text: string, offset: number): number {
+  if (offset >= text.length) return text.length;
+  const segment = graphemes?.segment(text).containing(offset);
+  if (segment) return segment.index + segment.segment.length;
   const high = text.charCodeAt(offset);
   const low = text.charCodeAt(offset + 1);
   const isPair = high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;

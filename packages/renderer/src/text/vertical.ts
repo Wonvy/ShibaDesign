@@ -60,3 +60,44 @@ export function verticalLineRect(
 ): { x: number; y: number; w: number; h: number } {
   return { x: -y - thickness / 2, y: Math.min(x0, x1), w: thickness, h: Math.abs(x1 - x0) };
 }
+
+/**
+ * 纵中横：竖排时前后都不是数字的两位数（"12 月"里的 12）横着排成一个字的样子：两个数字立着、并排，
+ * 整组的中心落在列的中线上、这两个字占的那一段的正中（沿着列占的地方不变，后面的字照旧往下排）。
+ * 只认两位（三位并排太宽，会伸到列外面）。返回每个字所在的组（组里第一个字的下标和个数）；不是纵中横的字不在里面
+ */
+export function tateChuYokoGroups(chars: readonly string[]): Map<number, { start: number; count: number }> {
+  const out = new Map<number, { start: number; count: number }>();
+  const digit = (c: string | undefined): boolean => c !== undefined && /^[0-9]$/.test(c);
+  for (let i = 0; i < chars.length; i++) {
+    if (!digit(chars[i]) || digit(chars[i - 1])) continue;
+    let end = i;
+    while (digit(chars[end + 1])) end += 1;
+    const count = end - i + 1;
+    if (count === 2) for (let k = i; k <= end; k++) out.set(k, { start: i, count });
+    i = end;
+  }
+  return out;
+}
+
+/**
+ * 纵中横一组字的画法：立着、从左到右并排，整组的中心在列的中线上、在这一组沿列那一段的正中
+ * @param x0 组里第一个字在排版坐标里的起点（沿着列）
+ * @param advances 组里每个字的字宽
+ */
+export function placeTateChuYoko(
+  x0: number,
+  advances: readonly number[],
+  size: number,
+  center: number,
+  shift = 0,
+): GlyphPlace[] {
+  const total = advances.reduce((sum, a) => sum + a, 0);
+  const along = x0 + total / 2;
+  let left = -(center + shift) - total / 2;
+  return advances.map((advance) => {
+    const place = { x: left, y: along + VERTICAL_EM_CENTER * size, angle: 0 };
+    left += advance;
+    return place;
+  });
+}

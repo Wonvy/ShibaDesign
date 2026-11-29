@@ -492,6 +492,20 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
 
       {bulletMissing && <p className="menu-hint">{t('text.bulletMissing', { bullet: paragraph.style.bullet })}</p>}
 
+      {inList && (
+        <label className="check-row" title={t('text.listWrapHint')}>
+          <input
+            type="checkbox"
+            checked={paragraph.style.listWrap === 'marker'}
+            ref={(el) => {
+              if (el) el.indeterminate = paragraph.mixed.has('listWrap');
+            }}
+            onChange={(event) => setParagraphs({ listWrap: event.target.checked ? 'marker' : 'text' })}
+          />
+          {t('text.listWrap')}
+        </label>
+      )}
+
       <div className="prop-row">
         <span className="prop-label">{t('text.indent')}</span>
         <div className="prop-controls field-grid">
@@ -618,6 +632,14 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
                 )
               }
             />
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              title={t('text.flipPathHint')}
+              onClick={() => editor.commands.run('text.flipPath')}
+            >
+              {t('text.flipPath')}
+            </button>
             <button
               type="button"
               className="text-btn text-btn-small"

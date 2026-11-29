@@ -385,7 +385,11 @@
       "onPath": "沿路径排列",
       "onPathRow": "沿路径",
       "onPathOffset": "起点",
-      "releasePath": "取消沿路径排列"
+      "releasePath": "取消沿路径排列",
+      "listWrap": "折行后从符号底下接着排",
+      "listWrapHint": "条款里常见的样子：第一行是符号加正文，其余几行退回到符号的位置（不和正文对齐）",
+      "flipPath": "翻到另一侧",
+      "flipPathHint": "字翻到路径的另一边，从终点往起点读。也可以在画布上把起点的控件拖到路径另一边"
     },
     "file": {
       "menu": "文件",
@@ -1709,7 +1713,9 @@
       "instance_resize_mode": "实例改大小的方式",
       "make_master": "做成母版",
       "add_slide_from_master": "用母版新建幻灯片",
-      "import_library": "导入组件库"
+      "import_library": "导入组件库",
+      "text_path_start": "挪动路径文字的起点",
+      "text_path_flip": "把路径上的字翻到另一侧"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
