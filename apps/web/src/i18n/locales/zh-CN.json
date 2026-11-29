@@ -450,7 +450,11 @@
         "pptxEmpty": "这个 PPTX 里没有幻灯片",
         "pptxEncrypted": "这个 PPTX 有密码保护，先在 PowerPoint 里去掉密码再打开",
         "pptxTooLarge": "PPTX 文件太大了",
-        "pptxFailed": "转换 PPTX 时出错了"
+        "pptxFailed": "转换 PPTX 时出错了",
+        "psdInvalid": "不是有效的 PSD 文件",
+        "psdUnsupported": "只认 8 位、16 位的 RGB、灰度、CMYK 文件",
+        "psdTooLarge": "PSD 文件太大了",
+        "psdFailed": "转换 PSD 时出错了"
       },
       "exportHtml": "导出 HTML（可播放）",
       "exportVideo": "导出视频…",
@@ -2042,6 +2046,17 @@
         "shapes": "{{count}} 个少见的形状画成了矩形",
         "images": "{{count}} 张图片的格式读不了（EMF、WMF 这类）",
         "animations": "{{count}} 页的动画没有导入"
+      }
+    },
+    "psd": {
+      "opening": "正在打开 PSD…",
+      "opened": "打开了「{{name}}」：{{count}} 个图层",
+      "issue": {
+        "adjustments": "{{count}} 个调整图层、填充图层没有导入",
+        "text": "{{count}} 个文字图层按图片导入（字不能改）",
+        "smartObjects": "{{count}} 个智能对象按图片导入",
+        "clipping": "{{count}} 个图层的剪贴蒙版没有还原",
+        "unreadable": "{{count}} 个图层读不了"
       }
     }
   }

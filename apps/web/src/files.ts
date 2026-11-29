@@ -21,8 +21,10 @@ import { importLibrary, playableSlides, relayoutAll, type Editor } from '@shiba/
 import {
   PdfImportError,
   PptxImportError,
+  PsdImportError,
   SHIBA_EXTENSION,
   importPptx,
+  importPsd,
   SHIBA_MIME,
   ShibaFileError,
   packShiba,
@@ -116,13 +118,22 @@ const PDF_EXTENSION = '.pdf';
 const PDF_MIME = 'application/pdf';
 const PPTX_EXTENSION = '.pptx';
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-/** "打开"能打开的文件：自己的格式，以及可以转换成文档的 PDF、PPTX */
+const PSD_EXTENSIONS = ['.psd', '.psb'];
+const PSD_MIME = 'image/vnd.adobe.photoshop';
+/** "打开"能打开的文件：自己的格式，以及可以转换成文档的 PDF、PPTX、PSD */
 const OPEN_TYPES: PickerType[] = [
   {
-    description: 'ShibaDesign / PDF / PPTX',
-    accept: { [SHIBA_MIME]: [SHIBA_EXTENSION], [PDF_MIME]: [PDF_EXTENSION], [PPTX_MIME]: [PPTX_EXTENSION] },
+    description: 'ShibaDesign / PDF / PPTX / PSD',
+    accept: {
+      [SHIBA_MIME]: [SHIBA_EXTENSION],
+      [PDF_MIME]: [PDF_EXTENSION],
+      [PPTX_MIME]: [PPTX_EXTENSION],
+      [PSD_MIME]: PSD_EXTENSIONS,
+    },
   },
 ];
+/** PSD 最大多少字节 */
+const MAX_PSD_BYTES = 1024 * 1024 * 1024;
 /** PPTX 最大多少字节（解压出来的总大小另有上限） */
 const MAX_PPTX_BYTES = 512 * 1024 * 1024;
 const MAX_PDF_BYTES = 512 * 1024 * 1024;
@@ -467,6 +478,41 @@ async function loadPptx(editor: Editor, file: File): Promise<boolean> {
 }
 
 /**
+ * 把一个 PSD 转成文档装进编辑器：一个画板，每个图层一张图片、图层组变成编组（#70，见 io 的 psd/import.ts）。
+ * 和 PDF 一样是一份还没保存的新文档
+ */
+async function loadPsd(editor: Editor, file: File): Promise<boolean> {
+  const fail = (reason: string): false => {
+    toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
+    return false;
+  };
+  if (file.size > MAX_PSD_BYTES) return fail('psdTooLarge');
+  const progress = busyToast(t('psd.opening'));
+  try {
+    const result = await importPsd(new Uint8Array(await file.arrayBuffer()));
+    editor.setTool('select');
+    editor.assets.replaceAll(result.assets);
+    editor.store.load(result.document);
+    editor.zoomToFit();
+    handle = null;
+    setState({ name: `${file.name.replace(/\.ps[db]$/i, '')}${SHIBA_EXTENSION}`, dirty: true });
+    progress.close();
+    const { report } = result;
+    toast(t('psd.opened', { name: file.name, count: report.layers }));
+    const issues = (Object.keys(report.issues) as (keyof typeof report.issues)[])
+      .filter((key) => report.issues[key] > 0)
+      .map((key) => t(`psd.issue.${key}`, { count: report.issues[key] }));
+    if (issues.length > 0) toast(t('pdf.lossy', { items: issues.join(t('pdf.separator')) }), 'warning');
+    return true;
+  } catch (error) {
+    progress.close();
+    const reason = error instanceof PsdImportError ? error.reason : 'failed';
+    if (reason === 'failed' || reason === 'invalid') console.error(error);
+    return fail(`psd${reason[0]!.toUpperCase()}${reason.slice(1)}`);
+  }
+}
+
+/**
  * 按文件类型打开。from 是文件选择框给的句柄，保存时可以直接写回——只对 .shiba 文件有意义。
  * 有句柄、打开成功时记进"打开最近"（PDF 也记：再打开时重新转换一次）。返回打开成功没有
  */
@@ -475,7 +521,9 @@ async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Pr
     ? await loadPdf(editor, file)
     : isPptxFile(file)
       ? await loadPptx(editor, file)
-      : await loadShiba(editor, file, from);
+      : isPsdFile(file)
+        ? await loadPsd(editor, file)
+        : await loadShiba(editor, file, from);
   if (ok && from) void rememberRecentFile(from);
   return ok;
 }
@@ -515,7 +563,10 @@ export async function openDocument(editor: Editor): Promise<void> {
       if (picked) await loadFile(editor, await picked.getFile(), picked);
       return;
     }
-    const [file] = await pickFiles(`${SHIBA_EXTENSION},${PDF_EXTENSION},${PPTX_EXTENSION}`, false);
+    const [file] = await pickFiles(
+      [SHIBA_EXTENSION, PDF_EXTENSION, PPTX_EXTENSION, ...PSD_EXTENSIONS].join(','),
+      false,
+    );
     if (file) await loadFile(editor, file, null);
   } catch (error) {
     if (!isAbort(error)) throw error;
@@ -1330,9 +1381,14 @@ export function isPptxFile(file: File): boolean {
   return file.type === PPTX_MIME || file.name.toLowerCase().endsWith(PPTX_EXTENSION);
 }
 
+export function isPsdFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return file.type === PSD_MIME || PSD_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
 /** 可以整个打开的文件（而不是插入到当前文档里的素材） */
 export function isDocumentFile(file: File): boolean {
-  return isShibaFile(file) || isPdfFile(file) || isPptxFile(file);
+  return isShibaFile(file) || isPdfFile(file) || isPptxFile(file) || isPsdFile(file);
 }
 
 export function isImageFile(file: File): boolean {

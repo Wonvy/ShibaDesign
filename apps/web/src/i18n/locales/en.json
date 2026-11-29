@@ -451,7 +451,11 @@
         "pptxEmpty": "this PPTX has no slides",
         "pptxEncrypted": "this PPTX is password-protected; remove the password in PowerPoint first",
         "pptxTooLarge": "the PPTX file is too large",
-        "pptxFailed": "something went wrong while converting the PPTX"
+        "pptxFailed": "something went wrong while converting the PPTX",
+        "psdInvalid": "not a valid PSD file",
+        "psdUnsupported": "only 8-bit and 16-bit RGB, grayscale and CMYK files are supported",
+        "psdTooLarge": "the PSD file is too large",
+        "psdFailed": "something went wrong while converting the PSD"
       },
       "exportHtml": "Export HTML (playable)",
       "exportVideo": "Export video…",
@@ -2059,6 +2063,23 @@
         "images": "{{count}} images are in formats that can't be read (EMF, WMF…)",
         "animations_one": "Animations on {{count}} slide weren't imported",
         "animations": "Animations on {{count}} slides weren't imported"
+      }
+    },
+    "psd": {
+      "opening": "Opening PSD…",
+      "opened_one": "Opened “{{name}}”: {{count}} layer",
+      "opened": "Opened “{{name}}”: {{count}} layers",
+      "issue": {
+        "adjustments_one": "{{count}} adjustment or fill layer wasn't imported",
+        "adjustments": "{{count}} adjustment or fill layers weren't imported",
+        "text_one": "{{count}} text layer was imported as an image (the text can't be edited)",
+        "text": "{{count}} text layers were imported as images (the text can't be edited)",
+        "smartObjects_one": "{{count}} smart object was imported as an image",
+        "smartObjects": "{{count}} smart objects were imported as images",
+        "clipping_one": "Clipping on {{count}} layer wasn't kept",
+        "clipping": "Clipping on {{count}} layers wasn't kept",
+        "unreadable_one": "{{count}} layer couldn't be read",
+        "unreadable": "{{count}} layers couldn't be read"
       }
     }
   }

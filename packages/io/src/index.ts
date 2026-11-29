@@ -6,3 +6,4 @@ export * from './svg-export';
 export * from './zip';
 export * from './video';
 export * from './pptx';
+export * from './psd';
