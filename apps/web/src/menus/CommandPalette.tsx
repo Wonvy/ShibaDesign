@@ -18,6 +18,8 @@ interface PaletteItem {
   haystack: string;
   shortcut?: string;
   enabled: boolean;
+  /** 不能执行时为什么（原因 id） */
+  reason?: string;
   run: () => void;
 }
 
@@ -51,6 +53,7 @@ function collect(ctx: MenuContext, translate: Translate): PaletteItem[] {
         haystack: `${[...path, label].join(' ')} ${[...enPath, enLabel].join(' ')}`.toLowerCase(),
         shortcut: resolved.shortcut,
         enabled: resolved.enabled,
+        ...(resolved.reason ? { reason: resolved.reason } : {}),
         run: () => runItem(def, ctx),
       });
     }
@@ -158,7 +161,11 @@ export function CommandPalette(): ReactNode {
               onMouseEnter={() => setActive(index)}
               onClick={() => run(item)}
             >
-              <span className="palette-label">{item.path}</span>
+              <span className="palette-label">
+                {item.path}
+                {/* 不能执行的写明为什么 */}
+                {item.reason && <span className="palette-reason">{t(`reason.${item.reason}`)}</span>}
+              </span>
               {item.shortcut && <span className="menu-shortcut">{formatShortcut(item.shortcut)}</span>}
             </button>
           ))}

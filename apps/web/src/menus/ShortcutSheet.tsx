@@ -8,19 +8,25 @@ import { formatShortcut } from '../ui/shortcut';
 import { COMMAND_GROUPS, commandGroup, labelKeyFor } from './labels';
 import { openOverlay } from './overlays';
 
+/** 一个操作和它现在的快捷键 */
+interface Entry {
+  command: string;
+  args?: unknown;
+  keys: string[];
+}
+
 interface Row {
   group: string;
   label: string;
-  /** 这一行对应的操作；几条名字相同的合在一起（四个方向的微移）时有好几个，这时不能在这里改 */
-  ids: { command: string; args?: unknown }[];
-  keys: string[];
+  /** 这一行对应的操作；几条名字相同的合在一起（四个方向的微移）时有好几个，每个的快捷键分开改 */
+  entries: Entry[];
 }
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
 
 /**
  * 快捷键表（?）：按分组列出所有快捷键，名字相同的（比如四个方向的微移）合成一行；可以搜索。
- * 只对应一个操作的行可以改：点快捷键，按下新的组合；退格键去掉；Esc 取消。新的键原来给了别的操作时，
+ * 点快捷键，按下新的组合；退格键去掉；Esc 取消。合成一行的几个操作各自一个按钮，分开改（悬停时说明是原来哪个键的那一条）。新的键原来给了别的操作时，
  * 那个操作就没有快捷键了（提示一下）。改过的记在浏览器里，"恢复默认"全部撤回
  */
 export function ShortcutSheet(): ReactNode {
@@ -33,18 +39,22 @@ export function ShortcutSheet(): ReactNode {
 
   const groups = useMemo(() => {
     const rows = new Map<string, Row>();
-    const ensure = (command: string, args: unknown): Row | null => {
+    const ensure = (command: string, args: unknown): Entry | null => {
       const labelKey = labelKeyFor(command, args);
       if (!labelKey) return null;
       const label = t(labelKey);
       const group = commandGroup(command);
       // 同一组里名字相同的合成一行（四个方向的微移）；不同组里同名的分开（对象的左对齐和文字的左对齐）
       const key = `${group}|${label}`;
-      const row = rows.get(key) ?? { group, label, ids: [], keys: [] };
-      if (!row.ids.some((i) => bindingId(i.command, i.args) === bindingId(command, args)))
-        row.ids.push({ command, args });
+      const row = rows.get(key) ?? { group, label, entries: [] };
       rows.set(key, row);
-      return row;
+      const id = bindingId(command, args);
+      let entry = row.entries.find((e) => bindingId(e.command, e.args) === id);
+      if (!entry) {
+        entry = { command, args, keys: [] };
+        row.entries.push(entry);
+      }
+      return entry;
     };
     // 默认有快捷键的、用户改过的都列出来（去掉了快捷键的也在，可以再设回来）
     for (const b of editor.keymap.defaults()) ensure(b.command, b.args);
@@ -52,7 +62,11 @@ export function ShortcutSheet(): ReactNode {
     for (const binding of editor.keymap.list()) ensure(binding.command, binding.args)?.keys.push(binding.key);
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const visible = [...rows.values()].filter((row) =>
-      words.every((w) => `${row.label} ${row.keys.map((k) => formatShortcut(k)).join(' ')}`.toLowerCase().includes(w)),
+      words.every((w) =>
+        `${row.label} ${row.entries.flatMap((e) => e.keys.map((k) => formatShortcut(k))).join(' ')}`
+          .toLowerCase()
+          .includes(w),
+      ),
     );
     return COMMAND_GROUPS.map((group) => ({ group, rows: visible.filter((r) => r.group === group) })).filter(
       (g) => g.rows.length > 0,
@@ -93,13 +107,12 @@ export function ShortcutSheet(): ReactNode {
     setVersion((v) => v + 1);
   };
 
-  const onRecordKey = (event: ReactKeyboardEvent, row: Row): void => {
+  const onRecordKey = (event: ReactKeyboardEvent, target: Entry): void => {
     event.preventDefault();
     event.stopPropagation();
     if (MODIFIERS.has(event.key)) return;
     setRecording(null);
     if (event.key === 'Escape') return;
-    const target = row.ids[0]!;
     if (event.key === 'Backspace' || event.key === 'Delete') {
       assign(target, null);
       return;
@@ -142,35 +155,46 @@ export function ShortcutSheet(): ReactNode {
               <h3>{t(`menu.group.${group}`)}</h3>
               {rows.map((row) => {
                 const rowKey = `${row.group}|${row.label}`;
-                const editable = row.ids.length === 1;
-                const isRecording = recording === rowKey;
-                const keys =
-                  row.keys.length > 0 ? (
-                    row.keys.map((key) => <kbd key={key}>{formatShortcut(key)}</kbd>)
-                  ) : (
-                    <kbd>{t('shortcuts.none')}</kbd>
-                  );
+                const merged = row.entries.length > 1;
                 return (
                   <div key={rowKey} className="shortcut-row">
                     <span>{row.label}</span>
-                    {editable ? (
-                      <button
-                        type="button"
-                        className={`shortcut-keys shortcut-edit${isRecording ? ' is-recording' : ''}`}
-                        title={t('shortcuts.edit')}
-                        onClick={() => setRecording(isRecording ? null : rowKey)}
-                        onKeyDown={(event) => {
-                          if (isRecording) onRecordKey(event, row);
-                        }}
-                        onBlur={() => isRecording && setRecording(null)}
-                      >
-                        {isRecording ? <kbd>{t('shortcuts.record')}</kbd> : keys}
-                      </button>
-                    ) : (
-                      <span className="shortcut-keys" title={t('shortcuts.merged')}>
-                        {keys}
-                      </span>
-                    )}
+                    <span className="shortcut-entries">
+                      {row.entries.map((entry, index) => {
+                        const entryKey = `${rowKey}|${index}`;
+                        const isRecording = recording === entryKey;
+                        // 合成一行的几个操作：悬停时说明这个按钮改的是原来哪个键的那一条
+                        const original = editor.keymap
+                          .defaults()
+                          .find((b) => bindingId(b.command, b.args) === bindingId(entry.command, entry.args));
+                        const title = merged
+                          ? t('shortcuts.editMerged', {
+                              key: original ? formatShortcut(original.key) : t('shortcuts.none'),
+                            })
+                          : t('shortcuts.edit');
+                        const keys =
+                          entry.keys.length > 0 ? (
+                            entry.keys.map((key) => <kbd key={key}>{formatShortcut(key)}</kbd>)
+                          ) : (
+                            <kbd>{t('shortcuts.none')}</kbd>
+                          );
+                        return (
+                          <button
+                            key={entryKey}
+                            type="button"
+                            className={`shortcut-keys shortcut-edit${isRecording ? ' is-recording' : ''}`}
+                            title={title}
+                            onClick={() => setRecording(isRecording ? null : entryKey)}
+                            onKeyDown={(event) => {
+                              if (isRecording) onRecordKey(event, entry);
+                            }}
+                            onBlur={() => isRecording && setRecording(null)}
+                          >
+                            {isRecording ? <kbd>{t('shortcuts.record')}</kbd> : keys}
+                          </button>
+                        );
+                      })}
+                    </span>
                   </div>
                 );
               })}

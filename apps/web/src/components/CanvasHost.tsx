@@ -2,6 +2,7 @@ import { useEffect, useRef, type DragEvent, type ReactNode } from 'react';
 import { useEditor } from '../editor/context';
 import { isDocumentFile, isImageFile, openDroppedDocument, placeImageFiles } from '../files';
 import { COMPONENT_DRAG_TYPE, ICON_DRAG_TYPE } from './AssetsPanel';
+import { ModifierHints } from './ModifierHints';
 
 /** 编辑器画布的容器。编辑器自己在里面创建和管理 canvas 元素 */
 export function CanvasHost(): ReactNode {
@@ -52,5 +53,9 @@ export function CanvasHost(): ReactNode {
     void placeImageFiles(editor, files.filter(isImageFile), at);
   };
 
-  return <div className="canvas-host" ref={ref} onDragOver={onDragOver} onDrop={onDrop} />;
+  return (
+    <div className="canvas-host" ref={ref} onDragOver={onDragOver} onDrop={onDrop}>
+      <ModifierHints editor={editor} host={ref} />
+    </div>
+  );
 }

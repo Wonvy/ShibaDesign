@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_BINDINGS } from '@shiba/editor';
+import { DEFAULT_BINDINGS, REASON_IDS } from '@shiba/editor';
 import en from '../src/i18n/locales/en.json';
 import zh from '../src/i18n/locales/zh-CN.json';
 import { COMMAND_GROUPS, COMMAND_LABELS, commandGroup, labelKeyFor } from '../src/menus/labels';
@@ -26,6 +26,13 @@ describe('菜单的名字', () => {
     for (const group of COMMAND_GROUPS) {
       expect(typeof lookup(zh.strings, `menu.group.${group}`)).toBe('string');
       expect(typeof lookup(en.strings, `menu.group.${group}`)).toBe('string');
+    }
+  });
+
+  it('命令不能用的原因在中英文语言包里都有', () => {
+    for (const id of REASON_IDS) {
+      expect(typeof lookup(zh.strings, `reason.${id}`), `zh-CN 缺 reason.${id}`).toBe('string');
+      expect(typeof lookup(en.strings, `reason.${id}`), `en 缺 reason.${id}`).toBe('string');
     }
   });
 

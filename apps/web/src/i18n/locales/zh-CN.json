@@ -406,7 +406,12 @@
       },
       "exportHtml": "导出 HTML（可播放）",
       "exportVideo": "导出视频…",
-      "saveAsTemplate": "存为模板…"
+      "saveAsTemplate": "存为模板…",
+      "openRecent": "打开最近",
+      "noRecent": "还没有最近打开的文件",
+      "clearRecent": "清除记录",
+      "recentMissing": "找不到“{{name}}”了，可能已经移走或删除，已从最近文件里去掉。",
+      "recentDenied": "没有得到打开“{{name}}”的权限。"
     },
     "matte": {
       "title": "去背景",
@@ -1189,7 +1194,13 @@
       "copyAsCss": "复制为 CSS",
       "undoAction": "撤销{{action}}",
       "redoAction": "重做{{action}}",
-      "marqueeContain": "框选要整个框住"
+      "marqueeContain": "框选要整个框住",
+      "pastePlain": "粘贴为纯文字",
+      "artboardBackground": "背景…",
+      "artboardGrids": "版面网格…",
+      "newSlideWithLayout": "按版式新建幻灯片",
+      "cornerHandles": "圆角控件",
+      "modifierHints": "拖动时的按键提示"
     },
     "guide": {
       "vertical": "竖辅助线",
@@ -1507,7 +1518,29 @@
       "text_on_path": "沿路径排列",
       "release_text_path": "取消沿路径排列",
       "text_path_offset": "路径起点",
-      "image_lut": "查找表"
+      "image_lut": "查找表",
+      "motion_path": "改动作路径",
+      "slide_advance": "自动翻页",
+      "presentation_loop": "循环播放",
+      "image_matte": "去背景",
+      "remove_matte": "去掉蒙版",
+      "copy_layers": "复制图层",
+      "move_layers": "移动图层",
+      "copy_slides": "复制幻灯片",
+      "move_slides": "移动幻灯片",
+      "unlock": "解锁",
+      "show": "显示",
+      "hide": "隐藏",
+      "matte_brush": "画笔修蒙版",
+      "add_anchor": "加锚点",
+      "delete_anchor": "删锚点",
+      "gradient_stop": "改色标",
+      "paragraph_style": "段落样式",
+      "remove_background": "去背景",
+      "adjust_image": "调整图片",
+      "frame_image": "挪动图片",
+      "hide_matte": "隐藏蒙版",
+      "show_matte": "显示蒙版"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -1521,7 +1554,7 @@
       "imported": "导入了 {{count}} 条快捷键",
       "importFailed": "这个文件不是导出的快捷键设置，没有导入",
       "moved": "「{{name}}」原来的快捷键给了这里",
-      "merged": "几条合在一起显示，不能在这里改"
+      "editMerged": "改原来是 {{key}} 的那一条：点一下换成别的快捷键，退格键去掉"
     },
     "anchor": {
       "corner": "转成尖角",
@@ -1529,7 +1562,12 @@
       "break": "在这里断开",
       "join": "连接两个端点",
       "close": "闭合路径",
-      "delete": "删除锚点"
+      "delete": "删除锚点",
+      "radiusMenu": "圆角…",
+      "radiusTitle": "锚点圆角",
+      "radius": "半径",
+      "radiusHint": "选中的尖角都设成这个半径，0 去掉圆角",
+      "setRadius": "设圆角"
     },
     "textUnit": {
       "whole": "整体",
@@ -1541,6 +1579,67 @@
       "none": "不重复",
       "times": "{{count}} 次",
       "untilClick": "直到下次单击"
+    },
+    "reason": {
+      "noSelection": "先选中对象",
+      "artboardsOnly": "选中的都是画板，画板不能这样改",
+      "inInstance": "组件实例里的对象不能改结构，先取消实例或者到主组件里改",
+      "componentRules": "选中的对象分属主组件和别处，不能编到一起",
+      "needOne": "只能选中一个对象",
+      "needTwo": "至少要选中两个对象",
+      "needThree": "至少要选中三个对象",
+      "locked": "选中的对象锁定了",
+      "nothingToUndo": "没有可以撤销的操作",
+      "nothingToRedo": "没有可以重做的操作",
+      "nothingCopied": "还没有复制过（先复制一份）",
+      "noParent": "已经在最外层",
+      "noChildren": "选中的对象里面没有东西",
+      "noGroup": "选中的不是编组或画框",
+      "noMask": "选中的不是蒙版组",
+      "noAutoLayout": "选中的画框没有自动布局",
+      "notShapes": "只能对形状做（矩形、椭圆、路径这类）",
+      "noBoolean": "选中的不是布尔组",
+      "insideComponent": "已经在一个组件里面",
+      "containsComponent": "里面已经有组件",
+      "notInstance": "选中的不是组件实例",
+      "noOverrides": "实例没有改过，不用重置",
+      "noStroke": "选中的形状没有描边",
+      "alreadyPath": "已经是路径了",
+      "notText": "选中的不是文字",
+      "needTextAndShape": "要选中一个文本和一个形状",
+      "notOnPath": "选中的文字没有沿路径排列",
+      "noImage": "选中的对象没有图片"
+    },
+    "about": {
+      "menu": "关于 ShibaDesign",
+      "title": "关于 ShibaDesign",
+      "version": "版本 {{version}}",
+      "tagline": "在浏览器里画矢量图、做演示和动画、修图的设计工具。",
+      "author": "作者",
+      "repository": "仓库",
+      "engine": "渲染",
+      "engineValue": "Skia（CanvasKit），WebGL 加速",
+      "ok": "好"
+    },
+    "hint": {
+      "lockDirection": "锁定方向",
+      "duplicate": "复制",
+      "noSnap": "不吸附",
+      "proportional": "等比",
+      "fromCenter": "从中心",
+      "noSnapFixed": "不吸附、里面不跟着变",
+      "rotateStep": "按 15° 转",
+      "addToSelection": "加选",
+      "removeFromSelection": "减选",
+      "deepSelect": "选组里的成员",
+      "moveMarquee": "挪动选框",
+      "singleCorner": "只改这一个角",
+      "square": "正方形、正圆",
+      "moveShape": "挪动正在画的",
+      "angle45": "按 45°",
+      "breakHandles": "断开控制柄",
+      "moveAnchor": "挪动锚点",
+      "cancel": "取消"
     }
   }
 }

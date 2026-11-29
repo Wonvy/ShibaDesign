@@ -31,7 +31,8 @@ export function installMenus(editor: Editor): () => void {
     .register<string>({ id: 'dock.toggle', run: (_e, id) => togglePanel(id) })
     .register({ id: 'dock.toggleHidden', run: () => toggleHidden() })
     .register({ id: 'help.commandPalette', run: () => openOverlay('palette') })
-    .register({ id: 'help.shortcuts', run: () => openOverlay('shortcuts') });
+    .register({ id: 'help.shortcuts', run: () => openOverlay('shortcuts') })
+    .register({ id: 'help.about', run: () => openOverlay('about') });
 
   editor.contextMenuHandler = (info) => {
     openContextMenu({

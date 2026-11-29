@@ -394,6 +394,24 @@ export function createSelectTool(): Tool {
     id: 'select',
     cursor: 'default',
 
+    dragHint() {
+      switch (drag?.kind) {
+        case 'move':
+          return 'move';
+        case 'resize-local':
+        case 'resize-world':
+          return 'resize';
+        case 'rotate':
+          return 'rotate';
+        case 'marquee':
+          return 'marquee';
+        case 'corner':
+          return 'corner';
+        default:
+          return null;
+      }
+    },
+
     onDeactivate(editor) {
       drag = null;
       editor.setHover(null);

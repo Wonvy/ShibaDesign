@@ -78,6 +78,10 @@ export interface ViewOptions {
    * 而不是整体按比例缩放
    */
   scaleByConstraints: boolean;
+  /** 选中矩形、画框、路径时画布上的圆角控件（拖它改圆角） */
+  cornerHandles: boolean;
+  /** 拖动时画布底部的修饰键提示（"⇧ 锁定角度 · ⌥ 复制"） */
+  modifierHints: boolean;
 }
 
 export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
@@ -94,6 +98,8 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   alignVisual: false,
   marqueeContain: false,
   scaleByConstraints: false,
+  cornerHandles: true,
+  modifierHints: true,
 };
 
 /** 正在编辑的文字。属性面板按它显示和修改选中那几个字的样式 */

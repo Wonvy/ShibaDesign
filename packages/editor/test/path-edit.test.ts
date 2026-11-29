@@ -215,4 +215,23 @@ describe('锚点菜单', () => {
     s.editor.setTool('select');
     expect(s.editor.contextAt(200, 200).target.kind).toBe('object');
   });
+
+  it('右键菜单的"圆角…"：选中的锚点设半径，一步撤销；0 去掉圆角；负数不行', () => {
+    const s = scene(ck, [[100, 100, 100, 100]]);
+    s.editor.select([s.rects[0]!]);
+    s.editor.commands.run('path.flatten');
+    s.editor.setTool('direct');
+    s.editor.contextAt(200, 200);
+    const path = () => s.store.get(s.rects[0]!) as PathNode;
+    expect(s.editor.commands.canRun('anchor.radius', -1)).toBe(false);
+    expect(s.editor.commands.run('anchor.radius', 12)).toBe(true);
+    expect(path().subpaths[0]!.anchors.map((a) => a.radius)).toEqual([undefined, undefined, 12, undefined]);
+    s.editor.commands.run('anchor.radius', 0);
+    expect(path().subpaths[0]!.anchors[2]!.radius).toBeUndefined();
+    s.store.undo();
+    expect(path().subpaths[0]!.anchors[2]!.radius).toBe(12);
+    // 不在直接选择工具里时不能用
+    s.editor.setTool('select');
+    expect(s.editor.commands.canRun('anchor.radius', 5)).toBe(false);
+  });
 });

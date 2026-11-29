@@ -107,6 +107,7 @@ export function createShapeTool(kind: ShapeKind): Tool {
   return {
     id: kind,
     cursor: 'crosshair',
+    dragHint: () => (drag ? 'draw' : null),
 
     onDeactivate() {
       drag = null;

@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { evaluateNumberInput, hasExplicitAlpha, parseColorText, toHex, type Color } from '@shiba/core';
 import { useEditorMaybe } from '../editor/context';
@@ -49,10 +49,45 @@ function saveCollapsed(ids: Set<string>): void {
   }
 }
 
+const revealListeners = new Set<(id: string) => void>();
+/** 还没有人接的露出请求：刚选中对象、属性栏还没换成它的各节时，那一节挂上以后自己接 */
+let pendingReveal: { id: string; at: number } | null = null;
+const PENDING_REVEAL_MS = 1500;
+
+/**
+ * 让属性栏的某一节露出来（菜单里的"背景…""版面网格…"）：折着的展开，滚到能看见的地方，闪一下。
+ * 可以在选中对象之后马上调：这一节还没在属性栏里时，等它出来再露
+ */
+export function revealSection(id: string): void {
+  pendingReveal = { id, at: performance.now() };
+  for (const listener of [...revealListeners]) listener(id);
+}
+
 /** 属性栏的一节。给了 id 时标题可以点，折起来或展开，记住状态 */
 export function Section(props: { id?: string; title: string; children: ReactNode; actions?: ReactNode }): ReactNode {
   const { id } = props;
   const [collapsed, setCollapsed] = useState(() => (id ? loadCollapsed().has(id) : false));
+  const [flash, setFlash] = useState(false);
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!id) return;
+    const onReveal = (target: string): void => {
+      if (target !== id) return;
+      pendingReveal = null;
+      const ids = loadCollapsed();
+      if (ids.delete(id)) saveCollapsed(ids);
+      setCollapsed(false);
+      setFlash(true);
+      // 等展开以后再滚
+      setTimeout(() => ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 0);
+      setTimeout(() => setFlash(false), 900);
+    };
+    revealListeners.add(onReveal);
+    if (pendingReveal?.id === id && performance.now() - pendingReveal.at < PENDING_REVEAL_MS) onReveal(id);
+    return () => {
+      revealListeners.delete(onReveal);
+    };
+  }, [id]);
   const toggle = (): void => {
     if (!id) return;
     const ids = loadCollapsed();
@@ -62,7 +97,7 @@ export function Section(props: { id?: string; title: string; children: ReactNode
     setCollapsed(!collapsed);
   };
   return (
-    <section className={`section${collapsed ? ' is-collapsed' : ''}`}>
+    <section ref={ref} className={`section${collapsed ? ' is-collapsed' : ''}${flash ? ' is-flash' : ''}`}>
       <h3 className="section-title">
         {id ? (
           <button type="button" className="section-toggle" aria-expanded={!collapsed} onClick={toggle}>

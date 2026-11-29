@@ -94,6 +94,7 @@ export function createLineTool(kind: 'line' | 'arrow'): Tool {
   return {
     id: kind,
     cursor: 'crosshair',
+    dragHint: () => (drag ? 'line' : null),
 
     onDeactivate() {
       drag = null;

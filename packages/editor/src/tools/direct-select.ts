@@ -280,6 +280,31 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
       },
     },
     {
+      // 选中的锚点设圆角半径（右键菜单的"圆角…"）：0 去掉圆角。只对两边都是直线的尖角起作用（见 corners.ts），
+      // 平滑的锚点、曲线上的角也记着，换成尖角时就有了
+      id: 'anchor.radius',
+      enabled: (editor, radius) =>
+        active(editor) !== null &&
+        picked.size > 0 &&
+        typeof radius === 'number' &&
+        Number.isFinite(radius) &&
+        radius >= 0,
+      run(editor, radius) {
+        const r = Math.max(0, radius as number);
+        apply(editor, (subpaths) => ({
+          subpaths: subpaths.map((sub, s) => ({
+            ...sub,
+            anchors: sub.anchors.map((a, i) => {
+              if (!picked.has(anchorKey(s, i))) return a;
+              const { radius: _old, ...rest } = a;
+              return r > 0 ? { ...rest, radius: r } : rest;
+            }),
+          })),
+          picked,
+        }));
+      },
+    },
+    {
       id: 'anchor.close',
       enabled: (editor) => {
         if (active(editor) === null) return false;

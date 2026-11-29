@@ -15,6 +15,7 @@ import { selectionColor, type Editor } from '@shiba/editor';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
 import { ColorSwatch } from '../ui/controls';
+import { onAssetRenameRequest } from '../ui/rename';
 import { displayName } from '../names';
 import { nextStyleName as nextName } from '../panels/StylePickers';
 
@@ -53,14 +54,17 @@ function ComponentThumb({ id }: { id: string }): ReactNode {
   );
 }
 
-/** 可以双击改名的名字 */
+/** 可以双击改名的名字；右键菜单的"重命名"按 id 发请求（requestAssetRename），也进入改名状态 */
 function EditableName(props: {
+  id: string;
   value: string;
   title: string;
   onClick?: () => void;
   onRename: (name: string) => void;
 }): ReactNode {
   const [editing, setEditing] = useState(false);
+  const { id } = props;
+  useEffect(() => onAssetRenameRequest(id, () => setEditing(true)), [id]);
   if (editing) {
     return (
       <input
@@ -184,6 +188,7 @@ export function AssetsPanel(): ReactNode {
             >
               <ComponentThumb id={main.id} />
               <EditableName
+                id={main.id}
                 value={name}
                 title={t('component.placeHint')}
                 onClick={() => editor.commands.run('component.place', { componentId: main.id })}
@@ -225,6 +230,7 @@ export function AssetsPanel(): ReactNode {
           >
             <StyleSwatch editor={editor} style={style} />
             <EditableName
+              id={style.id}
               value={style.name}
               title={hasSelection ? t('style.applyHint') : t('style.renameHint')}
               onClick={() => hasSelection && editor.commands.run('style.color.apply', { id: style.id, target: 'fill' })}
@@ -279,6 +285,7 @@ export function AssetsPanel(): ReactNode {
               Aa
             </span>
             <EditableName
+              id={style.id}
               value={style.name}
               title={hasText ? t('style.applyHint') : t('style.renameHint')}
               onClick={() => hasText && editor.commands.run('style.text.apply', { id: style.id })}

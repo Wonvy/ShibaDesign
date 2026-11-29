@@ -2,6 +2,12 @@ import type { Editor } from '../editor';
 import type { ContextTarget, PointerInfo } from '../types';
 
 /**
+ * 正在拖的是什么，界面按它在画布底部显示这一类拖动的修饰键提示（视图菜单里可以关）：
+ * 挪对象、缩放、旋转、框选、拖圆角、画形状、画直线、钢笔拖控制柄
+ */
+export type DragHint = 'move' | 'resize' | 'rotate' | 'marquee' | 'corner' | 'draw' | 'line' | 'pen';
+
+/**
  * 工具接口。每个工具是一个独立对象，内部自己维护拖动状态。
  * 新增工具：实现这个接口，调用 editor.tools.register(tool)。
  */
@@ -23,6 +29,8 @@ export interface Tool {
   onCancel?(editor: Editor): void;
   /** 返回 true 表示已处理，编辑器不再查快捷键表 */
   onKeyDown?(event: KeyboardEvent, editor: Editor): boolean;
+  /** 正在拖的是什么（见 DragHint）；没在拖、或者这种拖动没有修饰键可说时返回 null */
+  dragHint?(editor: Editor): DragHint | null;
   /** 在覆盖层上画工具自己的辅助图形；ctx 的单位是 CSS 像素 */
   drawOverlay?(ctx: CanvasRenderingContext2D, editor: Editor): void;
   /**

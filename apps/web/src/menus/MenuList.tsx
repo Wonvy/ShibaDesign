@@ -125,7 +125,12 @@ export function MenuList(props: {
         const { def } = item;
         const isOpen = open?.index === index;
         return (
-          <div key={def.id} className="menu-row menu-entry">
+          <div
+            key={def.id}
+            className="menu-row menu-entry"
+            // 变灰的项悬停时说明为什么不能用（提示挂在外面：变灰的按钮自己收不到鼠标事件）
+            title={item.reason ? t(`reason.${item.reason}`) : undefined}
+          >
             <button
               ref={(el) => {
                 buttons.current[index] = el;
@@ -137,6 +142,7 @@ export function MenuList(props: {
               aria-haspopup={def.submenu ? 'menu' : undefined}
               aria-expanded={def.submenu ? isOpen : undefined}
               aria-disabled={!item.enabled}
+              aria-description={item.reason ? t(`reason.${item.reason}`) : undefined}
               disabled={!item.enabled}
               tabIndex={-1}
               onMouseEnter={() => {
@@ -149,6 +155,7 @@ export function MenuList(props: {
               onClick={() => activate(index, false)}
             >
               <span className="menu-check">{item.checked ? '✓' : ''}</span>
+              {def.icon && <def.icon size={14} className="menu-icon" />}
               <span className="menu-text">{labelOf(item)}</span>
               {def.submenu ? (
                 <ChevronRight size={14} className="menu-chevron" />

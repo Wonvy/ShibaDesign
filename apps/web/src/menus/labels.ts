@@ -60,6 +60,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'component.swap': 'component.swap',
   'anchor.corner': 'anchor.corner',
   'anchor.smooth': 'anchor.smooth',
+  'anchor.radius': 'anchor.setRadius',
   'anchor.break': 'anchor.break',
   'anchor.join': 'anchor.join',
   'anchor.close': 'anchor.close',
@@ -148,6 +149,8 @@ export const COMMAND_LABELS: Record<string, string> = {
   'view.toggle|"alignVisual"': 'align.visualOff',
   'view.toggle|"scaleByConstraints"': 'menu.scaleByConstraints',
   'view.toggle|"marqueeContain"': 'menu.marqueeContain',
+  'view.toggle|"cornerHandles"': 'menu.cornerHandles',
+  'view.toggle|"modifierHints"': 'menu.modifierHints',
   'image.pick': 'image.place',
   'guides.clearAll': 'menu.clearGuides',
   'guides.clear': 'menu.clearBoardGuides',
@@ -165,6 +168,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'present.loop': 'present.loop',
   'help.commandPalette': 'menu.commandPalette',
   'help.shortcuts': 'menu.shortcuts',
+  'help.about': 'about.menu',
 };
 
 /** 命令的名字（语言包的键）；查不到时返回 undefined */

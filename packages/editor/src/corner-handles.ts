@@ -60,7 +60,7 @@ const unit = (x: number, y: number): Point => {
 
 /** 选中的对象里能显示圆角控件的那些，每个连同它的每个角 */
 export function cornerTargets(editor: Editor): CornerTarget[] {
-  if (editor.getState().tool !== 'select' || editor.fillEditing) return [];
+  if (editor.getState().tool !== 'select' || editor.fillEditing || !editor.view.cornerHandles) return [];
   const nodes = editor.selectedNodes();
   if (nodes.length > MAX_TARGETS) return [];
   const out: CornerTarget[] = [];

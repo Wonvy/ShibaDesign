@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react';
 import type { ContextInfo, Editor } from '@shiba/editor';
 
 /**
@@ -28,6 +29,8 @@ export interface MenuItemDef {
   run?: (ctx: MenuContext) => void;
   /** 额外的"能不能点"；和命令的 enabled 同时满足才能点 */
   enabled?: (ctx: MenuContext) => boolean;
+  /** 不能点时为什么（原因 id，翻译成 reason.<id>）；不给时问命令的（Command.reason） */
+  reason?: (ctx: MenuContext) => string | null;
   checked?: (ctx: MenuContext) => boolean;
   /** 子菜单 */
   submenu?: (ctx: MenuContext) => MenuEntry[];
@@ -35,6 +38,8 @@ export interface MenuItemDef {
   shortcut?: string;
   /** 悬停在这一项上时（"选择图层"里的某一层）画布上高亮它 */
   hoverNode?: string;
+  /** 名字前面的小图标（"选择图层"里每一层的类型） */
+  icon?: ComponentType<{ size?: number; className?: string }>;
 }
 
 export type MenuEntry = MenuItemDef | 'separator';
@@ -45,6 +50,8 @@ export interface ResolvedItem {
   enabled: boolean;
   checked: boolean;
   shortcut: string | undefined;
+  /** 不能点时为什么（原因 id）；能点或者说不清时没有 */
+  reason?: string;
 }
 
 export function resolveItem(def: MenuItemDef, ctx: MenuContext): ResolvedItem {
@@ -52,11 +59,17 @@ export function resolveItem(def: MenuItemDef, ctx: MenuContext): ResolvedItem {
   const commandOk = def.command ? editor.commands.canRun(def.command, def.args) : true;
   const extraOk = def.enabled ? def.enabled(ctx) : true;
   const hasAction = Boolean(def.command || def.run || def.submenu);
+  const enabled = hasAction && commandOk && extraOk;
+  const reason = enabled
+    ? null
+    : ((!extraOk && def.reason ? def.reason(ctx) : null) ??
+      (def.command && !commandOk ? editor.commands.reason(def.command, def.args) : null));
   return {
     def,
-    enabled: hasAction && commandOk && extraOk,
+    enabled,
     checked: def.checked ? def.checked(ctx) : false,
     shortcut: def.shortcut ?? (def.command ? editor.keymap.keyFor(def.command, def.args) : undefined),
+    ...(reason ? { reason } : {}),
   };
 }
 

@@ -5,7 +5,12 @@ import {
   hasShapeStyle,
   isComponent,
   isInstance,
+  LAYOUT_SLOTS,
+  defaultLayoutGrid,
+  slideLayouts,
   slides,
+  textStyles,
+  type LayoutTexts,
   type NodeId,
   type SceneNode,
 } from '@shiba/core';
@@ -16,15 +21,19 @@ import {
   exportImage,
   exportPdf,
   openDocument,
+  openRecentFile,
   pickAndPlaceImages,
   pickImageFill,
   saveDocument,
   saveDocumentAs,
+  supportsRecentFiles,
 } from '../files';
 import { i18n } from '../i18n';
 import { historyName } from '../history';
 import { displayName } from '../names';
 import { openFileDialog } from '../components/FileMenu';
+import { layerIcon } from '../components/layer-icon';
+import { openAnchorRadiusDialog } from '../components/AnchorRadiusDialog';
 import { openOffsetPathDialog } from '../components/OffsetPathDialog';
 import { slidesForMenu } from '../components/SlideStrip';
 import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
@@ -40,9 +49,12 @@ import {
   type ZoneId,
 } from '../dock/layout';
 import { listDockPanels } from '../dock/registry';
-import { getLayout, resetLayout, setLayout } from '../dock/store';
+import { getLayout, resetLayout, setLayout, showPanel } from '../dock/store';
 import { labelKeyFor } from './labels';
 import { registerMenu, type MenuContext, type MenuEntry, type MenuItemDef } from './model';
+import { forgetRecentFile, recentFiles } from '../storage/recent';
+import { revealSection } from '../ui/controls';
+import { requestAssetRename } from '../ui/rename';
 import { toast } from '../ui/toast';
 
 /**
@@ -104,6 +116,7 @@ function layerStack(ctx: MenuContext): MenuItemDef | null {
           id: `layer:${id}`,
           labelKey: '',
           label: displayName(node, i18n.t.bind(i18n), editor.store),
+          icon: layerIcon(editor, node),
           run: () => editor.select([id]),
           checked: () => editor.selection.includes(id),
           hoverNode: id,
@@ -336,12 +349,16 @@ export function registerBuiltinMenus(): void {
       { id: 'text.cut', labelKey: 'menu.cut', shortcut: 'mod+x', run: () => textareaCommand(target(), 'cut') },
       { id: 'text.copy', labelKey: 'menu.copy', shortcut: 'mod+c', run: () => textareaCommand(target(), 'copy') },
       { id: 'text.paste', labelKey: 'menu.paste', shortcut: 'mod+v', run: () => void pasteIntoTextarea(target()) },
+      // 只要字，不带别处复制来的字体、颜色这些样式：插进去的字用光标处的样式
+      { id: 'text.pastePlain', labelKey: 'menu.pastePlain', run: () => void pasteIntoTextarea(target(), true) },
       { id: 'text.selectAll', labelKey: 'menu.selectAll', shortcut: 'mod+a', run: () => selectAllText(target()) },
       'separator',
       cmd('text.toggle', 'bold'),
       cmd('text.toggle', 'italic'),
       cmd('text.toggle', 'underline'),
       cmd('text.toggle', 'strikethrough'),
+      'separator',
+      sub('textStyle', 'style.textStyle', () => textStyleItems(ctx)),
       'separator',
       cmd('text.fontStep', 1),
       cmd('text.fontStep', -1),
@@ -379,6 +396,30 @@ export function registerBuiltinMenus(): void {
       'separator',
       cmd('artboard.toggleSlide', id, { labelKey: isSlide ? 'menu.unmakeSlide' : 'menu.makeSlide' }),
       cmd('artboard.fitContent', id, { labelKey: 'menu.fitContent' }),
+      'separator',
+      {
+        id: 'artboard.background',
+        labelKey: 'menu.artboardBackground',
+        run: () => revealInInspector(ctx, id, 'appearance'),
+      },
+      {
+        id: 'artboard.layoutGrids',
+        labelKey: 'menu.artboardGrids',
+        run: () => {
+          const { editor } = ctx;
+          const node = editor.store.get(id);
+          if (node?.type !== 'artboard') return;
+          // 还没有网格时先加一组列，并打开网格的显示，不然点了看不出变化
+          if (!node.layoutGrids?.length) {
+            editor.store.transact('layout grids', (tx) =>
+              tx.update(id, { layoutGrids: [defaultLayoutGrid('columns')] }),
+            );
+            editor.store.sealHistory();
+          }
+          if (!editor.view.layoutGrids) editor.commands.run('view.toggle', 'layoutGrids');
+          revealInInspector(ctx, id, 'layoutGrids');
+        },
+      },
       cmd('guides.clear', id),
       'separator',
       cmd('edit.selectAll'),
@@ -418,9 +459,15 @@ export function registerBuiltinMenus(): void {
   ]);
 
   // 直接选择工具里在锚点上右键
-  registerMenu('canvas.anchor', () => [
+  registerMenu('canvas.anchor', (ctx) => [
     cmd('anchor.corner'),
     cmd('anchor.smooth'),
+    {
+      id: 'anchor.radiusDialog',
+      labelKey: 'anchor.radiusMenu',
+      enabled: () => ctx.editor.commands.canRun('anchor.radius', 0),
+      run: () => openAnchorRadiusDialog(true),
+    },
     'separator',
     cmd('anchor.break'),
     cmd('anchor.join'),
@@ -463,6 +510,17 @@ export function registerBuiltinMenus(): void {
           editor.commands.run('artboard.add');
         },
       },
+      // 按版式新建：标题、正文这些文字框按版式摆好，文字是语言包里的示例
+      sub('slide.addLayout', 'menu.newSlideWithLayout', () =>
+        slideLayouts().map((layout): MenuItemDef => ({
+          id: `slide.layout:${layout.id}`,
+          labelKey: `layout.${layout.id}`,
+          run: () => {
+            editor.setActiveArtboard(id);
+            editor.commands.run('artboard.add', { layout: layout.id, texts: layoutTexts() });
+          },
+        })),
+      ),
       {
         id: 'slide.duplicate',
         labelKey: 'slide.duplicate',
@@ -565,6 +623,7 @@ export function registerBuiltinMenus(): void {
     const id = ctx.subject ?? '';
     return [
       cmd('component.place', { componentId: id }, { labelKey: 'component.place' }),
+      renameAsset(id),
       {
         id: 'component.goTo',
         labelKey: 'component.goToMain',
@@ -610,6 +669,7 @@ export function registerBuiltinMenus(): void {
       cmd('style.color.apply', { id, target: 'fill' }, { labelKey: 'menu.applyToFill' }),
       cmd('style.color.apply', { id, target: 'stroke' }, { labelKey: 'menu.applyToStroke' }),
       'separator',
+      renameAsset(id),
       cmd('select.byStyle', id, { labelKey: 'menu.selectUsers' }),
       'separator',
       cmd('style.color.remove', { id }, { labelKey: 'style.delete' }),
@@ -622,6 +682,7 @@ export function registerBuiltinMenus(): void {
       cmd('style.text.apply', { id }, { labelKey: 'menu.applyStyle' }),
       cmd('style.text.redefine', { id }, { labelKey: 'style.redefine' }),
       'separator',
+      renameAsset(id),
       cmd('select.byStyle', id, { labelKey: 'menu.selectUsers' }),
       'separator',
       cmd('style.text.remove', { id }, { labelKey: 'style.delete' }),
@@ -633,6 +694,7 @@ export function registerBuiltinMenus(): void {
   registerMenu('bar.file', () => [
     { id: 'file.new', labelKey: 'file.new', run: () => openFileDialog('new') },
     { id: 'file.open', labelKey: 'file.open', shortcut: 'mod+o', run: (c) => void openDocument(c.editor) },
+    ...(supportsRecentFiles() ? [sub('file.recent', 'file.openRecent', recentItems)] : []),
     { id: 'file.placeImage', labelKey: 'image.place', command: 'image.pick' },
     'separator',
     { id: 'file.save', labelKey: 'file.save', shortcut: 'mod+s', run: (c) => void saveDocument(c.editor) },
@@ -738,6 +800,8 @@ export function registerBuiltinMenus(): void {
     toggle('pixelGrid'),
     toggle('layoutGrids'),
     toggle('sizeLabel'),
+    toggle('cornerHandles'),
+    toggle('modifierHints'),
     toggle('marqueeContain'),
     snapItems(),
     cmd('guides.clearAll'),
@@ -812,6 +876,8 @@ export function registerBuiltinMenus(): void {
   registerMenu('bar.help', () => [
     { id: 'help.commandPalette', labelKey: 'menu.commandPalette', command: 'help.commandPalette' },
     { id: 'help.shortcuts', labelKey: 'menu.shortcuts', command: 'help.shortcuts' },
+    'separator',
+    { id: 'help.about', labelKey: 'about.menu', command: 'help.about' },
   ]);
 }
 
@@ -858,12 +924,78 @@ function textareaCommand(textarea: HTMLTextAreaElement | null, command: 'cut' | 
  * 我们自己复制的都有）做一个带着 HTML 和纯文字的粘贴事件交给文字工具，按 ⌘V 的同样规矩带着样式插进来；
  * 读不到 HTML（浏览器不支持读、或者只有纯文字）时按纯文字插
  */
-async function pasteIntoTextarea(textarea: HTMLTextAreaElement | null): Promise<void> {
+/** 资源面板里一项（组件、样式）的"重命名"：切到资源页，那一项的名字进入改名状态 */
+function renameAsset(id: string): MenuItemDef {
+  return {
+    id: 'asset.rename',
+    labelKey: 'menu.rename',
+    run: () => {
+      showPanel('assets');
+      requestAssetRename(id);
+    },
+  };
+}
+
+/** 打开最近：每个文件一项（最近的在前），最后是清除记录；没有时一项灰的说明 */
+function recentItems(): MenuEntry[] {
+  const files = recentFiles();
+  if (files.length === 0) return [{ id: 'recent.none', labelKey: 'file.noRecent' }];
+  return [
+    ...files.map((file, index): MenuItemDef => ({
+      id: `recent:${index}`,
+      labelKey: '',
+      label: file.name,
+      run: (c) => void openRecentFile(c.editor, file),
+    })),
+    'separator',
+    { id: 'recent.clear', labelKey: 'file.clearRecent', run: () => void forgetRecentFile() },
+  ];
+}
+
+/** 版式里的示例文字（标题、正文……），按当前语言 */
+function layoutTexts(): LayoutTexts {
+  return Object.fromEntries(LAYOUT_SLOTS.map((slot) => [slot, i18n.t(`layoutText.${slot}`)])) as LayoutTexts;
+}
+
+/** 选中一个对象，切到属性栏，露出其中的一节（背景在"外观"，网格在"版面网格"） */
+function revealInInspector(ctx: MenuContext, id: NodeId, section: string): void {
+  ctx.editor.select([id]);
+  showPanel('properties');
+  // 属性栏还没换成这个对象的各节时，那一节出来以后自己露出来
+  revealSection(section);
+}
+
+/** 套用文字样式的子菜单：每个样式一项（用着的打勾），最后是断开；没有样式时一项灰的说明 */
+function textStyleItems(ctx: MenuContext): MenuEntry[] {
+  const styles = textStyles(ctx.editor.store);
+  const linked = (id: string): boolean =>
+    ctx.editor.selectedNodes().some((n) => n.type === 'text' && n.textStyle === id);
+  if (styles.length === 0) return [{ id: 'textStyle.none', labelKey: 'style.noTexts' }];
+  return [
+    ...styles.map((style): MenuItemDef => ({
+      id: `textStyle:${style.id}`,
+      labelKey: '',
+      label: style.name,
+      command: 'style.text.apply',
+      args: { id: style.id },
+      checked: () => linked(style.id),
+    })),
+    'separator',
+    cmd('style.text.detach', undefined, { labelKey: 'style.detach' }),
+  ];
+}
+
+/**
+ * 把剪贴板里的东西插进正在编辑的文字。别处复制来的带格式的文字（HTML）交给文字工具，按格式插；
+ * plain 为 true 时（粘贴为纯文字）只要字，插进去的字用光标处的样式
+ */
+async function pasteIntoTextarea(textarea: HTMLTextAreaElement | null, plain = false): Promise<void> {
   if (!textarea) return;
   try {
     let html = '';
     let text: string | null = null;
     try {
+      if (plain) throw new Error('plain');
       for (const item of await navigator.clipboard.read()) {
         if (item.types.includes('text/html')) html ||= await (await item.getType('text/html')).text();
         if (item.types.includes('text/plain')) text ??= await (await item.getType('text/plain')).text();

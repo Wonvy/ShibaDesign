@@ -2,7 +2,8 @@ import wasmUrl from 'canvaskit-wasm/bin/canvaskit.wasm?url';
 import { AssetStore, DocStore } from '@shiba/core';
 import { createEditor, type Editor } from '@shiba/editor';
 import { loadCanvasKit } from '@shiba/renderer';
-import { createStarterDocument, trackChanges } from '../files';
+import { createStarterDocument, supportsRecentFiles, trackChanges } from '../files';
+import { loadRecentFiles } from '../storage/recent';
 import { DEFAULT_FONTS, registerFonts } from '../fonts';
 import { i18n } from '../i18n';
 import { displayName } from '../names';
@@ -30,6 +31,8 @@ export async function createApp(): Promise<Editor> {
   subscribeTheme(() => editor.setTheme(currentTheme().canvas));
   enableDraftAutosave(store, assets);
   trackChanges(store);
+  // 文件菜单的"打开最近"：只在能拿到文件句柄的浏览器里有
+  if (supportsRecentFiles()) void loadRecentFiles();
 
   if (import.meta.env.DEV) (window as unknown as { shiba: Editor }).shiba = editor;
   return editor;

@@ -10,7 +10,9 @@ import { GuideDialog } from './components/GuideDialog';
 import { persistViewOptions } from './storage/view';
 import { CommandPalette } from './menus/CommandPalette';
 import { ContextMenuHost } from './menus/ContextMenuHost';
+import { AnchorRadiusDialogHost } from './components/AnchorRadiusDialog';
 import { OffsetPathDialogHost } from './components/OffsetPathDialog';
+import { AboutDialog } from './menus/AboutDialog';
 import { installMenus } from './menus/install';
 import { useOverlay } from './menus/overlays';
 import { ShortcutSheet } from './menus/ShortcutSheet';
@@ -67,9 +69,11 @@ function Workspace(): ReactNode {
       <Toasts />
       <ContextMenuHost />
       <OffsetPathDialogHost />
+      <AnchorRadiusDialogHost />
       <GuideDialog />
       {overlay === 'palette' && <CommandPalette />}
       {overlay === 'shortcuts' && <ShortcutSheet />}
+      {overlay === 'about' && <AboutDialog />}
       <AnimationPreviewHost />
       {presenting !== null && <Presenter startSlide={presenting} onClose={stop} />}
     </div>

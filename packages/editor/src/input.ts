@@ -1,6 +1,13 @@
 import type { Editor } from './editor';
 import type { PointerInfo } from './types';
 
+/** 触屏上按住多久算长按（弹右键菜单），毫秒 */
+const LONG_PRESS_DELAY = 500;
+/** 按住时手指挪出这么远（像素）就不算长按 */
+const LONG_PRESS_SLOP = 8;
+/** 长按弹过菜单以后这么久里浏览器补发的 contextmenu 不理 */
+const LONG_PRESS_ECHO = 1000;
+
 /**
  * 输入控制器：把 DOM 事件翻译成工具调用、相机操作和快捷键命令。
  * 空格拖动、鼠标中键拖动、滚轮缩放这些与具体工具无关的操作在这里处理。
@@ -21,6 +28,10 @@ export class InputController {
   private pointerId: number | null = null;
   /** 这次按下是在标尺或辅助线上：拖动交给 editor.guides，不交给工具 */
   private guideDrag = false;
+  /** 触屏、触控笔按住不动时弹右键菜单（平板上没有右键）：计时器和按下的位置 */
+  private longPress: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+  /** 长按刚弹过菜单：浏览器随后补发的 contextmenu（安卓上有）不再弹一次 */
+  private longPressShownAt = 0;
 
   constructor(
     private readonly element: HTMLCanvasElement,
@@ -50,6 +61,7 @@ export class InputController {
   }
 
   dispose(): void {
+    this.clearLongPress();
     this.abort.abort();
   }
 
@@ -133,13 +145,43 @@ export class InputController {
   /** 右键（Mac 上也是 Ctrl+单击、触控板双指轻点）：浏览器自己的菜单不要，换成界面层的菜单 */
   private onContextMenu = (event: MouseEvent): void => {
     event.preventDefault();
-    const handler = this.editor.contextMenuHandler;
-    if (this.pointerDown || this.panning || !handler) return;
-    const rect = this.element.getBoundingClientRect();
-    const info = this.editor.contextAt(event.clientX - rect.left, event.clientY - rect.top);
-    this.editor.requestRender();
-    handler({ ...info, clientX: event.clientX, clientY: event.clientY });
+    if (performance.now() - this.longPressShownAt < LONG_PRESS_ECHO) return;
+    if (this.pointerDown || this.panning) return;
+    this.openContextMenu(event.clientX, event.clientY);
   };
+
+  private openContextMenu(clientX: number, clientY: number): void {
+    const handler = this.editor.contextMenuHandler;
+    if (!handler) return;
+    const rect = this.element.getBoundingClientRect();
+    const info = this.editor.contextAt(clientX - rect.left, clientY - rect.top);
+    this.editor.requestRender();
+    handler({ ...info, clientX, clientY });
+  }
+
+  private clearLongPress(): void {
+    if (!this.longPress) return;
+    clearTimeout(this.longPress.timer);
+    this.longPress = null;
+  }
+
+  /**
+   * 触屏、触控笔按住 0.5 秒不动：先把这次按下交给工具的部分撤回（没挪动，等于什么都没做），再在按住的地方弹右键菜单，
+   * 和右键点在那里一样（点在对象上先选中它）
+   */
+  private startLongPress(event: PointerEvent): void {
+    this.clearLongPress();
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+    const { clientX: x, clientY: y } = event;
+    const timer = setTimeout(() => {
+      this.longPress = null;
+      if (!this.pointerDown) return;
+      this.cancelDrag();
+      this.longPressShownAt = performance.now();
+      this.openContextMenu(x, y);
+    }, LONG_PRESS_DELAY);
+    this.longPress = { timer, x, y };
+  }
 
   private onDoubleClick = (event: MouseEvent): void => {
     if (event.button !== 0) return;
@@ -184,9 +226,13 @@ export class InputController {
     this.editor.guides.clearSelection();
     this.editor.tool.onPointerDown?.(info, this.editor);
     this.editor.requestRender();
+    this.startLongPress(event);
   };
 
   private onPointerMove = (event: PointerEvent): void => {
+    // 按住时手指挪远了：是在拖，不是长按
+    const press = this.longPress;
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_SLOP) this.clearLongPress();
     if (this.panning) {
       this.editor.panBy(event.clientX - this.panning.x, event.clientY - this.panning.y);
       this.panning = { x: event.clientX, y: event.clientY };
@@ -212,6 +258,7 @@ export class InputController {
   };
 
   private onPointerUp = (event: PointerEvent): void => {
+    this.clearLongPress();
     if (this.element.hasPointerCapture(event.pointerId)) this.element.releasePointerCapture(event.pointerId);
     if (this.panning) {
       this.panning = null;

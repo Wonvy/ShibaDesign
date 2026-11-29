@@ -37,6 +37,7 @@ import { addTemplate, templateFile, type TemplateMeta } from './templates/librar
 import { BLANK_PRESETS, blankDocument, type BlankPreset } from './templates/presets';
 import { bitmapToPng, coverOf, documentThumbnail } from './templates/preview';
 import { VideoUnsupportedError, type VideoSettings } from './present/video-settings';
+import { ensurePermission, forgetRecentFile, rememberRecentFile, type RecentFile } from './storage/recent';
 import { busyToast, toast } from './ui/toast';
 
 /**
@@ -279,7 +280,7 @@ export async function importTemplateFiles(editor: Editor): Promise<void> {
 }
 
 /** 把一个 .shiba 文件的内容装进编辑器。文件有问题时提示原因，当前文档不受影响 */
-async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): Promise<void> {
+async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): Promise<boolean> {
   try {
     const parsed = unpackShiba(new Uint8Array(await file.arrayBuffer()));
     editor.setTool('select');
@@ -289,10 +290,12 @@ async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): P
     editor.zoomToFit();
     handle = from;
     setState({ name: file.name, dirty: false });
+    return true;
   } catch (error) {
     const reason = error instanceof ShibaFileError ? error.reason : 'badDocument';
     if (!(error instanceof ShibaFileError)) console.error(error);
     toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
+    return false;
   }
 }
 
@@ -300,8 +303,11 @@ async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): P
  * 把一个 PDF 转成文档装进编辑器：每页一个画板，页面上的内容变成可以编辑的对象。
  * 转换出来的是一份还没保存的新文档——原来的 PDF 不会被改动，保存时另存为 .shiba。
  */
-async function loadPdf(editor: Editor, file: File): Promise<void> {
-  const fail = (reason: string): void => toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
+async function loadPdf(editor: Editor, file: File): Promise<boolean> {
+  const fail = (reason: string): false => {
+    toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
+    return false;
+  };
   if (file.size > MAX_PDF_BYTES) return fail('pdfTooLarge');
   const progress = busyToast(t('pdf.opening'));
   try {
@@ -326,18 +332,50 @@ async function loadPdf(editor: Editor, file: File): Promise<void> {
       .filter((key) => report.issues[key] > 0)
       .map((key) => t(`pdf.issue.${key}`, { count: report.issues[key] }));
     if (issues.length > 0) toast(t('pdf.lossy', { items: issues.join(t('pdf.separator')) }), 'warning');
+    return true;
   } catch (error) {
     progress.close();
     const reason = error instanceof PdfImportError ? error.reason : 'failed';
     if (reason === 'failed') console.error(error);
-    fail(`pdf${reason[0]!.toUpperCase()}${reason.slice(1)}`);
+    return fail(`pdf${reason[0]!.toUpperCase()}${reason.slice(1)}`);
   }
 }
 
-/** 按文件类型打开。from 是文件选择框给的句柄，保存时可以直接写回——只对 .shiba 文件有意义 */
-async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Promise<void> {
-  if (isPdfFile(file)) await loadPdf(editor, file);
-  else await loadShiba(editor, file, from);
+/**
+ * 按文件类型打开。from 是文件选择框给的句柄，保存时可以直接写回——只对 .shiba 文件有意义。
+ * 有句柄、打开成功时记进"打开最近"（PDF 也记：再打开时重新转换一次）。返回打开成功没有
+ */
+async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Promise<boolean> {
+  const ok = isPdfFile(file) ? await loadPdf(editor, file) : await loadShiba(editor, file, from);
+  if (ok && from) void rememberRecentFile(from);
+  return ok;
+}
+
+/** 浏览器能不能记住最近打开的文件（有文件系统访问接口才行） */
+export function supportsRecentFiles(): boolean {
+  return !!picker.showOpenFilePicker;
+}
+
+/**
+ * 打开最近的一个文件（文件菜单的"打开最近"）：先要读写的权限（浏览器会问一下），文件已经不在了时提示并从列表里去掉。
+ * 要在用户点菜单的那一下里调用
+ */
+export async function openRecentFile(editor: Editor, recent: RecentFile): Promise<void> {
+  if (!confirmDiscard()) return;
+  if (!(await ensurePermission(recent.handle))) {
+    toast(t('file.recentDenied', { name: recent.name }), 'error');
+    return;
+  }
+  let file: File;
+  try {
+    file = await recent.handle.getFile();
+  } catch (error) {
+    console.warn(error);
+    toast(t('file.recentMissing', { name: recent.name }), 'error');
+    void forgetRecentFile(recent.handle);
+    return;
+  }
+  await loadFile(editor, file, recent.handle as SaveHandle);
 }
 
 export async function openDocument(editor: Editor): Promise<void> {
@@ -385,6 +423,7 @@ export async function saveDocumentAs(editor: Editor): Promise<void> {
       await writeTo(target, bytes);
       handle = target;
       setState({ name: target.name, dirty: false });
+      void rememberRecentFile(target);
       toast(t('file.saved', { name: target.name }));
       return;
     }

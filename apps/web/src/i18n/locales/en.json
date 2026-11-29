@@ -406,7 +406,12 @@
       },
       "exportHtml": "Export HTML (playable)",
       "exportVideo": "Export video…",
-      "saveAsTemplate": "Save as template…"
+      "saveAsTemplate": "Save as template…",
+      "openRecent": "Open recent",
+      "noRecent": "No recent files",
+      "clearRecent": "Clear list",
+      "recentMissing": "“{{name}}” can't be found. It may have been moved or deleted, so it was removed from recent files.",
+      "recentDenied": "Permission to open “{{name}}” was not granted."
     },
     "matte": {
       "title": "Remove background",
@@ -1189,7 +1194,13 @@
       "copyAsCss": "Copy as CSS",
       "undoAction": "Undo {{action}}",
       "redoAction": "Redo {{action}}",
-      "marqueeContain": "Marquee selects only fully enclosed objects"
+      "marqueeContain": "Marquee selects only fully enclosed objects",
+      "pastePlain": "Paste as plain text",
+      "artboardBackground": "Background…",
+      "artboardGrids": "Layout grids…",
+      "newSlideWithLayout": "New slide with layout",
+      "cornerHandles": "Corner radius handles",
+      "modifierHints": "Modifier key hints while dragging"
     },
     "guide": {
       "vertical": "Vertical guide",
@@ -1507,7 +1518,29 @@
       "text_on_path": "Type on path",
       "release_text_path": "Release from path",
       "text_path_offset": "Path start",
-      "image_lut": "Lookup table"
+      "image_lut": "Lookup table",
+      "motion_path": "Edit motion path",
+      "slide_advance": "Auto-advance",
+      "presentation_loop": "Loop presentation",
+      "image_matte": "Remove background",
+      "remove_matte": "Remove mask",
+      "copy_layers": "Copy layers",
+      "move_layers": "Move layers",
+      "copy_slides": "Copy slides",
+      "move_slides": "Move slides",
+      "unlock": "Unlock",
+      "show": "Show",
+      "hide": "Hide",
+      "matte_brush": "Mask brush",
+      "add_anchor": "Add anchor",
+      "delete_anchor": "Delete anchor",
+      "gradient_stop": "Edit gradient stop",
+      "paragraph_style": "Paragraph style",
+      "remove_background": "Remove background",
+      "adjust_image": "Adjust image",
+      "frame_image": "Reposition image",
+      "hide_matte": "Hide mask",
+      "show_matte": "Show mask"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -1521,7 +1554,7 @@
       "imported": "Imported {{count}} shortcuts",
       "importFailed": "This file isn't an exported shortcut set; nothing was imported",
       "moved": "Took the shortcut from “{{name}}”",
-      "merged": "Grouped shortcuts can’t be changed here"
+      "editMerged": "Edit the one that was {{key}}: click and press a new shortcut, Backspace removes it"
     },
     "anchor": {
       "corner": "Convert to corner",
@@ -1529,7 +1562,12 @@
       "break": "Cut path here",
       "join": "Join endpoints",
       "close": "Close path",
-      "delete": "Delete anchor"
+      "delete": "Delete anchor",
+      "radiusMenu": "Corner radius…",
+      "radiusTitle": "Anchor corner radius",
+      "radius": "Radius",
+      "radiusHint": "Applies to every selected corner. 0 removes the rounding",
+      "setRadius": "Set corner radius"
     },
     "textUnit": {
       "whole": "As one object",
@@ -1541,6 +1579,67 @@
       "none": "None",
       "times": "{{count}} times",
       "untilClick": "Until next click"
+    },
+    "reason": {
+      "noSelection": "Select an object first",
+      "artboardsOnly": "Only artboards are selected, and artboards can't be changed this way",
+      "inInstance": "Objects inside a component instance can't be restructured. Detach the instance or edit the main component",
+      "componentRules": "The selection mixes a main component with objects outside it",
+      "needOne": "Select a single object",
+      "needTwo": "Select at least two objects",
+      "needThree": "Select at least three objects",
+      "locked": "The selected objects are locked",
+      "nothingToUndo": "Nothing to undo",
+      "nothingToRedo": "Nothing to redo",
+      "nothingCopied": "Nothing copied yet",
+      "noParent": "Already at the top level",
+      "noChildren": "The selected object has nothing inside",
+      "noGroup": "The selection isn't a group or frame",
+      "noMask": "The selection isn't a mask group",
+      "noAutoLayout": "The selected frame has no auto layout",
+      "notShapes": "Only works on shapes (rectangles, ellipses, paths and so on)",
+      "noBoolean": "The selection isn't a boolean group",
+      "insideComponent": "Already inside a component",
+      "containsComponent": "Already contains a component",
+      "notInstance": "The selection isn't a component instance",
+      "noOverrides": "The instance has no changes to reset",
+      "noStroke": "The selected shapes have no stroke",
+      "alreadyPath": "Already a path",
+      "notText": "The selection isn't text",
+      "needTextAndShape": "Select one text and one shape",
+      "notOnPath": "The selected text isn't on a path",
+      "noImage": "The selection has no image"
+    },
+    "about": {
+      "menu": "About ShibaDesign",
+      "title": "About ShibaDesign",
+      "version": "Version {{version}}",
+      "tagline": "A browser-based design tool for vector graphics, presentations, animation and photo editing.",
+      "author": "Author",
+      "repository": "Repository",
+      "engine": "Rendering",
+      "engineValue": "Skia (CanvasKit), WebGL accelerated",
+      "ok": "OK"
+    },
+    "hint": {
+      "lockDirection": "lock direction",
+      "duplicate": "duplicate",
+      "noSnap": "no snapping",
+      "proportional": "keep proportions",
+      "fromCenter": "from center",
+      "noSnapFixed": "no snapping, contents stay put",
+      "rotateStep": "15° steps",
+      "addToSelection": "add to selection",
+      "removeFromSelection": "remove from selection",
+      "deepSelect": "select inside groups",
+      "moveMarquee": "move the marquee",
+      "singleCorner": "this corner only",
+      "square": "square / circle",
+      "moveShape": "move while drawing",
+      "angle45": "45° steps",
+      "breakHandles": "break handles",
+      "moveAnchor": "move the anchor",
+      "cancel": "cancel"
     }
   }
 }

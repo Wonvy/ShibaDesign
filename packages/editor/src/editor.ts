@@ -66,7 +66,7 @@ import { InputController } from './input';
 import { DEFAULT_BINDINGS, Keymap } from './keymap';
 import { Overlay } from './overlay';
 import { Registry } from './registry';
-import type { Tool } from './tools/tool';
+import type { DragHint, Tool } from './tools/tool';
 import { GuideController } from './guides';
 import { buildTargets, type GuideLine, type SnapTargets, type SpacingMark } from './snap';
 import { DEFAULT_MATTE_BRUSH, DEFAULT_VIEW_OPTIONS, MATTE_BRUSH_SIZES } from './types';
@@ -348,6 +348,15 @@ export class Editor {
     if (!only || parent?.type !== 'group' || !parent.mask) return null;
     const { mask } = maskParts(this.store, parent);
     return mask?.visible && mask.id !== only.id ? { kind: 'masked', id: only.id } : null;
+  }
+
+  /**
+   * 正在拖的是什么（挪对象、缩放、画形状……），界面按它在画布底部显示修饰键提示。没按着鼠标、
+   * 或者这种拖动没什么可提示的时候是 null
+   */
+  get dragHint(): DragHint | null {
+    if (!this.input?.isDown) return null;
+    return this.tool.dragHint?.(this) ?? null;
   }
 
   /** 直接选择工具在画的时候报选中了几个锚点，见 EditorState.pickedAnchors。只通知界面，不另外请求重画 */
@@ -1118,7 +1127,10 @@ export class Editor {
     const scene = document.createElement('canvas');
     const top = document.createElement('canvas');
     for (const el of [scene, top]) {
-      el.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;';
+      // 触屏上长按弹的是自己的右键菜单：不要 iPad 的放大镜、选字和系统的长按菜单
+      el.style.cssText =
+        'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;' +
+        'user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;';
       container.appendChild(el);
     }
     top.tabIndex = 0;

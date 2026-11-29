@@ -59,6 +59,7 @@ import {
   updateColorStyle,
   updateTextStyle,
 } from './style';
+import { DEFAULT_REASONS } from './reasons';
 import { placeTextOnPath, releaseTextPath } from './text-path';
 import { flipSelection, rotateSelection, scaleSelection } from './transform';
 import {
@@ -210,10 +211,12 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(clearAllGuides)
     .register(setGuide)
     .register(removeGuide);
+  for (const [id, reason] of Object.entries(DEFAULT_REASONS)) editor.commands.setReason(id, reason);
 }
 
 export type { Command } from './command';
 export { CommandRegistry } from './command';
+export { REASON_IDS, type ReasonId } from './reasons';
 export type { DistributeGapArgs, OrderMode } from './arrange';
 export type { SameKind } from './select';
 export type { MoveNodesArgs, ReorderSlidesArgs, SlideMove } from './organize';

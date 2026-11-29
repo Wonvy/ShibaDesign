@@ -88,6 +88,7 @@ export function createPathDrawingTool(options: PathDrawingOptions): Tool {
   return {
     id: options.id,
     cursor: 'crosshair',
+    dragHint: () => (dragging ? 'pen' : null),
 
     onActivate(editor) {
       begin(editor);

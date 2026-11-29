@@ -36,7 +36,7 @@ export function registerBuiltinTools(editor: Editor): void {
   registerDirectSelectTool(editor);
 }
 
-export type { Tool } from './tool';
+export type { DragHint, Tool } from './tool';
 export type { TextToggle } from './text';
 export { dragRect } from './shape';
 export { matteBrushTarget } from './matte-brush';

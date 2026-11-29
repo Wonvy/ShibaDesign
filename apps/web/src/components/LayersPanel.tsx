@@ -1,29 +1,4 @@
-import {
-  ChevronDown,
-  ChevronRight,
-  Circle,
-  Component,
-  Crop,
-  Diamond,
-  Eye,
-  EyeOff,
-  Frame,
-  Group,
-  Hash,
-  Image,
-  Lock,
-  LockOpen,
-  Pentagon,
-  Search,
-  Sparkles,
-  Spline,
-  Square,
-  SquareDashed,
-  SquaresUnite,
-  Star,
-  Type,
-  type LucideIcon,
-} from 'lucide-react';
+import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, LockOpen, Search, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -35,23 +10,12 @@ import {
   type NodeId,
   type SceneNode,
 } from '@shiba/core';
-import { isMaskNode, slideLayerOf, type Editor } from '@shiba/editor';
+import { slideLayerOf, type Editor } from '@shiba/editor';
 import { useEditor, useEditorState } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
 import { onRenameRequest } from '../ui/rename';
-
-const ICONS: Record<string, LucideIcon> = {
-  artboard: Frame,
-  frame: Hash,
-  rect: Square,
-  ellipse: Circle,
-  polygon: Pentagon,
-  path: Spline,
-  boolean: SquaresUnite,
-  text: Type,
-  group: Group,
-};
+import { layerIcon } from './layer-icon';
 
 /** 每一层缩进多少像素 */
 const INDENT = 14;
@@ -367,22 +331,7 @@ export function LayersPanel(): ReactNode {
       <div className="panel-body layers-list" ref={listRef} tabIndex={0} onKeyDown={onKeyDown}>
         {rows.length === 0 && <p className="empty-note">{t(query ? 'layers.noMatch' : 'layers.empty')}</p>}
         {rows.map(({ node, depth, hasChildren }, index) => {
-          const isImage = 'fill' in node && node.fill?.type === 'image';
-          // 蒙版组和组里当蒙版的那个对象用自己的图标，一眼看出谁遮住谁
-          const isMask = isMaskNode(editor, node);
-          const Icon = isMask
-            ? SquareDashed
-            : isComponent(node)
-              ? Component
-              : isInstance(node)
-                ? Diamond
-                : node.type === 'group' && node.mask
-                  ? Crop
-                  : isImage
-                    ? Image
-                    : node.type === 'polygon' && node.innerRatio !== undefined
-                      ? Star
-                      : (ICONS[node.type] ?? Square);
+          const Icon = layerIcon(editor, node);
           const name = displayName(node, t, editor.store);
           // 主组件、实例和实例里的东西用组件色标出来
           const tone = isComponent(node) || isInstance(node) || node.source !== undefined ? ' is-component' : '';
