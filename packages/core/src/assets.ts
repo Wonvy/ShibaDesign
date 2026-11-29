@@ -117,6 +117,9 @@ export function assetIdsOf(node: SceneNode): string[] {
  */
 export const DOCUMENT_FONT_PREFIX = 'asset:';
 
+/** 文档自带的字体文件在资源库里的类型（OpenType 的 CFF 轮廓、TrueType 轮廓）；文件、剪贴板只认这几种 */
+export const FONT_ASSET_MIMES: readonly string[] = ['font/otf', 'font/ttf'];
+
 /** 字体家族名是文档里自带的字体时，返回它的资源 id */
 export function documentFontAsset(family: string | undefined): string | null {
   return family?.startsWith(DOCUMENT_FONT_PREFIX) ? family.slice(DOCUMENT_FONT_PREFIX.length) || null : null;

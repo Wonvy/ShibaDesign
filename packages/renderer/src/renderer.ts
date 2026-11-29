@@ -69,6 +69,25 @@ export interface FrameOptions {
   roots: readonly NodeId[];
   /** 半透明地画出被裁掉的部分，见 Ghost */
   ghost?: Ghost | null;
+  /**
+   * 相机正在连续缩放（触控板捏合、滚轮的平滑缩放）。上一次完整地画一帧花的时间太长（内容很多）时，
+   * 这一帧不再重画场景，而是把上一帧的画面按新的相机缩放着贴上去（Figma 的做法），停下以后编辑器再请求一帧画清楚
+   */
+  quick?: boolean;
+}
+
+/** 完整地画一帧超过这么多毫秒就算慢：连续缩放时改用上一帧的画面凑合（60 帧每秒一帧 16 毫秒，留出叠加层和浏览器的时间） */
+export const QUICK_FRAME_MS = 12;
+/** 上一帧的画面最多放大、缩小这么多倍还拿来凑合；再多就太糊（或者四周空出太多），老老实实重画一帧 */
+const QUICK_MAX_RATIO = 4;
+
+/**
+ * 上一帧（相机 from）画出来的像素换到这一帧（相机 to）的位置：屏幕坐标 = 相机平移 + 世界坐标 × 缩放，
+ * 两帧之间是一个缩放加平移。单位是设备像素（画面的像素），返回 3 × 3 矩阵（按行）
+ */
+export function reprojectMatrix(from: Camera, to: Camera, dpr: number): number[] {
+  const s = to.zoom / from.zoom;
+  return [s, 0, dpr * (to.x - from.x * s), 0, s, dpr * (to.y - from.y * s), 0, 0, 1];
 }
 
 /**
@@ -88,6 +107,8 @@ export interface FrameStats {
   ms: number;
   /** 这一帧是否直接回放了场景缓存 */
   cached: boolean;
+  /** 这一帧是不是把上一帧的画面缩放着贴上去的（见 FrameOptions.quick） */
+  quick?: boolean;
 }
 
 export interface Bitmap {
@@ -124,6 +145,8 @@ export class Renderer {
   private paintFilter: ((node: SceneNode) => PaintPart) | null = null;
   private lastVersion = -1;
   private lastRoots = '';
+  /** 最后一次完整地画出来的画面（只在画得慢时留，见 FrameOptions.quick）和当时的相机 */
+  private snapshot: { image: Image; camera: Camera; version: number; roots: string; dpr: number } | null = null;
   stats: FrameStats = { drawn: 0, ms: 0, cached: false };
   /** 'webgl' 或 'software'，在第一次 resize 之后才有值 */
   backend: 'webgl' | 'software' | null = null;
@@ -159,6 +182,11 @@ export class Renderer {
     const start = performance.now();
     this.drawn = 0;
     const canvas = surface.getCanvas();
+    if (options.quick && this.drawQuick(canvas, camera, options)) {
+      surface.flush();
+      this.stats = { drawn: 0, ms: performance.now() - start, cached: true, quick: true };
+      return;
+    }
     canvas.clear(toSkColor(this.ck, options.background));
     canvas.save();
     canvas.scale(this.dpr, this.dpr);
@@ -199,7 +227,37 @@ export class Renderer {
 
     canvas.restore();
     surface.flush();
-    this.stats = { drawn: this.drawn, ms: performance.now() - start, cached: cached !== null };
+    const ms = performance.now() - start;
+    this.stats = { drawn: this.drawn, ms, cached: cached !== null };
+    // 画得慢的时候留一份画面，接下来连续缩放时拿它凑合；画得快的时候不留（留一份也要拷一遍像素）
+    this.snapshot?.image.delete();
+    this.snapshot =
+      ms > QUICK_FRAME_MS
+        ? { image: surface.makeImageSnapshot(), camera: { ...camera }, version, roots: rootsKey, dpr: this.dpr }
+        : null;
+  }
+
+  /** 把上一帧的画面按新的相机贴上去（见 FrameOptions.quick）。没有能用的画面时返回 false，照常画 */
+  private drawQuick(canvas: Canvas, camera: Camera, options: FrameOptions): boolean {
+    const shot = this.snapshot;
+    if (
+      !shot ||
+      shot.version !== this.store.version ||
+      shot.roots !== options.roots.join(',') ||
+      shot.dpr !== this.dpr
+    ) {
+      return false;
+    }
+    const ratio = camera.zoom / shot.camera.zoom;
+    if (ratio > QUICK_MAX_RATIO || ratio < 1 / QUICK_MAX_RATIO) return false;
+    const { ck } = this;
+    canvas.clear(toSkColor(ck, options.background));
+    canvas.save();
+    canvas.concat(reprojectMatrix(shot.camera, camera, this.dpr));
+    // 线性插值：放大时糊一点但不出锯齿，停下后马上画清楚
+    canvas.drawImageOptions(shot.image, 0, 0, ck.FilterMode.Linear, ck.MipmapMode.None, null);
+    canvas.restore();
+    return true;
   }
 
   /**
@@ -464,6 +522,8 @@ export class Renderer {
   dispose(): void {
     this.cache?.picture.delete();
     this.cache = null;
+    this.snapshot?.image.delete();
+    this.snapshot = null;
     this.surface?.delete();
     this.surface = null;
     this.grContext?.delete();

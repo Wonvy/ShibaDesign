@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CanvasKit } from '@shiba/renderer';
-import { wheelZoom, WHEEL_ZOOM_STEP } from '../src/input';
+import { reprojectMatrix } from '@shiba/renderer';
+import { gestureZoom, wheelZoom, WHEEL_ZOOM_STEP } from '../src/input';
 import { canvasKit, scene } from './helpers';
 
 let ck: CanvasKit;
@@ -67,5 +68,61 @@ describe('滚轮缩放', () => {
     editor.zoomAt(0, 0, 0.5);
     expect(editor.camera.zoom).toBe(0.5);
     expect(frames).toHaveLength(0);
+  });
+});
+
+describe('Safari 的捏合手势', () => {
+  it('按和上一个事件的比例缩放，比例不正常时不动，一下最多 4 倍', () => {
+    expect(gestureZoom(1, 1.5)).toBeCloseTo(1.5, 9);
+    // 累计比例从 1.5 到 1.2：缩小到 0.8
+    expect(gestureZoom(1.5, 1.2)).toBeCloseTo(0.8, 9);
+    expect(gestureZoom(1, undefined)).toBe(1);
+    expect(gestureZoom(1, 0)).toBe(1);
+    expect(gestureZoom(1, Number.NaN)).toBe(1);
+    expect(gestureZoom(0, 2)).toBe(1);
+    expect(gestureZoom(1, 100)).toBe(4);
+    expect(gestureZoom(1, 0.001)).toBe(0.25);
+  });
+});
+
+describe('连续缩放时用上一帧的画面凑合', () => {
+  it('上一帧的像素换到新相机下的位置：世界里同一个点在两帧里落在对应的地方', () => {
+    const from = { x: 40, y: -10, zoom: 1.5 };
+    const to = { x: -25, y: 30, zoom: 2.4 };
+    const dpr = 2;
+    const m = reprojectMatrix(from, to, dpr);
+    for (const [wx, wy] of [
+      [0, 0],
+      [100, 50],
+      [-30, 220],
+    ] as const) {
+      const before = [dpr * (from.x + wx * from.zoom), dpr * (from.y + wy * from.zoom)] as const;
+      const after = [dpr * (to.x + wx * to.zoom), dpr * (to.y + wy * to.zoom)] as const;
+      expect(m[0]! * before[0] + m[1]! * before[1] + m[2]!).toBeCloseTo(after[0], 9);
+      expect(m[3]! * before[0] + m[4]! * before[1] + m[5]!).toBeCloseTo(after[1], 9);
+    }
+  });
+
+  it('捏合缩放算连续缩放：停下 150 毫秒以后再请求一帧画清楚', () => {
+    vi.useFakeTimers();
+    try {
+      const s = scene(ck);
+      const { editor } = s;
+      const rendered = vi.spyOn(editor, 'requestRender');
+      editor.zoomAt(0, 0, 1.1, true);
+      editor.zoomAt(0, 0, 1.1, true);
+      const before = rendered.mock.calls.length;
+      vi.advanceTimersByTime(100);
+      expect(rendered.mock.calls.length).toBe(before);
+      vi.advanceTimersByTime(100);
+      expect(rendered.mock.calls.length).toBe(before + 1);
+      // 按钮、快捷键的缩放不算连续缩放，不用补一帧
+      editor.zoomAt(0, 0, 1.1);
+      const after = rendered.mock.calls.length;
+      vi.advanceTimersByTime(500);
+      expect(rendered.mock.calls.length).toBe(after);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

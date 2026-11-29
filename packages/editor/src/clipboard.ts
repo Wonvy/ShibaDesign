@@ -1,5 +1,6 @@
 import {
   DOCUMENT_VERSION,
+  FONT_ASSET_MIMES,
   GLYPH_LIBRARY_MIME,
   IDENTITY,
   ancestors,
@@ -61,7 +62,16 @@ const MAX_INLINE_ASSET_BYTES = 20 * 1024 * 1024;
 export const PASTE_OFFSET = 16;
 /** 粘贴进来的画板放在已有画板右边，隔这么远（和新建画板一样） */
 const ARTBOARD_GAP = 80;
-const ASSET_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'image/webp', GLYPH_LIBRARY_MIME]);
+const ASSET_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/bmp',
+  'image/webp',
+  GLYPH_LIBRARY_MIME,
+  // 从 PDF 带来的内嵌字体：复制这样的字到别的文档时字体跟着走
+  ...FONT_ASSET_MIMES,
+]);
 /** 和文本工具新建的文字同一个颜色 */
 const DEFAULT_TEXT_COLOR = rgba(0.1, 0.1, 0.1);
 /** 粘贴纯文字时最长的一行超过这么多字就改成固定宽度、自动折行 */
@@ -309,7 +319,7 @@ async function importAssets(
       const bytes = fromBase64(data);
       const info = { mime: meta.mime, width: meta.width, height: meta.height, name: meta.name };
       const added =
-        meta.mime === GLYPH_LIBRARY_MIME
+        meta.mime === GLYPH_LIBRARY_MIME || FONT_ASSET_MIMES.includes(meta.mime)
           ? await editor.assets.add(bytes, info)
           : await editor.importImage(bytes, { mime: meta.mime, name: meta.name });
       if (!added) missing.add(meta.id);

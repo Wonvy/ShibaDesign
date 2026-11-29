@@ -7,6 +7,9 @@
  * - 去背景的模型（/models/）不经过这里：Worker 自己存在 Cache Storage 里（约 44 MB，不存两份）
  * - 跨源的请求、不是 GET 的请求不管
  * 响应原样存，跨源隔离的两个响应头也在里面，断网打开时页面照样是跨源隔离的（去背景照样多线程）
+ *
+ * 文件名带哈希，每发一个新版本就多一批文件。联网打开网页时顺手取一次构建清单（asset-manifest.json，构建时生成），
+ * 存着的文件里不在这一版、也不在上一版清单里的删掉。留着上一版：还开着的旧网页按需加载的脚本断网时还取得到
  */
 
 const CACHE = 'shiba-app-v1';
@@ -16,6 +19,10 @@ const CACHE = 'shiba-app-v1';
  * 普通请求不带，按 Vary 比的话存下来的那份对不上，断网时脚本模块就载不进来。同源的静态文件按地址认就够了
  */
 const MATCH = { ignoreVary: true };
+
+const MANIFEST = 'asset-manifest.json';
+/** 记着最近两版的清单（{ current, previous }），存在同一个 Cache 里的这个地址下 */
+const VERSIONS = '__shiba-versions';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -40,17 +47,23 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.includes('/models/')) return;
   if (request.mode === 'navigate') {
-    event.respondWith(networkFirst(request));
+    event.respondWith(networkFirst(request, event));
     return;
   }
+  // 清单每次都上网取（网页靠它看有没有新版本），不存
+  if (url.pathname.endsWith(`/${MANIFEST}`)) return;
   event.respondWith(cacheFirst(request));
 });
 
-async function networkFirst(request) {
+async function networkFirst(request, event) {
   const cache = await caches.open(CACHE);
   try {
     const response = await fetch(request);
-    if (response.ok) await cache.put(request, response.clone());
+    if (response.ok) {
+      await cache.put(request, response.clone());
+      // 网页取到了，说明联网：整理一下存着的文件（不耽误网页显示）
+      event.waitUntil(prune(cache).catch(() => {}));
+    }
     return response;
   } catch (error) {
     // 断网：用存的那份网页（地址带查询参数时也认）
@@ -68,4 +81,42 @@ async function cacheFirst(request) {
   const response = await fetch(request);
   if (response.ok && response.type === 'basic') await cache.put(request, response.clone());
   return response;
+}
+
+/** 地址相对 Service Worker 所在目录的路径（和清单里的写法一样）；不在这个目录下时是 null */
+function relative(url) {
+  const scope = new URL('./', self.location.href);
+  const target = new URL(url);
+  if (target.origin !== scope.origin || !target.pathname.startsWith(scope.pathname)) return null;
+  return decodeURIComponent(target.pathname.slice(scope.pathname.length));
+}
+
+/** 按最新的构建清单删掉新旧两版都不用的文件 */
+async function prune(cache) {
+  const response = await fetch(new URL(MANIFEST, self.location.href), { cache: 'no-store' });
+  if (!response.ok) return;
+  const manifest = await response.json();
+  if (!manifest || !Array.isArray(manifest.files)) return;
+  const files = manifest.files.filter((f) => typeof f === 'string');
+  const record = await cache.match(new URL(VERSIONS, self.location.href).href);
+  const versions = record ? await record.json().catch(() => null) : null;
+  let current = Array.isArray(versions?.current) ? versions.current : [];
+  let previous = Array.isArray(versions?.previous) ? versions.previous : [];
+  // 来了新的一版：原来的"这一版"变成"上一版"
+  if (current.join('\n') !== [...files].sort().join('\n')) {
+    previous = current;
+    current = [...files].sort();
+  }
+  const keep = new Set([...current, ...previous]);
+  for (const request of await cache.keys()) {
+    const path = relative(request.url);
+    if (path === null || path === VERSIONS) continue;
+    // 网页本身（目录、index.html，可能带查询参数）一直留着，断网时靠它打开
+    if (path === '' || path === 'index.html') continue;
+    if (!keep.has(path)) await cache.delete(request);
+  }
+  await cache.put(
+    new URL(VERSIONS, self.location.href).href,
+    new Response(JSON.stringify({ current, previous }), { headers: { 'Content-Type': 'application/json' } }),
+  );
 }

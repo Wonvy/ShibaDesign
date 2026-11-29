@@ -6,10 +6,12 @@ import { registerBuiltinDockPanels } from './dock/panels';
 import { registerBuiltinPanels } from './panels';
 import { registerOffline } from './offline';
 import { initTheme } from './theme';
+import { installOverflowTitles } from './ui/overflow-title';
 import './styles.css';
 
 initTheme();
 registerOffline();
+installOverflowTitles();
 registerBuiltinPanels();
 registerBuiltinDockPanels();
 

@@ -231,11 +231,12 @@ export async function saveAsTemplate(editor: Editor, name: string): Promise<void
   try {
     const cover = coverOf(editor.store);
     if (cover) await editor.fontsReady(cover);
-    const bitmap = cover ? editor.renderThumbnail(cover, TEMPLATE_THUMB, TEMPLATE_THUMB) : null;
+    // 文件里带的封面缩略图就是模板的缩略图，不用再画一遍
+    const { bytes, thumbnail } = await buildFile(editor);
     await addTemplate({
       name,
-      file: buildFile(editor),
-      thumbnail: bitmap ? await bitmapToPng(bitmap) : null,
+      file: bytes,
+      thumbnail: thumbnail ? new Blob([toBuffer(thumbnail)], { type: 'image/png' }) : null,
       slides: slides(editor.store).length,
     });
     toast(t('template.saved', { name }));
@@ -321,7 +322,10 @@ export async function importTemplateFiles(editor: Editor): Promise<void> {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const parsed = unpackShiba(bytes);
-      const thumbnail = await documentThumbnail(editor.ck, parsed.document, parsed.assets, TEMPLATE_THUMB);
+      // 文件里带着缩略图时直接用（本应用 2026-11-29 以后存的文件都带），没有时画一张
+      const thumbnail = parsed.thumbnail
+        ? new Blob([toBuffer(parsed.thumbnail)], { type: 'image/png' })
+        : await documentThumbnail(editor.ck, parsed.document, parsed.assets, TEMPLATE_THUMB);
       const count = parsed.document.nodes
         ? Object.values(parsed.document.nodes).filter((n) => n.type === 'artboard' && n.deck).length
         : 0;
@@ -472,13 +476,32 @@ export async function openDroppedDocument(editor: Editor, file: File): Promise<v
   await loadFile(editor, file, null);
 }
 
-function buildFile(editor: Editor): Uint8Array {
+/**
+ * 把当前文档打成 .shiba 文件，带一张封面的缩略图（长边 TEMPLATE_THUMB 像素）。
+ * 文档在画缩略图之前就取好，画的时候用户接着改也不会存进半截的状态
+ */
+async function buildFile(editor: Editor): Promise<{ bytes: Uint8Array; thumbnail: Uint8Array | null }> {
   // 只写入文档实际引用的图片：撤销掉的、换掉的图片不占文件体积
   const referenced = referencedAssetIds(editor.store);
-  return packShiba({
-    document: editor.store.toJSON(),
-    assets: editor.assets.all().filter((asset) => referenced.has(asset.meta.id)),
-  });
+  const document = editor.store.toJSON();
+  const assets = editor.assets.all().filter((asset) => referenced.has(asset.meta.id));
+  const thumbnail = await coverThumbnail(editor);
+  return { bytes: packShiba({ document, assets, ...(thumbnail ? { thumbnail } : {}) }), thumbnail };
+}
+
+/** 封面的缩略图（PNG）。画不出来（没有画板、浏览器编码失败）时是 null，文件照样存 */
+async function coverThumbnail(editor: Editor): Promise<Uint8Array | null> {
+  try {
+    const cover = coverOf(editor.store);
+    if (!cover) return null;
+    await editor.fontsReady(cover);
+    const bitmap = editor.renderThumbnail(cover, TEMPLATE_THUMB, TEMPLATE_THUMB);
+    const blob = bitmap ? await bitmapToPng(bitmap) : null;
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  } catch (error) {
+    console.warn('[shiba] 封面缩略图没画出来', error);
+    return null;
+  }
 }
 
 async function writeTo(target: SaveHandle, bytes: Uint8Array): Promise<void> {
@@ -490,17 +513,17 @@ async function writeTo(target: SaveHandle, bytes: Uint8Array): Promise<void> {
 export async function saveDocumentAs(editor: Editor): Promise<void> {
   const suggested = state.name ?? `${t('file.untitled')}${SHIBA_EXTENSION}`;
   try {
-    const bytes = buildFile(editor);
     if (picker.showSaveFilePicker) {
+      // 先弹保存框（要在用户点击的那一下里弹），选好了再打包
       const target = await picker.showSaveFilePicker({ suggestedName: suggested, types: SHIBA_TYPES });
-      await writeTo(target, bytes);
+      await writeTo(target, (await buildFile(editor)).bytes);
       handle = target;
       setState({ name: target.name, dirty: false });
       void rememberRecentFile(target);
       toast(t('file.saved', { name: target.name }));
       return;
     }
-    download(suggested, bytes, SHIBA_MIME);
+    download(suggested, (await buildFile(editor)).bytes, SHIBA_MIME);
     setState({ name: suggested, dirty: false });
     toast(t('file.downloaded', { name: suggested }));
   } catch (error) {
@@ -513,7 +536,7 @@ export async function saveDocumentAs(editor: Editor): Promise<void> {
 export async function saveDocument(editor: Editor): Promise<void> {
   if (!handle) return saveDocumentAs(editor);
   try {
-    await writeTo(handle, buildFile(editor));
+    await writeTo(handle, (await buildFile(editor)).bytes);
     setState({ dirty: false });
     toast(t('file.saved', { name: handle.name }));
   } catch (error) {

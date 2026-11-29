@@ -1,6 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import {
   DocumentError,
+  FONT_ASSET_MIMES,
   GLYPH_LIBRARY_MIME,
   validateDocument,
   type Asset,
@@ -16,6 +17,7 @@ import {
  *   manifest.json    格式标识、格式版本、资源清单
  *   document.json    文档数据（节点表）
  *   assets/<id>.png  文档引用的图片，文件名是内容的哈希
+ *   thumbnail.png    封面（第一页幻灯片或第一张画板）的缩略图，可选：不用打开整份文档就能显示预览
  *
  * 用 ZIP 是因为图片本身已经压缩过，原样存进去最快；
  * 用户把扩展名改成 .zip 也能直接解开，拿回自己的图片。
@@ -31,6 +33,14 @@ const FORMAT_VERSION = 1;
 /** 解压后的总大小上限，防止恶意构造的压缩包把内存撑爆 */
 const MAX_UNPACKED_BYTES = 1024 * 1024 * 1024;
 const MAX_JSON_BYTES = 256 * 1024 * 1024;
+const THUMBNAIL = 'thumbnail.png';
+/** 缩略图最大多少字节（几百像素见方的 PNG 通常几十 KB）；超过的不认 */
+const MAX_THUMBNAIL_BYTES = 4 * 1024 * 1024;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function isPng(bytes: Uint8Array): boolean {
+  return bytes.length > PNG_SIGNATURE.length && PNG_SIGNATURE.every((b, i) => bytes[i] === b);
+}
 
 const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
@@ -40,11 +50,15 @@ const EXTENSIONS: Record<string, string> = {
   'image/webp': 'webp',
   // 从 PDF 导入的文字用到的字形库
   [GLYPH_LIBRARY_MIME]: 'json',
+  // 从 PDF 带来的内嵌字体（以前漏了这两种：存成文件再打开时字体被丢掉，改过的字换成了别的字体）
+  ...Object.fromEntries(FONT_ASSET_MIMES.map((mime) => [mime, mime.slice('font/'.length)])),
 };
 
 export interface ShibaFile {
   document: DocumentData;
   assets: Asset[];
+  /** 封面的缩略图（PNG）。可选：旧文件没有，读到的不是 PNG、太大时也当作没有 */
+  thumbnail?: Uint8Array;
 }
 
 export type ShibaFileErrorReason = 'notZip' | 'noManifest' | 'notShiba' | 'newerVersion' | 'badDocument' | 'tooLarge';
@@ -83,6 +97,9 @@ export function packShiba(file: ShibaFile, savedAt: Date = new Date()): Uint8Arr
   };
   // 图片已经是压缩格式，再压一遍几乎没有收益，只存不压
   for (const asset of file.assets) entries[assetPath(asset.meta)] = [asset.bytes, { level: 0 }];
+  if (file.thumbnail && isPng(file.thumbnail) && file.thumbnail.length <= MAX_THUMBNAIL_BYTES) {
+    entries[THUMBNAIL] = [file.thumbnail, { level: 0 }];
+  }
   return zipSync(entries, { level: 6 });
 }
 
@@ -94,6 +111,7 @@ export function unpackShiba(bytes: Uint8Array): ShibaFile {
   try {
     entries = unzipSync(bytes, {
       filter(entry) {
+        if (entry.name === THUMBNAIL) return entry.originalSize <= MAX_THUMBNAIL_BYTES;
         const known =
           entry.name === 'manifest.json' ||
           entry.name === 'document.json' ||
@@ -137,7 +155,24 @@ export function unpackShiba(bytes: Uint8Array): ShibaFile {
     const data = entries[assetPath(meta)];
     if (data) assets.push({ meta: { ...meta, size: data.byteLength }, bytes: data });
   }
-  return { document, assets };
+  const thumbnail = entries[THUMBNAIL];
+  return { document, assets, ...(thumbnail && isPng(thumbnail) ? { thumbnail } : {}) };
+}
+
+/**
+ * 只取出 .shiba 文件里的缩略图，不解开、不校验文档（列表里显示预览用，很快）。
+ * 不是 ZIP、没有缩略图、缩略图不是 PNG 或太大时返回 null
+ */
+export function readShibaThumbnail(bytes: Uint8Array): Uint8Array | null {
+  try {
+    const entries = unzipSync(bytes, {
+      filter: (entry) => entry.name === THUMBNAIL && entry.originalSize <= MAX_THUMBNAIL_BYTES,
+    });
+    const thumbnail = entries[THUMBNAIL];
+    return thumbnail && isPng(thumbnail) ? thumbnail : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseJson(bytes: Uint8Array): unknown {

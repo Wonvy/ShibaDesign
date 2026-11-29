@@ -13,7 +13,7 @@ import {
   validateDocument,
   type DocumentData,
 } from '@shiba/core';
-import { ShibaFileError, packShiba, unpackShiba } from '../src';
+import { ShibaFileError, packShiba, readShibaThumbnail, unpackShiba } from '../src';
 
 const PIXELS = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4, 5, 6, 7, 8]);
 
@@ -121,6 +121,44 @@ describe('.shiba 文件', () => {
     const file = unpackShiba(packShiba({ document: DocStore.create().toJSON(), assets: assets.all() }));
     expect(file.assets.map((a) => a.meta)).toEqual([meta]);
     expect([...file.assets[0]!.bytes]).toEqual([...bytes]);
+  });
+
+  it('从 PDF 带来的内嵌字体也能存进去再读出来（以前存成文件再打开时丢了）', async () => {
+    const assets = new AssetStore();
+    const otf = new Uint8Array([0x4f, 0x54, 0x54, 0x4f, 0, 1, 2, 3]);
+    const ttf = new Uint8Array([0, 1, 0, 0, 9, 8, 7, 6]);
+    const a = await assets.add(otf, { mime: 'font/otf', width: 0, height: 0 });
+    const b = await assets.add(ttf, { mime: 'font/ttf', width: 0, height: 0 });
+    const packed = packShiba({ document: DocStore.create().toJSON(), assets: assets.all() });
+    expect(Object.keys(unzipSync(packed))).toEqual(
+      expect.arrayContaining([`assets/${a.id}.otf`, `assets/${b.id}.ttf`]),
+    );
+    const file = unpackShiba(packed);
+    expect(file.assets.map((x) => x.meta.mime).sort()).toEqual(['font/otf', 'font/ttf']);
+    expect([...file.assets.find((x) => x.meta.id === a.id)!.bytes]).toEqual([...otf]);
+  });
+
+  it('封面的缩略图：存进去、读出来，也能不解开文档单独取；不是 PNG 的不认', async () => {
+    const { store, assets } = await sample();
+    const packed = packShiba({ document: store.toJSON(), assets: assets.all(), thumbnail: PIXELS });
+    expect(Object.keys(unzipSync(packed))).toContain('thumbnail.png');
+    expect([...unpackShiba(packed).thumbnail!]).toEqual([...PIXELS]);
+    expect([...readShibaThumbnail(packed)!]).toEqual([...PIXELS]);
+    // 旧文件没有缩略图
+    const plain = packShiba({ document: store.toJSON(), assets: assets.all() });
+    expect(unpackShiba(plain).thumbnail).toBeUndefined();
+    expect(readShibaThumbnail(plain)).toBeNull();
+    // 不是 PNG：存的时候不写，读的时候不认
+    const fake = strToU8('<svg onload="alert(1)"/>');
+    expect(Object.keys(unzipSync(packShiba({ document: store.toJSON(), assets: [], thumbnail: fake })))).not.toContain(
+      'thumbnail.png',
+    );
+    const sneaky = unzipSync(plain);
+    sneaky['thumbnail.png'] = fake;
+    const forged = zipSync(sneaky);
+    expect(unpackShiba(forged).thumbnail).toBeUndefined();
+    expect(readShibaThumbnail(forged)).toBeNull();
+    expect(readShibaThumbnail(strToU8('not a zip'))).toBeNull();
   });
 
   it('是标准的 ZIP：改个扩展名就能用普通工具解开', async () => {

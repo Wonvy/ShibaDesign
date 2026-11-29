@@ -7,6 +7,8 @@ interface Toast {
   kind: 'info' | 'error' | 'warning';
   /** 提示后面的按钮（比如"取消"） */
   action?: { label: string; run(): void };
+  /** 有的话提示最后多一个关掉的"×"，这是它给读屏软件念的名字 */
+  closeLabel?: string;
 }
 
 let toasts: Toast[] = [];
@@ -35,13 +37,15 @@ export function toast(message: string, kind: Toast['kind'] = 'info'): void {
  * 显示一条不会自动消失的提示，用于要等一会儿的操作。
  * 返回的对象可以更新文字；操作结束后必须调用 close。
  * @param action 提示后面的按钮，比如可以中途取消的操作给一个"取消"
+ * @param closeLabel 给了的话最后多一个"×"，用户可以自己关掉（比如"有新版本"这种不急的提示）
  */
 export function busyToast(
   message: string,
   action?: { label: string; run(): void },
+  closeLabel?: string,
 ): { update(message: string): void; close(): void } {
   const id = nextId++;
-  toasts = [...toasts, { id, message, kind: 'info', action }];
+  toasts = [...toasts, { id, message, kind: 'info', action, closeLabel }];
   emit();
   return {
     update(next) {
@@ -71,6 +75,20 @@ export function Toasts(): ReactNode {
           {t.action && (
             <button type="button" className="toast-action" onClick={t.action.run}>
               {t.action.label}
+            </button>
+          )}
+          {t.closeLabel && (
+            <button
+              type="button"
+              className="toast-close"
+              aria-label={t.closeLabel}
+              title={t.closeLabel}
+              onClick={() => {
+                toasts = toasts.filter((item) => item.id !== t.id);
+                emit();
+              }}
+            >
+              ×
             </button>
           )}
         </div>

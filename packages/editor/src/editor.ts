@@ -85,6 +85,8 @@ const MAX_ZOOM = 64;
  * 50 毫秒时大约 100 毫秒走完八成多、150 毫秒走完九成五，跟手又不跳
  */
 const ZOOM_SMOOTHING_MS = 50;
+/** 连续缩放停下这么久以后算停了：内容多时缩放过程中用上一帧的画面凑合（见渲染器的 FrameOptions.quick），停了再画清楚 */
+const QUICK_ZOOM_SETTLE_MS = 150;
 const FIT_PADDING = 48;
 
 export interface SelectionFrame {
@@ -169,6 +171,9 @@ export class Editor {
   private input: InputController | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private frame = 0;
+  /** 连续缩放（捏合、滚轮）到这个时刻为止还算在进行，见 QUICK_ZOOM_SETTLE_MS */
+  private quickZoomUntil = 0;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
   /** 图片直方图的缓存，见 imageHistogram */
   private histograms = new Map<string, ImageHistogram>();
   /** 平滑缩放的动画，见 smoothZoomAt */
@@ -545,10 +550,23 @@ export class Editor {
     this.requestRender();
   }
 
-  /** 以屏幕上的某个点为中心缩放，立刻到位（触控板捏合、按钮、快捷键用） */
-  zoomAt(screenX: number, screenY: number, factor: number): void {
+  /**
+   * 以屏幕上的某个点为中心缩放，立刻到位（触控板捏合、按钮、快捷键用）。
+   * continuous：这是一串连续缩放里的一下（捏合）；内容多时过程中先用上一帧的画面凑合，停下后再画清楚
+   */
+  zoomAt(screenX: number, screenY: number, factor: number, continuous = false): void {
     this.stopZoomAnimation();
+    if (continuous) this.markContinuousZoom();
     this.applyZoom(screenX, screenY, factor);
+  }
+
+  private markContinuousZoom(): void {
+    this.quickZoomUntil = performance.now() + QUICK_ZOOM_SETTLE_MS;
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = null;
+      this.requestRender();
+    }, QUICK_ZOOM_SETTLE_MS + 10);
   }
 
   /**
@@ -580,6 +598,7 @@ export class Editor {
       const goal = Math.log(animation.target);
       const next =
         Math.abs(goal - current) < 0.002 ? goal : current + (goal - current) * (1 - Math.exp(-dt / ZOOM_SMOOTHING_MS));
+      this.markContinuousZoom();
       this.applyZoom(animation.x, animation.y, Math.exp(next - current));
       if (next === goal) {
         this.zoomAnimation = null;
@@ -1225,6 +1244,8 @@ export class Editor {
 
   unmount(): void {
     cancelAnimationFrame(this.frame);
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = null;
     this.frame = 0;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -1277,6 +1298,7 @@ export class Editor {
       background: this.theme.background,
       roots: this.roots(),
       ghost: this.ghostTarget(),
+      quick: performance.now() < this.quickZoomUntil,
     });
     this.overlay.draw();
   }

@@ -976,7 +976,8 @@ button {
 }
 
 /* toasts 整体不接收点击（不挡住画布），带按钮的提示要单独打开 */
-.toast:has(.toast-action) {
+.toast:has(.toast-action),
+.toast:has(.toast-close) {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -989,6 +990,25 @@ button {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--panel-2);
+}
+
+.toast-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.toast-close:hover {
+  background: var(--panel-2);
+  color: var(--text);
 }
 
 .toast-error {

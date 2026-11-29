@@ -46,6 +46,10 @@ export class InputController {
     element.addEventListener('dblclick', this.onDoubleClick, options);
     element.addEventListener('mousedown', this.onMouseDown, options);
     element.addEventListener('wheel', this.onWheel, { ...options, passive: false });
+    // Safari 的触控板捏合不发 Ctrl + 滚轮，发的是它自己的手势事件；不接的话捏合会把整个网页放大
+    element.addEventListener('gesturestart', this.onGestureStart, options);
+    element.addEventListener('gesturechange', this.onGestureChange, options);
+    element.addEventListener('gestureend', this.onGestureEnd, options);
     element.addEventListener('contextmenu', this.onContextMenu, options);
     window.addEventListener('keydown', this.onKeyDown, options);
     window.addEventListener('keyup', this.onKeyUp, options);
@@ -281,15 +285,43 @@ export class InputController {
     event.preventDefault();
     const rect = this.element.getBoundingClientRect();
     if (event.ctrlKey || event.metaKey) {
+      // 手势事件已经在缩放了（个别 Safari 版本两种事件都发），不再按滚轮缩放一遍
+      if (this.gestureScale !== null) return;
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       const zoom = wheelZoom(event);
       if (zoom.smooth) this.editor.smoothZoomAt(x, y, zoom.factor);
-      else this.editor.zoomAt(x, y, zoom.factor);
+      else this.editor.zoomAt(x, y, zoom.factor, true);
     } else {
       const unit = event.deltaMode === 1 ? 16 : 1;
       this.editor.panBy(-event.deltaX * unit, -event.deltaY * unit);
     }
+  };
+
+  /** Safari 的捏合手势进行中时，上一个事件的累计比例；没在捏合时是 null */
+  private gestureScale: number | null = null;
+
+  private onGestureStart = (event: Event): void => {
+    event.preventDefault();
+    this.gestureScale = 1;
+  };
+
+  private onGestureChange = (event: Event): void => {
+    event.preventDefault();
+    const gesture = event as Event & Partial<SafariGesture>;
+    const factor = gestureZoom(this.gestureScale ?? 1, gesture.scale);
+    this.gestureScale = gesture.scale !== undefined && gesture.scale > 0 ? gesture.scale : this.gestureScale;
+    if (factor === 1) return;
+    const rect = this.element.getBoundingClientRect();
+    // 手势的中心（两个手指中间）；个别情况没有坐标时按画布中心
+    const x = (gesture.clientX ?? rect.left + rect.width / 2) - rect.left;
+    const y = (gesture.clientY ?? rect.top + rect.height / 2) - rect.top;
+    this.editor.zoomAt(x, y, factor, true);
+  };
+
+  private onGestureEnd = (event: Event): void => {
+    event.preventDefault();
+    this.gestureScale = null;
   };
 
   private onKeyDown = (event: KeyboardEvent): void => {
@@ -367,6 +399,23 @@ function isEditable(target: EventTarget | null): boolean {
 }
 
 /** 鼠标滚轮一格放大多少倍（Figma、Illustrator 差不多是这个量） */
+/** Safari 的手势事件（GestureEvent，只有 Safari 有，TypeScript 的 DOM 类型里没有） */
+interface SafariGesture {
+  /** 从手势开始到现在两个手指距离的比例，开始时是 1 */
+  scale: number;
+  clientX: number;
+  clientY: number;
+}
+
+/**
+ * Safari 捏合时这一下缩放多少：事件给的是从手势开始累计的比例，这一下是它和上一个事件的比。
+ * 比例不正常（不是正数、不是有限数）时不缩放；一下最多 4 倍，防止个别事件跳得太远
+ */
+export function gestureZoom(previous: number, scale: number | undefined): number {
+  if (scale === undefined || !Number.isFinite(scale) || scale <= 0 || !(previous > 0)) return 1;
+  return Math.min(4, Math.max(1 / 4, scale / previous));
+}
+
 export const WHEEL_ZOOM_STEP = 1.2;
 /** 按像素算的滚动量超过这么多就当成鼠标滚轮的一格（触控板捏合每个事件只有零点几到十来个像素） */
 const WHEEL_NOTCH_THRESHOLD = 40;

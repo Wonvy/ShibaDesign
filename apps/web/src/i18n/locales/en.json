@@ -9,7 +9,10 @@
     "app": {
       "loading": "Loading the rendering engine…",
       "loadFailed": "The rendering engine failed to load",
-      "retry": "Retry"
+      "retry": "Retry",
+      "updateReady": "A new version is available. Reload to use it (unsaved changes are kept in the local draft)",
+      "reload": "Reload",
+      "dismiss": "Dismiss"
     },
     "tool": {
       "select": "Select",
@@ -320,7 +323,8 @@
         "badCode": "meta.code is not a valid language code (for example ja, fr, pt-BR)",
         "noStrings": "strings is missing or contains no usable text",
         "tooLarge": "the file is too large"
-      }
+      },
+      "importedMissing_one": "Imported “{{name}}”. 1 string is untranslated and will appear in English"
     },
     "text": {
       "fontLatin": "Latin font",
@@ -451,7 +455,8 @@
       "phoneDownloaded": "Downloaded {{name}}. Send it to your phone (message, email, cloud drive) and open it in the phone's browser — no network needed.",
       "exportPdfA": "Export PDF/A (archive)",
       "exportPdfX": "Export PDF/X-4 (print)…",
-      "iccInvalid": "This file can't be used as a printing condition: choose the output (printer) ICC profile from your print provider (CMYK, RGB or gray)"
+      "iccInvalid": "This file can't be used as a printing condition: choose the output (printer) ICC profile from your print provider (CMYK, RGB or gray)",
+      "exportingPdf_one": "Exporting PDF (1 page)…"
     },
     "matte": {
       "title": "Remove background",
@@ -849,7 +854,7 @@
       "addEffect": "New effect style from the selection's effects",
       "addEffectHint": "Select an object with shadows or blur first",
       "noEffects": "No effect styles yet",
-      "effectCount": "{{count}} effect(s)",
+      "effectCount": "{{count}} effects",
       "redefineEffect": "Update style from the selection's effects",
       "gradients": "Gradient styles",
       "addGradient": "New gradient style from the selection's gradient",
@@ -872,7 +877,8 @@
         "subtitle": "Subtitle",
         "body": "Body",
         "caption": "Caption"
-      }
+      },
+      "effectCount_one": "1 effect"
     },
     "template": {
       "title": "New",
@@ -1176,13 +1182,14 @@
       "imageHint": "Double-click to add an image"
     },
     "clipboard": {
-      "assetsMissing": "{{count}} image(s) were too large to copy along and won't show after pasting",
+      "assetsMissing": "{{count}} images were too large to copy along and won't show after pasting",
       "invalid": "The clipboard content can't be read. It may come from a newer version or be damaged",
       "readDenied": "Can't read the clipboard. Paste with ⌘V (Ctrl+V on Windows), or allow this site to read the clipboard in your browser",
       "writeFailed": "Couldn't write to the clipboard",
       "copiedPng": "Copied as PNG",
       "copiedSvg": "Copied as SVG code",
-      "copiedCss": "CSS copied"
+      "copiedCss": "CSS copied",
+      "assetsMissing_one": "1 image was too large to copy along and won't show after pasting"
     },
     "menu": {
       "scaleByConstraints": "Scale frames by constraints",
@@ -1443,7 +1450,8 @@
       "quality": "Quality",
       "qualityHint": "JPEG compression quality, 1–100. Higher is sharper and larger",
       "run": "Export",
-      "pdfOnlyBoards": "PDF works for artboards only"
+      "pdfOnlyBoards": "PDF works for artboards only",
+      "exporting_one": "Exporting 1 file…"
     },
     "prototype": {
       "none": "None",
@@ -1745,7 +1753,8 @@
       "imported": "Imported {{count}} shortcuts",
       "importFailed": "This file isn't an exported shortcut set; nothing was imported",
       "moved": "Took the shortcut from “{{name}}”",
-      "editMerged": "Edit the one that was {{key}}: click and press a new shortcut, Backspace removes it"
+      "editMerged": "Edit the one that was {{key}}: click and press a new shortcut, Backspace removes it",
+      "imported_one": "Imported 1 shortcut"
     },
     "anchor": {
       "corner": "Convert to corner",
@@ -1871,8 +1880,8 @@
       "none": "No libraries imported yet",
       "board": "Library: {{name}}",
       "hint": "Pick a .shiba file to bring in its components and styles; after the library file changes, pick it again to update them here and everywhere they are used.",
-      "imported": "Imported library \"{{name}}\": {{components}} components, {{styles}} styles",
-      "updated": "Updated library \"{{name}}\": {{components}} components, {{styles}} styles",
+      "imported": "Imported library \"{{name}}\" (components: {{components}}, styles: {{styles}})",
+      "updated": "Updated library \"{{name}}\" (components: {{components}}, styles: {{styles}})",
       "empty": "\"{{name}}\" has no components or styles"
     }
   }

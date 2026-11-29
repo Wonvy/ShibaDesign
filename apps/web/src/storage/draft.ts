@@ -7,13 +7,19 @@ import {
   type DocStore,
   type DocumentData,
 } from '@shiba/core';
+import { DraftJournal } from './draft-journal';
+import { opfsDraftFiles } from './opfs';
 
 /**
- * 本地草稿：把正在编辑的文档自动存在浏览器的 IndexedDB 里，刷新或意外关闭后能接着做。
+ * 本地草稿：把正在编辑的文档自动存在浏览器里，刷新或意外关闭后能接着做。
  * 它不是"保存文件"——真正的保存是文件菜单里的 .shiba 文件。
  *
- * 文档（JSON，通常很小）每次修改后重写；图片（很大，内容不变）只在第一次出现时写一次。
- * 文档很大时（比如刚导入了一份几十页的 PDF）写一次要卡住界面零点几秒，这时自动把保存间隔拉长。
+ * 浏览器支持 OPFS（私有文件夹）时存在那里：一份底稿加一个改动日志，每次只追加变了的节点（见 draft-journal.ts），
+ * 文档再大平常一次保存也只写几个节点。不支持时（较旧的 Safari）存在 IndexedDB 里，文档每次修改后整份重写。
+ * 以前存在 IndexedDB 里的草稿第一次在支持 OPFS 的浏览器里打开时读出来，下一次保存写进 OPFS 后把旧的清掉。
+ *
+ * 图片（很大，内容不变）只在第一次出现时写一次。
+ * 写一次花的时间长时（IndexedDB 下文档很大时要卡住界面零点几秒）自动把保存间隔拉长。
  */
 
 export interface Draft {
@@ -33,6 +39,17 @@ const SAVE_BACKOFF = 8;
 const MAX_SAVE_DELAY = 20_000;
 
 let opening: Promise<IDBDatabase> | null = null;
+/** 用 OPFS 存时的草稿；浏览器不支持时是 null，存 IndexedDB */
+let journal: DraftJournal | null = null;
+/** 草稿是从 IndexedDB 读出来的（以前的版本存的）：写进 OPFS 以后清掉 IndexedDB 里的 */
+let migrateFromIndexedDB = false;
+/** 马上存一次（不等间隔），见 flushDraft */
+let flushNow: (() => Promise<void>) | null = null;
+
+/** 马上把草稿存下来：刷新网页之前调用（比如"有新版本，刷新"），最后几下改动不会丢。没开自动保存时什么都不做 */
+export async function flushDraft(): Promise<void> {
+  await flushNow?.();
+}
 
 function open(): Promise<IDBDatabase> {
   opening ??= new Promise((resolve, reject) => {
@@ -70,13 +87,59 @@ async function remove(store: string, key: string): Promise<void> {
   await done(db.transaction(store, 'readwrite').objectStore(store).delete(key));
 }
 
+/** 清掉 IndexedDB 里以前的草稿（文档和资源） */
+async function clearIndexedDB(): Promise<void> {
+  const db = await open();
+  await done(db.transaction(KV, 'readwrite').objectStore(KV).delete(DOCUMENT_KEY));
+  await done(db.transaction(ASSETS, 'readwrite').objectStore(ASSETS).clear());
+}
+
 async function keys(store: string): Promise<string[]> {
   const db = await open();
   return (await done(db.transaction(store).objectStore(store).getAllKeys())).map(String);
 }
 
+/** 文档引用的资源 id */
+function wantedAssets(document: DocumentData): Set<string> {
+  const wanted = new Set<string>();
+  for (const node of Object.values(document.nodes)) for (const id of assetIdsOf(node)) wanted.add(id);
+  return wanted;
+}
+
 /** 读出上次的草稿。没有草稿、草稿损坏或浏览器不让用存储时返回 null */
 export async function loadDraft(): Promise<Draft | null> {
+  const files = await opfsDraftFiles();
+  if (files) {
+    journal = new DraftJournal(files);
+    try {
+      const raw = await journal.load();
+      if (raw) {
+        // 存储里的内容也可能被别的东西改过，照样校验
+        const document = validateDocument(raw);
+        journal.adopt(document);
+        const wanted = wantedAssets(document);
+        const assets: Asset[] = [];
+        for (const id of await journal.assetIds()) {
+          // 文档已经不再引用的资源，趁启动时清掉
+          if (!wanted.has(id)) await journal.removeAsset(id);
+          else {
+            const asset = await journal.readAsset(id);
+            if (asset) assets.push(asset);
+          }
+        }
+        return { document, assets };
+      }
+    } catch (error) {
+      console.warn('[shiba] 读取本地草稿失败，看看以前存在 IndexedDB 里的', error);
+    }
+    const old = await loadFromIndexedDB();
+    migrateFromIndexedDB = old !== null;
+    return old;
+  }
+  return loadFromIndexedDB();
+}
+
+async function loadFromIndexedDB(): Promise<Draft | null> {
   try {
     let raw = await read<unknown>(KV, DOCUMENT_KEY);
     if (!raw) {
@@ -88,8 +151,7 @@ export async function loadDraft(): Promise<Draft | null> {
     // 存储里的内容也可能被别的东西改过，照样校验
     const document = validateDocument(raw);
 
-    const wanted = new Set<string>();
-    for (const node of Object.values(document.nodes)) for (const id of assetIdsOf(node)) wanted.add(id);
+    const wanted = wantedAssets(document);
     const assets: Asset[] = [];
     for (const id of await keys(ASSETS)) {
       if (!wanted.has(id)) {
@@ -110,21 +172,48 @@ export async function loadDraft(): Promise<Draft | null> {
 /** 开启自动保存草稿 */
 export function enableDraftAutosave(store: DocStore, assets: AssetStore): void {
   const persisted = new Set<string>();
+  /** 上次存过以后可能变了的节点（存储的修改通知里来的），存 OPFS 时只看这些 */
+  const dirty = new Set<string>();
   let timer = 0;
   let failed = false;
   let delay = SAVE_DELAY;
 
-  const flush = async (): Promise<void> => {
+  // 草稿是从 OPFS 读出来的：里面已经有的资源不用再写
+  const loaded = journal && !migrateFromIndexedDB ? journal.assetIds() : Promise.resolve([]);
+  let ready = loaded.then(
+    (ids) => {
+      for (const id of ids) persisted.add(id);
+    },
+    () => {},
+  );
+
+  const save = async (): Promise<void> => {
     try {
       const referenced = referencedAssetIds(store);
       for (const asset of assets.all()) {
         if (persisted.has(asset.meta.id) || !referenced.has(asset.meta.id)) continue;
-        await write(ASSETS, asset.meta.id, asset);
+        if (journal) await journal.writeAsset(asset);
+        else await write(ASSETS, asset.meta.id, asset);
         persisted.add(asset.meta.id);
       }
-      // 把文档交给 IndexedDB 时浏览器要在主线程上完整拷贝一遍，文档越大越慢；量一下写入花了多久，据此调整间隔
+      // 量一下写入花了多久，据此调整间隔（IndexedDB 要在主线程上完整拷贝一遍文档，文档越大越慢）
       const started = performance.now();
-      await write(KV, DOCUMENT_KEY, store.toJSON());
+      if (journal) {
+        const ids = [...dirty];
+        dirty.clear();
+        try {
+          await journal.save(store, ids);
+        } catch (error) {
+          // 没存进去：下次再试这些
+          for (const id of ids) dirty.add(id);
+          throw error;
+        }
+        if (migrateFromIndexedDB) {
+          // 已经写进 OPFS 了，IndexedDB 里以前的草稿不再需要
+          migrateFromIndexedDB = false;
+          await clearIndexedDB().catch(() => {});
+        }
+      } else await write(KV, DOCUMENT_KEY, store.toJSON());
       delay = Math.min(MAX_SAVE_DELAY, Math.max(SAVE_DELAY, (performance.now() - started) * SAVE_BACKOFF));
       localStorage.removeItem(LEGACY_KEY);
       failed = false;
@@ -134,12 +223,21 @@ export function enableDraftAutosave(store: DocStore, assets: AssetStore): void {
       failed = true;
     }
   };
+  // 一次接一次地存：上一次还没写完时下一次排在后面，日志不会交错
+  const flush = (): Promise<void> => (ready = ready.then(save));
 
   const schedule = (): void => {
     clearTimeout(timer);
     timer = window.setTimeout(() => void flush(), delay);
   };
-  store.subscribe(schedule);
+  flushNow = async () => {
+    clearTimeout(timer);
+    await flush();
+  };
+  store.subscribe((event) => {
+    for (const patch of event.patches) dirty.add(patch.id);
+    schedule();
+  });
   assets.subscribe(() => {
     // 资源库被整体替换（打开了另一个文件）时，之前"已存过"的记录不再可靠
     for (const id of [...persisted]) if (!assets.has(id)) persisted.delete(id);
