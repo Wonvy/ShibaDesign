@@ -17,12 +17,23 @@ import {
   type NodeId,
   type Point,
 } from '@shiba/core';
-import { importLibrary, playableSlides, relayoutAll, type Editor } from '@shiba/editor';
+import {
+  documentFragment,
+  importLibrary,
+  pasteFragment,
+  playableSlides,
+  relayoutAll,
+  type Editor,
+} from '@shiba/editor';
 import {
   PdfImportError,
   PptxImportError,
   PsdImportError,
+  MAX_SVG_BYTES,
   SHIBA_EXTENSION,
+  SvgImportError,
+  importSvg,
+  type SvgImportReport,
   importPptx,
   importPsd,
   SHIBA_MIME,
@@ -54,7 +65,7 @@ import {
 import { pngSize, writeFilesToFolder, type FolderHandle } from './export-helpers';
 import { busyToast, toast } from './ui/toast';
 import { askPdfPassword } from './components/PasswordDialog';
-import { PDF_FONTS } from './fonts';
+import { BUNDLED_FAMILIES, PDF_FONTS } from './fonts';
 
 /**
  * 文件操作：新建、打开、保存 .shiba 文件，打开 PDF，导出图片、PDF、SVG、网页和视频，导入图片。
@@ -127,15 +138,17 @@ const PPTX_EXTENSION = '.pptx';
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const PSD_EXTENSIONS = ['.psd', '.psb'];
 const PSD_MIME = 'image/vnd.adobe.photoshop';
-/** "打开"能打开的文件：自己的格式，以及可以转换成文档的 PDF、PPTX、PSD */
+const SVG_EXTENSIONS = ['.svg', '.svgz'];
+/** "打开"能打开的文件：自己的格式，以及可以转换成文档的 PDF、PPTX、PSD、SVG */
 const OPEN_TYPES: PickerType[] = [
   {
-    description: 'ShibaDesign / PDF / PPTX / PSD',
+    description: 'ShibaDesign / PDF / PPTX / PSD / SVG',
     accept: {
       [SHIBA_MIME]: [SHIBA_EXTENSION],
       [PDF_MIME]: [PDF_EXTENSION],
       [PPTX_MIME]: [PPTX_EXTENSION],
       [PSD_MIME]: PSD_EXTENSIONS,
+      'image/svg+xml': SVG_EXTENSIONS,
     },
   },
 ];
@@ -156,7 +169,8 @@ const VIDEO_TYPES: Record<VideoSettings['format'], { mime: string; extension: st
   gif: { mime: 'image/gif', extension: '.gif' },
 };
 const ZIP_TYPES: PickerType[] = [{ description: 'ZIP', accept: { [ZIP_MIME]: ['.zip'] } }];
-const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/bmp';
+/** 插入图片能选的文件：位图，以及拆成可以编辑的对象插进来的 SVG */
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml,.svg,.svgz';
 /**
  * 图片长边超过这个值才在导入时缩小。4096 以上的图片原样存着，编辑时用缩小的代理图（在 Worker 里解码），
  * 导出时才解码原图（见渲染器的 ImageCache）；再大的原图解码一次就要上 GB 内存，缩到这么大
@@ -485,6 +499,88 @@ async function loadPptx(editor: Editor, file: File): Promise<boolean> {
   }
 }
 
+// ───────────── SVG ─────────────
+
+const SVG_OPTIONS = { fonts: PDF_FONTS, families: BUNDLED_FAMILIES };
+
+/** 文件名去掉 .svg / .svgz */
+function svgBaseName(name: string): string {
+  return name.replace(/\.svgz?$/i, '');
+}
+
+/** 打开、插入 SVG 时没能完全还原的地方，提示一句 */
+function reportSvgIssues(report: SvgImportReport): void {
+  const issues = (Object.keys(report.issues) as (keyof SvgImportReport['issues'])[])
+    .filter((key) => report.issues[key] > 0)
+    .map((key) => t(`svg.issue.${key}`, { count: report.issues[key] }));
+  if (issues.length > 0) toast(t('pdf.lossy', { items: issues.join(t('pdf.separator')) }), 'warning');
+}
+
+function svgReason(error: unknown): string {
+  const reason = error instanceof SvgImportError ? error.reason : 'failed';
+  if (reason === 'failed') console.error(error);
+  return `svg${reason[0]!.toUpperCase()}${reason.slice(1)}`;
+}
+
+/**
+ * 打开 SVG：一份新文档，一个和 SVG 一样大的画板，里面的图形、文字都是可以编辑的对象（见 io 的 svg-import）。
+ * 和 PDF 一样是还没保存的新文档
+ */
+async function loadSvg(editor: Editor, file: File): Promise<boolean> {
+  const fail = (reason: string): false => {
+    toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
+    return false;
+  };
+  if (file.size > MAX_SVG_BYTES) return fail('svgTooLarge');
+  try {
+    const name = svgBaseName(file.name);
+    const result = await importSvg(new Uint8Array(await file.arrayBuffer()), { ...SVG_OPTIONS, name });
+    editor.setTool('select');
+    editor.assets.replaceAll(result.assets);
+    editor.store.load(result.document);
+    editor.zoomToFit();
+    handle = null;
+    setState({ name: `${name}${SHIBA_EXTENSION}`, dirty: true });
+    toast(t('svg.opened', { name: file.name, count: result.report.objects }));
+    reportSvgIssues(result.report);
+    return true;
+  } catch (error) {
+    return fail(svgReason(error));
+  }
+}
+
+/**
+ * 把一段 SVG 拆成可以编辑的对象放进当前文档（拖进来、插入图片、粘贴 SVG 代码）：包成一个编组，名字是文件名；
+ * at 是世界坐标，内容的中心放在那里；不给时按粘贴的规则找位置。放好以后选中它
+ */
+export async function insertSvg(
+  editor: Editor,
+  source: string | Uint8Array,
+  name: string,
+  at?: Point,
+): Promise<boolean> {
+  try {
+    const result = await importSvg(source, { ...SVG_OPTIONS, name });
+    const fragment = documentFragment(result.document, result.assets, result.board, name);
+    if (!fragment) throw new SvgImportError('empty');
+    await pasteFragment(editor, fragment, at ? { kind: 'at', point: at } : { kind: 'auto' });
+    reportSvgIssues(result.report);
+    return true;
+  } catch (error) {
+    toast(t('svg.insertFailed', { name, reason: t(`file.reason.${svgReason(error)}`) }), 'error');
+    return false;
+  }
+}
+
+async function insertSvgFile(editor: Editor, file: File, at?: Point): Promise<boolean> {
+  const name = svgBaseName(file.name || t('node.group'));
+  if (file.size > MAX_SVG_BYTES) {
+    toast(t('svg.insertFailed', { name, reason: t('file.reason.svgTooLarge') }), 'error');
+    return false;
+  }
+  return insertSvg(editor, new Uint8Array(await file.arrayBuffer()), name, at);
+}
+
 /**
  * 把一个 PSD 转成文档装进编辑器：一个画板，每个图层一张图片、图层组变成编组（#70，见 io 的 psd/import.ts）。
  * 和 PDF 一样是一份还没保存的新文档
@@ -525,12 +621,14 @@ async function loadPsd(editor: Editor, file: File): Promise<boolean> {
  * 有句柄、打开成功时记进"打开最近"（PDF 也记：再打开时重新转换一次）。返回打开成功没有
  */
 async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Promise<boolean> {
-  if (isPdfFile(file) || isPptxFile(file) || isPsdFile(file)) {
+  if (isPdfFile(file) || isPptxFile(file) || isPsdFile(file) || isSvgFile(file)) {
     const ok = isPdfFile(file)
       ? await loadPdf(editor, file)
       : isPptxFile(file)
         ? await loadPptx(editor, file)
-        : await loadPsd(editor, file);
+        : isPsdFile(file)
+          ? await loadPsd(editor, file)
+          : await loadSvg(editor, file);
     if (ok && from) void rememberOpened(editor, from, null);
     return ok;
   }
@@ -590,7 +688,7 @@ export async function openDocument(editor: Editor): Promise<void> {
       return;
     }
     const [file] = await pickFiles(
-      [SHIBA_EXTENSION, PDF_EXTENSION, PPTX_EXTENSION, ...PSD_EXTENSIONS].join(','),
+      [SHIBA_EXTENSION, PDF_EXTENSION, PPTX_EXTENSION, ...PSD_EXTENSIONS, ...SVG_EXTENSIONS].join(','),
       false,
     );
     if (file) await loadFile(editor, file, null);
@@ -1380,6 +1478,12 @@ export async function importImageFile(editor: Editor, file: File): Promise<strin
 export async function placeImageFiles(editor: Editor, files: readonly File[], at?: Point): Promise<void> {
   let offset = 0;
   for (const file of files) {
+    // SVG 拆成可以编辑的对象（以前当成位图，被浏览器画成了一张图片）
+    if (isSvgFile(file)) {
+      await insertSvgFile(editor, file, at ? { x: at.x + offset, y: at.y + offset } : undefined);
+      offset += 24;
+      continue;
+    }
     const assetId = await importImageFile(editor, file);
     if (!assetId) continue;
     editor.commands.run('image.place', { assetId, at: at ? { x: at.x + offset, y: at.y + offset } : undefined });
@@ -1416,11 +1520,16 @@ export function isPsdFile(file: File): boolean {
   return file.type === PSD_MIME || PSD_EXTENSIONS.some((extension) => name.endsWith(extension));
 }
 
-/** 可以整个打开的文件（而不是插入到当前文档里的素材） */
+export function isSvgFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return file.type === SVG_MIME || SVG_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+/** 可以整个打开的文件（而不是插入到当前文档里的素材）。SVG 拖进来、粘贴时插进当前文档，用"打开"才是新文档 */
 export function isDocumentFile(file: File): boolean {
   return isShibaFile(file) || isPdfFile(file) || isPptxFile(file) || isPsdFile(file);
 }
 
 export function isImageFile(file: File): boolean {
-  return file.type.startsWith('image/');
+  return file.type.startsWith('image/') || isSvgFile(file);
 }

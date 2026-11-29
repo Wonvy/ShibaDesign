@@ -116,6 +116,9 @@ export const PDF_FONTS: FontChoices = {
   mono: { latin: 'Cousine', cjk: 'Noto Sans SC' },
 };
 
+/** 随应用带的字体家族：打开 SVG 时写的正好是其中之一（比如自己导出的 Inter）就直接用，不换成替代字体 */
+export const BUNDLED_FAMILIES = ['Inter', 'Noto Sans SC', 'Noto Serif SC', 'Arimo', 'Tinos', 'Cousine'];
+
 export function registerFonts(fonts: FontManager): void {
   fonts.addFamily({ name: 'Inter', faces: buildFaces('inter', interRanges, interFiles) });
   fonts.addFamily({ name: 'Noto Sans SC', faces: buildFaces('noto-sans-sc', notoRanges, notoFiles) });

@@ -36,7 +36,7 @@ import {
 } from '@shiba/core';
 import { fontCategory, type FontChoices, type FontPair } from '../pdf/fonts';
 import type { PdfTextFont } from '../pdf/ir';
-import { allText, child, children, intAttr, parseXml, path, type XmlElement } from './xml';
+import { allText, child, children, intAttr, parseXml, path, type XmlElement } from '../xml';
 
 /**
  * 打开 PPTX（#69）：每一页幻灯片一个画板，形状、图片、文本框、表格、编组变成可以编辑的对象。
@@ -1371,7 +1371,7 @@ function mix(a: Color, b: Color, t: number): Color {
 
 /** 一个指向主题颜色的 schemeClr 元素 */
 function themeColorElement(val: string): XmlElement {
-  return { name: 'a:schemeClr', attrs: { val }, children: [], text: '' };
+  return { name: 'a:schemeClr', attrs: { val }, children: [], text: '', content: [] };
 }
 
 const DEFAULT_CLR_MAP: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' };

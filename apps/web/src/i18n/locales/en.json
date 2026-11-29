@@ -455,7 +455,11 @@
         "psdInvalid": "not a valid PSD file",
         "psdUnsupported": "only 8-bit and 16-bit RGB, grayscale and CMYK files are supported",
         "psdTooLarge": "the PSD file is too large",
-        "psdFailed": "something went wrong while converting the PSD"
+        "psdFailed": "something went wrong while converting the PSD",
+        "svgInvalid": "not a valid SVG file",
+        "svgEmpty": "this SVG has nothing that can be drawn",
+        "svgTooLarge": "the SVG is too large (or nests too many references)",
+        "svgFailed": "something went wrong while converting the SVG"
       },
       "exportHtml": "Export HTML (playable)",
       "exportVideo": "Export video…",
@@ -1266,6 +1270,7 @@
       "copiedPng": "Copied as PNG",
       "copiedSvg": "Copied as SVG code",
       "copiedCss": "CSS copied",
+      "svgName": "Pasted SVG",
       "assetsMissing_one": "1 image was too large to copy along and won't show after pasting"
     },
     "menu": {
@@ -2072,6 +2077,23 @@
         "images": "{{count}} images are in formats that can't be read (EMF, WMF…)",
         "animations_one": "Animations on {{count}} slide weren't imported",
         "animations": "Animations on {{count}} slides weren't imported"
+      }
+    },
+    "svg": {
+      "opened_one": "Opened “{{name}}”: {{count}} object",
+      "opened": "Opened “{{name}}”: {{count}} objects",
+      "insertFailed": "Couldn't insert “{{name}}”: {{reason}}",
+      "issue": {
+        "filters_one": "{{count}} filter was only partly recognised (only the shadows and blurs it could read were kept)",
+        "filters": "{{count}} filters were only partly recognised (only the shadows and blurs they could read were kept)",
+        "patterns_one": "{{count}} pattern fill was removed",
+        "patterns": "{{count}} pattern fills were removed",
+        "images_one": "{{count}} image links to an external file or couldn't be read, so it was left out",
+        "images": "{{count}} images link to external files or couldn't be read, so they were left out",
+        "text_one": "{{count}} piece of text was approximated (text on a path, vertical, or outline-only)",
+        "text": "{{count}} pieces of text were approximated (text on a path, vertical, or outline-only)",
+        "elements_one": "{{count}} unsupported element was skipped (foreignObject, video and the like)",
+        "elements": "{{count}} unsupported elements were skipped (foreignObject, video and the like)"
       }
     },
     "psd": {

@@ -454,7 +454,11 @@
         "psdInvalid": "不是有效的 PSD 文件",
         "psdUnsupported": "只认 8 位、16 位的 RGB、灰度、CMYK 文件",
         "psdTooLarge": "PSD 文件太大了",
-        "psdFailed": "转换 PSD 时出错了"
+        "psdFailed": "转换 PSD 时出错了",
+        "svgInvalid": "不是有效的 SVG 文件",
+        "svgEmpty": "这个 SVG 里没有能画出来的东西",
+        "svgTooLarge": "SVG 太大了（或者引用一层套一层，展开以后太多）",
+        "svgFailed": "转换 SVG 时出错了"
       },
       "exportHtml": "导出 HTML（可播放）",
       "exportVideo": "导出视频…",
@@ -1259,7 +1263,8 @@
       "writeFailed": "写入剪贴板失败",
       "copiedPng": "已复制为 PNG",
       "copiedSvg": "已复制为 SVG 代码",
-      "copiedCss": "已复制 CSS"
+      "copiedCss": "已复制 CSS",
+      "svgName": "粘贴的 SVG"
     },
     "menu": {
       "scaleByConstraints": "等比缩放画框时按约束变",
@@ -2055,6 +2060,17 @@
         "shapes": "{{count}} 个少见的形状画成了矩形",
         "images": "{{count}} 张图片的格式读不了（EMF、WMF 这类）",
         "animations": "{{count}} 页的动画没有导入"
+      }
+    },
+    "svg": {
+      "opened": "打开了「{{name}}」：{{count}} 个对象",
+      "insertFailed": "没能放进「{{name}}」：{{reason}}",
+      "issue": {
+        "filters": "{{count}} 个滤镜认不全（只留下了认得出的阴影和模糊）",
+        "patterns": "{{count}} 处图案填充去掉了",
+        "images": "{{count}} 张图片链接到外部文件或者读不出来，没有放进来",
+        "text": "{{count}} 处文字做了近似（沿路径排的、竖排的、只有描边的）",
+        "elements": "{{count}} 个不支持的元素跳过了（foreignObject、视频这些）"
       }
     },
     "psd": {

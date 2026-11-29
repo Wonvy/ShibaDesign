@@ -3,6 +3,7 @@ export * from './pdf';
 export * from './pdf-export';
 export * from './font';
 export * from './svg-export';
+export * from './svg-import';
 export * from './zip';
 export * from './video';
 export * from './pptx';

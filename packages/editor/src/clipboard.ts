@@ -33,7 +33,9 @@ import {
   unionRects,
   validateDocument,
   worldTransform,
+  type Asset,
   type AssetMeta,
+  type DocumentData,
   type Matrix,
   type NodeId,
   type NodeType,
@@ -168,6 +170,58 @@ export function copyFragment(editor: Editor, ids: readonly NodeId[] = editor.sel
     roots: roots.map((r) => r.id),
     nodes,
     assets,
+  };
+}
+
+/**
+ * 把一份文档里某个容器（画板）里的东西做成剪贴板数据，用来整个放进当前文档：插入、粘贴 SVG 时，
+ * 先把它打开成一份临时的文档，再像粘贴一样放进来（位置规则、换 id、资源按内容去重都一样）。
+ * group 给了名字时把它们包进一个编组（名字就是它），方便整体挪动、缩放
+ */
+export function documentFragment(
+  data: DocumentData,
+  assets: readonly Asset[],
+  container: NodeId,
+  group?: string,
+): ClipboardFragment | null {
+  const box = data.nodes[container];
+  if (!box) return null;
+  const kids = new Map<NodeId, SceneNode[]>();
+  for (const node of Object.values(data.nodes)) {
+    if (node.parent === null) continue;
+    const list = kids.get(node.parent) ?? [];
+    list.push(node);
+    kids.set(node.parent, list);
+  }
+  const byIndex = (a: SceneNode, b: SceneNode) => (a.index < b.index ? -1 : a.index > b.index ? 1 : 0);
+  let roots = (kids.get(container) ?? []).slice().sort(byIndex);
+  if (roots.length === 0) return null;
+  const nodes: SceneNode[] = [];
+  if (group !== undefined) {
+    const wrapper = createNode('group', { parent: container, index: 'a0', seq: 1, name: group || undefined });
+    nodes.push(wrapper);
+    roots = roots.map((r) => ({ ...r, parent: wrapper.id }) as SceneNode);
+    nodes.push(...roots);
+    roots = [wrapper];
+  } else nodes.push(...roots);
+  const visit = (id: NodeId): void => {
+    for (const child of (kids.get(id) ?? []).slice().sort(byIndex)) {
+      nodes.push(child);
+      visit(child.id);
+    }
+  };
+  for (const root of group !== undefined ? nodes.slice(1) : roots) visit(root.id);
+  const [w, h] = box.size;
+  return {
+    format: FRAGMENT_FORMAT,
+    version: FRAGMENT_VERSION,
+    id: createId(),
+    document: data.rootId,
+    container: { id: container, box: { x: 0, y: 0, w, h }, world: IDENTITY },
+    bounds: { x: 0, y: 0, w, h },
+    roots: roots.map((r) => r.id),
+    nodes,
+    assets: assets.map((asset) => ({ meta: asset.meta, data: toBase64(asset.bytes) })),
   };
 }
 

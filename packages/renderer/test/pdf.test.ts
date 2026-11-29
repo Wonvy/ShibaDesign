@@ -1023,6 +1023,27 @@ describe('导出 PDF：圆角矩形', () => {
     expect(Math.round(rects[1]!.cornerRadius)).toBe(16);
     expect(rects[1]!.cornerRadii).toBeUndefined();
   });
+
+  it('有平滑度的圆角矩形写成路径，读回来认回半径和平滑度', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 60, 50],
+        size: [140, 90],
+        cornerRadius: 24,
+        cornerSmoothing: 0.6,
+        fill: solid(rgba(0.2, 0.4, 0.9)),
+        stroke: null,
+      }),
+    );
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+    const rect = back.items.find((n) => n.type === 'rect') as Extract<SceneNode, { type: 'rect' }> | undefined;
+    expect(rect?.cornerSmoothing).toBeCloseTo(0.6, 2);
+    expect(rect?.cornerRadius).toBeCloseTo(24, 0);
+    expect(rect?.size.map(Math.round)).toEqual([140, 90]);
+  });
 });
 
 describe('导出 PDF：画框', () => {

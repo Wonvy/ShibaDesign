@@ -10,7 +10,15 @@ import {
   type Editor,
   type PasteMode,
 } from '@shiba/editor';
-import { isDocumentFile, isImageFile, openDroppedDocument, placeImageFiles, selectionExportIds } from './files';
+import { looksLikeSvg } from '@shiba/io';
+import {
+  insertSvg,
+  isDocumentFile,
+  isImageFile,
+  openDroppedDocument,
+  placeImageFiles,
+  selectionExportIds,
+} from './files';
 import { i18n } from './i18n';
 import { selectionCss } from './inspect';
 import { toast } from './ui/toast';
@@ -87,6 +95,11 @@ async function pasteData(
   const images = data.files.filter(isImageFile);
   if (images.length > 0) {
     await placeImageFiles(editor, images, mode.kind === 'at' ? mode.point : undefined);
+    return true;
+  }
+  // SVG 代码（从图标网站、别的设计软件"复制为 SVG"来的）：拆成可以编辑的对象
+  if (looksLikeSvg(data.text)) {
+    await insertSvg(editor, data.text, t('clipboard.svgName'), mode.kind === 'at' ? mode.point : undefined);
     return true;
   }
   if (data.text.trim()) {

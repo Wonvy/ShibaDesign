@@ -1,4 +1,4 @@
-import type { Matrix, Subpath } from '@shiba/core';
+import { rectOutline, type Matrix, type Subpath } from '@shiba/core';
 import { CLOSE, LINE, MOVE, type Box, type PathData } from './ir';
 
 /** 路径数据相关的几何计算：变换、包围盒、识别矩形和椭圆、转成锚点 */
@@ -356,4 +356,106 @@ export function asRoundedRect(
   if (!windsOnce(points, cx, cy)) return null;
   const uniform = radii.every((r) => Math.abs(r - radii[0]) <= tolerance);
   return { box, radius: radii[0], radii: uniform ? [radii[0], radii[0], radii[0], radii[0]] : radii };
+}
+
+/** 一圈曲线密一点地取点连成折线：比较两条轮廓时用 */
+function densePolyline(sub: Subpath, steps = 24): [number, number][] {
+  const points: [number, number][] = [];
+  const count = sub.anchors.length;
+  for (let i = 0; i < count; i++) {
+    const from = sub.anchors[i]!;
+    const to = sub.anchors[(i + 1) % count]!;
+    for (let k = 0; k < steps; k++) {
+      const t = k / steps;
+      const u = 1 - t;
+      const a = u * u * u;
+      const b = 3 * u * u * t;
+      const c = 3 * u * t * t;
+      const d = t * t * t;
+      points.push([
+        a * from.x + b * from.outX + c * to.inX + d * to.x,
+        a * from.y + b * from.outY + c * to.inY + d * to.y,
+      ]);
+    }
+  }
+  return points;
+}
+
+/** 点到闭合折线的最近距离 */
+function distanceToPolyline(x: number, y: number, poly: readonly [number, number][]): number {
+  let best = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const [ax, ay] = poly[i]!;
+    const [bx, by] = poly[(i + 1) % poly.length]!;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len = dx * dx + dy * dy;
+    const t = len > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)) : 0;
+    const d = Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/**
+ * 路径是不是一个有平滑度的圆角矩形（没有旋转）：我们自己导出 SVG、PDF 时，平滑的圆角只能写成路径；
+ * Figma 导出的"圆角平滑"也是同一种做法。平滑的圆角在两条边上各占 (1 + 平滑度) × 半径 的长度，
+ * 所以先从边上离角最近的锚点量出每个角占了多长，再试不同的平滑度（半径 = 占的长度 ÷ (1 + 平滑度)），
+ * 用 core 的 rectOutline 画出来和原路径比，取最贴合的；最大误差在容差以内才算。
+ * 只认四个角平滑度一样的（一个矩形只有一个平滑度）；普通圆角（平滑度 0）由 asRoundedRect 认
+ */
+export function asSmoothRoundedRect(
+  subpaths: readonly Subpath[],
+): { box: Box; radii: [number, number, number, number]; smoothing: number } | null {
+  const found = singleClosed(subpaths);
+  // 平滑的圆角每个角四个锚点（直角一个），锚点再多就不是了（也免得对着复杂的路径做一大堆比较）
+  if (!found || found.sub.anchors.length < 5 || found.sub.anchors.length > 16) return null;
+  const { sub, box } = found;
+  const width = box.x1 - box.x0;
+  const height = box.y1 - box.y0;
+  const tolerance = Math.max(0.01, Math.min(width, height) * 0.003);
+  const onTop = sub.anchors.filter((a) => Math.abs(a.y - box.y0) <= tolerance).map((a) => a.x);
+  const onBottom = sub.anchors.filter((a) => Math.abs(a.y - box.y1) <= tolerance).map((a) => a.x);
+  // 四条边上各有两个锚点（两头的角各一个；直角的那个锚点同时在两条边上）：先用这个便宜的条件筛掉字形这类小路径
+  const onLeft = sub.anchors.filter((a) => Math.abs(a.x - box.x0) <= tolerance).length;
+  const onRight = sub.anchors.filter((a) => Math.abs(a.x - box.x1) <= tolerance).length;
+  if (onTop.length < 2 || onBottom.length < 2 || onLeft < 2 || onRight < 2) return null;
+  const extents = [
+    Math.min(...onTop) - box.x0,
+    box.x1 - Math.max(...onTop),
+    box.x1 - Math.max(...onBottom),
+    Math.min(...onBottom) - box.x0,
+  ].map((e) => (e <= tolerance ? 0 : e));
+  if (extents.every((e) => e === 0)) return null;
+  const points = sampleOutline(sub).map(([x, y]) => [x - box.x0, y - box.y0] as [number, number]);
+  if (!windsOnce(points, width / 2, height / 2)) return null;
+
+  const errorOf = (smoothing: number): number => {
+    const radii = extents.map((e) => e / (1 + smoothing));
+    const poly = densePolyline(rectOutline(width, height, radii, { smoothing }));
+    let worst = 0;
+    for (const [x, y] of points) {
+      worst = Math.max(worst, distanceToPolyline(x, y, poly));
+      if (worst > tolerance * 20) break;
+    }
+    return worst;
+  };
+  // 先粗后细地找误差最小的平滑度
+  let best = 0;
+  let bestError = Infinity;
+  for (const step of [0.05, 0.005, 0.0005]) {
+    const from = best === 0 ? step : Math.max(step, best - step * 10);
+    const to = best === 0 ? 1 : Math.min(1, best + step * 10);
+    for (let s = from; s <= to + 1e-9; s += step) {
+      const error = errorOf(s);
+      if (error < bestError) {
+        bestError = error;
+        best = s;
+      }
+    }
+  }
+  if (bestError > tolerance || best < 0.01) return null;
+  const smoothing = Math.round(best * 1000) / 1000;
+  const radii = extents.map((e) => Math.round((e / (1 + smoothing)) * 1000) / 1000) as [number, number, number, number];
+  return { box, radii, smoothing };
 }

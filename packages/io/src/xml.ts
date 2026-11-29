@@ -1,7 +1,8 @@
 /**
- * 读 PPTX 里的 XML 用的小解析器：只要元素、属性、文字，不校验、不管命名空间（名字照原样带着前缀，比如 "p:sp"）。
+ * 读 PPTX、SVG 里的 XML 用的小解析器：只要元素、属性、文字，不校验、不管命名空间（名字照原样带着前缀，比如 "p:sp"）。
  * 浏览器有 DOMParser，Node 里没有，测试要在 Node 里跑，所以自己写一个。
- * 文件是不可信的输入：层数、元素个数有上限，超过了抛错（调用方当成坏文件）
+ * 文件是不可信的输入：层数、元素个数有上限，超过了抛错（调用方当成坏文件）。
+ * 文档类型声明（<!DOCTYPE …>）里定义的实体不展开，只认 XML 自带的五个和数字写法，不会被"实体炸弹"撑爆
  */
 
 export interface XmlElement {
@@ -10,6 +11,8 @@ export interface XmlElement {
   children: XmlElement[];
   /** 直接写在这个元素里的文字（子元素里的不算），实体已经换好 */
   text: string;
+  /** 文字和子元素按原来的先后排在一起（SVG 的 <text> 里字和 <tspan> 穿插着写，要按顺序拼） */
+  content: (string | XmlElement)[];
 }
 
 const MAX_DEPTH = 256;
@@ -33,18 +36,26 @@ export class XmlError extends Error {}
 
 /** 解析一段 XML，返回根元素 */
 export function parseXml(source: string): XmlElement {
-  const root: XmlElement = { name: '#document', attrs: {}, children: [], text: '' };
+  const root: XmlElement = { name: '#document', attrs: {}, children: [], text: '', content: [] };
   const stack: XmlElement[] = [root];
   let count = 0;
   let at = 0;
   const length = source.length;
+  const addText = (text: string): void => {
+    if (!text) return;
+    const top = stack[stack.length - 1]!;
+    top.text += text;
+    const last = top.content[top.content.length - 1];
+    if (typeof last === 'string') top.content[top.content.length - 1] = last + text;
+    else top.content.push(text);
+  };
   while (at < length) {
     const lt = source.indexOf('<', at);
     if (lt < 0) {
-      stack[stack.length - 1]!.text += decodeEntities(source.slice(at));
+      addText(decodeEntities(source.slice(at)));
       break;
     }
-    if (lt > at) stack[stack.length - 1]!.text += decodeEntities(source.slice(at, lt));
+    if (lt > at) addText(decodeEntities(source.slice(at, lt)));
     if (source.startsWith('<!--', lt)) {
       const end = source.indexOf('-->', lt + 4);
       at = end < 0 ? length : end + 3;
@@ -52,8 +63,16 @@ export function parseXml(source: string): XmlElement {
     }
     if (source.startsWith('<![CDATA[', lt)) {
       const end = source.indexOf(']]>', lt + 9);
-      stack[stack.length - 1]!.text += source.slice(lt + 9, end < 0 ? length : end);
+      addText(source.slice(lt + 9, end < 0 ? length : end));
       at = end < 0 ? length : end + 3;
+      continue;
+    }
+    if (source.startsWith('<!DOCTYPE', lt)) {
+      // 带内部子集的文档类型声明（<!DOCTYPE svg [ <!ENTITY …> ]>，旧版 Illustrator 存的 SVG 常见）整段跳过
+      const close = source.indexOf('>', lt);
+      const bracket = source.indexOf('[', lt);
+      const end = bracket >= 0 && (close < 0 || bracket < close) ? source.indexOf(']>', bracket) : -1;
+      at = end >= 0 ? end + 2 : close < 0 ? length : close + 1;
       continue;
     }
     if (source.startsWith('<?', lt) || source.startsWith('<!', lt)) {
@@ -115,8 +134,9 @@ export function parseXml(source: string): XmlElement {
       }
     }
     if (++count > MAX_ELEMENTS) throw new XmlError('too many elements');
-    const element: XmlElement = { name, attrs, children: [], text: '' };
+    const element: XmlElement = { name, attrs, children: [], text: '', content: [] };
     stack[stack.length - 1]!.children.push(element);
+    stack[stack.length - 1]!.content.push(element);
     if (!selfClosing) {
       if (stack.length > MAX_DEPTH) throw new XmlError('too deep');
       stack.push(element);

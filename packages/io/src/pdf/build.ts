@@ -47,6 +47,7 @@ import {
   asEllipse,
   asRectangle,
   asRoundedRect,
+  asSmoothRoundedRect,
   boxContains,
   boxesOverlap,
   controlBounds,
@@ -123,8 +124,8 @@ const fine = (v: number): number => Math.round(v * 1e6) / 1e6;
  */
 /** 判断"铺满整页"时允许差多少：页面尺寸是取整过的 */
 const PAGE_SLACK = 0.5;
-const ASCENT = 0.93;
-const DESCENT = 0.23;
+export const ASCENT = 0.93;
+export const DESCENT = 0.23;
 const DEFAULT_PAIR = { latin: 'Inter', cjk: 'Noto Sans SC' };
 
 /** 一个字体的字形库：字形轮廓按第一次出现的顺序编号，同时记下每个字形代表的文字和步进宽度 */
@@ -152,7 +153,11 @@ function sameColor(a: Color, b: Color): boolean {
  * 径向渐变：我们的是从圆心开始的正圆，PDF 的是两个圆之间的过渡。两个圆同心时把色标按半径重新排就完全一样；
  * 圆心不同（焦点偏移）时近似成以外圆为准的同心圆。节点没有面积、或者坐标算不出来时返回 null
  */
-function gradientFill(gradient: PdfGradient, transform: Matrix, size: readonly [number, number]): GradientFill | null {
+export function gradientFill(
+  gradient: PdfGradient,
+  transform: Matrix,
+  size: readonly [number, number],
+): GradientFill | null {
   const inverse = invert(transform);
   const [w, h] = size;
   if (!inverse || !(w > 0) || !(h > 0)) return null;
@@ -949,6 +954,21 @@ export class PdfDocumentBuilder {
           cornerRadius,
           // 四个角不一样（PDF 里只能写成路径）：还原成分别设的四个角
           ...(uniform ? {} : { cornerRadii: radii }),
+        });
+      }
+      // 平滑的圆角（我们自己导出的、Figma 的"圆角平滑"）：还原成带平滑度的圆角矩形
+      const smooth = asSmoothRoundedRect(subpaths);
+      if (smooth) {
+        const radii = smooth.radii;
+        const uniform = radii.every((r) => r === radii[0]);
+        return createNode('rect', {
+          ...common,
+          seq: this.nextSeq('rect'),
+          transform,
+          size,
+          cornerRadius: radii[0],
+          ...(uniform ? {} : { cornerRadii: radii }),
+          cornerSmoothing: smooth.smoothing,
         });
       }
     }

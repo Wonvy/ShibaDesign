@@ -9,7 +9,9 @@ import {
   translation,
   worldTransform,
   type ArtboardNode,
+  type Asset,
   type ColorStyleDef,
+  type DocumentData,
   type NodeId,
   type SceneNode,
 } from '@shiba/core';
@@ -18,6 +20,7 @@ import {
   FragmentError,
   PASTE_OFFSET,
   copyFragment,
+  documentFragment,
   fragmentFromHtml,
   fragmentToHtml,
   insertFragment,
@@ -334,5 +337,69 @@ describe('复制属性、纯文字、创建副本', () => {
     st.editor.select([st.rects[0]!]);
     st.editor.commands.run('edit.duplicate');
     expect(offsetOf(st.store.get(st.editor.selection[0]!))).toEqual([116, 116]);
+  });
+});
+
+describe('把另一份文档的内容放进来（插入 SVG）', () => {
+  it('画板里的东西包成一个以文件名命名的编组，按粘贴的规则放到指定的位置，图片跟着带进来', async () => {
+    const page = createNode('page', { parent: null, index: 'a0', seq: 1 });
+    const board = createNode('artboard', {
+      parent: page.id,
+      index: 'a0',
+      seq: 1,
+      size: [200, 100],
+      fill: null,
+      deck: null,
+    });
+    const asset: Asset = {
+      meta: { id: 'f'.repeat(40), mime: 'image/png', width: 1, height: 1, size: PNG.length },
+      bytes: PNG,
+    };
+    const rect = createNode('rect', {
+      parent: board.id,
+      index: 'a0',
+      seq: 1,
+      transform: translation(10, 10),
+      size: [50, 50],
+      cornerRadius: 0,
+      fill: { type: 'image', assetId: asset.meta.id, fit: 'cover' },
+      stroke: null,
+    });
+    const group = createNode('group', { parent: board.id, index: 'a1', seq: 1 });
+    const dot = createNode('ellipse', {
+      parent: group.id,
+      index: 'a0',
+      seq: 1,
+      transform: translation(100, 40),
+      size: [20, 20],
+      fill: solid(rgba(0, 0, 1)),
+      stroke: null,
+    });
+    const data: DocumentData = {
+      version: 1,
+      rootId: page.id,
+      nodes: { [page.id]: page, [board.id]: board, [rect.id]: rect, [group.id]: group, [dot.id]: dot },
+    };
+    const fragment = documentFragment(data, [asset], board.id, 'Logo')!;
+    expect(fragment.roots).toHaveLength(1);
+    expect(fragment.nodes.map((n) => n.type)).toEqual(['group', 'rect', 'group', 'ellipse']);
+    expect(fragment.nodes[0]!.name).toBe('Logo');
+    expect(() => validateFragment(JSON.parse(JSON.stringify(fragment)))).not.toThrow();
+
+    const target = scene(ck, []);
+    const result = await pasteFragment(target.editor, fragment, { kind: 'at', point: { x: 500, y: 300 } });
+    expect(result.missingAssets).toBe(0);
+    const [id] = result.ids;
+    const pasted = target.store.get(id!)!;
+    expect(pasted.name).toBe('Logo');
+    expect(target.editor.selection).toEqual([id]);
+    expect(target.store.children(id!).map((n) => n.type)).toEqual(['rect', 'group']);
+    // 内容的中心（200 × 100 的画板）落在 (500, 300)
+    expect(worldTransform(target.store, target.store.children(id!)[0]!.id).slice(4)).toEqual([410, 260]);
+    const fill = target.store.children(id!)[0]!;
+    expect(fill.type === 'rect' && fill.fill?.type === 'image' && target.editor.assets.has(fill.fill.assetId)).toBe(
+      true,
+    );
+    expect(documentFragment(data, [], dot.id)).toBeNull();
   });
 });
