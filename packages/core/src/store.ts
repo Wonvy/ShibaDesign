@@ -2,6 +2,7 @@ import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import { syncComponents } from './components';
 import { DOCUMENT_VERSION, createNode, type DocumentData, type NodeId, type NodePatch, type SceneNode } from './model';
 import { syncStyles } from './styles';
+import { syncVariables } from './variables';
 import { validateDocument } from './validate';
 
 /** 一个节点在一次修改前后的样子；创建时 before 为空，删除时 after 为空 */
@@ -43,8 +44,8 @@ type Listener = (change: StoreChange) => void;
  */
 export type Normalizer = (tx: Transaction, store: DocStore, userPatches: readonly Patch[]) => void;
 
-/** 内置的整理器，按顺序执行：先让样式落到对象上，再把主组件的变化同步给实例 */
-const BUILTIN_NORMALIZERS: readonly Normalizer[] = [syncStyles, syncComponents];
+/** 内置的整理器，按顺序执行：先换变量（切换模式时颜色样式跟着换），再让样式落到对象上，再把主组件的变化同步给实例 */
+const BUILTIN_NORMALIZERS: readonly Normalizer[] = [syncVariables, syncStyles, syncComponents];
 
 const HISTORY_LIMIT = 200;
 

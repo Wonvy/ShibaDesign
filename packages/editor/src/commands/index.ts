@@ -44,6 +44,16 @@ import {
   setVariantValue,
   updateComponentProp,
 } from './variants';
+import {
+  addNumberVariable,
+  addVariableMode,
+  bindNumberVariable,
+  removeNumberVariable,
+  removeVariableMode,
+  renameVariableMode,
+  setVariableMode,
+  updateNumberVariable,
+} from './variables';
 import { importLibraryCommand } from './library';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
 import { insertIcon } from './icon';
@@ -217,6 +227,14 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(removeComponentProp)
     .register(bindComponentProp)
     .register(setComponentPropValue)
+    .register(addVariableMode)
+    .register(setVariableMode)
+    .register(renameVariableMode)
+    .register(removeVariableMode)
+    .register(addNumberVariable)
+    .register(updateNumberVariable)
+    .register(removeNumberVariable)
+    .register(bindNumberVariable)
     .register(makeMaster)
     .register(addSlideFromMaster)
     .register(importLibraryCommand)

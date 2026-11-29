@@ -14,6 +14,7 @@ import {
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { IconButton, NumberField } from '../ui/controls';
+import { NumberVarPicker } from './NumberVarPicker';
 
 type LayoutFrame = FrameNode & { layout: AutoLayout };
 
@@ -109,6 +110,7 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
           min={-10000}
           onCommit={(v) => update('layout gap', () => ({ gap: v }))}
         />
+        <NumberVarPicker editor={editor} nodes={frames} target="gap" />
       </div>
       <div className="layout-row">
         <label
@@ -246,6 +248,7 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
               min={0}
               onCommit={(v) => update('layout padding', (c) => ({ padding: [v, c.padding[1], v, c.padding[3]] }))}
             />
+            <NumberVarPicker editor={editor} nodes={frames} target="padding" />
           </>
         )}
         <IconButton title={t('layout.paddingSeparate')} active={separate} onClick={() => setSeparate((on) => !on)}>

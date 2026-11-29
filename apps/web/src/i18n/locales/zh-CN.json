@@ -1827,7 +1827,15 @@
       "edit_component_property": "改组件属性",
       "remove_component_property": "删除组件属性",
       "bind_component_property": "绑定组件属性",
-      "component_property_value": "改组件属性的值"
+      "component_property_value": "改组件属性的值",
+      "add_variable_mode": "加模式",
+      "switch_variable_mode": "切换模式",
+      "rename_variable_mode": "改模式名",
+      "remove_variable_mode": "删除模式",
+      "add_number_variable": "新建数字变量",
+      "edit_number_variable": "改数字变量",
+      "remove_number_variable": "删除数字变量",
+      "bind_number_variable": "绑定数字变量"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -1970,6 +1978,30 @@
       "imported": "已导入组件库\"{{name}}\"：{{components}} 个组件、{{styles}} 个样式",
       "updated": "已更新组件库\"{{name}}\"：{{components}} 个组件、{{styles}} 个样式",
       "empty": "\"{{name}}\"里没有组件，也没有样式"
+    },
+    "variables": {
+      "title": "变量",
+      "modes": "模式",
+      "addDark": "加一套暗色",
+      "addDarkHint": "颜色样式、数字变量多一套暗色的值：现在的这一套是亮色，暗色先和它一样，切到暗色再改",
+      "lightName": "亮色",
+      "darkName": "暗色",
+      "addMode": "加一个模式",
+      "modeName": "模式 {{n}}",
+      "switchHint": "切换到这个模式：链接颜色样式、绑定数字变量的对象都换成这个模式的值；双击改名",
+      "removeMode": "删除模式「{{name}}」",
+      "renameMode": "模式名",
+      "addNumber": "新建数字变量",
+      "numberName": "数字 {{n}}",
+      "numberNameLabel": "数字变量的名字",
+      "noNumbers": "还没有数字变量。新建以后，圆角、描边粗细、自动布局的间距和内边距、字号旁边的小下拉框可以绑到它上",
+      "removeNumber": "删除数字变量「{{name}}」",
+      "otherModes": "别的模式下的值；切到那个模式再改",
+      "bind": "绑定数字变量",
+      "bindHint": "绑到一个数字变量：变量改了、换了模式时这一项跟着变；手动改了就断开",
+      "boundTo": "绑到了数字变量「{{name}}」；手动改了就断开",
+      "unbound": "—",
+      "modeColor": "{{mode}}：{{color}}（点一下切到这个模式）"
     }
   }
 }

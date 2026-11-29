@@ -106,8 +106,15 @@ function wantedAssets(document: DocumentData): Set<string> {
   return wanted;
 }
 
-/** 上次的草稿读不出来、另存了一份时，存在哪（OPFS 里 draft/ 下面的路径）；界面据此提示一下 */
-export let brokenDraft: string | null = null;
+/** 上次的草稿读不出来、另存了一份时，存在哪（OPFS 里 draft/ 下面的路径） */
+let brokenDraft: string | null = null;
+
+/** 拿走"上次的草稿读不出来"的消息（只拿得到一次，界面据此提示一下）；没有时返回 null */
+export function takeBrokenDraft(): string | null {
+  const path = brokenDraft;
+  brokenDraft = null;
+  return path;
+}
 
 /** 读出上次的草稿。没有草稿、草稿损坏或浏览器不让用存储时返回 null */
 export async function loadDraft(): Promise<Draft | null> {
@@ -178,8 +185,11 @@ async function loadFromIndexedDB(): Promise<Draft | null> {
   }
 }
 
-/** 开启自动保存草稿 */
-export function enableDraftAutosave(store: DocStore, assets: AssetStore): void {
+/**
+ * 开启自动保存草稿。返回停下来的函数：编辑器不用了（开发时 React 的严格模式会先建一个再扔掉）一定要停，
+ * 不然两个编辑器的文档轮流写进同一份草稿，读回来是混在一起的、或者被另一个盖掉
+ */
+export function enableDraftAutosave(store: DocStore, assets: AssetStore): () => void {
   const persisted = new Set<string>();
   /** 上次存过以后可能变了的节点（存储的修改通知里来的），存 OPFS 时只看这些 */
   const dirty = new Set<string>();
@@ -239,17 +249,24 @@ export function enableDraftAutosave(store: DocStore, assets: AssetStore): void {
     clearTimeout(timer);
     timer = window.setTimeout(() => void flush(), delay);
   };
-  flushNow = async () => {
+  const flushThis = async (): Promise<void> => {
     clearTimeout(timer);
     await flush();
   };
-  store.subscribe((event) => {
+  flushNow = flushThis;
+  const offStore = store.subscribe((event) => {
     for (const patch of event.patches) dirty.add(patch.id);
     schedule();
   });
-  assets.subscribe(() => {
+  const offAssets = assets.subscribe(() => {
     // 资源库被整体替换（打开了另一个文件）时，之前"已存过"的记录不再可靠
     for (const id of [...persisted]) if (!assets.has(id)) persisted.delete(id);
     schedule();
   });
+  return () => {
+    clearTimeout(timer);
+    offStore();
+    offAssets();
+    if (flushNow === flushThis) flushNow = null;
+  };
 }

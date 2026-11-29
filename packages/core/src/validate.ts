@@ -43,6 +43,7 @@ import {
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
 import { MAX_REPEAT, UNTIL_CLICK } from './animation';
 import { TEXT_UNITS } from './text-units';
+import { MAX_VARIABLE_NUMBER, NUMBER_TARGETS } from './variables';
 
 /**
  * 文档数据校验。文档可能来自用户打开的文件，是不可信输入：
@@ -200,6 +201,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if (node.name !== undefined && typeof node.name !== 'string') fail('name');
   if (node.alt !== undefined && (typeof node.alt !== 'string' || node.alt.length > MAX_ALT_TEXT)) fail('alt');
   if (node.propRefs !== undefined && !isPropRefs(node.propRefs)) fail('propRefs');
+  if (node.numberVars !== undefined && !isNumberBindings(node.numberVars)) fail('numberVars');
   if (node.parent !== null && (typeof node.parent !== 'string' || !isObject(nodes[node.parent]))) fail('parent');
   if (!isNumberArray(node.transform, 6)) fail('transform');
   if (!isNumberArray(node.size, 2)) fail('size');
@@ -346,7 +348,13 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.gridStyles !== undefined && !isStyleList(node.gridStyles, (s) => isLayoutGridList(s.grids))) {
         fail('gridStyles');
       }
-      if (node.colorStyles !== undefined && !isStyleList(node.colorStyles, (s) => isColor(s.color) && isRole(s.role))) {
+      if (
+        node.colorStyles !== undefined &&
+        !isStyleList(
+          node.colorStyles,
+          (s) => isColor(s.color) && isRole(s.role) && (s.values === undefined || isValueRecord(s.values, isColor)),
+        )
+      ) {
         fail('colorStyles');
       }
       if (
@@ -369,6 +377,17 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       }
       if (node.guides !== undefined && !isGuideList(node.guides)) fail('guides');
       if (node.loop !== undefined && typeof node.loop !== 'boolean') fail('loop');
+      if (node.variableModes !== undefined && !isModeList(node.variableModes)) fail('variableModes');
+      if (node.activeMode !== undefined && typeof node.activeMode !== 'string') fail('activeMode');
+      if (
+        node.numberVariables !== undefined &&
+        !isStyleList(
+          node.numberVariables,
+          (v) => isVariableNumber(v.value) && (v.values === undefined || isValueRecord(v.values, isVariableNumber)),
+        )
+      ) {
+        fail('numberVariables');
+      }
       break;
     case 'text': {
       if (typeof node.text !== 'string' || node.text.length > MAX_TEXT_LENGTH) fail('text');
@@ -393,6 +412,35 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       break;
     }
   }
+}
+
+/** 模式最多几个 */
+const MAX_MODES = 20;
+
+function isModeList(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_MODES &&
+    value.every((m) => isObject(m) && typeof m.id === 'string' && typeof m.name === 'string' && m.name.length <= 200)
+  );
+}
+
+/** 每个模式一个值：模式 id → 值 */
+function isValueRecord(value: unknown, check: (v: unknown) => boolean): boolean {
+  if (!isObject(value) || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return entries.length <= MAX_MODES && entries.every(([, v]) => check(v));
+}
+
+function isVariableNumber(value: unknown): boolean {
+  return isFiniteNumber(value) && Math.abs(value as number) <= MAX_VARIABLE_NUMBER;
+}
+
+function isNumberBindings(value: unknown): boolean {
+  if (!isObject(value) || Array.isArray(value)) return false;
+  return Object.entries(value).every(
+    ([key, v]) => (NUMBER_TARGETS as readonly string[]).includes(key) && typeof v === 'string',
+  );
 }
 
 /** 组件属性、变体的名字和文字值最长多少；最多几项 */

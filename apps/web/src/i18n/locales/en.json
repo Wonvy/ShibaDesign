@@ -1836,7 +1836,15 @@
       "edit_component_property": "Edit component property",
       "remove_component_property": "Remove component property",
       "bind_component_property": "Bind component property",
-      "component_property_value": "Change component property"
+      "component_property_value": "Change component property",
+      "add_variable_mode": "Add mode",
+      "switch_variable_mode": "Switch mode",
+      "rename_variable_mode": "Rename mode",
+      "remove_variable_mode": "Remove mode",
+      "add_number_variable": "New number variable",
+      "edit_number_variable": "Edit number variable",
+      "remove_number_variable": "Remove number variable",
+      "bind_number_variable": "Bind number variable"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -1980,6 +1988,30 @@
       "imported": "Imported library \"{{name}}\" (components: {{components}}, styles: {{styles}})",
       "updated": "Updated library \"{{name}}\" (components: {{components}}, styles: {{styles}})",
       "empty": "\"{{name}}\" has no components or styles"
+    },
+    "variables": {
+      "title": "Variables",
+      "modes": "Modes",
+      "addDark": "Add a dark mode",
+      "addDarkHint": "Give color styles and number variables a second set of values for dark mode: the current set becomes light, dark starts out the same, switch to dark to change it",
+      "lightName": "Light",
+      "darkName": "Dark",
+      "addMode": "Add mode",
+      "modeName": "Mode {{n}}",
+      "switchHint": "Switch to this mode: everything linked to a color style or bound to a number variable takes this mode's value; double-click to rename",
+      "removeMode": "Remove mode “{{name}}”",
+      "renameMode": "Mode name",
+      "addNumber": "New number variable",
+      "numberName": "Number {{n}}",
+      "numberNameLabel": "Number variable name",
+      "noNumbers": "No number variables yet. Once you add one, the small menus next to corner radius, stroke width, auto layout gap and padding, and font size can bind to it",
+      "removeNumber": "Remove number variable “{{name}}”",
+      "otherModes": "Values in the other modes; switch to a mode to change its value",
+      "bind": "Bind a number variable",
+      "bindHint": "Bind to a number variable: this follows the variable when it or the mode changes; editing it by hand unbinds it",
+      "boundTo": "Bound to number variable “{{name}}”; editing by hand unbinds it",
+      "unbound": "—",
+      "modeColor": "{{mode}}: {{color}} (click to switch to this mode)"
     }
   }
 }

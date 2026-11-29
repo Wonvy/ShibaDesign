@@ -15,6 +15,7 @@ import {
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { IconButton, NumberField } from '../ui/controls';
+import { NumberVarPicker } from './NumberVarPicker';
 
 type Rounded = RectNode | FrameNode | PathNode | PolygonNode;
 
@@ -100,6 +101,7 @@ export function CornerFields({ editor, nodes }: { editor: Editor; nodes: Rounded
           onCommit={(v) => update('radius', (node) => radiusPatch(node, v))}
           onCommitBy={(next) => update('radius', (node) => radiusPatchBy(node, next))}
         />
+        <NumberVarPicker editor={editor} nodes={nodes} target="cornerRadius" />
         {rects.length === nodes.length && (
           <IconButton title={t('prop.cornersSeparate')} active={expanded} onClick={() => setExpanded((open) => !open)}>
             <Scan size={14} />

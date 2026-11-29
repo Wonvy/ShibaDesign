@@ -100,8 +100,8 @@ export function useFileState(): FileState {
 }
 
 /** 文档一有修改就标记为"未保存" */
-export function trackChanges(store: DocStore): void {
-  store.subscribe((change) => {
+export function trackChanges(store: DocStore): () => void {
+  return store.subscribe((change) => {
     if (change.source !== 'load' && change.source !== 'silent' && !state.dirty) setState({ dirty: true });
   });
 }

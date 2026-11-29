@@ -2172,6 +2172,86 @@ button {
   height: 22px;
 }
 
+/* 变量：模式一排（点一个切换整份设计），颜色样式后面别的模式的小色块，数字变量一行一个 */
+.mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 6px;
+}
+
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.mode-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.mode-chip-name,
+.mode-chip-remove {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.mode-chip.is-active .mode-chip-name {
+  color: var(--accent);
+}
+
+.mode-chip-remove {
+  padding: 2px 6px 2px 0;
+  display: inline-flex;
+  opacity: 0.6;
+}
+
+.mode-chip-remove:hover {
+  opacity: 1;
+}
+
+.mode-rename {
+  width: 80px;
+}
+
+.mode-swatches {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+
+.mode-swatch {
+  width: 12px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.number-var .field-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.var-select {
+  flex: none;
+  max-width: 6.5em;
+}
+
+.var-select.is-bound {
+  color: var(--accent);
+}
+
 .text-style-sample {
   flex: none;
   width: 28px;

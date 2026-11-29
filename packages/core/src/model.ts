@@ -20,6 +20,7 @@ import type { SlideAnimation, SlideTransition } from './animation';
 import type { ParagraphOverride } from './paragraphs';
 import type { StrokeAlign, StrokeCap, StrokeJoin } from './stroke';
 import type { ColorStyleDef, EffectStyleDef, GradientStyleDef, GridStyleDef, TextStyleDef } from './styles';
+import type { NumberTarget, NumberVariable, VariableMode } from './variables';
 
 export type NodeId = string;
 
@@ -345,6 +346,8 @@ export interface BaseNode {
    * text 是文字属性的 id，实例里文本的内容跟着属性的值。省略表示没绑定
    */
   propRefs?: PropRefs;
+  /** 绑定到数字变量的属性（属性 → 变量 id），见 variables.ts。手动改了那一项就断开。省略表示没有 */
+  numberVars?: Partial<Record<NumberTarget, string>>;
 }
 
 /** 绑定到组件属性：哪一项跟着哪个属性（属性的 id） */
@@ -407,6 +410,12 @@ export interface PageNode extends BaseNode {
   gridStyles?: readonly GridStyleDef[];
   /** 演示时循环播放：播完最后一页回到第一页（展台、自动放映用，和每页的自动翻页一起用）。省略表示不循环 */
   loop?: boolean;
+  /** 变量的模式（亮色、暗色），见 variables.ts。省略表示没有模式 */
+  variableModes?: readonly VariableMode[];
+  /** 当前模式的 id */
+  activeMode?: string;
+  /** 数字变量，按显示顺序，见 variables.ts */
+  numberVariables?: readonly NumberVariable[];
 }
 
 export interface SlideDeck {

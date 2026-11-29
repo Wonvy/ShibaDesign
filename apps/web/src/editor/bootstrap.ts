@@ -8,13 +8,19 @@ import { DEFAULT_FONTS, registerDocumentFonts, registerFonts } from '../fonts';
 import { i18n } from '../i18n';
 import { displayName } from '../names';
 import { loadOverrides } from '../shortcuts';
-import { brokenDraft, enableDraftAutosave, loadDraft } from '../storage/draft';
-import { toast } from '../ui/toast';
+import { enableDraftAutosave, loadDraft } from '../storage/draft';
 import { currentTheme, subscribeTheme } from '../theme';
 import { createImageDecoder } from '../workers/image-decoder';
 
+/** 建好的编辑器和收拾它的办法 */
+export interface AppInstance {
+  editor: Editor;
+  /** 停掉自动保存和各种监听，释放编辑器 */
+  dispose(): void;
+}
+
 /** 加载渲染引擎、恢复上次的草稿，并创建编辑器 */
-export async function createApp(): Promise<Editor> {
+export async function createApp(): Promise<AppInstance> {
   const [ck, draft] = await Promise.all([loadCanvasKit(wasmUrl), loadDraft()]);
   const assets = new AssetStore();
   if (draft) assets.replaceAll(draft.assets);
@@ -30,15 +36,22 @@ export async function createApp(): Promise<Editor> {
 
   // 内核不产生给人看的文字，节点的默认名由界面层按当前语言生成
   editor.labelOf = (node) => displayName(node, i18n.t.bind(i18n), store);
-  i18n.on('languageChanged', () => editor.requestRender());
-  subscribeTheme(() => editor.setTheme(currentTheme().canvas));
-  enableDraftAutosave(store, assets);
-  // 上次的草稿读不出来：已经另存了一份，告诉用户（不然看起来就是东西没了）
-  if (brokenDraft) toast(i18n.t('app.draftBroken', { path: brokenDraft }), 'warning');
-  trackChanges(store);
+  const rerender = (): void => editor.requestRender();
+  i18n.on('languageChanged', rerender);
+  const offTheme = subscribeTheme(() => editor.setTheme(currentTheme().canvas));
+  const stopDraft = enableDraftAutosave(store, assets);
+  const offChanges = trackChanges(store);
   // 文件菜单的"打开最近"：只在能拿到文件句柄的浏览器里有
   if (supportsRecentFiles()) void loadRecentFiles();
 
-  if (import.meta.env.DEV) (window as unknown as { shiba: Editor }).shiba = editor;
-  return editor;
+  return {
+    editor,
+    dispose() {
+      stopDraft();
+      offChanges();
+      offTheme();
+      i18n.off('languageChanged', rerender);
+      editor.dispose();
+    },
+  };
 }

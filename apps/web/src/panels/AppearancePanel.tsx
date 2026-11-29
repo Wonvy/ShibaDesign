@@ -38,6 +38,7 @@ import { ColorField, IconButton, NumberField } from '../ui/controls';
 import { GradientEditor } from './GradientEditor';
 import { ColorStyleField, GradientStyleRow } from './StylePickers';
 import type { PanelProps } from './registry';
+import { NumberVarPicker } from './NumberVarPicker';
 
 /** 有填充的节点。文本的颜色可以按字设置，放在文本面板里改，这里不管 */
 const hasFill = (node: SceneNode): node is Extract<SceneNode, { fill: unknown }> =>
@@ -465,6 +466,7 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
                 );
               }}
             />
+            <NumberVarPicker editor={editor} nodes={strokable} target="strokeWidth" />
           </div>
         </div>
       )}

@@ -46,6 +46,11 @@ export interface ColorStyleDef {
   library?: string;
   /** 用途。省略表示没有特别的用途 */
   role?: ColorRole;
+  /**
+   * 颜色变量：文档有模式（亮色、暗色）时每个模式的颜色（模式 id → 颜色），color 是当前模式的那个。
+   * 见 variables.ts。没有模式时省略
+   */
+  values?: Readonly<Record<string, Color>>;
 }
 
 export interface TextStyleDef {

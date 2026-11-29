@@ -1,0 +1,163 @@
+import {
+  activeModeOf,
+  addModePatch,
+  createId,
+  readNumberTarget,
+  removeModePatch,
+  switchModePatch,
+  variableModes,
+  type NumberTarget,
+  type NumberVariable,
+  type PageNode,
+} from '@shiba/core';
+import type { Editor } from '../editor';
+import type { Command } from './command';
+
+/**
+ * 变量和模式（数据和同步见 core 的 variables.ts）。颜色变量就是颜色样式，这里只管模式、数字变量和绑定。
+ * 名字由界面传进来（内核不产生给人看的文字）
+ */
+
+function pageOf(editor: Editor): PageNode | null {
+  const root = editor.store.root;
+  return root.type === 'page' ? root : null;
+}
+
+function updatePage(editor: Editor, label: string, patch: Partial<PageNode> | null): void {
+  const page = pageOf(editor);
+  if (!page || !patch) return;
+  editor.store.transact(label, (tx) => tx.update(page.id, patch));
+  editor.store.sealHistory();
+}
+
+/**
+ * 加一个模式。文档还没有模式时，现在这一套记成 baseName 这个模式（比如"亮色"），新模式（"暗色"）排在后面；
+ * 每个颜色样式、数字变量在新模式下先取现在的值。当前模式不变
+ */
+export const addVariableMode: Command<{ name: string; baseName?: string }> = {
+  id: 'variables.addMode',
+  enabled: (editor) => pageOf(editor) !== null,
+  run(editor, { name, baseName }) {
+    const page = pageOf(editor);
+    if (!page) return;
+    const base = variableModes(page).length === 0 && baseName ? { id: createId(), name: baseName } : undefined;
+    updatePage(editor, 'add variable mode', addModePatch(page, { id: createId(), name }, base));
+  },
+};
+
+/** 切换模式：整份设计里链接颜色样式、绑定数字变量的对象都换成这个模式的值 */
+export const setVariableMode: Command<string> = {
+  id: 'variables.setMode',
+  enabled: (editor, id) => !!id && variableModes(pageOf(editor) ?? undefined).some((m) => m.id === id),
+  run(editor, id) {
+    const page = pageOf(editor);
+    if (page) updatePage(editor, 'switch variable mode', switchModePatch(page, id));
+  },
+};
+
+export const renameVariableMode: Command<{ id: string; name: string }> = {
+  id: 'variables.renameMode',
+  enabled: (editor, args) => variableModes(pageOf(editor) ?? undefined).some((m) => m.id === args?.id),
+  run(editor, { id, name }) {
+    const page = pageOf(editor);
+    const trimmed = name.trim();
+    if (!page || !trimmed) return;
+    updatePage(editor, 'rename variable mode', {
+      variableModes: variableModes(page).map((m) => (m.id === id ? { ...m, name: trimmed } : m)),
+    });
+  },
+};
+
+/** 删掉一个模式（至少留一个；删的是当前模式时先切到留下的第一个） */
+export const removeVariableMode: Command<string> = {
+  id: 'variables.removeMode',
+  enabled: (editor, id) => {
+    const modes = variableModes(pageOf(editor) ?? undefined);
+    return modes.length > 1 && modes.some((m) => m.id === id);
+  },
+  run(editor, id) {
+    const page = pageOf(editor);
+    if (page) updatePage(editor, 'remove variable mode', removeModePatch(page, id));
+  },
+};
+
+/** 加一个数字变量；有模式时每个模式先取同一个值。返回新变量的 id 的事不管，界面按名字找 */
+export const addNumberVariable: Command<{ name: string; value: number }> = {
+  id: 'variables.addNumber',
+  enabled: (editor) => pageOf(editor) !== null,
+  run(editor, { name, value }) {
+    const page = pageOf(editor);
+    if (!page) return;
+    const modes = variableModes(page);
+    const variable: NumberVariable = {
+      id: createId(),
+      name,
+      value,
+      ...(modes.length > 0 ? { values: Object.fromEntries(modes.map((m) => [m.id, value])) } : {}),
+    };
+    updatePage(editor, 'add number variable', { numberVariables: [...(page.numberVariables ?? []), variable] });
+  },
+};
+
+/** 改数字变量的名字、值（值是当前模式的，整理器记成这个模式的值，绑定它的对象跟着变） */
+export const updateNumberVariable: Command<{ id: string; name?: string; value?: number; mergeKey?: string }> = {
+  id: 'variables.updateNumber',
+  enabled: (editor, args) => !!pageOf(editor)?.numberVariables?.some((v) => v.id === args?.id),
+  run(editor, { id, name, value, mergeKey }) {
+    const page = pageOf(editor);
+    if (!page?.numberVariables) return;
+    const trimmed = name?.trim();
+    editor.store.transact(
+      'edit number variable',
+      (tx) =>
+        tx.update(page.id, {
+          numberVariables: page.numberVariables!.map((v) =>
+            v.id === id
+              ? {
+                  ...v,
+                  ...(trimmed ? { name: trimmed } : {}),
+                  ...(value !== undefined && Number.isFinite(value) ? { value } : {}),
+                }
+              : v,
+          ),
+        }),
+      mergeKey ? { mergeKey } : undefined,
+    );
+    if (!mergeKey) editor.store.sealHistory();
+  },
+};
+
+/** 删掉数字变量：绑定它的对象断开（值留着） */
+export const removeNumberVariable: Command<string> = {
+  id: 'variables.removeNumber',
+  enabled: (editor, id) => !!pageOf(editor)?.numberVariables?.some((v) => v.id === id),
+  run(editor, id) {
+    const page = pageOf(editor);
+    if (!page?.numberVariables) return;
+    const rest = page.numberVariables.filter((v) => v.id !== id);
+    updatePage(editor, 'remove number variable', { numberVariables: rest.length > 0 ? rest : undefined });
+  },
+};
+
+/** 选中的对象里有这一项的，把它绑到数字变量上（variableId 为 null 时解绑，值留着） */
+export const bindNumberVariable: Command<{ target: NumberTarget; variableId: string | null }> = {
+  id: 'variables.bind',
+  enabled: (editor, args) =>
+    !!args && editor.selectedNodes().some((n) => readNumberTarget(n, args.target) !== null && !n.locked),
+  run(editor, { target, variableId }) {
+    if (variableId && !pageOf(editor)?.numberVariables?.some((v) => v.id === variableId)) return;
+    editor.updateSelection('bind number variable', (node) => {
+      if (readNumberTarget(node, target) === null || node.locked) return null;
+      const next = { ...node.numberVars };
+      if (variableId) next[target] = variableId;
+      else delete next[target];
+      return { numberVars: Object.keys(next).length > 0 ? next : undefined };
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 当前模式（界面显示用） */
+export function currentMode(editor: Editor): string | null {
+  return activeModeOf(pageOf(editor) ?? undefined);
+}

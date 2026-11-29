@@ -18,11 +18,12 @@ import { usePencilTolerancePersistence } from './components/PencilOptions';
 import { installMenus } from './menus/install';
 import { useOverlay } from './menus/overlays';
 import { ShortcutSheet } from './menus/ShortcutSheet';
-import { createApp } from './editor/bootstrap';
+import { createApp, type AppInstance } from './editor/bootstrap';
 import { EditorProvider, useEditor, useEditorState } from './editor/context';
 import { Presenter } from './present/Presenter';
 import { AnimationPreviewHost } from './present/AnimationPreview';
-import { Toasts } from './ui/toast';
+import { Toasts, toast } from './ui/toast';
+import { takeBrokenDraft } from './storage/draft';
 import { PasswordDialogHost } from './components/PasswordDialog';
 
 function Workspace(): ReactNode {
@@ -94,7 +95,7 @@ export function App(): ReactNode {
 
   useEffect(() => {
     let cancelled = false;
-    let created: Editor | null = null;
+    let created: AppInstance | null = null;
     setError(null);
     createApp()
       .then((instance) => {
@@ -103,7 +104,12 @@ export function App(): ReactNode {
           return;
         }
         created = instance;
-        setEditor(instance);
+        setEditor(instance.editor);
+        // 开发时在控制台里用：只给真的在用的那个（严格模式下先建的那个会被扔掉）
+        if (import.meta.env.DEV) (window as unknown as { shiba: Editor }).shiba = instance.editor;
+        // 上次的草稿读不出来：已经另存了一份，告诉用户（不然看起来就是东西没了）
+        const broken = takeBrokenDraft();
+        if (broken) toast(t('app.draftBroken', { path: broken }), 'warning');
       })
       .catch((reason: unknown) => {
         console.error(reason);

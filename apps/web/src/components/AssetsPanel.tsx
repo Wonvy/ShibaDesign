@@ -30,6 +30,7 @@ import { onAssetRenameRequest } from '../ui/rename';
 import { displayName } from '../names';
 import { nextStyleName as nextName } from '../panels/StylePickers';
 import { StyleList } from './StyleList';
+import { ModeSwatches, VariablesSection } from './VariablesSection';
 
 /** 拖组件到画布上时 dataTransfer 里用的类型，CanvasHost 认这个 */
 export const COMPONENT_DRAG_TYPE = 'application/x-shiba-component';
@@ -258,6 +259,8 @@ export function AssetsPanel(): ReactNode {
         })}
       </section>
 
+      <VariablesSection editor={editor} />
+
       <section className="asset-section">
         <h3 className="asset-heading">
           {t('style.colors')}
@@ -283,6 +286,7 @@ export function AssetsPanel(): ReactNode {
               onContextMenu={(event) => openPanelMenu(event, editor, 'asset.colorStyle', style.id)}
             >
               <StyleSwatch editor={editor} style={style} />
+              <ModeSwatches editor={editor} style={style} />
               <EditableName
                 id={style.id}
                 value={label}

@@ -55,6 +55,7 @@ import type { PanelProps } from './registry';
 import { ColorStyleField, TextStyleRow } from './StylePickers';
 import { toast } from '../ui/toast';
 import { GradientEditor } from './GradientEditor';
+import { NumberVarPicker } from './NumberVarPicker';
 
 const ALIGN: { align: TextAlign; icon: LucideIcon; labelKey: string }[] = [
   { align: 'left', icon: TextAlignStart, labelKey: 'text.alignLeft' },
@@ -252,6 +253,7 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
             onCommit={(v) => setChars({ fontSize: v })}
             onCommitBy={(next) => editor.commands.run('text.style', { map: { key: 'fontSize', next } })}
           />
+          <NumberVarPicker editor={editor} nodes={nodes} target="fontSize" />
         </div>
       </div>
 
