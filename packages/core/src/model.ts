@@ -493,6 +493,19 @@ export interface TextNode extends BaseNode {
    * 固定宽度时 size[1] 是一列的长度（折列的地方），列数由排版决定。省略表示横排。见 vertical.ts
    */
   vertical?: boolean;
+  /**
+   * 沿路径排列：字的基线沿着这条路径走，每个字跟着路径的方向转。不折行，有几行就沿着路径平行地排几行；
+   * 排到路径末尾以外的字不画。有它时 vertical、sizing、size 都不起作用。省略表示不沿路径
+   */
+  onPath?: TextPath;
+}
+
+/** 文字沿着排的路径 */
+export interface TextPath {
+  /** 路径，文本节点的本地坐标。只用第一条子路径 */
+  subpaths: readonly Subpath[];
+  /** 第一个字从路径起点往后多远开始；省略是 0 */
+  offset?: number;
 }
 
 /**

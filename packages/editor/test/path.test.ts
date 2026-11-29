@@ -447,6 +447,56 @@ describe('文字转轮廓', () => {
     expect(inked(editor, board, after)).toBeGreaterThan(0.005);
   });
 
+  it('沿路径排列：选中文字和圆，文字沿着圆排、圆删掉，一步撤销；转出来的路径和画布上画的一样；取消时把路径放回来', async () => {
+    const { editor, store, board, add } = setup();
+    const text = add(textNode(store, board, { text: 'Around the circle 沿着圆排', transform: [1, 0, 0, 1, 16, 30] }));
+    const circle = add(
+      createNode('ellipse', {
+        ...on(store, board.id),
+        transform: [1, 0, 0, 1, 120, 60],
+        size: [160, 160],
+        fill: solid(rgba(0.9, 0.9, 0.9)),
+        stroke: null,
+      }),
+    );
+    await editor.fontsReady(board.id);
+    editor.select([text.id, circle.id]);
+    expect(editor.commands.canRun('text.onPath')).toBe(true);
+    editor.commands.run('text.onPath');
+    const placed = store.get(text.id) as TextNode;
+    expect(store.get(circle.id)).toBeUndefined();
+    expect(placed.onPath!.subpaths[0]!.closed).toBe(true);
+    // 圆在画板上 (120, 60) 起、160 见方，换算到文字的本地坐标（文字在 (16, 30)）
+    const xs = placed.onPath!.subpaths[0]!.anchors.map((a) => a.x);
+    expect(Math.min(...xs)).toBeCloseTo(120 - 16, 3);
+    expect(Math.max(...xs)).toBeCloseTo(280 - 16, 3);
+    expect(editor.selection).toEqual([text.id]);
+
+    // 画布上沿路径画的字和转出来的路径逐像素比
+    await editor.fontsReady(board.id);
+    const before = render(editor, board);
+    expect(inked(editor, board, before)).toBeGreaterThan(0.005);
+
+    editor.commands.run('text.releasePath');
+    const released = store.get(text.id) as TextNode;
+    expect(released.onPath).toBeUndefined();
+    const restored = store.children(board.id).find((n) => n.type === 'path')!;
+    expect(restored).toMatchObject({ fill: null });
+    // 放回来的路径在文字下面
+    const order = store.children(board.id).map((n) => n.id);
+    expect(order.indexOf(restored.id)).toBeLessThan(order.indexOf(text.id));
+    store.undo();
+    expect(store.get(text.id)).toBe(placed);
+
+    await editor.outlineText([text.id]);
+    const after = render(editor, board);
+    const diff = difference(before, after);
+    expect(diff.ratio).toBeLessThan(0.005);
+    store.undo();
+    store.undo();
+    expect(store.get(circle.id)).toBeDefined();
+  });
+
   it('几种颜色、下划线、模拟粗体：每种颜色一条路径，放在编组里', async () => {
     const { editor, store, board, add } = setup();
     let text = textNode(store, board, { text: 'Red 红色 blue 蓝色\nUnder 下划线' });

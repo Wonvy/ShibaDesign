@@ -10,6 +10,7 @@ export * from './nodes';
 export * from './nodes/text';
 export * from './text/fonts';
 export * from './text/layout';
+export { TextPathPlacer } from './text/path-text';
 export * from './text/appearance';
 export * from './path-ops';
 export {

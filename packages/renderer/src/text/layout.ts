@@ -38,7 +38,8 @@ import {
 } from '@shiba/core';
 import { toSkColor } from '../skia';
 import type { FontManager } from './fonts';
-import { placeVertical, verticalLineRect } from './vertical';
+import { TextPathPlacer } from './path-text';
+import { placeVertical, verticalLineRect, type GlyphPlace } from './vertical';
 
 /** 排版一个文本节点要用到的字体：每种样式的字体家族、字重、正斜体，以及用这种样式的那些字 */
 export interface TextFontRequest {
@@ -123,15 +124,20 @@ export interface TextLayout {
    */
   width: number;
   height: number;
-  /** 文本框左边在本地坐标里的位置：横排是 0；竖排时原点在右上角、列往左排，是 −width */
+  /** 文本框左边、上边在本地坐标里的位置：横排是 0；竖排时原点在右上角、列往左排，左边是 −width；沿路径时是字和路径的外框 */
   left: number;
+  top: number;
   /**
    * 竖排（见 core 的 vertical.ts）。blocks、lines、lineTops 这些都是"一列是一行"横着排的排版坐标，
-   * 编辑用的几何查询在 TextLayouts 里换算成本地坐标；画的时候用 verticalRuns
+   * 编辑用的几何查询在 TextLayouts 里换算成本地坐标；画的时候用 placedRuns
    */
   vertical: boolean;
-  /** 竖排时画的字：每个字自己转好角度的字形块，以及竖着的下划线、删除线（本地坐标） */
-  verticalRuns: VerticalRun[];
+  /** 沿路径排列（见 path-text.ts）：排版坐标同横排，画的时候用 placedRuns，几何查询换算到路径上 */
+  placer: TextPathPlacer | null;
+  /** 第一行的基线（排版坐标），沿路径时它就是路径 */
+  firstBaseline: number;
+  /** 竖排、沿路径时画的字：每个字自己转好角度的字形块，以及竖排时竖着的下划线、删除线（本地坐标） */
+  placedRuns: VerticalRun[];
   /** 所有段落的行，位置换算成整个文本的字符下标，坐标换算成本地坐标 */
   lines: LineMetrics[];
   /** 每一行的上沿和高度（本地坐标）。光标、上下移动都按它算 */
@@ -165,8 +171,8 @@ export interface ScriptRun {
 
 /** 把排好的文本画到画布上，原点是文本框的左上角（竖排时是右上角） */
 export function drawTextLayout(canvas: Canvas, layout: TextLayout): void {
-  if (layout.vertical) {
-    for (const run of layout.verticalRuns) {
+  if (layout.vertical || layout.placer) {
+    for (const run of layout.placedRuns) {
       if (run.blob) canvas.drawTextBlob(run.blob, 0, 0, run.paint);
       for (const line of run.lines) canvas.drawRect([line.x, line.y, line.x + line.w, line.y + line.h], run.paint);
     }
@@ -189,10 +195,11 @@ function disposeLayout(layout: TextLayout): void {
     run.typeface?.delete();
     run.paint.delete();
   }
-  for (const run of layout.verticalRuns) {
+  for (const run of layout.placedRuns) {
     run.blob?.delete();
     run.paint.delete();
   }
+  layout.placer?.dispose();
 }
 
 interface Entry {
@@ -209,6 +216,7 @@ interface Entry {
   autoSpace: boolean;
   squeeze: boolean;
   vertical: boolean;
+  onPath: TextNode['onPath'];
   epoch: number;
 }
 
@@ -259,7 +267,8 @@ export class TextLayouts {
       cached.paragraphs === node.paragraphs &&
       cached.autoSpace === (node.autoSpace === true) &&
       cached.squeeze === (node.squeezePunctuation === true) &&
-      cached.vertical === (node.vertical === true)
+      cached.vertical === (node.vertical === true) &&
+      cached.onPath === node.onPath
     ) {
       return cached.layout;
     }
@@ -278,6 +287,7 @@ export class TextLayouts {
       autoSpace: node.autoSpace === true,
       squeeze: node.squeezePunctuation === true,
       vertical: node.vertical === true,
+      onPath: node.onPath,
       epoch: this.fonts.epoch,
     });
     return layout;
@@ -300,6 +310,22 @@ export class TextLayouts {
   caretRect(node: TextNode, offset: number): Rect {
     const layout = this.get(node);
     return toLocalRect(layout, this.engineCaret(node, layout, offset));
+  }
+
+  /**
+   * 光标画成的线段（本地坐标的两个点）。横排是竖线，竖排是横线，沿路径时垂直于路径。
+   * 编辑时画光标用它；caretRect 是它的外框（放输入法候选框、记住横向位置用）
+   */
+  caretShape(node: TextNode, offset: number): [{ x: number; y: number }, { x: number; y: number }] {
+    const layout = this.get(node);
+    const rect = this.engineCaret(node, layout, offset);
+    return [toLocalPoint(layout, rect.x, rect.y), toLocalPoint(layout, rect.x, rect.y + rect.h)];
+  }
+
+  /** 一段选区画成的多边形（本地坐标），每行一个或多个；沿路径时跟着路径弯 */
+  selectionShapes(node: TextNode, start: number, end: number): { x: number; y: number }[][] {
+    const layout = this.get(node);
+    return this.engineRects(node, layout, start, end).map((rect) => toLocalPolygon(layout, rect));
   }
 
   /** 光标在排版坐标里的矩形 */
@@ -336,6 +362,7 @@ export class TextLayouts {
   /** 本地坐标里的一个点最接近哪个字符位置 */
   offsetAt(node: TextNode, localX: number, localY: number): number {
     const layout = this.get(node);
+    if (layout.placer) return this.nearestOffset(node, layout, localX, localY);
     const { blocks } = layout;
     const x = layout.vertical ? localY : localX;
     const y = layout.vertical ? -localX : localY;
@@ -356,14 +383,39 @@ export class TextLayouts {
     return toText(block, pos);
   }
 
+  /**
+   * 沿路径排列时点击的位置：路径弯来弯去，没法直接换算回排版坐标，
+   * 就挨个看每个字符位置的光标中点，取离这个点最近的
+   */
+  private nearestOffset(node: TextNode, layout: TextLayout, x: number, y: number): number {
+    let best = 0;
+    let bestDistance = Infinity;
+    for (let offset = 0; offset <= node.text.length; offset = nextBoundary(node.text, offset)) {
+      const rect = this.engineCaret(node, layout, offset);
+      const p = toLocalPoint(layout, rect.x, rect.y + rect.h / 2);
+      const distance = Math.hypot(p.x - x, p.y - y);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = offset;
+      }
+      if (offset >= node.text.length) break;
+    }
+    return best;
+  }
+
   /** 一段字符范围覆盖的矩形，每行一个或多个 */
   selectionRects(node: TextNode, start: number, end: number): Rect[] {
+    const layout = this.get(node);
+    return this.engineRects(node, layout, start, end).map((rect) => toLocalRect(layout, rect));
+  }
+
+  /** 一段字符范围在排版坐标里覆盖的矩形 */
+  private engineRects(node: TextNode, layout: TextLayout, start: number, end: number): Rect[] {
     if (start === end) return [];
     const { ck } = this;
     const from = Math.min(start, end);
     const to = Math.max(start, end);
     const rects: Rect[] = [];
-    const layout = this.get(node);
     for (const block of layout.blocks) {
       const a = Math.max(from, block.start);
       const b = Math.min(to, block.end);
@@ -374,14 +426,12 @@ export class TextLayouts {
         ck.RectHeightStyle.Max,
         ck.RectWidthStyle.Tight,
       )) {
-        rects.push(
-          toLocalRect(layout, {
-            x: block.x + rect[0]!,
-            y: block.y + rect[1]!,
-            w: rect[2]! - rect[0]!,
-            h: rect[3]! - rect[1]!,
-          }),
-        );
+        rects.push({
+          x: block.x + rect[0]!,
+          y: block.y + rect[1]!,
+          w: rect[2]! - rect[0]!,
+          h: rect[3]! - rect[1]!,
+        });
       }
     }
     return rects;
@@ -391,8 +441,10 @@ export class TextLayouts {
    * 光标换到上一行或下一行（竖排时是右边或左边的一列）后的字符位置。
    * x 是希望保持的位置：横排是本地坐标的 x，竖排是本地坐标的 y（沿着列）
    */
-  verticalMove(node: TextNode, offset: number, direction: -1 | 1, x: number): number {
+  verticalMove(node: TextNode, offset: number, direction: -1 | 1, desired: number): number {
     const layout = this.get(node);
+    // 沿路径时各行平行地沿着路径排，按这一行里的位置（排版坐标）走
+    const x = layout.placer ? this.engineCaret(node, layout, offset).x : desired;
     const block = blockAt(layout.blocks, offset);
     const line = lineAt(block.lines, toEngine(block, offset));
     if (!line) return offset;
@@ -441,7 +493,7 @@ export class TextLayouts {
     const { style } = node;
     let pending = false;
     // 竖排：标点换成竖排的字形（字体的 vert 特性），见 skTextStyle
-    this.verticalBuild = node.vertical === true;
+    this.verticalBuild = node.vertical === true && !node.onPath;
     const resolve = (s: CharacterStyle, text: string): string[] => {
       const resolved = fonts.resolve([s.fontFamily.latin, s.fontFamily.cjk], text, s.fontWeight, s.italic);
       if (resolved.pending) pending = true;
@@ -636,7 +688,8 @@ export class TextLayouts {
     });
 
     let width: number;
-    if (node.sizing === 'fixed') {
+    // 沿路径排列不折行
+    if (node.sizing === 'fixed' && !node.onPath) {
       width = Math.max(1, node.size[node.vertical ? 1 : 0]);
     } else {
       // 先用极大的宽度排一次量出最宽的一段，再按这个宽度重排，这样居中和右对齐才有意义
@@ -754,6 +807,33 @@ export class TextLayouts {
         y += height;
       });
     });
+    if (node.onPath) {
+      // 沿路径：文本框是摆好的字和路径一起的外框
+      const placer = new TextPathPlacer(ck, node.onPath);
+      const layout: TextLayout = {
+        blocks,
+        width: 0,
+        height: 0,
+        left: 0,
+        top: 0,
+        vertical: false,
+        placer,
+        firstBaseline: lines[0]?.baseline ?? 0,
+        placedRuns: [],
+        lines,
+        lineTops,
+        lineHeights,
+        pending,
+        scripts: [],
+      };
+      const box = [...placer.bounds];
+      layout.placedRuns = this.placedRuns(node, layout, box);
+      layout.left = box[0]!;
+      layout.top = box[1]!;
+      layout.width = Math.max(1, box[2]! - box[0]!);
+      layout.height = Math.max(1, box[3]! - box[1]!);
+      return layout;
+    }
     if (node.vertical) {
       // 竖排：排出来的"宽"是一列的长度、"高"是所有列加起来；转过来以后反过来，文本框在原点左边
       const layout: TextLayout = {
@@ -761,15 +841,18 @@ export class TextLayouts {
         width: y,
         height: width,
         left: -y,
+        top: 0,
         vertical: true,
-        verticalRuns: [],
+        placer: null,
+        firstBaseline: 0,
+        placedRuns: [],
         lines,
         lineTops,
         lineHeights,
         pending,
         scripts: [],
       };
-      layout.verticalRuns = this.verticalRuns(node, layout);
+      layout.placedRuns = this.placedRuns(node, layout, null);
       return layout;
     }
     const scripts = runs.some((run) => run.style.script !== 'normal') ? this.scriptRuns(node, blocks) : [];
@@ -778,8 +861,11 @@ export class TextLayouts {
       width,
       height: y,
       left: 0,
+      top: 0,
       vertical: false,
-      verticalRuns: [],
+      placer: null,
+      firstBaseline: 0,
+      placedRuns: [],
       lines,
       lineTops,
       lineHeights,
@@ -789,24 +875,27 @@ export class TextLayouts {
   }
 
   /**
-   * 竖排时画的字：按排版引擎给的每个字的字形和位置，一个个摆到竖排的位置上（见 vertical.ts 的 placeVertical），
-   * 做成转好角度的字形块。颜色、上标下标、下划线删除线按这个字在节点里的样式来；列表的符号跟着它那一段的第一列
+   * 竖排、沿路径时画的字：按排版引擎给的每个字的字形和位置，一个个摆到该在的位置上（见 placeGlyph），
+   * 做成转好角度的字形块。颜色、上标下标、下划线删除线按这个字在节点里的样式来；列表的符号跟着它那一段的第一行。
+   * 沿路径时落在路径以外的字不画，下划线删除线不画；box 给了时把摆好的每个字的格子并进去（[x0, y0, x1, y1]）
    */
-  private verticalRuns(node: TextNode, layout: TextLayout): VerticalRun[] {
+  private placedRuns(node: TextNode, layout: TextLayout, box: number[] | null): VerticalRun[] {
     const { ck } = this;
     const out: VerticalRun[] = [];
-    const centerOf = (line: number): number => (layout.lineTops[line] ?? 0) + (layout.lineHeights[line] ?? 0) / 2;
     const piece = (
       paragraph: Paragraph,
       text: string,
       dx: number,
+      dy: number,
       firstLine: number,
       styleAt: (index: number) => CharacterStyle,
     ): void => {
       const toUtf16 = utf8ToUtf16(text);
       const metrics = paragraph.getLineMetrics();
       for (const [lineIndex, line] of paragraph.getShapedLines().entries()) {
-        const center = centerOf(firstLine + Math.min(lineIndex, metrics.length - 1));
+        const lineNumber = firstLine + Math.min(lineIndex, metrics.length - 1);
+        const center = (layout.lineTops[lineNumber] ?? 0) + (layout.lineHeights[lineNumber] ?? 0) / 2;
+        const baseline = (metrics[lineIndex]?.baseline ?? line.baseline) + dy;
         for (const run of line.runs) {
           const typeface = run.typeface as Typeface | null;
           const count = run.glyphs.length;
@@ -825,21 +914,43 @@ export class TextLayouts {
           // 横躺着的字的中线在基线上方多少：上沿（负数）和下沿取平均
           const central = -(fontMetrics.ascent + fontMetrics.descent) / 2;
           const shift = scriptShift(style.script, style.fontSize);
-          const xforms = new Float32Array(count * 4);
+          const xforms: number[] = [];
+          const glyphs: number[] = [];
           for (let i = 0; i < count; i++) {
             const from = toUtf16.get(run.offsets[i]!) ?? 0;
             const char = text.slice(from, toUtf16.get(run.offsets[i + 1]!) ?? from + 1);
             const x = run.positions[i * 2]! + dx;
             const advance = (run.positions[i * 2 + 2] ?? run.positions[i * 2]!) - run.positions[i * 2]!;
-            const place = placeVertical(x, advance, run.size, uprightInVertical(char), center, central, shift);
-            xforms.set([Math.cos(place.angle), Math.sin(place.angle), place.x, place.y], i * 4);
+            const place = placeGlyph(layout, lineNumber, x, advance, run.size, char, central, shift, baseline);
+            if (!place) continue;
+            const cos = Math.cos(place.angle);
+            const sin = Math.sin(place.angle);
+            xforms.push(cos, sin, place.x, place.y);
+            glyphs.push(run.glyphs[i]!);
+            if (box) {
+              // 这个字的格子（字宽 × 上下沿）转过以后的四个角
+              for (const [u, v] of [
+                [0, fontMetrics.ascent],
+                [advance, fontMetrics.ascent],
+                [0, fontMetrics.descent],
+                [advance, fontMetrics.descent],
+              ] as const) {
+                const px = place.x + u * cos - v * sin;
+                const py = place.y + u * sin + v * cos;
+                box[0] = Math.min(box[0]!, px);
+                box[1] = Math.min(box[1]!, py);
+                box[2] = Math.max(box[2]!, px);
+                box[3] = Math.max(box[3]!, py);
+              }
+            }
           }
-          const blob = ck.TextBlob.MakeFromRSXformGlyphs(Array.from(run.glyphs.subarray(0, count)), xforms, font);
+          const blob =
+            glyphs.length > 0 ? ck.TextBlob.MakeFromRSXformGlyphs(glyphs, Float32Array.from(xforms), font) : null;
           const paint = new ck.Paint();
           paint.setAntiAlias(true);
           paint.setColor(toSkColor(ck, style.color));
           const lines: Rect[] = [];
-          if (style.underline || style.strikethrough) {
+          if (layout.vertical && (style.underline || style.strikethrough)) {
             const x0 = run.positions[0]! + dx;
             const x1 = (run.positions[count * 2] ?? run.positions[count * 2 - 2]!) + dx;
             let thickness =
@@ -871,14 +982,16 @@ export class TextLayouts {
     for (const block of layout.blocks) {
       if (block.marker) {
         const { marker } = block;
-        piece(marker.paragraph, marker.text, marker.x, block.firstLine, () => marker.style);
+        piece(marker.paragraph, marker.text, marker.x, marker.y, block.firstLine, () => marker.style);
       }
       if (block.end === block.start) continue;
       // 交给排版引擎的文字：占位符（首行缩进、中英文空隙）各占一个位置
       let text = node.text.slice(block.start, block.end);
       for (const at of [...(block.shift > 0 ? [0] : []), ...block.gaps])
         text = `${text.slice(0, at)}\ufffc${text.slice(at)}`;
-      piece(block.paragraph, text, block.x, block.firstLine, (index) => styleOfChar(node, toText(block, index)));
+      piece(block.paragraph, text, block.x, block.y, block.firstLine, (index) =>
+        styleOfChar(node, toText(block, index)),
+      );
     }
     return out;
   }
@@ -981,10 +1094,59 @@ export class TextLayouts {
   }
 }
 
-/** 排版坐标里的矩形 → 本地坐标。横排不变；竖排顺时针转 90 度（光标从竖线变成横线） */
+/**
+ * 竖排、沿路径排列时一个字画在哪里、转多少度（见 vertical.ts、path-text.ts）。落在路径以外时是 null
+ * @param line 这个字在第几行（整个文本的行号）
+ * @param baseline 这一行的基线（排版坐标）
+ */
+export function placeGlyph(
+  layout: TextLayout,
+  line: number,
+  x: number,
+  advance: number,
+  size: number,
+  char: string,
+  central: number,
+  shift: number,
+  baseline: number,
+): GlyphPlace | null {
+  if (layout.placer) return layout.placer.place(x, advance, baseline - layout.firstBaseline + shift);
+  const center = (layout.lineTops[line] ?? 0) + (layout.lineHeights[line] ?? 0) / 2;
+  return placeVertical(x, advance, size, uprightInVertical(char), center, central, shift);
+}
+
+/** 排版坐标里的一个点 → 本地坐标。横排不变；竖排顺时针转 90 度；沿路径时落到路径上 */
+function toLocalPoint(layout: TextLayout, x: number, y: number): { x: number; y: number } {
+  if (layout.placer) return layout.placer.point(x, y - layout.firstBaseline);
+  if (layout.vertical) return { x: -y, y: x };
+  return { x, y };
+}
+
+/** 排版坐标里的矩形 → 本地坐标。横排不变；竖排顺时针转 90 度（光标从竖线变成横线）；沿路径时取落到路径上以后的外框 */
 function toLocalRect(layout: TextLayout, rect: Rect): Rect {
+  if (layout.placer) {
+    const corners = toLocalPolygon(layout, rect);
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
   if (!layout.vertical) return rect;
   return { x: -(rect.y + rect.h), y: rect.x, w: rect.h, h: rect.w };
+}
+
+/** 排版坐标里的矩形 → 本地坐标里的多边形。沿路径时上下两条边沿着路径取点（每 4 个单位一个） */
+function toLocalPolygon(layout: TextLayout, rect: Rect): { x: number; y: number }[] {
+  const steps = layout.placer ? Math.min(200, Math.max(1, Math.ceil(rect.w / 4))) : 1;
+  const top: { x: number; y: number }[] = [];
+  const bottom: { x: number; y: number }[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const x = rect.x + (rect.w * i) / steps;
+    top.push(toLocalPoint(layout, x, rect.y));
+    bottom.push(toLocalPoint(layout, x, rect.y + rect.h));
+  }
+  return [...top, ...bottom.reverse()];
 }
 
 /**

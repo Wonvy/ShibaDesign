@@ -206,11 +206,12 @@ export function resizeLocal(
   if (!orig) return;
   // 拖过对边：先按翻过去之后的正盒子缩放，再在这个盒子里镜像
   const { box, flipX: flippedX, flipY: flippedY } = normalizeBox(newBox);
-  // 文本的高度由排版决定，上下方向拖不动；竖排的文本反过来，宽度（列数）由排版决定，左右拖不动
-  const vertical = orig.type === 'text' && orig.vertical === true;
-  const target =
-    orig.type !== 'text' ? box : vertical ? { ...box, x: oldBox.x, w: oldBox.w } : { ...box, y: oldBox.y, h: oldBox.h };
-  const flipY = flippedY && (orig.type !== 'text' || vertical);
+  // 文本的高度由排版决定，上下方向拖不动；竖排的文本反过来，宽度（列数）由排版决定，左右拖不动；
+  // 沿路径排列的文本两个方向都能拖（缩放的是路径）
+  const free = orig.type !== 'text' || orig.onPath !== undefined;
+  const vertical = orig.type === 'text' && orig.vertical === true && !orig.onPath;
+  const target = free ? box : vertical ? { ...box, x: oldBox.x, w: oldBox.w } : { ...box, y: oldBox.y, h: oldBox.h };
+  const flipY = flippedY && (free || vertical);
   const flipX = flippedX && !vertical;
   const sx = oldBox.w > 0 ? target.w / oldBox.w : 1;
   const sy = oldBox.h > 0 ? target.h / oldBox.h : 1;
@@ -370,6 +371,27 @@ function scaleContent(
       });
       break;
     case 'text':
+      // 沿路径排列：路径跟着缩放，字号不变
+      if (orig.onPath) {
+        tx.update(id, {
+          onPath: {
+            ...orig.onPath,
+            subpaths: orig.onPath.subpaths.map((sub) => ({
+              closed: sub.closed,
+              anchors: sub.anchors.map((a) => ({
+                ...a,
+                x: a.x * sx,
+                y: a.y * sy,
+                inX: a.inX * sx,
+                inY: a.inY * sy,
+                outX: a.outX * sx,
+                outY: a.outY * sy,
+              })),
+            })),
+          },
+        });
+        break;
+      }
       // 横向拉伸文本框是改折行宽度，字号不变；竖排时上下拉伸是改一列的长度
       if (orig.vertical) {
         if (sy !== 1) tx.update(id, { size: [w, Math.max(1, h * sy)], sizing: 'fixed' });

@@ -305,6 +305,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
         fail('squeezePunctuation');
       }
       if (node.vertical !== undefined && typeof node.vertical !== 'boolean') fail('vertical');
+      if (node.onPath !== undefined && !isTextPath(node.onPath)) fail('onPath');
       if (node.appearance !== undefined && !isAppearance(node.appearance)) fail('appearance');
       if (
         node.fillGradient !== undefined &&
@@ -531,6 +532,18 @@ function isSubpath(value: unknown): boolean {
         [a.x, a.y, a.inX, a.inY, a.outX, a.outY].every(isFiniteNumber) &&
         (a.radius === undefined || isNonNegative(a.radius)),
     )
+  );
+}
+
+/** 沿路径排列的路径：至少一条子路径，起点的偏移是有限的数 */
+function isTextPath(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    Array.isArray(value.subpaths) &&
+    value.subpaths.length > 0 &&
+    value.subpaths.length <= 1000 &&
+    value.subpaths.every(isSubpath) &&
+    (value.offset === undefined || isFiniteNumber(value.offset))
   );
 }
 

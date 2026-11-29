@@ -907,3 +907,76 @@ describe('竖排', () => {
     shaper.dispose();
   });
 });
+
+describe('沿路径排列', () => {
+  const style = {
+    fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+    fontSize: 20,
+    fontWeight: 400,
+    lineHeight: 1.2,
+    letterSpacing: 0,
+  };
+  const anchor = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
+  const line = (x0: number, y0: number, x1: number, y1: number) => ({
+    subpaths: [{ closed: false, anchors: [anchor(x0, y0), anchor(x1, y1)] }],
+  });
+
+  async function onPath(text: string, path: TextNode['onPath']) {
+    const env = setup();
+    const node = addText(env.store, text, { style, onPath: path });
+    await env.fonts.ensure(FAMILIES, text, 400);
+    const shaper = new TextShaper(ck, env.layouts, env.fonts, env.appearances);
+    return { ...env, node: env.store.get(node.id) as TextNode, shaper };
+  }
+
+  it('沿水平的直线：字的位置和横排一样，基线就是这条线；光标垂直于路径', async () => {
+    const env = await onPath('Path', line(10, 100, 500, 100));
+    const plain = setup();
+    const flat = addText(plain.store, 'Path', { style });
+    await plain.fonts.ensure(FAMILIES, 'Path', 400);
+    const shaped = env.shaper.shape(env.node);
+    const reference = new TextShaper(ck, plain.layouts, plain.fonts, plain.appearances).shape(flat);
+    if (shaped === 'raster' || reference === 'raster') throw new Error('raster');
+    const [run] = shaped.runs;
+    const [ref] = reference.runs;
+    const baseline = ref!.positions[1]!;
+    for (let i = 0; i < run!.glyphs.length; i++) {
+      expect(run!.positions[i * 2]).toBeCloseTo(ref!.positions[i * 2]! + 10, 1);
+      expect(run!.positions[i * 2 + 1]).toBeCloseTo(100, 1);
+      expect(run!.angles![i]).toBeCloseTo(0, 5);
+    }
+    expect(baseline).toBeGreaterThan(0);
+    const [top, bottom] = env.layouts.caretShape(env.node, 0);
+    expect(top.x).toBeCloseTo(10, 1);
+    expect(bottom.x).toBeCloseTo(10, 1);
+    expect(top.y).toBeLessThan(100);
+    expect(bottom.y).toBeGreaterThan(100);
+    // 文本框是字和路径一起的外框
+    const layout = env.layouts.get(env.node);
+    expect(layout.left).toBeCloseTo(10, 0);
+    expect(layout.top).toBeLessThan(100 - 10);
+    expect(layout.left + layout.width).toBeCloseTo(500, 0);
+  });
+
+  it('沿竖直的线：字转 90 度；路径比字短时后面的字不画；起点可以往后挪；点击位置找最近的字', async () => {
+    const down = await onPath('Down', line(50, 0, 50, 400));
+    const shaped = down.shaper.shape(down.node);
+    if (shaped === 'raster') throw new Error('raster');
+    expect([...shaped.runs[0]!.angles!].every((a) => Math.abs(a - Math.PI / 2) < 1e-5)).toBe(true);
+
+    const short = await onPath('Too long for the path', line(0, 50, 60, 50));
+    const cut = short.shaper.shape(short.node);
+    if (cut === 'raster') throw new Error('raster');
+    const drawn = cut.runs.reduce((sum, run) => sum + run.glyphs.length, 0);
+    expect(drawn).toBeGreaterThan(0);
+    expect(drawn).toBeLessThan('Toolongforthepath'.length);
+
+    const moved = await onPath('Move', { ...line(0, 50, 400, 50), offset: 100 });
+    const movedShape = moved.shaper.shape(moved.node);
+    if (movedShape === 'raster') throw new Error('raster');
+    expect(movedShape.runs[0]!.positions[0]).toBeCloseTo(100, 1);
+    // 点在第三个字（v）的右半边上：光标在它后面
+    const [a] = moved.layouts.caretShape(moved.node, 3);
+    expect(moved.layouts.offsetAt(moved.node, a.x - 1, 45)).toBe(3);
+  });
+});

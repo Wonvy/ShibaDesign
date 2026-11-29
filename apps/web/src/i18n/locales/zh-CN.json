@@ -331,7 +331,11 @@
       "hanging": "悬挂缩进",
       "hangingHint": "第一行顶格，其余几行缩进两个字（左缩进两个字、首行缩进负两个字）",
       "vertical": "竖排",
-      "verticalHint": "从上往下排成一列一列，列从右往左；汉字和全角标点立着，西文、数字横过来"
+      "verticalHint": "从上往下排成一列一列，列从右往左；汉字和全角标点立着，西文、数字横过来",
+      "onPath": "沿路径排列",
+      "onPathRow": "沿路径",
+      "onPathOffset": "起点",
+      "releasePath": "取消沿路径排列"
     },
     "file": {
       "menu": "文件",
@@ -1423,7 +1427,10 @@
       "text_color": "文字颜色",
       "text_squeeze": "标点挤压",
       "text_vertical": "竖排",
-      "text_horizontal": "横排"
+      "text_horizontal": "横排",
+      "text_on_path": "沿路径排列",
+      "release_text_path": "取消沿路径排列",
+      "text_path_offset": "路径起点"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

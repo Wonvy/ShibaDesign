@@ -19,11 +19,11 @@ export function createTextNodeType(layouts: TextLayouts, appearances: TextAppear
     type: 'text',
     children: 'none',
     // 轮廓是整个文本框：用于选区框和命中测试，点在字与字之间的空白处也算点中。
-    // 竖排时原点在右上角，文本框在原点左边（见排版的 TextLayout.left）
+    // 竖排时原点在右上角，文本框在原点左边；沿路径时是字和路径的外框（见排版的 TextLayout.left、top）
     outline(node, { ck }) {
-      const box = frozen(node) ? { width: node.size[0], height: node.size[1], left: 0 } : layouts.get(node);
+      const box = frozen(node) ? { width: node.size[0], height: node.size[1], left: 0, top: 0 } : layouts.get(node);
       const builder = new ck.PathBuilder();
-      builder.addRect(ck.XYWHRect(box.left, 0, Math.max(box.width, 1), Math.max(box.height, 1)));
+      builder.addRect(ck.XYWHRect(box.left, box.top, Math.max(box.width, 1), Math.max(box.height, 1)));
       const path = builder.detach();
       builder.delete();
       return path;

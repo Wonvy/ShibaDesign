@@ -600,6 +600,31 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
           </label>
         </div>
       </div>
+      {first.onPath && (
+        <div className="prop-row">
+          <span className="prop-label">{t('text.onPathRow')}</span>
+          <div className="prop-controls">
+            <NumberField
+              label={t('text.onPathOffset')}
+              value={first.onPath.offset ?? 0}
+              min={-100000}
+              max={100000}
+              onCommit={(v) =>
+                update('text path offset', (node) =>
+                  node.onPath ? { onPath: { ...node.onPath, offset: v === 0 ? undefined : v } } : {},
+                )
+              }
+            />
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('text.releasePath')}
+            >
+              {t('text.releasePath')}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

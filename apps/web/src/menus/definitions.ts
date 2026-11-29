@@ -717,6 +717,8 @@ export function registerBuiltinMenus(): void {
         return texts.length > 0 && texts.every((n) => n.type === 'text' && n.vertical === true);
       },
     }),
+    cmd('text.onPath'),
+    cmd('text.releasePath'),
     'separator',
     cmd('text.outline'),
   ]);

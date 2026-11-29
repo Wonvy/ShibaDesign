@@ -57,6 +57,7 @@ import {
   updateColorStyle,
   updateTextStyle,
 } from './style';
+import { placeTextOnPath, releaseTextPath } from './text-path';
 import { flipSelection, rotateSelection, scaleSelection } from './transform';
 import {
   deleteSelection,
@@ -101,6 +102,8 @@ export function registerBuiltinCommands(editor: Editor): void {
   editor.commands
     .register(undo)
     .register(redo)
+    .register(placeTextOnPath)
+    .register(releaseTextPath)
     .register(deleteSelection)
     .register(duplicate)
     .register(selectAll)

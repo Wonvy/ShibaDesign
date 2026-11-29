@@ -53,6 +53,7 @@ export function textAppearanceBasis(
     | 'autoSpace'
     | 'squeezePunctuation'
     | 'vertical'
+    | 'onPath'
   >,
 ): string {
   const { style } = node;
@@ -64,7 +65,8 @@ export function textAppearanceBasis(
     (node.paragraphs?.length ? JSON.stringify(node.paragraphs) : '') +
     (node.autoSpace ? 'autoSpace' : '') +
     (node.squeezePunctuation ? 'squeeze' : '') +
-    (node.vertical ? 'vertical' : '');
+    (node.vertical ? 'vertical' : '') +
+    (node.onPath ? JSON.stringify(node.onPath) : '');
   const key =
     extra +
     JSON.stringify([

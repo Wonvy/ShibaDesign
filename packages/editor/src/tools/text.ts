@@ -450,7 +450,8 @@ export function registerTextTool(editor: Editor): void {
       return;
     }
     // 竖排时方向键跟着转：↑↓ 沿着列走一个字，←→ 换到左边、右边的一列（换列是往左排的，所以 ← 是下一列）
-    const vertical = nodeOf()?.vertical === true;
+    // 沿路径排列时不管 vertical（排版也不管它）
+    const vertical = nodeOf()?.vertical === true && !nodeOf()?.onPath;
     // Home / End（Mac 上还有 ⌘← / ⌘→，竖排时是 ⌘↑ / ⌘↓）：到画面上这一行（列）的开头、结尾。
     // 隐藏的输入框不知道我们怎么折行，交给它会到整段的开头结尾
     const startKey = vertical ? 'ArrowUp' : 'ArrowLeft';
@@ -777,6 +778,24 @@ export function registerTextTool(editor: Editor): void {
     ctx.closePath();
   };
 
+  /** 一串本地坐标的点连成线（close 时闭合），用于光标和选区：竖排、沿路径时它们是斜的、弯的 */
+  const tracePoints = (
+    ctx: CanvasRenderingContext2D,
+    node: TextNode,
+    points: readonly { x: number; y: number }[],
+    close: boolean,
+  ): void => {
+    const world = worldTransform(editor.store, node.id);
+    ctx.beginPath();
+    points.forEach((p, i) => {
+      const [wx, wy] = applyToPoint(world, p.x, p.y);
+      const s = editor.worldToScreen(wx, wy);
+      if (i === 0) ctx.moveTo(s.x, s.y);
+      else ctx.lineTo(s.x, s.y);
+    });
+    if (close) ctx.closePath();
+  };
+
   /** 把输入框挪到光标所在的屏幕位置，输入法的候选窗才会出现在正确的地方 */
   const placeTextarea = (node: TextNode, caret: Rect, offset: number): void => {
     if (!session) return;
@@ -811,8 +830,8 @@ export function registerTextTool(editor: Editor): void {
         const inside =
           local.x >= layout.left - pad &&
           local.x <= layout.left + layout.width + pad &&
-          local.y >= -pad &&
-          local.y <= layout.height + pad;
+          local.y >= layout.top - pad &&
+          local.y <= layout.top + layout.height + pad;
         if (!inside) {
           // 点在文本外面：结束编辑。这一下点击不再做别的事
           end();
@@ -929,8 +948,8 @@ export function registerTextTool(editor: Editor): void {
       ctx.fillStyle = editor.theme.accent;
 
       ctx.globalAlpha = 0.28;
-      for (const rect of layouts.selectionRects(node, anchor, focus)) {
-        tracePath(ctx, node, rect);
+      for (const shape of layouts.selectionShapes(node, anchor, focus)) {
+        tracePoints(ctx, node, shape, true);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
@@ -947,7 +966,7 @@ export function registerTextTool(editor: Editor): void {
       const caret = layouts.caretRect(node, focus);
       if (anchor === focus && current.blinkOn && document.activeElement === current.textarea) {
         ctx.lineWidth = 1.5;
-        tracePath(ctx, node, caret);
+        tracePoints(ctx, node, layouts.caretShape(node, focus), false);
         ctx.stroke();
       }
       ctx.restore();

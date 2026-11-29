@@ -3,15 +3,13 @@ import {
   hasLiveAppearance,
   scriptShift,
   styleOfChar,
-  uprightInVertical,
   type CharacterStyle,
   type Color,
   type TextNode,
 } from '@shiba/core';
 import type { TextAppearances } from './appearance';
 import type { FontManager, LoadedFace } from './fonts';
-import { toText, type TextLayouts } from './layout';
-import { placeVertical } from './vertical';
+import { placeGlyph, toText, type TextLayout, type TextLayouts } from './layout';
 
 /**
  * 把排好版的文字拆成"一段一段的字"，供导出 PDF、SVG 时按字写出：
@@ -111,13 +109,13 @@ export class TextShaper {
   shape(node: TextNode): ShapedText {
     const runs: ShapedRun[] = [];
     const layout = this.layouts.get(node);
-    // 竖排时每一行（列）的中线，排版坐标，按整个文本的行号
-    const centerOf = (line: number): number => (layout.lineTops[line] ?? 0) + (layout.lineHeights[line] ?? 0) / 2;
+    // 竖排、沿路径时每个字要摆到自己的位置上（见 placeGlyph），这里给出这一段里第几行在整个文本里是第几行
+    const placed = layout.vertical || layout.placer !== null;
     for (const block of layout.blocks) {
-      const columns = layout.vertical ? (line: number) => centerOf(block.firstLine + line) : null;
+      const columns = placed ? { layout, line: (line: number) => block.firstLine + line } : null;
       if (block.marker) {
         const { marker } = block;
-        const markerColumns = layout.vertical ? () => centerOf(block.firstLine) : null;
+        const markerColumns = placed ? { layout, line: () => block.firstLine } : null;
         const shaped = this.shapePiece(
           node,
           marker.paragraph,
@@ -158,7 +156,7 @@ export class TextShaper {
    * @param text 交给排版引擎的文字
    * @param toNode 排版引擎里的位置换成节点文字里的位置（null 表示不是节点里的字，比如列表符号）
    * @param override 这些字的样式（列表符号用）；不给时按节点里的字取样式
-   * @param columns 竖排时第几行（列）的中线（排版坐标）；横排时是 null
+   * @param columns 竖排、沿路径时：排版结果，和这一段的第几行是整个文本的第几行；横排时是 null
    */
   private shapePiece(
     node: TextNode,
@@ -168,7 +166,7 @@ export class TextShaper {
     dy: number,
     toNode: ((pos: number) => number) | null,
     override: CharacterStyle | null,
-    columns: ((line: number) => number) | null,
+    columns: { layout: TextLayout; line: (line: number) => number } | null,
   ): ShapedRun[] | 'raster' {
     const { ck, fonts } = this;
     const toUtf16 = utf8Offsets(text);
@@ -217,45 +215,82 @@ export class TextShaper {
           positions[i * 2 + 1] = positions[i * 2 + 1]! + dy + shift;
         }
         const end = (run.positions[count * 2] ?? run.positions[Math.max(0, count * 2 - 2)] ?? 0) + dx;
+        let glyphs = Uint16Array.from(run.glyphs.subarray(0, count));
+        let runText = chars;
         let angles: Float32Array | undefined;
         let endPoint: { x: number; y: number } | undefined;
         if (columns) {
-          // 竖排：每个字摆到竖排的位置，横躺着的转 90 度；下划线、删除线变成竖线
-          const center = columns(lineIndex);
-          angles = new Float32Array(count);
+          // 竖排、沿路径：每个字摆到自己的位置、转好角度（落在路径以外的字不要）；
+          // 竖排时下划线、删除线变成竖线，沿路径时不画
+          const { layout } = columns;
+          const lineNumber = columns.line(lineIndex);
+          const keep: number[] = [];
+          const placedPositions: number[] = [];
+          const placedAngles: number[] = [];
           for (let i = 0; i < count; i++) {
             const x = positions[i * 2]!;
             const advance = (i + 1 < count ? positions[i * 2 + 2]! : end) - x;
-            const place = placeVertical(
+            const place = placeGlyph(
+              layout,
+              lineNumber,
               x,
               advance,
               run.size,
-              uprightInVertical(chars[i] ?? ''),
-              center,
+              chars[i] ?? '',
               central,
               shift,
+              lineBaseline,
             );
-            positions[i * 2] = place.x;
-            positions[i * 2 + 1] = place.y;
-            angles[i] = place.angle;
+            if (!place) continue;
+            keep.push(i);
+            placedPositions.push(place.x, place.y);
+            placedAngles.push(place.angle);
           }
-          endPoint = { x: -(center + central + shift), y: end };
-          lines = lines.map((line) => ({
-            x0: line.x0,
-            x1: line.x1,
-            y: -(line.y - lineBaseline + center + central),
-            thickness: line.thickness,
-            vertical: true,
-          }));
+          if (keep.length === 0) continue;
+          glyphs = Uint16Array.from(keep.map((i) => glyphs[i]!));
+          runText = keep.map((i) => chars[i] ?? '');
+          angles = Float32Array.from(placedAngles);
+          const placedEnd =
+            placeGlyph(layout, lineNumber, end, 0, run.size, ' ', central, shift, lineBaseline) ?? undefined;
+          endPoint = placedEnd ? { x: placedEnd.x, y: placedEnd.y } : undefined;
+          if (layout.vertical) {
+            const center = (layout.lineTops[lineNumber] ?? 0) + (layout.lineHeights[lineNumber] ?? 0) / 2;
+            lines = lines.map((line) => ({
+              x0: line.x0,
+              x1: line.x1,
+              y: -(line.y - lineBaseline + center + central),
+              thickness: line.thickness,
+              vertical: true,
+            }));
+          } else lines = [];
+          runs.push({
+            face,
+            size: run.size,
+            glyphs,
+            positions: Float32Array.from(placedPositions),
+            angles,
+            ...(endPoint ? { endPoint } : {}),
+            end,
+            text: runText,
+            start: toNode ? toNode(first) : 0,
+            stop: toNode ? toNode(last) : 0,
+            color: style.color,
+            lines,
+            skew: run.fakeItalic || (style.italic && !face.italic) ? FAKE_ITALIC_SKEW : 0,
+            embolden:
+              run.fakeBold || (style.fontWeight >= 600 && style.fontWeight - face.weight >= 200)
+                ? fakeBoldWidth(run.size)
+                : 0,
+          });
+          continue;
         }
         runs.push({
           face,
           size: run.size,
-          glyphs: Uint16Array.from(run.glyphs.subarray(0, count)),
+          glyphs,
           positions,
-          ...(angles ? { angles, endPoint } : {}),
           end,
-          text: chars,
+          text: runText,
           start: toNode ? toNode(first) : 0,
           stop: toNode ? toNode(last) : 0,
           color: style.color,
