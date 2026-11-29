@@ -3,6 +3,7 @@ import {
   DocStore,
   applyTextStyle,
   createNode,
+  plainEffects,
   rgba,
   solid,
   translation,
@@ -151,6 +152,51 @@ describe('阴影颜色链接颜色样式', () => {
     const { store } = setup();
     store.transact('ok', (tx) => tx.update('r', { effects: [shadow(RED, 'brand')] }));
     expect(() => validateDocument(JSON.parse(JSON.stringify(store.toJSON())))).not.toThrow();
+  });
+});
+
+describe('效果样式', () => {
+  const card = (blur: number) =>
+    [{ type: 'dropShadow', color: rgba(0, 0, 0, 0.25), x: 0, y: 4, blur, spread: 0 }] as const;
+
+  it('改样式时链接它的对象跟着换效果；手动改了效果断开；删掉样式断开、效果留着', () => {
+    const { store } = setup();
+    store.transact('effect style', (tx) => {
+      tx.update(store.root.id, { effectStyles: [{ id: 'card', name: '卡片', effects: card(8) }] });
+      tx.update('r', { effects: card(8), effectStyle: 'card' });
+    });
+    store.transact('edit style', (tx) =>
+      tx.update(store.root.id, { effectStyles: [{ id: 'card', name: '卡片', effects: card(16) }] }),
+    );
+    const rect = () => store.get('r') as RectNode;
+    expect(rect().effects).toEqual(card(16));
+    expect(rect().effectStyle).toBe('card');
+    // 一步撤销：样式和对象一起回去
+    store.undo();
+    expect(rect().effects).toEqual(card(8));
+    store.redo();
+    // 手动改了效果：断开
+    store.transact('edit effects', (tx) => tx.update('r', { effects: card(30) }));
+    expect(rect().effectStyle).toBeUndefined();
+    expect(rect().effects).toEqual(card(30));
+    // 再链接上，删掉样式：断开、效果留着
+    store.transact('link', (tx) => tx.update('r', { effects: card(16), effectStyle: 'card' }));
+    store.transact('remove style', (tx) => tx.update(store.root.id, { effectStyles: undefined }));
+    expect(rect().effectStyle).toBeUndefined();
+    expect(rect().effects).toEqual(card(16));
+  });
+
+  it('存成样式时去掉阴影颜色上的颜色样式链接；文件校验', () => {
+    const linked = [{ ...card(8)[0], colorStyle: 'brand' }];
+    expect(plainEffects(linked as never)).toEqual(card(8));
+    const store = DocStore.create();
+    store.transact('bad', (tx) =>
+      tx.update(store.root.id, { effectStyles: [{ id: 'x', name: 'y', effects: card(4) }] }),
+    );
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+    const data = store.toJSON() as unknown as { nodes: Record<string, Record<string, unknown>>; rootId: string };
+    data.nodes[data.rootId]!.effectStyles = [{ id: 'x', name: 'y', effects: [{ type: 'nope' }] }];
+    expect(() => validateDocument(data)).toThrow();
   });
 });
 

@@ -11,6 +11,7 @@ import {
   BLEND_MODES,
   DOCUMENT_VERSION,
   EXTRA_BLEND_MODES,
+  FRAME_SCROLLS,
   MAX_SECTION_NAME,
   MAX_SLIDE_ADVANCE,
   TEXT_ALIGNS,
@@ -207,11 +208,13 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if (node.overrides !== undefined && !isStringList(node.overrides, 100)) fail('overrides');
   if (node.constraints !== undefined && !isConstraints(node.constraints)) fail('constraints');
   if (node.effects !== undefined && !isEffectList(node.effects)) fail('effects');
+  if (node.effectStyle !== undefined && typeof node.effectStyle !== 'string') fail('effects');
   if (node.layoutSizing !== undefined && !isItemSizing(node.layoutSizing)) fail('layoutSizing');
   if (node.layoutLimits !== undefined && !isLayoutLimits(node.layoutLimits)) fail('layoutLimits');
   if (node.layoutIgnore !== undefined && typeof node.layoutIgnore !== 'boolean') fail('layoutIgnore');
   if (node.exports !== undefined && !isExportList(node.exports)) fail('exports');
   if (node.interactions !== undefined && !isInteractionList(node.interactions)) fail('interactions');
+  if (node.scrollFixed !== undefined && typeof node.scrollFixed !== 'boolean') fail('scrollFixed');
 
   if ('fill' in node && node.fill !== null && !isFill(node.fill)) fail('fill');
   if ('stroke' in node && node.stroke !== null) {
@@ -272,6 +275,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       }
       if (!isCornerLook(node)) fail('cornerStyle');
       if (typeof node.clip !== 'boolean') fail('clip');
+      if (node.scroll !== undefined && !(FRAME_SCROLLS as readonly unknown[]).includes(node.scroll)) fail('scroll');
       if (node.layout !== undefined && !isAutoLayout(node.layout)) fail('layout');
       if (node.layoutGrids !== undefined && !isLayoutGridList(node.layoutGrids)) fail('layoutGrids');
       break;
@@ -305,6 +309,9 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.component === true && node.instanceOf !== undefined) fail('component/instanceOf');
       break;
     case 'page':
+      if (node.effectStyles !== undefined && !isStyleList(node.effectStyles, (s) => isEffectList(s.effects))) {
+        fail('effectStyles');
+      }
       if (node.colorStyles !== undefined && !isStyleList(node.colorStyles, (s) => isColor(s.color) && isRole(s.role))) {
         fail('colorStyles');
       }

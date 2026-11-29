@@ -115,6 +115,8 @@ export class Renderer {
   private cache: { version: number; roots: string; picture: SkPicture; count: number } | null = null;
   /** 只画某个节点的一部分效果（导出 PDF 时把投影、内阴影烤成图片用）；这个节点自己的不透明度和混合模式也不算 */
   private isolated: { id: NodeId; part: EffectPart } | null = null;
+  /** 只画这个容器自己（填充、描边、效果），不画里面的东西：原型里会滚动的画框，外壳和内容分开放（renderShellToPng） */
+  private shellOnly: NodeId | null = null;
   private lastVersion = -1;
   private lastRoots = '';
   stats: FrameStats = { drawn: 0, ms: 0, cached: false };
@@ -403,6 +405,16 @@ export class Renderer {
     }
   }
 
+  /** 同 renderToPng，只是不画容器里面的东西（原型里会滚动的画框的外壳） */
+  renderShellToPng(id: NodeId, scale: number, area: number | Rect = 0): Uint8Array | null {
+    this.shellOnly = id;
+    try {
+      return this.renderToPng(id, scale, area);
+    } finally {
+      this.shellOnly = null;
+    }
+  }
+
   private rasterize(
     node: SceneNode,
     bounds: Rect,
@@ -585,7 +597,7 @@ export class Renderer {
     if (def.draw) (def as NodeTypeDef).draw!(node, ctx);
     else drawShape(node, ctx, def.strokeOver ? 'fill' : 'all');
 
-    if (isContainer) {
+    if (isContainer && node.id !== this.shellOnly) {
       const clip = clipsChildren(def, node);
       if (clip) {
         canvas.save();

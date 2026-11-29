@@ -1,4 +1,4 @@
-import { NotebookText, X } from 'lucide-react';
+import { NotebookText, Smartphone, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -8,6 +8,29 @@ import { toast } from '../ui/toast';
 import { compilePresentation, type CompiledPresentation } from './compile';
 import { openPresenterWindow } from './popup';
 import { PresenterView } from './PresenterView';
+
+/** 按手机的大小看时的几种机型：网页里的宽高（CSS 像素，竖着拿） */
+const DEVICES = [
+  { id: 'iphone', name: 'iPhone 15', width: 393, height: 852 },
+  { id: 'iphone-se', name: 'iPhone SE', width: 375, height: 667 },
+  { id: 'android', name: 'Pixel 8', width: 412, height: 915 },
+  { id: 'ipad-mini', name: 'iPad mini', width: 744, height: 1133 },
+] as const;
+const DEVICE_KEY = 'shiba.presentDevice';
+
+function savedDevice(): string | null {
+  try {
+    const id = localStorage.getItem(DEVICE_KEY);
+    return DEVICES.some((d) => d.id === id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 机型的屏幕放进窗口要缩小多少（上下留出按钮的地方），不放大 */
+function deviceScale(device: { width: number; height: number }): number {
+  return Math.min(1, (window.innerWidth - 80) / device.width, (window.innerHeight - 120) / device.height);
+}
 
 /**
  * 演示模式：盖住整个窗口，用 HTML5 播放器播放当前文档。
@@ -26,6 +49,26 @@ export function Presenter(props: { startSlide: number; onClose: () => void }): R
   const [popup, setPopup] = useState<{ win: Window; container: HTMLElement } | null>(null);
   /** 演示开始的时刻，演讲者视图的计时从这里算起 */
   const [startedAt] = useState(() => Date.now());
+  /**
+   * 按手机的大小看：舞台变成那个机型的屏幕大小（播放器按它缩放幻灯片），屏幕太大时整体缩小放进窗口。
+   * 做手机原型时看真实的大小；记在浏览器里
+   */
+  const [deviceId, setDeviceId] = useState<string | null>(savedDevice);
+  const device = DEVICES.find((d) => d.id === deviceId) ?? null;
+  const [scale, setScale] = useState(() => (device ? deviceScale(device) : 1));
+  useEffect(() => {
+    try {
+      if (deviceId) localStorage.setItem(DEVICE_KEY, deviceId);
+      else localStorage.removeItem(DEVICE_KEY);
+    } catch {
+      // 存不了就只在这次有效
+    }
+    if (!device) return;
+    const resize = (): void => setScale(deviceScale(device));
+    resize();
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, [deviceId, device]);
   const { startSlide, onClose } = props;
 
   useEffect(() => {
@@ -102,9 +145,41 @@ export function Presenter(props: { startSlide: number; onClose: () => void }): R
 
   return (
     <div className="presenter" ref={rootRef} tabIndex={-1}>
-      <div className="presenter-stage" ref={stageRef} />
+      <div
+        className={device ? 'presenter-stage is-device' : 'presenter-stage'}
+        ref={stageRef}
+        style={
+          device
+            ? { width: device.width, height: device.height, transform: `translate(-50%, -50%) scale(${scale})` }
+            : undefined
+        }
+      />
       {status !== 'ready' && <div className="presenter-message">{t(`present.${status}`)}</div>}
       <div className="presenter-actions">
+        {device && (
+          <select
+            className="presenter-select"
+            aria-label={t('present.deviceModel')}
+            value={device.id}
+            onChange={(event) => setDeviceId(event.target.value)}
+          >
+            {DEVICES.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name} · {d.width}×{d.height}
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          type="button"
+          className={device ? 'presenter-button is-active' : 'presenter-button'}
+          title={t('present.device')}
+          aria-label={t('present.device')}
+          aria-pressed={!!device}
+          onClick={() => setDeviceId(device ? null : DEVICES[0].id)}
+        >
+          <Smartphone size={18} />
+        </button>
         {status === 'ready' && (
           <button
             type="button"

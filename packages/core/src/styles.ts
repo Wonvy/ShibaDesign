@@ -7,6 +7,7 @@ import {
   type TextNode,
   type TextStyle,
 } from './model';
+import type { Effect } from './effects';
 import type { DocStore, Patch, Transaction } from './store';
 import { normalizeSpans, setBaseStyle } from './text-spans';
 
@@ -50,6 +51,16 @@ export interface TextStyleDef {
   role?: TextRole;
 }
 
+/**
+ * 效果样式：一套阴影、模糊（做卡片、按钮时常用），像颜色样式一样起名字反复用。对象链接时记在 `effectStyle`，
+ * 同时照常存着样式当前的效果。效果里不带颜色样式的链接（存成样式时去掉），免得两种样式互相牵扯
+ */
+export interface EffectStyleDef {
+  id: string;
+  name: string;
+  effects: readonly Effect[];
+}
+
 /** 每种样式最多几个 */
 export const MAX_STYLES = 1000;
 /** 样式名最长几个字 */
@@ -66,6 +77,28 @@ export function colorStyles(store: DocStore): readonly ColorStyleDef[] {
 
 export function textStyles(store: DocStore): readonly TextStyleDef[] {
   return rootPage(store)?.textStyles ?? [];
+}
+
+export function effectStyles(store: DocStore): readonly EffectStyleDef[] {
+  return rootPage(store)?.effectStyles ?? [];
+}
+
+export function findEffectStyle(store: DocStore, id: string | undefined): EffectStyleDef | null {
+  return id === undefined ? null : (effectStyles(store).find((s) => s.id === id) ?? null);
+}
+
+/** 存成效果样式时的效果：去掉阴影颜色上的颜色样式链接 */
+export function plainEffects(effects: readonly Effect[]): Effect[] {
+  return effects.map((e) => {
+    if (!('colorStyle' in e) || e.colorStyle === undefined) return e;
+    const { colorStyle: _drop, ...rest } = e;
+    return rest as Effect;
+  });
+}
+
+/** 两套效果是否一样 */
+export function sameEffects(a: readonly Effect[] | undefined, b: readonly Effect[] | undefined): boolean {
+  return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 }
 
 export function findColorStyle(store: DocStore, id: string | undefined): ColorStyleDef | null {
@@ -161,9 +194,10 @@ function strokeStyleOf(node: SceneNode): string | undefined {
   return 'stroke' in node && node.stroke ? node.stroke.colorStyle : undefined;
 }
 
-/** 有没有链接任何样式（填充、描边、阴影颜色、文字样式） */
+/** 有没有链接任何样式（填充、描边、阴影颜色、文字样式、效果样式） */
 export function hasStyleLinks(node: SceneNode): boolean {
   return (
+    node.effectStyle !== undefined ||
     fillStyleOf(node) !== undefined ||
     strokeStyleOf(node) !== undefined ||
     (node.effects ?? []).some((e) => 'colorStyle' in e && e.colorStyle !== undefined) ||
@@ -183,8 +217,18 @@ function relink(
   colors: Lookup<Color>,
   texts: Lookup<TextStyle>,
   keepEdited: boolean,
+  effectSets: Lookup<readonly Effect[]> = () => undefined,
 ): NodePatch | null {
   const patch: Record<string, unknown> = {};
+  // 效果样式：整套效果跟着样式；手动改过（和样式对不上）或者样式没了就断开
+  if (node.effectStyle !== undefined) {
+    const effects = effectSets(node.effectStyle);
+    if (effects === null || (keepEdited && effects && !sameEffects(effects, node.effects))) {
+      patch.effectStyle = undefined;
+    } else if (effects && !sameEffects(effects, node.effects)) {
+      patch.effects = effects.length > 0 ? effects : undefined;
+    }
+  }
   const fillStyle = fillStyleOf(node);
   if (fillStyle !== undefined && 'fill' in node && node.fill?.type === 'solid') {
     const color = colors(fillStyle);
@@ -270,7 +314,10 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
   if (before && after) {
     const colorChanges = changedStyles(before.colorStyles, after.colorStyles, (a, b) => sameColor(a.color, b.color));
     const textChanges = changedStyles(before.textStyles, after.textStyles, (a, b) => sameTextStyle(a.style, b.style));
-    if (colorChanges.size > 0 || textChanges.size > 0) {
+    const effectChanges = changedStyles(before.effectStyles, after.effectStyles, (a, b) =>
+      sameEffects(a.effects, b.effects),
+    );
+    if (colorChanges.size > 0 || textChanges.size > 0 || effectChanges.size > 0) {
       const colors: Lookup<Color> = (id) => {
         const change = colorChanges.get(id);
         return change === undefined ? undefined : (change?.color ?? null);
@@ -279,9 +326,13 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
         const change = textChanges.get(id);
         return change === undefined ? undefined : (change?.style ?? null);
       };
+      const effectSets: Lookup<readonly Effect[]> = (id) => {
+        const change = effectChanges.get(id);
+        return change === undefined ? undefined : (change?.effects ?? null);
+      };
       for (const node of [...store.all()]) {
         if (!hasStyleLinks(node)) continue;
-        const patch = relink(node, colors, texts, false);
+        const patch = relink(node, colors, texts, false, effectSets);
         if (patch) write(tx, node, patch);
       }
     }
@@ -290,6 +341,7 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
   // 用户改过的节点：值和链接的样式对不上（手动改了颜色、字号），或者样式不存在，断开链接
   let colorMap: Map<string, Color> | null = null;
   let textMap: Map<string, TextStyle> | null = null;
+  let effectMap: Map<string, readonly Effect[]> | null = null;
   for (const patch of userPatches) {
     if (!patch.after) continue;
     const node = tx.get(patch.id);
@@ -297,13 +349,16 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
     const page = tx.get(rootId);
     colorMap ??= new Map(((page?.type === 'page' && page.colorStyles) || []).map((s) => [s.id, s.color]));
     textMap ??= new Map(((page?.type === 'page' && page.textStyles) || []).map((s) => [s.id, s.style]));
+    effectMap ??= new Map(((page?.type === 'page' && page.effectStyles) || []).map((s) => [s.id, s.effects]));
     const colors = colorMap;
     const texts = textMap;
+    const effectSets = effectMap;
     const fix = relink(
       node,
       (id) => colors.get(id) ?? null,
       (id) => texts.get(id) ?? null,
       true,
+      (id) => effectSets.get(id) ?? null,
     );
     if (fix) write(tx, node, fix);
   }

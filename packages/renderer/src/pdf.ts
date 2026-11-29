@@ -294,8 +294,11 @@ class PdfExporter {
     if (!def) return;
     const toPage = multiply(parentToPage, own);
     const isContainer = def.children === 'draw' || def.children === 'clip';
-    // Photoshop 独有的混合模式：连同下面的东西烤成图片，盖在原处（图片的范围是世界坐标，换回父节点的坐标）
-    if (isExtraBlendMode(node.blendMode)) {
+    const effects = activeEffects(node);
+    // Photoshop 独有的混合模式、背景模糊：PDF 里没有写法，连同下面的东西烤成图片，盖在原处
+    // （图片的范围是世界坐标，换回父节点的坐标）。背景模糊这样才模糊得到下面的画面
+    const backdrop = effects.some((e) => e.type === 'backgroundBlur' && e.radius > 0);
+    if (isExtraBlendMode(node.blendMode) || backdrop) {
       const patch = this.c.rasterizeComposite?.(node);
       const inverse = patch ? invert(worldTransform(this.c.store, node.id)) : null;
       if (patch && inverse) {
@@ -307,8 +310,7 @@ class PdfExporter {
       }
     }
     const special = node.opacity < 1 || node.blendMode !== 'normal';
-    const effects = activeEffects(node);
-    // 图层模糊、背景模糊没法写成矢量：整个节点连同效果画成图片（背景模糊模糊不到下面的东西，只剩对象本身）
+    // 图层模糊、背景模糊没法写成矢量：整个节点连同效果画成图片（烤不了下面的东西时，背景模糊只剩对象本身）
     if (effects.some((e) => e.type === 'layerBlur' || e.type === 'backgroundBlur')) {
       content.save();
       content.transform(own);

@@ -1,14 +1,23 @@
 import { Eye, EyeOff, GripVertical, Minus, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EFFECT_TYPES, defaultEffect, isShadow, type Effect, type EffectType, type SceneNode } from '@shiba/core';
+import {
+  EFFECT_TYPES,
+  defaultEffect,
+  effectStyles,
+  isShadow,
+  type Effect,
+  type EffectType,
+  type SceneNode,
+} from '@shiba/core';
 import { IconButton, NumberField } from '../ui/controls';
-import { ColorStyleField } from './StylePickers';
+import { ColorStyleField, nextStyleName } from './StylePickers';
 import type { PanelProps } from './registry';
 
 /** 画板不画效果 */
 function targetsOf(nodes: readonly SceneNode[]): SceneNode[] {
-  return nodes.filter((n) => n.type !== 'artboard');
+  // 画板也能加效果（画布上画，做样机时常用）；页面不行
+  return nodes.filter((n) => n.type !== 'page');
 }
 
 /** 几个对象的效果是不是一样（只比较内容） */
@@ -84,7 +93,7 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
   const write = (next: readonly Effect[], mergeKey?: string): void =>
     editor.updateSelection(
       'effects',
-      (node) => (node.type === 'artboard' ? null : { effects: next.length > 0 ? next : undefined }),
+      (node) => (node.type === 'page' ? null : { effects: next.length > 0 ? next : undefined }),
       mergeKey,
     );
   const seal = (): void => editor.store.sealHistory();
@@ -120,6 +129,7 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <div className="effects">
+      <EffectStyleRow editor={editor} linked={first.effectStyle} hasEffects={effects.length > 0} />
       {mixed && <p className="panel-hint">{t('effects.mixed')}</p>}
       {effects.map((effect, index) => (
         <EffectRow key={index} index={index} count={effects.length} onMove={moveTo}>
@@ -221,6 +231,49 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
         <Plus size={14} />
         {t('effects.add')}
       </button>
+    </div>
+  );
+}
+
+/** 效果样式：选一个套用（选"无"断开），或者用现在的效果新建一个并链接上 */
+function EffectStyleRow(props: { editor: PanelProps['editor']; linked?: string; hasEffects: boolean }): ReactNode {
+  const { t } = useTranslation();
+  const { editor } = props;
+  const styles = effectStyles(editor.store);
+  if (styles.length === 0 && !props.hasEffects) return null;
+  const linked = styles.some((s) => s.id === props.linked) ? props.linked! : '';
+  return (
+    <div className="prop-row">
+      <span className="prop-label">{t('style.effectStyle')}</span>
+      <div className="prop-controls">
+        <select
+          className="select"
+          aria-label={t('style.effectStyle')}
+          value={linked}
+          onChange={(e) => {
+            if (e.target.value) editor.commands.run('style.effect.apply', { id: e.target.value });
+            else editor.commands.run('style.effect.detach');
+          }}
+        >
+          <option value="">{t('style.none')}</option>
+          {styles.map((style) => (
+            <option key={style.id} value={style.id}>
+              {style.name}
+            </option>
+          ))}
+        </select>
+        <IconButton
+          title={t('style.newFromEffects')}
+          disabled={!props.hasEffects}
+          onClick={() =>
+            editor.commands.run('style.effect.add', {
+              name: nextStyleName(styles, (n) => t('style.effectName', { n })),
+            })
+          }
+        >
+          <Plus size={14} />
+        </IconButton>
+      </div>
     </div>
   );
 }

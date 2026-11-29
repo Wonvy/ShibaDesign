@@ -4,6 +4,7 @@ import {
   DocStore,
   applyToPoint,
   colorStyles,
+  effectStyles,
   createNode,
   isComponent,
   isInstance,
@@ -227,6 +228,43 @@ describe('组件命令', () => {
 });
 
 describe('样式命令', () => {
+  it('效果样式：从选中对象的效果新建并链接，套到别的对象上，重新定义时都跟着变，断开、删除', () => {
+    const { editor, store, board } = setup();
+    const a = addRect(store, board, 0, 0);
+    const b = addRect(store, board, 200, 0);
+    const shadow = (blur: number) => ({
+      type: 'dropShadow' as const,
+      color: rgba(0, 0, 0, 0.3),
+      x: 0,
+      y: 2,
+      blur,
+      spread: 0,
+    });
+    store.transact('fx', (tx) => tx.update(a.id, { effects: [shadow(6)] }));
+    editor.select([a.id]);
+    expect(editor.commands.canRun('style.effect.add', { name: '卡片' })).toBe(true);
+    editor.commands.run('style.effect.add', { id: 'fx1', name: ' 卡片 ' });
+    expect(effectStyles(store)).toEqual([{ id: 'fx1', name: '卡片', effects: [shadow(6)] }]);
+    expect(store.get(a.id)!.effectStyle).toBe('fx1');
+    editor.select([b.id]);
+    editor.commands.run('style.effect.apply', { id: 'fx1' });
+    expect(store.get(b.id)!.effects).toEqual([shadow(6)]);
+    // 用改过效果的 b 重新定义：a 也跟着变
+    store.transact('edit', (tx) => tx.update(b.id, { effects: [shadow(20)] }));
+    expect(store.get(b.id)!.effectStyle).toBeUndefined();
+    editor.commands.run('style.effect.redefine', { id: 'fx1' });
+    expect(store.get(a.id)!.effects).toEqual([shadow(20)]);
+    expect(store.get(b.id)!.effectStyle).toBe('fx1');
+    editor.commands.run('style.effect.update', { id: 'fx1', name: '浮起' });
+    expect(effectStyles(store)[0]!.name).toBe('浮起');
+    editor.commands.run('style.effect.detach');
+    expect(store.get(b.id)!.effectStyle).toBeUndefined();
+    editor.commands.run('style.effect.remove', { id: 'fx1' });
+    expect(effectStyles(store)).toEqual([]);
+    expect(store.get(a.id)!.effectStyle).toBeUndefined();
+    expect(store.get(a.id)!.effects).toEqual([shadow(20)]);
+  });
+
   it('从选中对象的颜色新建颜色样式并链接；改样式时对象跟着变；删样式断开', () => {
     const { editor, store, board } = setup();
     const a = addRect(store, board, 0, 0);

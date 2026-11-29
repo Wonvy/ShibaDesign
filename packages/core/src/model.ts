@@ -19,7 +19,7 @@ import type { ArrowHead } from './stroke';
 import type { SlideAnimation, SlideTransition } from './animation';
 import type { ParagraphOverride } from './paragraphs';
 import type { StrokeAlign, StrokeCap, StrokeJoin } from './stroke';
-import type { ColorStyleDef, TextStyleDef } from './styles';
+import type { ColorStyleDef, EffectStyleDef, TextStyleDef } from './styles';
 
 export type NodeId = string;
 
@@ -303,8 +303,10 @@ export interface BaseNode {
   overrides?: readonly string[];
   /** 在画框、画板里时：容器改大小时自己怎么跟着变。省略是靠左靠上（不动）。见 constraints.ts */
   constraints?: Constraints;
-  /** 投影、内阴影、模糊，按列表的顺序叠。省略表示没有。画板和页面不画。见 effects.ts */
+  /** 投影、内阴影、模糊，按列表的顺序叠。省略表示没有。页面不画。见 effects.ts */
   effects?: readonly Effect[];
+  /** 链接的效果样式的 id，见 styles.ts。effects 始终是样式当前的值，改样式时跟着改。省略表示没有链接 */
+  effectStyle?: string;
   /** 在自动布局的画框里时：宽高固定还是填满剩下的空间。省略是都固定。见 auto-layout.ts */
   layoutSizing?: ItemLayoutSizing;
   /** 在自动布局的画框里时不参与排列，照常按自己的位置放。省略表示参与 */
@@ -316,8 +318,10 @@ export interface BaseNode {
   layoutLimits?: LayoutLimits;
   /** 导出设置（倍率、格式、后缀），"导出全部"时按它导出。省略表示没有。见 export-settings.ts */
   exports?: readonly ExportSetting[];
-  /** 原型的交互：演示时点它跳到别的页。省略表示没有。见 interactions.ts */
+  /** 原型的交互：演示时点它跳到别的页、弹窗、换样子等。省略表示没有。见 interactions.ts */
   interactions?: readonly Interaction[];
+  /** 在会滚动的画框（FrameNode.scroll）里时，滚动时不动（比如固定在顶部的导航栏）。省略表示跟着滚 */
+  scrollFixed?: boolean;
 }
 
 export interface ShapeStyle {
@@ -346,6 +350,8 @@ export interface PageNode extends BaseNode {
   colorStyles?: readonly ColorStyleDef[];
   /** 文字样式，按显示顺序。省略表示没有 */
   textStyles?: readonly TextStyleDef[];
+  /** 效果样式（一套阴影、模糊），按显示顺序。省略表示没有 */
+  effectStyles?: readonly EffectStyleDef[];
   /** 演示时循环播放：播完最后一页回到第一页（展台、自动放映用，和每页的自动翻页一起用）。省略表示不循环 */
   loop?: boolean;
 }
@@ -423,7 +429,15 @@ export interface FrameNode extends BaseNode, ShapeStyle {
   layout?: AutoLayout;
   /** 版面网格，同画板 */
   layoutGrids?: readonly LayoutGrid[];
+  /**
+   * 原型里内容超出画框时可以滚动：vertical 上下、horizontal 左右、both 都行。只在裁剪内容的画框、
+   * 演示和导出的网页里起作用（画框要是幻灯片的直接子对象、没有转过角度）。省略表示不滚动
+   */
+  scroll?: FrameScroll;
 }
+
+export const FRAME_SCROLLS = ['vertical', 'horizontal', 'both'] as const;
+export type FrameScroll = (typeof FRAME_SCROLLS)[number];
 
 /** 多边形（sides 条边）或星形（有 innerRatio 时，sides 个角）。画在外框里，见 polygon.ts */
 export interface PolygonNode extends BaseNode, ShapeStyle {

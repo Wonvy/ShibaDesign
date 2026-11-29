@@ -89,6 +89,26 @@ const shadow = (patch: Partial<Effect> = {}): Effect =>
   ({ type: 'dropShadow', color: rgba(0, 0, 0, 1), x: 10, y: 10, blur: 0, spread: 0, ...patch }) as Effect;
 
 describe('效果', () => {
+  it('画板上的效果：内阴影画在画板里面，投影算进画出来的范围', () => {
+    const { store, renderer, geometry, ids } = render([]);
+    store.transact('board effects', (tx) =>
+      tx.update(ids.board, {
+        effects: [
+          { type: 'innerShadow', color: rgba(0, 0, 0, 1), x: 0, y: 12, blur: 0, spread: 0 },
+          shadow({ x: 0, y: 20 }),
+        ],
+      }),
+    );
+    const bitmap = renderer.renderToBitmap(ids.board, 200, 200)!;
+    const at = (x: number, y: number) => bitmap.data[(y * bitmap.width + x) * 4]!;
+    // 顶上 12 像素是内阴影（黑），再往下是白底
+    expect(at(10, 5)).toBe(0);
+    expect(at(10, 20)).toBe(255);
+    // 画出来的范围包括画板下面伸出去的投影
+    const drawn = geometry.drawnBounds(store.get(ids.board)!);
+    expect(drawn.y + drawn.h).toBeGreaterThanOrEqual(219);
+  });
+
   it('投影：在偏移的位置画出阴影，盖在下面，不影响对象本身', () => {
     const { pixel } = render([shadow()]);
     expect(pixel(100, 100)).toEqual([255, 0, 0]);

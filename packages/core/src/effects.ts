@@ -59,9 +59,12 @@ export function blurSigma(radius: number): number {
   return Math.max(0, radius) / 2;
 }
 
-/** 打开着的效果；画板和页面不画效果 */
+/**
+ * 打开着的效果；页面不画效果。画板的效果在画布上画（投影在画板外面，做手机、卡片的样机时常用），
+ * 导出这个画板时只有画板里面的部分（内阴影、模糊），外面的投影不在页面里
+ */
 export function activeEffects(node: SceneNode): Effect[] {
-  if (!node.effects || node.type === 'artboard' || node.type === 'page') return [];
+  if (!node.effects || node.type === 'page') return [];
   return node.effects.filter((e) => !e.hidden);
 }
 

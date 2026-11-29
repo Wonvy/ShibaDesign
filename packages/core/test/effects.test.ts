@@ -12,7 +12,7 @@ import {
 } from '../src';
 
 describe('效果', () => {
-  it('模糊半径换成标准差是一半；关掉的效果不算；画板不画效果', () => {
+  it('模糊半径换成标准差是一半；关掉的效果不算；画板也有效果', () => {
     expect(blurSigma(8)).toBe(4);
     expect(blurSigma(-1)).toBe(0);
     const store = DocStore.create();
@@ -43,7 +43,7 @@ describe('效果', () => {
       ),
     ]);
     expect(activeEffects(rect!)).toEqual([effects[0]]);
-    expect(activeEffects(board!)).toEqual([]);
+    expect(activeEffects(board!)).toEqual([effects[0]]);
   });
 
   it('画出来的范围：投影按偏移、扩展、三倍标准差往外扩，图层模糊四周再扩；内阴影、背景模糊不扩', () => {

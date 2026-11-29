@@ -214,6 +214,43 @@ function drawFrame(
   }
 }
 
+/**
+ * 背景模糊（CSS 的 backdrop-filter）：把画布上已经画好的东西（这个对象下面的画面）模糊一份，
+ * 按对象的轮廓和擦除动画的裁剪画回去。模糊的程度按变换的缩放换成画布像素。
+ * 浏览器在画面边上往外延伸边缘的颜色，这里做不到，贴着画面边上的模糊会略淡一点
+ */
+function drawBackdrop(
+  ctx: Context2D,
+  layerMatrix: DOMMatrix,
+  el: HTMLElement,
+  box: { w: number; h: number; opacity: number },
+): void {
+  const style = getComputedStyle(el);
+  if (style.visibility === 'hidden' || style.display === 'none') return;
+  const blur = Number(el.dataset.blur);
+  const path = el.dataset.path;
+  if (!(blur > 0) || !path) return;
+  const opacity = box.opacity * unit(style.opacity);
+  if (opacity <= 0) return;
+  const matrix = layerMatrix.multiply(elementMatrix(style));
+  const clip = insetRect(style.clipPath, box.w, box.h);
+  if (clip && (clip.w <= 0 || clip.h <= 0)) return;
+  const scale = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c));
+  ctx.save();
+  setTransform(ctx, matrix);
+  if (clip) {
+    ctx.beginPath();
+    ctx.rect(clip.x, clip.y, clip.w, clip.h);
+    ctx.clip();
+  }
+  ctx.clip(new Path2D(path), el.dataset.evenOdd ? 'evenodd' : 'nonzero');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.filter = `blur(${blur * scale}px)`;
+  ctx.globalAlpha = opacity;
+  ctx.drawImage(ctx.canvas, 0, 0);
+  ctx.restore();
+}
+
 function drawLayer(
   ctx: Context2D,
   slideMatrix: DOMMatrix,
@@ -237,6 +274,12 @@ function drawLayer(
   const clip = insetRect(fxStyle.clipPath, w, h);
   if (clip && (clip.w <= 0 || clip.h <= 0)) return;
   const alpha = unit(moverStyle.opacity) * unit(fxStyle.opacity);
+
+  const backdrop = layer.querySelector<HTMLElement>(':scope > [data-shiba="backdrop"]');
+  if (backdrop) {
+    const layerMatrix = slideMatrix.multiply(elementMatrix(moverStyle)).multiply(elementMatrix(layerStyle));
+    drawBackdrop(ctx, layerMatrix, backdrop, { w, h, opacity: unit(moverStyle.opacity) });
+  }
 
   const blend = blendOperation(moverStyle.mixBlendMode);
   for (const content of fx.querySelectorAll<HTMLElement>(':scope > [data-layer]')) {

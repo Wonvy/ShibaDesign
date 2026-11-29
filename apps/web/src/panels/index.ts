@@ -90,7 +90,6 @@ export function registerBuiltinPanels(): void {
     id: 'effects',
     titleKey: 'panel.effects',
     order: 55,
-    when: ({ nodes }) => nodes.some((n) => n.type !== 'artboard'),
     component: EffectsPanel,
   });
   registerPanel({

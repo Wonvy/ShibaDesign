@@ -4,10 +4,12 @@ import { useTranslation } from 'react-i18next';
 import {
   colorStyles,
   components,
+  effectStyles,
   rgba,
   textStyles,
   toHex,
   type ColorStyleDef,
+  type Effect,
   type GroupNode,
   type TextStyleDef,
 } from '@shiba/core';
@@ -133,6 +135,8 @@ export function AssetsPanel(): ReactNode {
   const mains = useMemo<GroupNode[]>(() => components(store), [store, version]);
   const colors = colorStyles(store);
   const texts = textStyles(store);
+  const fx = effectStyles(store);
+  const hasEffects = selected.some((n) => (n.effects?.length ?? 0) > 0);
   const hasSelection = selected.length > 0;
   const hasText = selected.some((n) => n.type === 'text');
 
@@ -149,6 +153,10 @@ export function AssetsPanel(): ReactNode {
       color: color ?? rgba(0.15, 0.39, 0.92),
       link: color ? 'fill' : undefined,
     });
+  };
+
+  const addEffect = (): void => {
+    editor.commands.run('style.effect.add', { name: nextName(fx, (n) => t('style.effectName', { n })) });
   };
 
   const addText = (): void => {
@@ -315,6 +323,58 @@ export function AssetsPanel(): ReactNode {
         ))}
       </section>
       <section className="asset-section">
+        <h3 className="asset-heading">
+          {t('style.effects')}
+          <button
+            type="button"
+            className="icon-btn"
+            title={hasEffects ? t('style.addEffect') : t('style.addEffectHint')}
+            aria-label={t('style.addEffect')}
+            disabled={!hasEffects}
+            onClick={addEffect}
+          >
+            <Plus size={14} />
+          </button>
+        </h3>
+        {fx.length === 0 && <p className="empty-note">{t('style.noEffects')}</p>}
+        {fx.map((style) => (
+          <div
+            key={style.id}
+            className="layer-row asset-row"
+            onContextMenu={(event) => openPanelMenu(event, editor, 'asset.effectStyle', style.id)}
+          >
+            <span className="effect-style-sample" aria-hidden="true" style={{ boxShadow: effectsCss(style.effects) }} />
+            <EditableName
+              id={style.id}
+              value={style.name}
+              title={hasSelection ? t('style.applyHint') : t('style.renameHint')}
+              onClick={() => hasSelection && editor.commands.run('style.effect.apply', { id: style.id })}
+              onRename={(name) => editor.commands.run('style.effect.update', { id: style.id, name })}
+            />
+            <span className="asset-meta">{t('style.effectCount', { count: style.effects.length })}</span>
+            <button
+              type="button"
+              className="layer-eye"
+              title={t('style.redefineEffect')}
+              aria-label={`${t('style.redefineEffect')}: ${style.name}`}
+              disabled={!hasSelection}
+              onClick={() => editor.commands.run('style.effect.redefine', { id: style.id })}
+            >
+              <RefreshCw size={13} />
+            </button>
+            <button
+              type="button"
+              className="layer-eye"
+              title={t('style.delete')}
+              aria-label={`${t('style.delete')}: ${style.name}`}
+              onClick={() => editor.commands.run('style.effect.remove', { id: style.id })}
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+        ))}
+      </section>
+      <section className="asset-section">
         <h3 className="asset-heading">{t('icons.title')}</h3>
         <Suspense fallback={<p className="empty-note">{t('icons.loading')}</p>}>
           <IconLibrary />
@@ -322,4 +382,19 @@ export function AssetsPanel(): ReactNode {
       </section>
     </div>
   );
+}
+
+/** 效果样式在列表里的小样：阴影写成 CSS 的 box-shadow（模糊在小样里看不出来，不画） */
+function effectsCss(effects: readonly Effect[]): string | undefined {
+  const shadows = effects
+    .filter((e) => !e.hidden && (e.type === 'dropShadow' || e.type === 'innerShadow'))
+    .map((e) => {
+      if (e.type !== 'dropShadow' && e.type !== 'innerShadow') return '';
+      const scale = 0.4;
+      const { r, g, b, a } = e.color;
+      const color = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`;
+      return `${e.type === 'innerShadow' ? 'inset ' : ''}${e.x * scale}px ${e.y * scale}px ${e.blur * scale}px ${e.spread * scale}px ${color}`;
+    })
+    .filter(Boolean);
+  return shadows.length > 0 ? shadows.join(', ') : undefined;
 }

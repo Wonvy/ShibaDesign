@@ -32,6 +32,51 @@ export interface PlayerLayer {
    * 整个图层的动画照样作用于整个图层。有它时不看 svg、src
    */
   parts?: PlayerPart[];
+  /**
+   * 背景模糊：图层下面的画面按对象的轮廓模糊（CSS 的 backdrop-filter）。
+   * 播放器在图层内容的下面放一个单独的元素，效果动画（缩放、旋转、透明度、擦除）也作用在它上面
+   */
+  backdrop?: PlayerBackdrop;
+  /**
+   * 原型里会滚动的画框：图层的内容（svg、src）只是画框的外壳，里面的东西放在一个能滚动的区域里，
+   * 固定不动的子对象盖在上面
+   */
+  scroll?: PlayerScroll;
+}
+
+/** 一块图片（或 SVG）内容和它的位置，同 PlayerLayer 的 svg、src */
+export interface PlayerPiece {
+  id: string;
+  svg?: string;
+  src?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PlayerScroll {
+  direction: 'vertical' | 'horizontal' | 'both';
+  /** 可视范围（画框）在图层盒子里的位置和大小 */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 画框的轮廓，可视范围坐标里的 SVG 路径（圆角的画框按它裁）；省略时按矩形 */
+  path?: string;
+  /** 滚动的内容，位置相对可视范围的左上角（没滚动时的样子） */
+  content: PlayerPiece;
+  /** 滚动时不动的子对象，位置相对可视范围的左上角，从下到上 */
+  fixed?: PlayerPiece[];
+}
+
+export interface PlayerBackdrop {
+  /** 模糊的程度：CSS blur() 的标准差，幻灯片坐标里的像素 */
+  blur: number;
+  /** 对象的轮廓，图层盒子坐标里的一段 SVG 路径（d 属性） */
+  path: string;
+  /** 轮廓按奇偶规则填充 */
+  evenOdd?: boolean;
 }
 
 /** 图层里拆开的一部分文字 */
@@ -83,22 +128,56 @@ export interface PlayerTransition {
 
 /** 原型的热区：点它跳到另一页 */
 export interface PlayerLink {
-  /** 热区在幻灯片坐标里的外框 */
+  /** 热区在幻灯片坐标里的外框（scroll 时是画框滚动内容里的坐标） */
   x: number;
   y: number;
   width: number;
   height: number;
-  /** 跳到第几页（从 0 数）；-1 表示回到上一个看过的页。给了 url 时不看它 */
+  /** 跳到第几页（从 0 数）；-1 表示回到上一个看过的页（开着弹窗时是关掉最上面的弹窗）。给了 url、overlay、close、swap 时不看它 */
   target: number;
-  /** 过渡效果；省略时用目标页自己的切换效果 */
+  /** 触发方式：hover 鼠标移上去，press 按下，drag 按住拖动。省略是点击 */
+  trigger?: 'hover' | 'press' | 'drag';
+  /** 过渡效果；省略时跳页用目标页自己的切换效果，弹窗淡入 */
   transition?: PlayerTransition;
   /** 在新窗口打开这个网址（编译时已经检查过只有 http、https、mailto、tel） */
   url?: string;
+  /** 弹出一个画板（PresentationData.overlays 里的第几个） */
+  overlay?: PlayerOverlayOpen;
+  /** 关掉最上面的弹窗 */
+  close?: boolean;
+  /** 鼠标停在上面、按住的时候换成这个样子（hover、press 才有），移开、松开时换回来 */
+  swap?: PlayerSwap;
   /**
    * 热区跟着哪个图层（点的对象所在的、这一页的直接子对象）：那一层没出现（进入动画还没播）、
    * 已经退出时热区点不中，被动作路径挪走时热区跟着走。省略时一直在原处
    */
   layer?: string;
+  /** 同一个对象的几条交互：共用一个热区（标识一样） */
+  node?: string;
+  /** 对象在 layer 那个会滚动的画框的滚动内容里：热区放进滚动内容，跟着滚 */
+  scroll?: boolean;
+}
+
+export interface PlayerOverlayOpen {
+  index: number;
+  position: 'center' | 'top' | 'bottom' | 'left' | 'right';
+  /** 点弹窗外面时关掉 */
+  closeOutside: boolean;
+  /** 弹窗后面压一层半透明的黑 */
+  dim: boolean;
+}
+
+export interface PlayerSwap {
+  svg?: string;
+  src?: string;
+  width: number;
+  height: number;
+  /**
+   * 把换上去的样子（width × height 的盒子）放到 layer 图层盒子里的变换（scroll 时是滚动内容里的；没有 layer 时是幻灯片坐标）
+   */
+  matrix: [number, number, number, number, number, number];
+  /** 换的时候藏起图层原来的内容（对象就是这一页的直接子对象时） */
+  hide?: boolean;
 }
 
 export interface PlayerSlide {
@@ -125,6 +204,8 @@ export interface PresentationData {
   fonts?: string;
   /** 循环播放：最后一页播完以后前进（单击或者自动翻页）回到第一页 */
   loop?: boolean;
+  /** 原型里弹出来的画板（PlayerLink.overlay 指的），不在翻页的顺序里 */
+  overlays?: PlayerSlide[];
 }
 
 export interface PlayerOptions {

@@ -1,7 +1,6 @@
 import {
   DEFAULT_CONSTRAINTS,
   applyToPoint,
-  clickInteraction,
   constraintGuides,
   containerStripeBands,
   squareGridLines,
@@ -132,15 +131,23 @@ export function drawLayoutGrids(ctx: CanvasRenderingContext2D, editor: Editor): 
 }
 
 /**
- * 原型的连线：选中的对象点击时跳到另一页、而那一页在画布上看得见时，从对象右边画一条弯曲的箭头连到那一页的左边
+ * 原型的连线：选中的对象（不管哪种触发方式）跳到另一页、弹出一个画板，而那一页（画板）在画布上看得见时，
+ * 从对象右边画一条弯曲的箭头连到那一页的左边
  */
 export function drawPrototypeLinks(ctx: CanvasRenderingContext2D, editor: Editor): void {
   if (editor.viewMode !== 'canvas') return;
   drawLinkHandle(ctx, editor);
-  for (const node of editor.selectedNodes()) {
-    const interaction = clickInteraction(node);
-    if (interaction?.action.type !== 'navigate') continue;
-    const target = editor.store.get(interaction.action.target);
+  const pairs = editor
+    .selectedNodes()
+    .flatMap((node) =>
+      (node.interactions ?? []).flatMap((interaction) =>
+        interaction.action.type === 'navigate' || interaction.action.type === 'overlay'
+          ? [{ node, target: interaction.action.target }]
+          : [],
+      ),
+    );
+  for (const { node, target: targetId } of pairs) {
+    const target = editor.store.get(targetId);
     if (!target || !target.visible) continue;
     const from = editor.geometry.worldBounds(node);
     const to = editor.geometry.worldBounds(target);

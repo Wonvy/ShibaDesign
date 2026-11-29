@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DocStore, createNode, keyBetween, rgba, solid, translation, type NodeId } from '@shiba/core';
 import { createEditor } from '@shiba/editor';
 import { loadCanvasKit, type CanvasKit } from '@shiba/renderer';
-import { prototypeLinks } from '../src/present/compile';
+import { prototypeLinks, type SwapRequest } from '../src/present/compile';
 
 const require = createRequire(import.meta.url);
 let ck: CanvasKit;
@@ -104,12 +104,12 @@ describe('原型的热区', () => {
     ]);
     // 热区记着所在的图层（这一页的直接子对象），播放器让它跟着那一层显示隐藏、移动
     const firstLinks = prototypeLinks(editor, first, index);
-    expect(firstLinks.map(({ layer: _layer, ...rest }) => rest)).toEqual([
+    expect(firstLinks.map(({ layer: _layer, node: _node, ...rest }) => rest)).toEqual([
       { x: 120, y: 80, width: 200, height: 60, target: 1, transition: { effect: 'push', duration: 300 } },
     ]);
     expect(editor.store.get(firstLinks[0]!.layer!)?.parent).toBe(first);
     const lastLinks = prototypeLinks(editor, last, index);
-    expect(lastLinks.map(({ layer: _layer, ...rest }) => rest)).toEqual([
+    expect(lastLinks.map(({ layer: _layer, node: _node, ...rest }) => rest)).toEqual([
       { x: 10, y: 10, width: 40, height: 40, target: -1 },
     ]);
   });
@@ -157,7 +157,127 @@ describe('原型的热区', () => {
       );
     });
     expect(prototypeLinks(editor, slide, new Map([[slide, 0]]))).toEqual([
-      { x: 110, y: 120, width: 30, height: 30, target: 0, layer: group, url: 'https://example.com/a' },
+      {
+        x: 110,
+        y: 120,
+        width: 30,
+        height: 30,
+        target: 0,
+        layer: group,
+        node: expect.any(String),
+        url: 'https://example.com/a',
+      },
     ]);
+  });
+
+  it('别的触发方式、弹窗、关掉弹窗、换样子；同一个对象的几条交互带着同一个 node；会滚动的画框里的按画框的本地坐标', () => {
+    const { store, editor, boards } = setup();
+    const [slide, popup] = boards as [NodeId, NodeId, NodeId];
+    let button = '';
+    let hoverLook = '';
+    let frame = '';
+    let row = '';
+    let header = '';
+    store.transact('build', (tx) => {
+      hoverLook = tx.create(
+        createNode('rect', {
+          parent: store.root.id,
+          index: 'b0',
+          seq: 50,
+          transform: translation(-500, 0),
+          size: [200, 60],
+          cornerRadius: 0,
+          fill: solid(rgba(1, 0, 0)),
+          stroke: null,
+        }),
+      ).id;
+      button = tx.create(
+        createNode('rect', {
+          parent: slide,
+          index: 'a0',
+          seq: 51,
+          transform: translation(100, 50),
+          size: [200, 60],
+          cornerRadius: 0,
+          fill: solid(rgba(0, 0, 1)),
+          stroke: null,
+          interactions: [
+            { trigger: 'click', action: { type: 'overlay', target: popup, position: 'bottom' } },
+            { trigger: 'hover', action: { type: 'swap', target: hoverLook } },
+            { trigger: 'drag', action: { type: 'close' } },
+          ],
+        }),
+      ).id;
+      frame = tx.create(
+        createNode('frame', {
+          parent: slide,
+          index: 'a1',
+          seq: 52,
+          transform: translation(400, 100),
+          size: [300, 400],
+          cornerRadius: 0,
+          clip: true,
+          scroll: 'vertical',
+          fill: null,
+          stroke: null,
+        }),
+      ).id;
+      row = tx.create(
+        createNode('rect', {
+          parent: frame,
+          index: 'a0',
+          seq: 53,
+          transform: translation(0, 900),
+          size: [300, 50],
+          cornerRadius: 0,
+          fill: null,
+          stroke: null,
+          interactions: [{ trigger: 'press', action: { type: 'back' } }],
+        }),
+      ).id;
+      header = tx.create(
+        createNode('rect', {
+          parent: frame,
+          index: 'a1',
+          seq: 54,
+          size: [300, 40],
+          cornerRadius: 0,
+          fill: null,
+          stroke: null,
+          scrollFixed: true,
+          interactions: [{ trigger: 'click', action: { type: 'back' } }],
+        }),
+      ).id;
+    });
+    const swaps: SwapRequest[] = [];
+    const links = prototypeLinks(editor, slide, new Map([[slide, 0]]), {
+      overlayIndex: (id) => (id === popup ? 0 : null),
+      swaps,
+      scrollFrames: new Set([frame]),
+    });
+    const strip = ({ layer: _layer, ...rest }: (typeof links)[number]) => rest;
+    expect(links.map(strip)).toEqual([
+      {
+        x: 100,
+        y: 50,
+        width: 200,
+        height: 60,
+        target: 0,
+        overlay: { index: 0, position: 'bottom', closeOutside: true, dim: true },
+        node: button,
+      },
+      { x: 100, y: 50, width: 200, height: 60, target: 0, trigger: 'hover', node: button },
+      { x: 100, y: 50, width: 200, height: 60, target: 0, close: true, trigger: 'drag', node: button },
+      // 滚动内容里的：画框的本地坐标，跟着画框那一层
+      { x: 0, y: 900, width: 300, height: 50, target: -1, trigger: 'press', node: row, scroll: true },
+      // 固定的子对象：照旧是页上的坐标
+      { x: 400, y: 100, width: 300, height: 40, target: -1, node: header },
+    ]);
+    expect(links[3]!.layer).toBe(frame);
+    expect(swaps).toHaveLength(1);
+    expect(swaps[0]!.link).toBe(links[1]);
+    expect(swaps[0]!.target.id).toBe(hoverLook);
+    // 没有上下文（不编弹窗和换样子）时这两条跳过
+    expect(prototypeLinks(editor, slide, new Map([[slide, 0]])).filter((l) => l.node === button)).toHaveLength(1);
   });
 });

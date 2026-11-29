@@ -783,6 +783,68 @@ describe('导出 PDF：Photoshop 独有的混合模式', () => {
   });
 });
 
+describe('导出 PDF：背景模糊', () => {
+  it('连同下面的东西烤成图片：图片里是模糊过的下面的画面，下面的对象照旧是矢量', async () => {
+    const env = setup();
+    // 下面左黑右白两块，上面一块透明的玻璃横跨交界
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 0, 0],
+        size: [100, 200],
+        cornerRadius: 0,
+        fill: solid(rgba(0, 0, 0)),
+        stroke: null,
+      }),
+    );
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 50, 50],
+        size: [100, 60],
+        cornerRadius: 0,
+        fill: solid(rgba(1, 1, 1, 0.1)),
+        stroke: null,
+        effects: [{ type: 'backgroundBlur', radius: 20 }],
+      }),
+    );
+    const renderer = new Renderer(ck, {} as HTMLCanvasElement, env.store, env.registry, env.geometry, env.images);
+    const bytes = await exportPdf(
+      { ...env.context, rasterizeComposite: (node) => renderer.renderComposite(node.id, 2) },
+      [env.board.id],
+      {},
+    );
+    const back = await reimport(bytes);
+    const [below, patch] = back.items;
+    expect(below).toMatchObject({ type: 'rect' });
+    expect(patch!.type === 'rect' && patch!.fill?.type === 'image').toBe(true);
+    expect(patch!.transform[4]).toBeCloseTo(49, 0);
+    expect(patch!.transform[5]).toBeCloseTo(49, 0);
+    // 图片里交界处被模糊成灰的（只烤对象本身时这里是透明的白，看不出下面的黑白交界）
+    const fill = patch!.type === 'rect' && patch!.fill?.type === 'image' ? patch!.fill : null;
+    const image = fill ? back.result.assets.find((a) => a.meta.id === fill.assetId)?.bytes : undefined;
+    expect(image).toBeDefined();
+    const decoded = ck.MakeImageFromEncoded(image!)!;
+    const pixels = decoded.readPixels(0, 0, {
+      width: decoded.width(),
+      height: decoded.height(),
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    }) as Uint8Array;
+    const at = (x: number, y: number) => pixels[(y * decoded.width() + x) * 4]!;
+    // 图片两倍大，原点在 (49, 49)：交界 x = 100 在图片的 (100 - 49) * 2 = 102，中间一行 y = 80 → 62
+    const mid = at(102, 62);
+    expect(mid).toBeGreaterThan(60);
+    expect(mid).toBeLessThan(200);
+    // 离交界远的地方：左边接近黑（加上 10% 的白），右边接近白
+    expect(at(10, 62)).toBeLessThan(60);
+    expect(at(190, 62)).toBeGreaterThan(220);
+    decoded.delete();
+    renderer.dispose();
+  });
+});
+
 describe('导出 PDF：箭头和多边形', () => {
   const corner = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
 

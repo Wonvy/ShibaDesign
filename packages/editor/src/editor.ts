@@ -20,6 +20,7 @@ import {
   rectCenter,
   rectContainsPoint,
   slides,
+  transformRect,
   unionRects,
   worldTransform,
   type ArtboardNode,
@@ -1375,6 +1376,37 @@ export class Editor {
   async snapshot(id: NodeId, scale: number): Promise<{ png: Uint8Array; box: Rect } | null> {
     await this.fontsReady(id);
     return this.rasterize(id, scale);
+  }
+
+  /**
+   * 画框（容器）自己的样子，不画里面的东西：原型里会滚动的画框，外壳和滚动的内容分开放。范围同 snapshot
+   */
+  snapshotShell(id: NodeId, scale: number): { png: Uint8Array; box: Rect } | null {
+    const node = this.store.get(id);
+    if (!node || !this.renderer) return null;
+    const drawn = this.geometry.drawnBounds(node);
+    const box = { x: drawn.x - 1, y: drawn.y - 1, w: drawn.w + 2, h: drawn.h + 2 };
+    const limited = Math.min(scale, 4096 / Math.max(box.w, box.h, 1));
+    const png = this.renderer.renderShellToPng(id, limited, box);
+    return png ? { png, box } : null;
+  }
+
+  /**
+   * 几个对象合成一张图，范围是它们画出来的范围（世界坐标）。原型里会滚动的画框的内容用它。
+   * 太大时降低倍率，长边不超过 8192 像素
+   */
+  async snapshotNodes(ids: readonly NodeId[], scale: number): Promise<{ png: Uint8Array; box: Rect } | null> {
+    await Promise.all(ids.map((id) => this.fontsReady(id)));
+    const renderer = this.renderer;
+    if (!renderer || ids.length === 0) return null;
+    const box = unionRects(
+      ids.flatMap((id) => {
+        const node = this.store.get(id);
+        return node?.visible ? [transformRect(worldTransform(this.store, id), this.geometry.drawnBounds(node))] : [];
+      }),
+    );
+    if (!box) return null;
+    return renderer.renderNodesToPng(ids, Math.min(scale, 8000 / Math.max(1, box.w, box.h)));
   }
 
   /**

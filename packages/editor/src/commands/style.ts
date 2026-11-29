@@ -4,15 +4,19 @@ import {
   applyTextStyle,
   cleanTextStyle,
   colorStyles,
+  effectStyles,
   findColorStyle,
+  findEffectStyle,
   findTextStyle,
   hasShapeStyle,
   isShadow,
   newStyleId,
+  plainEffects,
   setBaseStyle,
   textStyles,
   type Color,
   type ColorStyleDef,
+  type EffectStyleDef,
   type NodePatch,
   type SceneNode,
   type ShadowEffect,
@@ -290,6 +294,120 @@ export const detachTextStyle: Command = {
         if (node.textStyle === undefined) continue;
         const { textStyle: _drop, ...rest } = node;
         tx.replace(rest as TextNode);
+      }
+    });
+    editor.store.sealHistory();
+  },
+};
+
+// ───────────── 效果样式 ─────────────
+
+function writeEffectStyles(tx: Transaction, editor: Editor, next: readonly EffectStyleDef[]): void {
+  tx.update(editor.store.root.id, { effectStyles: next.length > 0 ? next : undefined });
+}
+
+/** 能加效果的选中对象（页面以外的都行，画板也行） */
+function effectTargets(editor: Editor): SceneNode[] {
+  return editor.selectedNodes().filter((n) => n.type !== 'page' && !n.locked);
+}
+
+/** 给一个对象套上效果样式：效果换成样式的，记下链接 */
+function linkEffects(def: EffectStyleDef): NodePatch {
+  return { effects: def.effects.length > 0 ? def.effects : undefined, effectStyle: def.id };
+}
+
+export interface AddEffectStyleArgs {
+  id?: string;
+  name: string;
+}
+
+/** 用选中的第一个对象现在的效果新建一个效果样式，选中的对象都链接上 */
+export const addEffectStyle: Command<AddEffectStyleArgs> = {
+  id: 'style.effect.add',
+  enabled: (editor) =>
+    effectStyles(editor.store).length < MAX_STYLES && effectTargets(editor).some((n) => (n.effects?.length ?? 0) > 0),
+  run(editor, { id, name }) {
+    const source = effectTargets(editor).find((n) => (n.effects?.length ?? 0) > 0);
+    if (!source) return;
+    const def: EffectStyleDef = {
+      id: id ?? newStyleId(),
+      name: tidyName(name),
+      effects: plainEffects(source.effects!),
+    };
+    editor.store.transact('add effect style', (tx) => {
+      writeEffectStyles(tx, editor, [...effectStyles(editor.store), def]);
+      for (const node of effectTargets(editor)) tx.update(node.id, linkEffects(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 给选中的对象套用效果样式 */
+export const applyEffectStyle: Command<{ id: string }> = {
+  id: 'style.effect.apply',
+  enabled: (editor, args) => findEffectStyle(editor.store, args?.id) !== null && effectTargets(editor).length > 0,
+  run(editor, { id }) {
+    const def = findEffectStyle(editor.store, id);
+    if (!def) return;
+    editor.store.transact('apply effect style', (tx) => {
+      for (const node of effectTargets(editor)) tx.update(node.id, linkEffects(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 改名 */
+export const updateEffectStyle: Command<{ id: string; name: string }> = {
+  id: 'style.effect.update',
+  enabled: (editor, args) => findEffectStyle(editor.store, args?.id) !== null,
+  run(editor, { id, name }) {
+    const next = effectStyles(editor.store).map((s) => (s.id === id ? { ...s, name: tidyName(name) } : s));
+    editor.store.transact('effect style', (tx) => writeEffectStyles(tx, editor, next));
+    editor.store.sealHistory();
+  },
+};
+
+/** 用选中的第一个对象现在的效果重新定义样式：所有链接它的对象跟着变，选中的对象也链接上 */
+export const redefineEffectStyle: Command<{ id: string }> = {
+  id: 'style.effect.redefine',
+  enabled: (editor, args) => findEffectStyle(editor.store, args?.id) !== null && effectTargets(editor).length > 0,
+  run(editor, { id }) {
+    const current = findEffectStyle(editor.store, id);
+    const source = effectTargets(editor)[0];
+    if (!current || !source) return;
+    const def: EffectStyleDef = { ...current, effects: plainEffects(source.effects ?? []) };
+    editor.store.transact('redefine effect style', (tx) => {
+      writeEffectStyles(
+        tx,
+        editor,
+        effectStyles(editor.store).map((s) => (s.id === id ? def : s)),
+      );
+      for (const node of effectTargets(editor)) tx.update(node.id, linkEffects(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+export const removeEffectStyle: Command<{ id: string }> = {
+  id: 'style.effect.remove',
+  enabled: (editor, args) => findEffectStyle(editor.store, args?.id) !== null,
+  run(editor, { id }) {
+    const next = effectStyles(editor.store).filter((s) => s.id !== id);
+    editor.store.transact('remove effect style', (tx) => writeEffectStyles(tx, editor, next));
+    editor.store.sealHistory();
+  },
+};
+
+/** 断开选中对象和效果样式的链接，效果留着 */
+export const detachEffectStyle: Command = {
+  id: 'style.effect.detach',
+  enabled: (editor) => effectTargets(editor).some((n) => n.effectStyle !== undefined),
+  run(editor) {
+    editor.store.transact('detach effect style', (tx) => {
+      for (const node of effectTargets(editor)) {
+        if (node.effectStyle === undefined) continue;
+        const { effectStyle: _drop, ...rest } = node;
+        tx.replace(rest as SceneNode);
       }
     });
     editor.store.sealHistory();

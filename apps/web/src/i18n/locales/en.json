@@ -440,7 +440,10 @@
       "clearRecent": "Clear list",
       "recentMissing": "“{{name}}” can't be found. It may have been moved or deleted, so it was removed from recent files.",
       "recentDenied": "Permission to open “{{name}}” was not granted.",
-      "exportPdfPlayable": "Export PDF (without hidden slides)"
+      "exportPdfPlayable": "Export PDF (without hidden slides)",
+      "sendToPhone": "Send to Phone…",
+      "sentToPhone": "Sent. Open the web page file in the phone's browser to page through it and tap prototype hotspots.",
+      "phoneDownloaded": "Downloaded {{name}}. Send it to your phone (message, email, cloud drive) and open it in the phone's browser — no network needed."
     },
     "matte": {
       "title": "Remove background",
@@ -639,7 +642,9 @@
       "empty": "There are no slides to play",
       "close": "Exit presentation (Esc)",
       "loop": "Loop presentation",
-      "loopHint": "For the whole presentation: after the last slide, go back to the first. Combined with automatic advance, it runs unattended. Exported web pages loop too."
+      "loopHint": "For the whole presentation: after the last slide, go back to the first. Combined with automatic advance, it runs unattended. Exported web pages loop too.",
+      "device": "View at phone size",
+      "deviceModel": "Device"
     },
     "presenterView": {
       "open": "Open presenter view (in a new window)",
@@ -806,7 +811,16 @@
       "detach": "Detach style",
       "textStyle": "Text style",
       "none": "None",
-      "newFromText": "New text style from this text"
+      "newFromText": "New text style from this text",
+      "effectStyle": "Effect style",
+      "effects": "Effect styles",
+      "effectName": "Effect {{n}}",
+      "newFromEffects": "New effect style from these effects",
+      "addEffect": "New effect style from the selection's effects",
+      "addEffectHint": "Select an object with shadows or blur first",
+      "noEffects": "No effect styles yet",
+      "effectCount": "{{count}} effect(s)",
+      "redefineEffect": "Update style from the selection's effects"
     },
     "template": {
       "title": "New",
@@ -1355,9 +1369,8 @@
       "pdfOnlyBoards": "PDF works for artboards only"
     },
     "prototype": {
-      "onClick": "On click",
       "none": "None",
-      "back": "Back to previous",
+      "back": "Back",
       "openUrl": "Open link",
       "url": "URL",
       "urlHint": "Clicking this object while presenting opens the URL in a new window. Works in exported web pages too.",
@@ -1367,7 +1380,41 @@
       "targetTransition": "Use the target slide's transition",
       "duration": "Duration",
       "direction": "Direction",
-      "hint": "Click this object while presenting to jump there; it also works in exported HTML."
+      "hint": "Works in presentation mode and the exported web page, not while editing.",
+      "triggerLabel": "Trigger",
+      "trigger": {
+        "click": "On click",
+        "hover": "On hover",
+        "press": "On press",
+        "drag": "On drag"
+      },
+      "action": "Action",
+      "add": "Add interaction",
+      "remove": "Remove this interaction",
+      "close": "Close overlay",
+      "openOverlay": "Open overlay",
+      "swap": "Change to (reverts on leave / release)",
+      "position": "Position",
+      "pos": {
+        "center": "Center",
+        "top": "Top",
+        "bottom": "Bottom",
+        "left": "Left",
+        "right": "Right"
+      },
+      "closeOutside": "Close when clicking outside",
+      "dim": "Darken background",
+      "overlayTransition": "Fade in",
+      "overlayHint": "The artboard opens on top of the current slide at the chosen position. Put a \"Close overlay\" button inside it; Esc also closes it, and \"Back\" closes it while it is open.",
+      "swapHint": "While the pointer rests on (or presses) this object it shows another object's look, aligned to this object's top-left corner. Keep that look outside the artboards or in an artboard that is not a slide; it must be visible.",
+      "scroll": "Scroll overflow",
+      "scrollNone": "No scrolling",
+      "scroll_vertical": "Vertical",
+      "scroll_horizontal": "Horizontal",
+      "scroll_both": "Both directions",
+      "scrollHint": "In presentations and the exported web page, content that overflows this frame can be scrolled (wheel or swipe). The frame must be a direct child of the slide and not rotated; the scrolling content is rendered as an image, so its text can't be selected.",
+      "scrollNeedsClip": "Turn on \"Clip content\" for the frame to scroll.",
+      "scrollFixed": "Fix position when scrolling"
     },
     "icons": {
       "title": "Icons",
@@ -1585,7 +1632,15 @@
       "show_matte": "Show mask",
       "section": "Section",
       "remove_section": "Remove section",
-      "pencil": "Pencil"
+      "pencil": "Pencil",
+      "add_effect_style": "Add effect style",
+      "apply_effect_style": "Apply effect style",
+      "effect_style": "Edit effect style",
+      "redefine_effect_style": "Update effect style",
+      "remove_effect_style": "Delete effect style",
+      "detach_effect_style": "Detach effect style",
+      "prototype_scroll": "Prototype scrolling",
+      "prototype_fixed": "Fix when scrolling"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

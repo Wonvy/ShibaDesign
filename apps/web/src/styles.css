@@ -121,6 +121,16 @@ button {
   box-shadow: var(--shadow);
 }
 
+.effect-style-sample {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 6px 0 2px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+}
+
 .canvas-notice {
   position: absolute;
   left: 50%;
@@ -1167,6 +1177,38 @@ button {
 .presenter-stage {
   position: absolute;
   inset: 0;
+}
+
+/* 按手机的大小看：舞台是机型的屏幕大小，居中，外面一圈深色的边框当机身 */
+.presenter-stage.is-device {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  overflow: hidden;
+  border-radius: 28px;
+  box-shadow:
+    0 0 0 10px #1d1d1f,
+    0 0 0 11px #3a3a3c,
+    0 20px 60px rgba(0, 0, 0, 0.6);
+}
+
+.presenter-select {
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 17px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 12px;
+}
+
+.presenter-select option {
+  color: #000;
+}
+
+.presenter-button.is-active {
+  background: rgba(255, 255, 255, 0.32);
+  opacity: 1;
 }
 
 .presenter-message {
@@ -3743,6 +3785,31 @@ button.template-card:hover,
   min-width: 0;
   border: none;
   background: none;
+}
+
+/* 一条交互：触发方式一行（右边是删除），下面是动作和它的设置；几条之间用细线分开 */
+.prototype-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.prototype-row-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.prototype-trigger {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.prototype-add {
+  align-self: flex-start;
 }
 
 /* ───────── 图标库 ───────── */

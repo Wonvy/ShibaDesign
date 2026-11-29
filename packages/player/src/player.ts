@@ -2,8 +2,12 @@ import type {
   PlayerAnimation,
   PlayerHandle,
   PlayerLayer,
+  PlayerLink,
   PlayerOptions,
+  PlayerOverlayOpen,
   PlayerPart,
+  PlayerPiece,
+  PlayerScroll,
   PlayerSlide,
   PlayerState,
   PlayerTransition,
@@ -26,6 +30,10 @@ import type {
  * pfx（以这一部分中心为原点的效果），内容带着 data-layer（部分的 id）。整个图层的动画照样作用于外面的三层。
  * 导出视频时按这些标记读出每一帧的画面（见 record.ts），所以改结构时两边要一起改。
  *
+ * 原型：热区（data-link）是透明的方块，同一个对象的几条交互（点击、悬停、按下、拖动）共用一个。
+ * 换样子（悬停、按下状态）的内容放在对象所在图层的 fx 里，平时不显示；弹窗是另一个画板，盖在当前页上面；
+ * 会滚动的画框在 fx 里有一个能滚动的区域（data-shiba="scroll"）。这些录视频时都用不到（录像不编这些）
+ *
  * 触屏上左右滑动翻页：往左滑前进、往右滑回到上一页（舞台的 touch-action 不让浏览器拿横向的滑动去滚动页面）。
  *
  * 平时按真实时间播放。options.manual 为 true 时时间不走，由 advance() 一点点推进，
@@ -37,12 +45,16 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     mover: HTMLElement;
     layer: HTMLElement;
     fx: HTMLElement;
+    /** 背景模糊的元素（在图层内容下面，效果动画也作用在它上面）；没有背景模糊时没有 */
+    backdrop?: HTMLElement;
     /** 图层内容：<img>，或者装着内联 SVG 的元素 */
     image: HTMLElement;
     /** 这一层的原型热区的容器（盖在所有图层上面，跟着这一层显示隐藏、移动）；没有热区时没有 */
     hot?: HTMLElement;
     /** 拆开播放的文字的各部分；没拆时没有 */
     parts?: Map<string, PartView>;
+    /** 会滚动的画框：滚动的内容（跟着滚的热区、换样子放进它）；不滚动时没有 */
+    scrollContent?: HTMLElement;
   }
   interface PartView {
     mover: HTMLElement;
@@ -55,6 +67,15 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     /** 幻灯片本身；切换效果作用在它上面 */
     el: HTMLElement;
     layers: Map<string, LayerView>;
+    /** 换样子的内容，按热区编号（PlayerLink 在 links 里的下标） */
+    swaps: Map<number, HTMLElement>;
+  }
+  interface OverlayView {
+    view: SlideView;
+    /** 整个弹窗（压暗的底和画板），关掉时移除 */
+    box: HTMLElement;
+    shade: HTMLElement;
+    spec: PlayerOverlayOpen;
   }
   interface Running {
     timer: number;
@@ -88,6 +109,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   let stepIndex = 0;
   /** 原型里点热区跳过的页，"返回"时回到最近的一个 */
   const visited: number[] = [];
+  /** 开着的弹窗，最上面的在最后 */
+  let overlays: OverlayView[] = [];
   let current: SlideView | null = null;
   let running: Running[] = [];
   let transition: { finish(): void } | null = null;
@@ -194,6 +217,69 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     return img;
   }
 
+  /**
+   * 背景模糊的元素：和 fx 一样大、一样的变换原点。轮廓用遮罩（mask）而不是 clip-path 裁，
+   * 因为擦除动画要用它自己的 clip-path。模糊的程度和轮廓也写在 data- 上，录视频时照着画
+   */
+  function makeBackdrop(layerData: PlayerLayer): HTMLElement {
+    const spec = layerData.backdrop!;
+    const el = doc.createElement('div');
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${layerData.width} ${layerData.height}" ` +
+      `width="${layerData.width}" height="${layerData.height}" preserveAspectRatio="none">` +
+      `<path d="${spec.path}"${spec.evenOdd ? ' fill-rule="evenodd"' : ''}/></svg>`;
+    const mask = `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0/100% 100% no-repeat`;
+    const blur = `blur(${spec.blur}px)`;
+    el.style.cssText =
+      `position:absolute;inset:0;transform-origin:50% 50%;pointer-events:none;` +
+      `backdrop-filter:${blur};-webkit-backdrop-filter:${blur};mask:${mask};-webkit-mask:${mask};`;
+    el.dataset.shiba = 'backdrop';
+    el.dataset.blur = String(spec.blur);
+    el.dataset.path = spec.path;
+    if (spec.evenOdd) el.dataset.evenOdd = '1';
+    return el;
+  }
+
+  /** 一块摆在某个位置上的内容（滚动的内容、固定的子对象） */
+  function makePiece(piece: PlayerPiece): HTMLElement {
+    const box = doc.createElement('div');
+    box.style.cssText = `position:absolute;left:${piece.x}px;top:${piece.y}px;width:${piece.width}px;height:${piece.height}px;`;
+    box.appendChild(makeSingle(piece.id, piece.svg, piece.src));
+    return box;
+  }
+
+  /**
+   * 会滚动的画框：可视范围是一个能滚动的元素（按画框的轮廓裁），里面是内容；固定的子对象在同样大小、同样裁剪的
+   * 另一个元素里盖在上面，不接鼠标（滚轮、拖动照样滚下面的内容）。内容的范围从可视范围的左上角算起，
+   * 画框左上角外面的内容滚不到。滚动条不显示（和设计工具的原型一样）
+   */
+  function makeScroll(spec: PlayerScroll): { viewport: HTMLElement; content: HTMLElement; fixed: HTMLElement | null } {
+    const place = `position:absolute;left:${spec.x}px;top:${spec.y}px;width:${spec.width}px;height:${spec.height}px;`;
+    const clip = spec.path ? `clip-path:path('${spec.path}');` : '';
+    const viewport = doc.createElement('div');
+    const overflow =
+      spec.direction === 'vertical'
+        ? 'overflow-x:hidden;overflow-y:auto;touch-action:pan-y;'
+        : spec.direction === 'horizontal'
+          ? 'overflow-x:auto;overflow-y:hidden;touch-action:pan-x;'
+          : 'overflow:auto;touch-action:pan-x pan-y;';
+    viewport.style.cssText = `${place}${clip}${overflow}overscroll-behavior:contain;scrollbar-width:none;`;
+    viewport.dataset.shiba = 'scroll';
+    const content = doc.createElement('div');
+    const width = Math.max(spec.width, spec.content.x + spec.content.width);
+    const height = Math.max(spec.height, spec.content.y + spec.content.height);
+    content.style.cssText = `position:relative;width:${width}px;height:${height}px;overflow:hidden;`;
+    content.appendChild(makePiece(spec.content));
+    viewport.appendChild(content);
+    let fixed: HTMLElement | null = null;
+    if (spec.fixed && spec.fixed.length > 0) {
+      fixed = doc.createElement('div');
+      fixed.style.cssText = `${place}${clip}overflow:hidden;pointer-events:none;`;
+      for (const piece of spec.fixed) fixed.appendChild(makePiece(piece));
+    }
+    return { viewport, content, fixed };
+  }
+
   /** 拆开播放的文字：每部分摆在图层盒子里自己的位置上，各自有平移（part）和效果（pfx）两层 */
   function buildParts(parts: PlayerPart[]): { root: HTMLElement; views: Map<string, PartView> } {
     const root = doc.createElement('div');
@@ -247,20 +333,59 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       const built = layerData.parts ? buildParts(layerData.parts) : null;
       const image = built ? built.root : makeContent(layerData);
       fx.appendChild(image);
+      const backdrop = layerData.backdrop && !built ? makeBackdrop(layerData) : undefined;
+      if (backdrop) layer.appendChild(backdrop);
+      const scroll = layerData.scroll && !built ? makeScroll(layerData.scroll) : null;
+      if (scroll) {
+        fx.appendChild(scroll.viewport);
+        if (scroll.fixed) fx.appendChild(scroll.fixed);
+      }
       layer.appendChild(fx);
       mover.appendChild(layer);
       el.appendChild(mover);
-      layers.set(layerData.id, { data: layerData, mover, layer, fx, image, parts: built ? built.views : undefined });
+      layers.set(layerData.id, {
+        data: layerData,
+        mover,
+        layer,
+        fx,
+        backdrop,
+        image,
+        parts: built ? built.views : undefined,
+        scrollContent: scroll ? scroll.content : undefined,
+      });
     }
     // 原型的热区：透明的方块盖在所有图层上面，鼠标移上去变成手形，点它跳到别的页（不带 data-shiba，录视频时不读它）。
-    // 跟着图层的热区放进这一层自己的透明容器：和图层一起显示隐藏、一起被动作路径挪动
+    // 跟着图层的热区放进这一层自己的透明容器：和图层一起显示隐藏、一起被动作路径挪动；
+    // 在会滚动的画框里的放进滚动的内容，跟着滚。同一个对象的几条交互共用一个热区（data-link 里是几个编号）
+    const hots = new Map<string, HTMLElement>();
+    const swaps = new Map<number, HTMLElement>();
     (slide.links || []).forEach((link, index) => {
+      const owner = link.layer ? layers.get(link.layer) : undefined;
+      if (link.swap) {
+        const swap = doc.createElement('div');
+        swap.style.cssText = `position:absolute;left:0;top:0;width:${link.swap.width}px;height:${link.swap.height}px;transform-origin:0 0;transform:${matrixCss(link.swap.matrix)};display:none;pointer-events:none;`;
+        swap.appendChild(makeSingle(`swap${index}`, link.swap.svg, link.swap.src));
+        const host = owner ? (link.scroll && owner.scrollContent ? owner.scrollContent : owner.fx) : el;
+        host.appendChild(swap);
+        swaps.set(index, swap);
+      }
+      const shared = link.node ? hots.get(link.node) : undefined;
+      if (shared) {
+        shared.dataset.link += ` ${index}`;
+        return;
+      }
       const hot = doc.createElement('div');
       hot.style.cssText = `position:absolute;left:${link.x}px;top:${link.y}px;width:${link.width}px;height:${link.height}px;cursor:pointer;`;
       hot.dataset.link = String(index);
-      const owner = link.layer ? layers.get(link.layer) : undefined;
+      if (link.node) hots.set(link.node, hot);
+      hot.addEventListener('pointerenter', onHotEnter);
+      hot.addEventListener('pointerleave', onHotLeave);
       if (!owner) {
         el.appendChild(hot);
+        return;
+      }
+      if (link.scroll && owner.scrollContent) {
+        owner.scrollContent.appendChild(hot);
         return;
       }
       if (!owner.hot) {
@@ -271,7 +396,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       }
       owner.hot.appendChild(hot);
     });
-    return { data: slide, frame, el, layers };
+    return { data: slide, frame, el, layers, swaps };
   }
 
   /** 把幻灯片等比缩放并居中到窗口里 */
@@ -330,6 +455,49 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
 
   // ───────────── 动画步骤 ─────────────
 
+  /**
+   * 开始一条动画：要显示的先显示，效果的关键帧作用在 fx（背景模糊跟着），平移的作用在 mover（热区跟着），
+   * 返回开始的几段动画（时长是 0 时没有）
+   */
+  function launch(target: LayerView, part: PartView | undefined, animation: PlayerAnimation): Animation[] {
+    const moverEl = part ? part.mover : target.mover;
+    const fxEl = part ? part.fx : target.fx;
+    // 热区只跟整个图层
+    const hot = part ? undefined : target.hot;
+    if (animation.show) {
+      moverEl.style.visibility = 'visible';
+      if (hot) hot.style.visibility = 'visible';
+    }
+    const loop = !!animation.loop && animation.duration > 0;
+    const timing: KeyframeAnimationOptions = {
+      duration: Math.max(1, animation.duration),
+      easing: animation.easing,
+      fill: 'forwards',
+      iterations: loop ? Infinity : Math.max(1, animation.iterations || 1),
+    };
+    const out: Animation[] = [];
+    if (animation.duration > 0) {
+      if (animation.fx) {
+        out.push(animate(fxEl, animation.fx as Keyframe[], timing));
+        // 背景模糊跟着对象一起缩放、旋转、淡入淡出、擦除
+        if (!part && target.backdrop) out.push(animate(target.backdrop, animation.fx as Keyframe[], timing));
+      }
+      if (animation.move) {
+        out.push(animate(moverEl, animation.move as Keyframe[], timing));
+        // 热区跟着动作路径走
+        if (hot) out.push(animate(hot, animation.move as Keyframe[], timing));
+      }
+    }
+    return out;
+  }
+
+  /** 一条动画播完：要隐藏的隐藏（热区一起） */
+  function land(target: LayerView, part: PartView | undefined, animation: PlayerAnimation): void {
+    if (!animation.hide) return;
+    (part ? part.mover : target.mover).style.visibility = 'hidden';
+    if (!part && target.hot) target.hot.style.visibility = 'hidden';
+  }
+
   function playStep(view: SlideView, index: number): void {
     // 上一步里一直重复到这次前进的动画：停下
     finishStep(true);
@@ -341,9 +509,6 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       // 作用于拆开的一部分文字：平移和显示隐藏在这部分的 part 上，效果在它的 pfx 上；热区只跟整个图层
       const part = animation.part ? (target.parts ? target.parts.get(animation.part) : undefined) : undefined;
       if (animation.part && !part) continue;
-      const moverEl = part ? part.mover : target.mover;
-      const fxEl = part ? part.fx : target.fx;
-      const hot = part ? undefined : target.hot;
       const loop = !!animation.loop && animation.duration > 0;
       const entry: Running = {
         timer: 0,
@@ -352,34 +517,14 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         loop,
         begin() {
           entry.timer = 0;
-          if (animation.show) {
-            moverEl.style.visibility = 'visible';
-            if (hot) hot.style.visibility = 'visible';
-          }
-          const timing: KeyframeAnimationOptions = {
-            duration: Math.max(1, animation.duration),
-            easing: animation.easing,
-            fill: 'forwards',
-            iterations: loop ? Infinity : Math.max(1, animation.iterations || 1),
-          };
-          if (animation.duration > 0) {
-            if (animation.fx) entry.animations.push(animate(fxEl, animation.fx as Keyframe[], timing));
-            if (animation.move) {
-              entry.animations.push(animate(moverEl, animation.move as Keyframe[], timing));
-              // 热区跟着动作路径走
-              if (hot) entry.animations.push(animate(hot, animation.move as Keyframe[], timing));
-            }
-          }
+          entry.animations = launch(target, part, animation);
           if (entry.animations.length === 0) entry.end();
           else Promise.all(entry.animations.map((a) => a.finished)).then(entry.end, () => undefined);
         },
         end() {
           if (entry.done) return;
           entry.done = true;
-          if (animation.hide) {
-            moverEl.style.visibility = 'hidden';
-            if (hot) hot.style.visibility = 'hidden';
-          }
+          land(target, part, animation);
           if (!isBusy()) notify();
         },
       };
@@ -521,10 +666,203 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     else Promise.all(active.map((a) => a.finished)).then(finish, () => undefined);
   }
 
+  // ───────────── 原型：弹窗 ─────────────
+
+  /**
+   * 在当前页上面弹出一个画板：按位置摆好（坐标是当前页的），后面可以压暗。没指定过渡效果时淡入，
+   * 推入从贴着的那条边进来（居中的从下面），缩放从九成大放大。弹窗自己的第 0 步动画照常播
+   */
+  function openOverlay(spec: PlayerOverlayOpen, effect?: PlayerTransition): void {
+    const host = current;
+    const slide = data.overlays ? data.overlays[spec.index] : undefined;
+    if (!host || !slide) return;
+    const view = buildSlide(slide);
+    const W = host.data.width;
+    const H = host.data.height;
+    const x = spec.position === 'left' ? 0 : spec.position === 'right' ? W - slide.width : (W - slide.width) / 2;
+    const y = spec.position === 'top' ? 0 : spec.position === 'bottom' ? H - slide.height : (H - slide.height) / 2;
+    const box = doc.createElement('div');
+    box.style.cssText = 'position:absolute;inset:0;';
+    const shade = doc.createElement('div');
+    shade.style.cssText = `position:absolute;inset:0;background:${spec.dim ? 'rgba(0,0,0,0.4)' : 'transparent'};`;
+    const holder = doc.createElement('div');
+    holder.style.cssText = `position:absolute;left:0;top:0;transform:translate(${x}px,${y}px);`;
+    holder.appendChild(view.frame);
+    box.appendChild(shade);
+    box.appendChild(holder);
+    host.frame.appendChild(box);
+    overlays.push({ view, box, shade, spec });
+
+    const kind = effect ? effect.effect : 'fade';
+    const duration = effect ? Math.max(0, effect.duration) : 200;
+    if (kind !== 'none' && kind !== 'smooth' && duration > 0) {
+      const timing: KeyframeAnimationOptions = { duration, easing: EASE, fill: 'backwards' };
+      animate(shade, [{ opacity: 0 }, { opacity: 1 }], timing);
+      if (kind === 'push') {
+        const side =
+          (effect && effect.direction) ||
+          (spec.position === 'top' || spec.position === 'left' || spec.position === 'right' ? spec.position : 'bottom');
+        const from =
+          side === 'left'
+            ? `translate(${-(x + slide.width)}px,0)`
+            : side === 'right'
+              ? `translate(${W - x}px,0)`
+              : side === 'top'
+                ? `translate(0,${-(y + slide.height)}px)`
+                : `translate(0,${H - y}px)`;
+        animate(view.frame, [{ transform: from }, { transform: 'none' }], timing);
+      } else if (kind === 'zoom') {
+        const shrink = `translate(${slide.width * 0.05}px,${slide.height * 0.05}px) scale(0.9)`;
+        animate(
+          view.frame,
+          [
+            { opacity: 0, transform: shrink },
+            { opacity: 1, transform: 'none' },
+          ],
+          timing,
+        );
+      } else {
+        animate(view.frame, [{ opacity: 0 }, { opacity: 1 }], timing);
+      }
+    }
+    // 弹窗里自动播放的动画（第 0 步）：不算进当前页的步骤，前进、跳页时不管它们
+    for (const animation of view.data.steps[0] || []) {
+      const target = view.layers.get(animation.layer);
+      if (!target) continue;
+      const part = animation.part ? (target.parts ? target.parts.get(animation.part) : undefined) : undefined;
+      if (animation.part && !part) continue;
+      const begin = (): void => {
+        const list = launch(target, part, animation);
+        if (list.length === 0) land(target, part, animation);
+        else
+          Promise.all(list.map((a) => a.finished)).then(
+            () => land(target, part, animation),
+            () => undefined,
+          );
+      };
+      if (animation.start > 0) later(begin, animation.start);
+      else begin();
+    }
+  }
+
+  /** 关掉最上面的弹窗（animated 时淡出） */
+  function closeOverlay(animated: boolean): void {
+    const top = overlays.pop();
+    if (!top) return;
+    if (!animated || manual) {
+      top.box.remove();
+      return;
+    }
+    const fade = animate(top.box, [{ opacity: 1 }, { opacity: 0 }], {
+      duration: 150,
+      easing: 'ease',
+      fill: 'forwards',
+    });
+    fade.finished.then(
+      () => top.box.remove(),
+      () => top.box.remove(),
+    );
+  }
+
+  function closeAllOverlays(): void {
+    while (overlays.length > 0) closeOverlay(false);
+  }
+
+  // ───────────── 原型：热区 ─────────────
+
+  /** 现在能点的那一层：最上面的弹窗，没有弹窗时是当前页 */
+  function activeView(): SlideView | null {
+    return overlays.length > 0 ? overlays[overlays.length - 1]!.view : current;
+  }
+
+  /** 事件落在哪个热区上（只认现在能点的那一层的），以及这个热区的几条交互的编号 */
+  function hotAt(target: EventTarget | null): { view: SlideView; indices: number[] } | null {
+    const hot = target instanceof Element ? target.closest('[data-link]') : null;
+    const view = activeView();
+    if (!hot || !view || !view.el.contains(hot)) return null;
+    const indices = (hot.getAttribute('data-link') || '').split(' ').map(Number);
+    return { view, indices };
+  }
+
+  /** 热区上某种触发方式的交互 */
+  function linkOf(
+    found: { view: SlideView; indices: number[] },
+    trigger: 'click' | 'hover' | 'press' | 'drag',
+  ): { link: PlayerLink; index: number } | null {
+    const links = found.view.data.links || [];
+    for (const index of found.indices) {
+      const link = links[index];
+      if (link && (link.trigger || 'click') === trigger) return { link, index };
+    }
+    return null;
+  }
+
+  /** 换样子：显示换上去的样子，对象就是图层本身时藏起原来的内容（背景模糊一起） */
+  function setSwap(view: SlideView, index: number, on: boolean): void {
+    const swap = view.swaps.get(index);
+    const link = (view.data.links || [])[index];
+    if (!swap || !link || !link.swap) return;
+    swap.style.display = on ? 'block' : 'none';
+    const owner = link.swap.hide && link.layer ? view.layers.get(link.layer) : undefined;
+    if (owner) {
+      owner.image.style.visibility = on ? 'hidden' : '';
+      if (owner.backdrop) owner.backdrop.style.visibility = on ? 'hidden' : '';
+    }
+  }
+
+  /** 做一条交互的动作：打开网址、关掉或弹出弹窗、回到上一页（开着弹窗时是关掉它）、跳页 */
+  function runLink(link: PlayerLink): void {
+    if (link.swap) return;
+    // 打开网址：新窗口，不让新页面拿到这个窗口（noopener）；录视频时（虚拟时钟）不开
+    if (link.url) {
+      if (!manual) {
+        const view = doc.defaultView;
+        if (view) view.open(link.url, '_blank', 'noopener');
+      }
+      return;
+    }
+    if (link.close) {
+      closeOverlay(true);
+      return;
+    }
+    if (link.overlay) {
+      openOverlay(link.overlay, link.transition);
+      return;
+    }
+    if (transition) transition.finish();
+    if (link.target < 0) {
+      if (overlays.length > 0) {
+        closeOverlay(true);
+        return;
+      }
+      const back = visited.pop();
+      if (back !== undefined) showSlide(back, true, link.transition);
+    } else {
+      visited.push(slideIndex);
+      showSlide(link.target, true, link.transition);
+    }
+  }
+
+  /** 鼠标移上热区：悬停换样子，或者做"鼠标移上去"的动作（触屏没有悬停，不做） */
+  function onHotEnter(event: PointerEvent): void {
+    const found = hotAt(event.currentTarget);
+    const hover = found ? linkOf(found, 'hover') : null;
+    if (!found || !hover) return;
+    if (hover.link.swap) setSwap(found.view, hover.index, true);
+    else if (event.pointerType !== 'touch') runLink(hover.link);
+  }
+
+  function onHotLeave(event: PointerEvent): void {
+    const found = hotAt(event.currentTarget);
+    const hover = found ? linkOf(found, 'hover') : null;
+    if (found && hover && hover.link.swap) setSwap(found.view, hover.index, false);
+  }
+
   /** override：这次用的过渡效果（原型的热区可以指定），省略时用目标页自己的 */
   function showSlide(index: number, animated: boolean, override?: PlayerTransition): void {
     if (destroyed || index < 0 || index >= data.slides.length) return;
     cancelAdvance();
+    closeAllOverlays();
     if (transition) transition.finish();
     finishStep(true);
     running = [];
@@ -589,7 +927,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     else if (key === 'Home') showSlide(0, false);
     else if (key === 'End') showSlide(data.slides.length - 1, false);
     else if (key === 'Escape') {
-      if (options.onExit) options.onExit();
+      if (overlays.length > 0) closeOverlay(true);
+      else if (options.onExit) options.onExit();
     } else return;
     event.preventDefault();
     event.stopPropagation();
@@ -603,15 +942,59 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   let swipedAt = -Infinity;
   const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
+  /** 按住的热区正在换样子（按下状态），松开时换回来 */
+  let pressed: { view: SlideView; index: number } | null = null;
+  /** 按在有"拖动"交互的热区上：拖出 DRAG_DISTANCE 像素时做它的动作 */
+  let dragging: { id: number; x: number; y: number; link: PlayerLink } | null = null;
+  const DRAG_DISTANCE = 10;
+  /** 按下、拖动已经做了动作：接着来的 click 不再算点击 */
+  let suppressClick = false;
+
   function onPointerDown(event: PointerEvent): void {
+    suppressClick = false;
+    // 在会滚动的画框里滑动是滚动，不算翻页
+    const inScroll = event.target instanceof Element && !!event.target.closest('[data-shiba="scroll"]');
     touch =
-      event.pointerType === 'touch' && event.isPrimary
+      event.pointerType === 'touch' && event.isPrimary && !inScroll
         ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: now() }
         : null;
+    if (!event.isPrimary || event.button > 0) return;
+    const found = hotAt(event.target);
+    if (!found) return;
+    const press = linkOf(found, 'press');
+    if (press) {
+      suppressClick = true;
+      if (!press.link.swap) {
+        runLink(press.link);
+        return;
+      }
+      // 按下状态：按住时换样子，同时还可以拖动
+      setSwap(found.view, press.index, true);
+      pressed = { view: found.view, index: press.index };
+    }
+    const drag = linkOf(found, 'drag');
+    if (drag) dragging = { id: event.pointerId, x: event.clientX, y: event.clientY, link: drag.link };
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    const start = dragging;
+    if (!start || event.pointerId !== start.id) return;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_DISTANCE) return;
+    dragging = null;
+    touch = null;
+    suppressClick = true;
+    runLink(start.link);
+  }
+
+  function releasePress(): void {
+    if (pressed) setSwap(pressed.view, pressed.index, false);
+    pressed = null;
+    dragging = null;
   }
 
   /** 横着滑得够远（至少 50 像素，比竖着的多一半）、够快（0.8 秒内）才算翻页 */
   function onPointerUp(event: PointerEvent): void {
+    releasePress();
     const start = touch;
     touch = null;
     if (!start || event.pointerId !== start.id) return;
@@ -625,6 +1008,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
 
   function onPointerCancel(): void {
     touch = null;
+    releasePress();
   }
 
   function onClick(event: MouseEvent): void {
@@ -633,29 +1017,21 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     const selection = doc.getSelection();
     if (selection && !selection.isCollapsed && selection.anchorNode && stage.contains(selection.anchorNode)) return;
     stage.focus();
-    // 点中了原型的热区：跳到它指的页，或者回到上一个看过的页
-    const hot = event.target instanceof Element ? event.target.closest('[data-link]') : null;
-    const link =
-      hot && current && current.el.contains(hot)
-        ? (current.data.links || [])[Number(hot.getAttribute('data-link'))]
-        : null;
-    if (link) {
-      // 打开网址：新窗口，不让新页面拿到这个窗口（noopener）；录视频时（虚拟时钟）不开
-      if (link.url) {
-        if (!manual) {
-          const view = doc.defaultView;
-          if (view) view.open(link.url, '_blank', 'noopener');
-        }
-        return;
-      }
-      if (transition) transition.finish();
-      if (link.target < 0) {
-        const back = visited.pop();
-        if (back !== undefined) showSlide(back, true, link.transition);
-      } else {
-        visited.push(slideIndex);
-        showSlide(link.target, true, link.transition);
-      }
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
+    // 点中了原型的热区：做它的点击交互；热区上只有别的触发方式时什么也不做（不翻页）
+    const found = hotAt(event.target);
+    if (found) {
+      const click = linkOf(found, 'click');
+      if (click) runLink(click.link);
+      return;
+    }
+    // 开着弹窗：点它外面（压暗的底）时按设置关掉，点弹窗里面不翻页
+    if (overlays.length > 0) {
+      const top = overlays[overlays.length - 1]!;
+      if (event.target === top.shade && top.spec.closeOutside) closeOverlay(true);
       return;
     }
     next();
@@ -710,6 +1086,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   stage.addEventListener('click', onClick);
   stage.addEventListener('keydown', onKeyDown);
   stage.addEventListener('pointerdown', onPointerDown);
+  stage.addEventListener('pointermove', onPointerMove);
   stage.addEventListener('pointerup', onPointerUp);
   stage.addEventListener('pointercancel', onPointerCancel);
   stage.addEventListener('copy', onCopy);
@@ -736,6 +1113,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       stage.removeEventListener('click', onClick);
       stage.removeEventListener('keydown', onKeyDown);
       stage.removeEventListener('pointerdown', onPointerDown);
+      stage.removeEventListener('pointermove', onPointerMove);
       stage.removeEventListener('pointerup', onPointerUp);
       stage.removeEventListener('pointercancel', onPointerCancel);
       stage.removeEventListener('copy', onCopy);

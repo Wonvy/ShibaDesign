@@ -59,6 +59,12 @@ import {
   removeTextStyle,
   updateColorStyle,
   updateTextStyle,
+  addEffectStyle,
+  applyEffectStyle,
+  detachEffectStyle,
+  redefineEffectStyle,
+  removeEffectStyle,
+  updateEffectStyle,
 } from './style';
 import { DEFAULT_REASONS } from './reasons';
 import { placeTextOnPath, releaseTextPath } from './text-path';
@@ -208,6 +214,12 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(reorderSlides)
     .register(toggleSkip)
     .register(setSlideSection)
+    .register(addEffectStyle)
+    .register(applyEffectStyle)
+    .register(updateEffectStyle)
+    .register(redefineEffectStyle)
+    .register(removeEffectStyle)
+    .register(detachEffectStyle)
     .register(scaleSelection)
     .register(toggleView)
     .register(setRulerUnit)
@@ -239,6 +251,7 @@ export { hasCopiedProperties } from './properties';
 export { hasCopiedImageAdjustments } from './image';
 export type {
   AddColorStyleArgs,
+  AddEffectStyleArgs,
   AddTextStyleArgs,
   ColorTarget,
   UpdateColorStyleArgs,

@@ -552,6 +552,36 @@ export async function exportHtml(editor: Editor): Promise<void> {
   }
 }
 
+/**
+ * 发到手机上看：和导出 HTML 是同一个网页文件（播放器和图片都在里面，不用联网）。
+ * 浏览器能分享文件时（Mac 上的 Chrome、Safari 能隔空投送，手机上的浏览器能发到别的 App）弹出系统的分享，
+ * 不能时下载下来，提示自己发到手机上。分享要用户刚点过（编译太久时浏览器会拒绝），被拒绝时也改成下载
+ */
+export async function sendToPhone(editor: Editor): Promise<void> {
+  const title = (state.name ?? t('file.untitled')).replace(/\.shiba$/i, '');
+  const compiled = await compilePresentation(editor, 'export', title);
+  if (compiled.data.slides.length === 0) {
+    toast(t('present.empty'), 'error');
+    return;
+  }
+  const bytes = new TextEncoder().encode(buildPresentationHtml(compiled.data));
+  const name = `${title}.html`;
+  const file = new File([toBuffer(bytes)], name, { type: 'text/html' });
+  const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+  if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
+    try {
+      await nav.share({ files: [file], title });
+      toast(t('file.sentToPhone'));
+      return;
+    } catch (error) {
+      if (isAbort(error)) return;
+      console.warn('[shiba] 分享不了，改成下载', error);
+    }
+  }
+  download(name, bytes, 'text/html');
+  toast(t('file.phoneDownloaded', { name }));
+}
+
 /** 导出全部画板时的顺序：先是幻灯片（按播放顺序），再是其余的画板 */
 function exportOrder(store: DocStore, skipHidden = false): NodeId[] {
   const ordered = slides(store)

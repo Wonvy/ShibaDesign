@@ -19,6 +19,7 @@ import {
   exportBySettings,
   exportOriginalImage,
   exportHtml,
+  sendToPhone,
   exportImage,
   exportPdf,
   hasHiddenSlides,
@@ -738,6 +739,18 @@ export function registerBuiltinMenus(): void {
     ];
   });
 
+  registerMenu('asset.effectStyle', (ctx) => {
+    const id = ctx.subject ?? '';
+    return [
+      cmd('style.effect.apply', { id }, { labelKey: 'menu.applyStyle' }),
+      cmd('style.effect.redefine', { id }, { labelKey: 'style.redefineEffect' }),
+      'separator',
+      renameAsset(id),
+      'separator',
+      cmd('style.effect.remove', { id }, { labelKey: 'style.delete' }),
+    ];
+  });
+
   registerMenu('asset.textStyle', (ctx) => {
     const id = ctx.subject ?? '';
     return [
@@ -784,6 +797,7 @@ export function registerBuiltinMenus(): void {
     { id: 'file.exportPng2x', labelKey: 'file.exportPng2x', run: (c) => void exportImage(c.editor, 'png', 2) },
     { id: 'file.exportJpeg', labelKey: 'file.exportJpeg', run: () => openFileDialog('jpeg') },
     { id: 'file.exportHtml', labelKey: 'file.exportHtml', run: (c) => void exportHtml(c.editor) },
+    { id: 'file.sendToPhone', labelKey: 'file.sendToPhone', run: (c) => void sendToPhone(c.editor) },
     { id: 'file.exportVideo', labelKey: 'file.exportVideo', run: () => openFileDialog('video') },
     'separator',
     { id: 'file.exportAll', labelKey: 'export.all', run: (c) => void exportBySettings(c.editor) },
