@@ -12,7 +12,8 @@
       "retry": "Retry",
       "updateReady": "A new version is available. Reload to use it (unsaved changes are kept in the local draft)",
       "reload": "Reload",
-      "dismiss": "Dismiss"
+      "dismiss": "Dismiss",
+      "draftBroken": "The last autosaved draft couldn't be read, so this is a new document. The old draft was kept as is in the browser's storage (draft/{{path}}); contact the developers to recover it"
     },
     "tool": {
       "select": "Select",
@@ -833,7 +834,39 @@
       "resizeMode": "On resize",
       "resizeScale": "Scale everything",
       "resizeConstraints": "Use constraints",
-      "resizeConstraintsHint": "When this instance is resized, its contents follow the constraints set in the main component (for example a button's background stretches while the label stays centered), and still update when the main component changes."
+      "resizeConstraintsHint": "When this instance is resized, its contents follow the constraints set in the main component (for example a button's background stretches while the label stays centered), and still update when the main component changes.",
+      "combineVariants": "Combine as variants",
+      "combineHint": "Put the selected main components into a variant set: they become versions of one component (primary / secondary, normal / disabled), and instances can switch between them",
+      "variantSet": "Variant set",
+      "variants_one": "{{count}} variant",
+      "variants": "{{count}} variants",
+      "variantOf": "Variant in “{{name}}”",
+      "variantProperties": "Variant properties",
+      "variantPropertyName": "Property {{n}}",
+      "variantDefaultValue": "Default",
+      "addVariant": "Add variant",
+      "addVariantProperty": "Add variant property",
+      "removeVariantProperty": "Remove variant property “{{name}}”",
+      "renameVariantProperty": "Variant property name",
+      "variantValues": "Values: {{values}}",
+      "variantValueHint": "This variant's value for “{{name}}”; picking this value on an instance switches it to this variant",
+      "props": "Component properties",
+      "propsEmpty": "No component properties yet. Select a layer in the main component to bind its visibility or text to a property, so instances can change it directly",
+      "propBoolean": "Boolean",
+      "propText": "Text",
+      "addBooleanProp": "Add boolean property",
+      "addTextProp": "Add text property",
+      "propName": "Property name",
+      "propDefault": "Shown by default",
+      "removeProp": "Remove component property “{{name}}”",
+      "newBooleanProp": "Show {{name}}",
+      "newTextProp": "{{name}}",
+      "bindVisible": "Visibility",
+      "bindText": "Text content",
+      "bindNone": "Not bound",
+      "bindNew": "New property…",
+      "bindHint": "Once bound to a component property, instances can show, hide or retype this layer through the property",
+      "propValueHint": "This instance's value for the property; editing the bound layer inside the instance changes it too"
     },
     "style": {
       "colors": "Color styles",
@@ -1361,7 +1394,9 @@
       "cornerHandles": "Corner radius handles",
       "modifierHints": "Modifier key hints while dragging",
       "applyEffectStyle": "Apply to selection",
-      "applyGridStyle": "Apply to the selected artboards and frames"
+      "applyGridStyle": "Apply to the selected artboards and frames",
+      "combineVariants": "Combine as variants",
+      "addVariant": "Add variant"
     },
     "guide": {
       "vertical": "Vertical guide",
@@ -1789,7 +1824,19 @@
       "remove_grid_style": "Delete grid style",
       "detach_grid_style": "Detach grid style",
       "alt_text": "Edit alt text",
-      "text_spacing": "Letter spacing and line height"
+      "text_spacing": "Letter spacing and line height",
+      "combine_variants": "Combine as variants",
+      "add_variant": "Add variant",
+      "variant_value": "Change variant value",
+      "rename_variant_property": "Rename variant property",
+      "add_variant_property": "Add variant property",
+      "remove_variant_property": "Remove variant property",
+      "switch_variant": "Switch variant",
+      "add_component_property": "Add component property",
+      "edit_component_property": "Edit component property",
+      "remove_component_property": "Remove component property",
+      "bind_component_property": "Bind component property",
+      "component_property_value": "Change component property"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

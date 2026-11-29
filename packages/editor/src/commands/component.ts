@@ -146,24 +146,36 @@ export const swapInstances: Command<NodeId> = {
   enabled: (editor, componentId) =>
     selectedInstances(editor).some((n) => canSwapInstance(editor.store, n.id, componentId)),
   run(editor, componentId) {
-    const { store } = editor;
-    const targets = selectedInstances(editor).filter((n) => canSwapInstance(store, n.id, componentId));
-    if (targets.length === 0) return;
-    // 换之前记下每个实例内容的左上角（实例自己的坐标）；新主组件的内容可能在它自己坐标里的别处，
-    // 换完把实例挪一下，让新内容的左上角落在原来的位置（和 Figma 一样，看起来是原地换掉）
-    const before = new Map(targets.map((n) => [n.id, editor.geometry.localBounds(n)]));
-    const after = editor.geometry.localBounds(store.require(componentId));
-    store.transact('swap instance', (tx) => {
-      for (const instance of targets) {
-        if (!swapInstance(tx, store, instance.id, componentId)) continue;
-        const old = before.get(instance.id)!;
-        const shift = translation(old.x - after.x, old.y - after.y);
-        tx.update(instance.id, { transform: multiply(instance.transform, shift) });
-      }
-    });
-    store.sealHistory();
+    const targets = selectedInstances(editor).filter((n) => canSwapInstance(editor.store, n.id, componentId));
+    swapEach(
+      editor,
+      targets.map((n) => [n, componentId]),
+      'swap instance',
+    );
   },
 };
+
+/**
+ * 把几个实例各自换成给定的主组件，一步撤销。换之前记下每个实例内容的左上角（实例自己的坐标）；新主组件的内容可能在
+ * 它自己坐标里的别处，换完把实例挪一下，让新内容的左上角落在原来的位置（和 Figma 一样，看起来是原地换掉）
+ */
+export function swapEach(editor: Editor, pairs: readonly (readonly [GroupNode, NodeId])[], label: string): void {
+  const { store } = editor;
+  const usable = pairs.filter(([n, id]) => canSwapInstance(store, n.id, id));
+  if (usable.length === 0) return;
+  const before = new Map(usable.map(([n]) => [n.id, editor.geometry.localBounds(n)]));
+  const after = new Map(usable.map(([, id]) => [id, editor.geometry.localBounds(store.require(id))]));
+  store.transact(label, (tx) => {
+    for (const [instance, componentId] of usable) {
+      if (!swapInstance(tx, store, instance.id, componentId)) continue;
+      const old = before.get(instance.id)!;
+      const box = after.get(componentId)!;
+      const shift = translation(old.x - box.x, old.y - box.y);
+      tx.update(instance.id, { transform: multiply(instance.transform, shift) });
+    }
+  });
+  store.sealHistory();
+}
 
 /** 能重置的：实例，或者实例里的东西 */
 function resettable(editor: Editor): SceneNode[] {

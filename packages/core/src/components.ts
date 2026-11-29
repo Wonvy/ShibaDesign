@@ -1,3 +1,4 @@
+import { boundValues, isComponentSet, propScope, variantsOf, type PropScope } from './component-props';
 import { DEFAULT_CONSTRAINTS, constrainAxis } from './constraints';
 import { multiply, scaling, translation } from './matrix';
 import { createId, type GroupNode, type Matrix, type NodeId, type SceneNode } from './model';
@@ -152,9 +153,15 @@ function copySubtree(store: DocStore, main: SceneNode, parentId: NodeId, parentL
 
 /**
  * 按主组件的节点更新一个副本：除了副本自己的字段和覆盖了的属性，其余照抄主组件。
- * 类型变了（比如主组件里的矩形轮廓化成了路径）就不保留覆盖。返回是否改了
+ * 类型变了（比如主组件里的矩形轮廓化成了路径）就不保留覆盖。绑定到组件属性的（bound，见 component-props.ts）
+ * 按实例的取值改：显示隐藏、文字（文字和主组件的不一样时，按字的位置记的区间样式、保真外观不能照搬，去掉）。返回是否改了
  */
-function syncCopy(tx: Transaction, copy: SceneNode, main: SceneNode): boolean {
+function syncCopy(
+  tx: Transaction,
+  copy: SceneNode,
+  main: SceneNode,
+  bound: { visible?: boolean; text?: string } | null = null,
+): boolean {
   const sameType = copy.type === main.type;
   const overridden = sameType ? expandOverrides(copy.overrides) : new Set<string>();
   const next: Record<string, unknown> = {};
@@ -173,13 +180,28 @@ function syncCopy(tx: Transaction, copy: SceneNode, main: SceneNode): boolean {
     if (own[key] !== undefined) next[key] = own[key];
     else delete next[key];
   }
+  if (bound?.visible !== undefined && !overridden.has('visible')) next.visible = bound.visible;
+  if (bound?.text !== undefined && !overridden.has('text') && bound.text !== next.text) {
+    next.text = bound.text;
+    delete next.spans;
+    delete next.appearance;
+  }
   if (sameValue(own, next)) return false;
   tx.replace(next as unknown as SceneNode);
   return true;
 }
 
-/** 让 copyParent 的子节点和 mainParent 的子节点一一对应。返回是否改了 */
-function syncChildren(tx: Transaction, store: DocStore, copyParentId: NodeId, mainParentId: NodeId): boolean {
+/**
+ * 让 copyParent 的子节点和 mainParent 的子节点一一对应。scopes 是一路上的实例的组件属性（外层在前），
+ * 绑定到属性的副本按它们改；碰到嵌套的实例再加一层。返回是否改了
+ */
+function syncChildren(
+  tx: Transaction,
+  store: DocStore,
+  copyParentId: NodeId,
+  mainParentId: NodeId,
+  scopes: readonly PropScope[] = [],
+): boolean {
   const copyParent = tx.get(copyParentId);
   if (!copyParent) return false;
   let changed = false;
@@ -197,18 +219,64 @@ function syncChildren(tx: Transaction, store: DocStore, copyParentId: NodeId, ma
     }
   }
   for (const main of mains) {
-    const copy = bySource.get(main.id);
+    let copy = bySource.get(main.id);
     if (!copy) {
-      for (const node of copySubtree(store, main, copyParentId, copyParent.lineageId)) tx.create(node);
+      const created = copySubtree(store, main, copyParentId, copyParent.lineageId);
+      for (const node of created) tx.create(node);
       changed = true;
-      continue;
+      // 新抄的副本也要按组件属性改（下面照常同步一遍）
+      if (scopes.length === 0 && !hasProps(tx, created)) continue;
+      copy = created[0]!;
     }
-    if (syncCopy(tx, copy, main)) changed = true;
-    // 嵌套的实例换过主组件：里面照换上的主组件同步
+    if (syncCopy(tx, copy, main, boundValues(main, scopes))) changed = true;
+    // 嵌套的实例换过主组件：里面照换上的主组件同步；它自己的组件属性加一层
     const swapped = swappedComponent(tx, copy.id);
-    if (syncChildren(tx, store, copy.id, swapped?.id ?? main.id)) changed = true;
+    if (syncChildren(tx, store, copy.id, swapped?.id ?? main.id, nestedScopes(tx, copy.id, scopes))) changed = true;
   }
   return changed;
+}
+
+/** 新抄的这些副本里有没有嵌套的、主组件有属性的实例 */
+function hasProps(tx: Transaction, created: readonly SceneNode[]): boolean {
+  return created.some((node) => isInstance(node) && propScope(tx, node, node.instanceOf) !== null);
+}
+
+/** copyId 是嵌套的实例时，在 scopes 后面加上它自己的组件属性 */
+function nestedScopes(tx: Transaction, copyId: NodeId, scopes: readonly PropScope[]): readonly PropScope[] {
+  const node = tx.get(copyId);
+  if (!isInstance(node)) return scopes;
+  const scope = propScope(tx, node, node.instanceOf);
+  return scope ? [...scopes, scope] : scopes;
+}
+
+/** 节点外面一路上的实例的组件属性（外层在前），不含它自己 */
+function scopesAbove(tx: Transaction, id: NodeId): PropScope[] {
+  const out: PropScope[] = [];
+  let node = tx.get(id);
+  node = node?.parent ? tx.get(node.parent) : undefined;
+  for (let guard = 0; node && guard < 10_000; guard++) {
+    if (isInstance(node)) {
+      const scope = propScope(tx, node, node.instanceOf);
+      if (scope) out.unshift(scope);
+      if (node.source === undefined) break;
+    }
+    node = node.parent ? tx.get(node.parent) : undefined;
+  }
+  return out;
+}
+
+/**
+ * 重新同步实例（最外层的或者嵌套的副本）里面的东西：组件属性的值改了、重置以后用
+ */
+function resyncInside(tx: Transaction, store: DocStore, id: NodeId): boolean {
+  const node = tx.get(id);
+  if (!isInstance(node)) return false;
+  if (node.source === undefined) {
+    const main = tx.get(node.instanceOf);
+    return isComponent(main) ? syncInstance(tx, store, node, main) : false;
+  }
+  const swapped = swappedComponent(tx, id);
+  return syncChildren(tx, store, id, swapped?.id ?? node.source, [...scopesAbove(tx, id), ...nestedScopes(tx, id, [])]);
 }
 
 /** 嵌套在实例里、换过主组件的实例（instanceOf 是覆盖）：换上的那个主组件；别的返回 null */
@@ -229,7 +297,8 @@ function syncInstance(tx: Transaction, store: DocStore, instance: GroupNode, mai
     tx.replace(next as unknown as SceneNode);
     changed = true;
   }
-  if (syncChildren(tx, store, instance.id, main.id)) changed = true;
+  const scope = propScope(tx, instance, main.id);
+  if (syncChildren(tx, store, instance.id, main.id, scope ? [scope] : [])) changed = true;
   // 按约束改大小的实例：副本照主组件抄完以后，再按约束摆进实例的框里
   if (instance.instanceBox && relayoutInstance(tx, store, instance.id)) changed = true;
   return changed;
@@ -425,14 +494,21 @@ export function instanceResizeModePatch(
 }
 
 /** 用户直接改了副本：哪些属性改得和主组件不一样了，记进 overrides；改回一样的去掉 */
-function updatedOverrides(before: SceneNode, after: SceneNode, main: SceneNode): readonly string[] | undefined {
+function updatedOverrides(
+  before: SceneNode,
+  after: SceneNode,
+  main: SceneNode,
+  skip: ReadonlySet<string> = new Set(),
+): readonly string[] | undefined {
   const set = new Set(after.overrides ?? []);
   const b = before as unknown as Record<string, unknown>;
   const a = after as unknown as Record<string, unknown>;
   const m = main as unknown as Record<string, unknown>;
   let changed = false;
   for (const key of new Set([...Object.keys(b), ...Object.keys(a)])) {
-    if (LOCAL_KEYS.has(key) || key === 'index' || key === 'type' || sameValue(b[key], a[key])) continue;
+    if (LOCAL_KEYS.has(key) || key === 'index' || key === 'type' || skip.has(key) || sameValue(b[key], a[key])) {
+      continue;
+    }
     if (sameValue(a[key], m[key])) changed = set.delete(key) || changed;
     else if (!set.has(key)) {
       set.add(key);
@@ -441,6 +517,45 @@ function updatedOverrides(before: SceneNode, after: SceneNode, main: SceneNode):
   }
   if (!changed) return after.overrides;
   return set.size > 0 ? [...set].sort() : undefined;
+}
+
+/**
+ * 在实例里直接改了绑定到组件属性的文字、显示隐藏：把新的值记成那个属性在实例上的值（往外找定义了这个属性的那一层实例；
+ * 那一层是嵌套的副本时 propValues 记成它的覆盖）。返回这次不用记覆盖的属性名
+ */
+function toPropValues(tx: Transaction, before: SceneNode, after: SceneNode, main: SceneNode): Set<string> {
+  const skip = new Set<string>();
+  const refs = main.propRefs;
+  if (!refs) return skip;
+  // 照属性现在的值本来就该是这样（重置、换变体时同步出来的）：不是用户改的属性值，也不算覆盖
+  const expected = boundValues(main, scopesAbove(tx, after.id));
+  const textGroup = ['text', 'spans', 'paragraphs', 'appearance'];
+  const changes: [string, string, boolean | string][] = [];
+  if (refs.visible && before.visible !== after.visible) {
+    if (after.visible === (expected?.visible ?? main.visible)) skip.add('visible');
+    else changes.push(['visible', refs.visible, after.visible]);
+  }
+  if (refs.text && before.type === 'text' && after.type === 'text' && before.text !== after.text) {
+    if (after.text === (expected?.text ?? (main.type === 'text' ? main.text : undefined))) {
+      for (const k of textGroup) skip.add(k);
+    } else changes.push(['text', refs.text, after.text]);
+  }
+  for (const [key, propId, value] of changes) {
+    let up = after.parent ? tx.get(after.parent) : undefined;
+    for (let guard = 0; up && guard < 10_000; guard++) {
+      if (isInstance(up) && propScope(tx, up, up.instanceOf)?.defs.get(propId)) break;
+      up = up.parent ? tx.get(up.parent) : undefined;
+    }
+    if (!isInstance(up)) continue;
+    tx.update(up.id, { propValues: { ...up.propValues, [propId]: value } });
+    if (up.source !== undefined && !up.overrides?.includes('propValues')) {
+      setOverrides(tx, tx.get(up.id)!, [...(up.overrides ?? []), 'propValues'].sort());
+    }
+    skip.add(key);
+    // 文字跟着属性走：打字时一起变的区间样式、段落、保真外观也不算覆盖
+    if (key === 'text') for (const k of textGroup) skip.add(k);
+  }
+  return skip;
 }
 
 function setOverrides(tx: Transaction, node: SceneNode, overrides: readonly string[] | undefined): void {
@@ -452,13 +567,14 @@ function setOverrides(tx: Transaction, node: SceneNode, overrides: readonly stri
 
 /** 整理器：见文件开头的说明 */
 export function syncComponents(tx: Transaction, store: DocStore, userPatches: readonly Patch[]): void {
-  // 用户直接改了实例里的副本：记下覆盖
+  // 用户直接改了实例里的副本：记下覆盖。改的是绑定到组件属性的文字、显示隐藏时，改的是那个属性的值，不记覆盖
   for (const patch of userPatches) {
     const after = tx.get(patch.id);
     if (!after?.source || !patch.before || patch.before.source !== after.source) continue;
     const main = tx.get(after.source);
     if (!main) continue;
-    const overrides = updatedOverrides(patch.before, after, main);
+    const skip = toPropValues(tx, patch.before, after, main);
+    const overrides = updatedOverrides(patch.before, after, main, skip);
     if (overrides !== after.overrides) setOverrides(tx, after, overrides);
   }
 
@@ -472,12 +588,24 @@ export function syncComponents(tx: Transaction, store: DocStore, userPatches: re
   };
   const retarget: GroupNode[] = [];
   const relayout: NodeId[] = [];
+  const reprops: NodeId[] = [];
   for (const patch of [...tx.patches.values()]) {
     if (patch.before === patch.after) continue;
     const start = patch.after ? patch.id : (patch.before?.parent ?? null);
     const main = componentOf(tx, start);
     if (main) enqueue(main.id);
     const after = patch.after;
+    // 实例的组件属性的值改了：里面照着改
+    if (isInstance(after) && patch.before?.type === 'group' && !sameValue(patch.before.propValues, after.propValues)) {
+      reprops.push(after.id);
+    }
+    // 变体集的组件属性改了：集里的每个变体都算改了
+    if (
+      isComponentSet(after) &&
+      !sameValue(patch.before?.type === 'frame' ? patch.before.componentProps : undefined, after.componentProps)
+    ) {
+      for (const variant of variantsOf(store, after.id)) enqueue(variant.id);
+    }
     if (isInstance(after) && after.source === undefined && patch.before && !sameRef(patch.before, after)) {
       retarget.push(after);
     }
@@ -492,6 +620,10 @@ export function syncComponents(tx: Transaction, store: DocStore, userPatches: re
     }
   }
   for (const id of relayout) relayoutInstance(tx, store, id);
+  for (const id of reprops) {
+    // 实例本身在另一个主组件里：那个主组件也就变了（上面已经算进去了）
+    resyncInside(tx, store, id);
+  }
   if (dirty.length === 0 && retarget.length === 0) return;
 
   // 每个主组件的最外层实例：存储里有随改随更新的索引（store.instanceIds），不用每次扫一遍所有节点。
@@ -520,7 +652,7 @@ export function syncComponents(tx: Transaction, store: DocStore, userPatches: re
       if (!isInstance(instance) || instance.instanceOf !== main.id) continue;
       // 嵌套在别的实例里、换成了这个主组件的：直接照它同步里面
       if (instance.source !== undefined) {
-        if (swappedComponent(tx, id)?.id === main.id && syncChildren(tx, store, id, main.id)) afterSync(id);
+        if (swappedComponent(tx, id)?.id === main.id && resyncInside(tx, store, id)) afterSync(id);
         continue;
       }
       // 主组件里放着自己的实例（按规则不会有）：跳过，免得越长越大
@@ -556,6 +688,9 @@ export function instanceNodes(store: DocStore, componentId: NodeId, place: Insta
   delete root.name;
   delete root.source;
   delete root.overrides;
+  delete root.variant;
+  delete root.componentProps;
+  delete root.propValues;
   Object.assign(root, {
     id: createId(),
     lineageId: createId(),
@@ -610,6 +745,7 @@ export function detachInstance(tx: Transaction, store: DocStore, id: NodeId): vo
   };
   const rootNext = plain(root);
   delete rootNext.instanceOf;
+  delete rootNext.propValues;
   writes.set(root.id, rootNext);
 
   /** 在 nearest 这个嵌套实例里面（nearest 为 null 表示直接在被分离的实例里） */
@@ -738,6 +874,13 @@ export function resetOverrides(tx: Transaction, store: DocStore, id: NodeId): vo
   for (const item of [node, ...descendants(store, id)]) {
     if (item.overrides) setOverrides(tx, item, undefined);
   }
+  // 组件属性的值也回到默认（最外层实例；嵌套的副本照主组件里的抄回来）
+  const reset = tx.get(id)!;
+  if (isInstance(reset) && reset.source === undefined && reset.propValues) {
+    const next = { ...reset } as Record<string, unknown>;
+    delete next.propValues;
+    tx.replace(next as unknown as SceneNode);
+  }
   const current = tx.get(id)!;
   if (isInstance(current) && current.source === undefined) {
     const main = tx.get(current.instanceOf);
@@ -747,8 +890,10 @@ export function resetOverrides(tx: Transaction, store: DocStore, id: NodeId): vo
   if (current.source === undefined) return;
   const main = tx.get(current.source);
   if (!main) return;
-  syncCopy(tx, current, main);
-  syncChildren(tx, store, current.id, main.id);
+  const scopes = scopesAbove(tx, current.id);
+  syncCopy(tx, current, main, boundValues(main, scopes));
+  if (isInstance(current)) resyncInside(tx, store, current.id);
+  else syncChildren(tx, store, current.id, main.id, scopes);
 }
 
 // ───────────── 规则 ─────────────

@@ -12,7 +12,8 @@
       "retry": "重试",
       "updateReady": "有新版本了，刷新后使用（没保存的改动在本地草稿里，刷新后还在）",
       "reload": "刷新",
-      "dismiss": "关闭"
+      "dismiss": "关闭",
+      "draftBroken": "上次自动保存的草稿读不出来，这次从新文档开始。原来的草稿已经原样另存在浏览器的存储里（draft/{{path}}），请联系开发者帮忙找回"
     },
     "tool": {
       "select": "选择",
@@ -831,7 +832,38 @@
       "resizeMode": "改大小时",
       "resizeScale": "整体缩放",
       "resizeConstraints": "按约束",
-      "resizeConstraintsHint": "改实例的大小时，里面的东西按主组件里设的约束跟着变（比如按钮的底板左右拉伸、文字居中不变），主组件改了照样跟着变。"
+      "resizeConstraintsHint": "改实例的大小时，里面的东西按主组件里设的约束跟着变（比如按钮的底板左右拉伸、文字居中不变），主组件改了照样跟着变。",
+      "combineVariants": "合并为变体",
+      "combineHint": "把选中的几个主组件放进一个变体集：它们是同一个组件的几种样子（主要 / 次要、正常 / 禁用），实例可以在它们之间换",
+      "variantSet": "变体集",
+      "variants": "{{count}} 个变体",
+      "variantOf": "变体，在「{{name}}」里",
+      "variantProperties": "变体属性",
+      "variantPropertyName": "属性 {{n}}",
+      "variantDefaultValue": "默认",
+      "addVariant": "添加变体",
+      "addVariantProperty": "添加变体属性",
+      "removeVariantProperty": "删除变体属性「{{name}}」",
+      "renameVariantProperty": "变体属性的名字",
+      "variantValues": "取值：{{values}}",
+      "variantValueHint": "这个变体在「{{name}}」上的值；实例里选这个值就换成它",
+      "props": "组件属性",
+      "propsEmpty": "还没有组件属性。选中主组件里的图层，可以把它的显示隐藏、文字绑到属性上，实例里就能直接改",
+      "propBoolean": "布尔",
+      "propText": "文字",
+      "addBooleanProp": "添加布尔属性",
+      "addTextProp": "添加文字属性",
+      "propName": "属性名",
+      "propDefault": "默认显示",
+      "removeProp": "删除组件属性「{{name}}」",
+      "newBooleanProp": "显示{{name}}",
+      "newTextProp": "{{name}}",
+      "bindVisible": "显示隐藏",
+      "bindText": "文字内容",
+      "bindNone": "不绑定",
+      "bindNew": "新建属性…",
+      "bindHint": "绑到组件属性以后，实例里改这个属性就能显示、隐藏它或者换它的文字",
+      "propValueHint": "实例里这个属性的值；在实例里直接改绑定的图层也会改它"
     },
     "style": {
       "colors": "颜色样式",
@@ -1355,7 +1387,9 @@
       "cornerHandles": "圆角控件",
       "modifierHints": "拖动时的按键提示",
       "applyEffectStyle": "套用到选中的对象",
-      "applyGridStyle": "套用到选中的画板、画框"
+      "applyGridStyle": "套用到选中的画板、画框",
+      "combineVariants": "合并为变体",
+      "addVariant": "添加变体"
     },
     "guide": {
       "vertical": "竖辅助线",
@@ -1781,7 +1815,19 @@
       "remove_grid_style": "删除网格样式",
       "detach_grid_style": "断开网格样式",
       "alt_text": "改替代文字",
-      "text_spacing": "改字距和行高"
+      "text_spacing": "改字距和行高",
+      "combine_variants": "合并为变体",
+      "add_variant": "添加变体",
+      "variant_value": "改变体的值",
+      "rename_variant_property": "改变体属性的名字",
+      "add_variant_property": "添加变体属性",
+      "remove_variant_property": "删除变体属性",
+      "switch_variant": "换变体",
+      "add_component_property": "添加组件属性",
+      "edit_component_property": "改组件属性",
+      "remove_component_property": "删除组件属性",
+      "bind_component_property": "绑定组件属性",
+      "component_property_value": "改组件属性的值"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

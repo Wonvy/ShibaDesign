@@ -30,6 +30,20 @@ import {
   setInstanceResizeMode,
 } from './component';
 import { addSlideFromMaster, makeMaster } from './master';
+import {
+  addComponentProp,
+  addVariant,
+  addVariantProperty,
+  bindComponentProp,
+  combineVariants,
+  removeComponentProp,
+  removeVariantProperty,
+  renameVariantProperty,
+  setComponentPropValue,
+  setInstanceVariant,
+  setVariantValue,
+  updateComponentProp,
+} from './variants';
 import { importLibraryCommand } from './library';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
 import { insertIcon } from './icon';
@@ -191,6 +205,18 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(resetInstances)
     .register(swapInstances)
     .register(setInstanceResizeMode)
+    .register(combineVariants)
+    .register(addVariant)
+    .register(setVariantValue)
+    .register(renameVariantProperty)
+    .register(addVariantProperty)
+    .register(removeVariantProperty)
+    .register(setInstanceVariant)
+    .register(addComponentProp)
+    .register(updateComponentProp)
+    .register(removeComponentProp)
+    .register(bindComponentProp)
+    .register(setComponentPropValue)
     .register(makeMaster)
     .register(addSlideFromMaster)
     .register(importLibraryCommand)

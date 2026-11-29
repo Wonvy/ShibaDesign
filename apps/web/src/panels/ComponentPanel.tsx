@@ -7,6 +7,8 @@ import {
   descendants,
   instancesOf,
   isComponent,
+  isComponentSet,
+  propOwnerOf,
   isInstance,
   isInstanceCopy,
   outerInstanceOf,
@@ -14,13 +16,24 @@ import {
 } from '@shiba/core';
 import { mainOf, type Editor } from '@shiba/editor';
 import { displayName } from '../names';
+import {
+  CombineVariants,
+  InstanceProps,
+  InstanceVariants,
+  LayerBindings,
+  PropDefinitions,
+  VariantSetInfo,
+  VariantValues,
+  layerInMain,
+} from './ComponentProps';
 import type { PanelProps } from './registry';
 
 /** 组件面板对这个选区有没有话说 */
 export function showComponentPanel(editor: Editor, nodes: readonly SceneNode[]): boolean {
   return (
     editor.commands.canRun('component.create') ||
-    nodes.some((n) => isComponent(n) || isInstance(n) || isInstanceCopy(n))
+    nodes.some((n) => isComponent(n) || isInstance(n) || isInstanceCopy(n) || isComponentSet(n)) ||
+    (nodes.length === 1 && layerInMain(editor, nodes[0]!) !== null)
   );
 }
 
@@ -76,8 +89,18 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
   const { store } = editor;
   const only = nodes.length === 1 ? nodes[0]! : null;
 
+  if (only && isComponentSet(only)) {
+    return (
+      <div className="component-info">
+        <VariantSetInfo editor={editor} set={only} />
+        <PropDefinitions editor={editor} owner={only} />
+      </div>
+    );
+  }
+
   if (only && isComponent(only)) {
     const count = instancesOf(store, only.id).length;
+    const owner = propOwnerOf(store, only.id);
     return (
       <div className="component-info">
         <p className="component-kind">
@@ -90,6 +113,8 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
             {t('component.place')}
           </ActionButton>
         </div>
+        {only.variant && <VariantValues editor={editor} main={only} />}
+        {owner && <PropDefinitions editor={editor} owner={owner} />}
       </div>
     );
   }
@@ -104,7 +129,9 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
           {main ? t('component.instanceOf', { name: displayName(main, t) }) : t('component.missing')}
         </p>
         {changed > 0 && <p className="menu-hint">{t('component.overrides', { count: changed })}</p>}
+        <InstanceVariants editor={editor} instance={only} />
         <SwapSelect editor={editor} instance={only} />
+        <InstanceProps editor={editor} instance={only} />
         <div className="prop-row">
           <span className="prop-label">{t('component.resizeMode')}</span>
           <div className="prop-controls">
@@ -149,7 +176,9 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
         <p className="menu-hint">{t('component.copyHint', { name: outer ? displayName(outer, t, store) : '' })}</p>
         {changed > 0 && <p className="menu-hint">{t('component.overrides', { count: changed })}</p>}
         {/* 嵌套在实例里的实例也能换主组件 */}
+        {isInstance(only) && <InstanceVariants editor={editor} instance={only} />}
         {isInstance(only) && <SwapSelect editor={editor} instance={only} />}
+        {isInstance(only) && <InstanceProps editor={editor} instance={only} />}
         <div className="action-row">
           <ActionButton disabled={!source} onClick={() => source && editor.reveal(source.id)}>
             <Crosshair size={13} />
@@ -164,15 +193,27 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
     );
   }
 
+  // 主组件里的图层：可以绑到组件属性上
+  if (only && layerInMain(editor, only)) {
+    return (
+      <div className="component-info">
+        <LayerBindings editor={editor} layer={only} />
+      </div>
+    );
+  }
+
   return (
-    <div className="action-row">
-      <ActionButton
-        disabled={!editor.commands.canRun('component.create')}
-        onClick={() => editor.commands.run('component.create')}
-      >
-        <Component size={13} />
-        {t('component.create')}
-      </ActionButton>
-    </div>
+    <>
+      <CombineVariants editor={editor} nodes={nodes} />
+      <div className="action-row">
+        <ActionButton
+          disabled={!editor.commands.canRun('component.create')}
+          onClick={() => editor.commands.run('component.create')}
+        >
+          <Component size={13} />
+          {t('component.create')}
+        </ActionButton>
+      </div>
+    </>
   );
 }

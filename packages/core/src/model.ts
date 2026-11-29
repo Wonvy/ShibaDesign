@@ -340,6 +340,32 @@ export interface BaseNode {
    * 导出 SVG 时是这个元素的 aria-label。省略表示没写
    */
   alt?: string;
+  /**
+   * 主组件里的对象绑定到组件属性（见 component-props.ts）：visible 是布尔属性的 id，实例里它显示不显示跟着属性的值；
+   * text 是文字属性的 id，实例里文本的内容跟着属性的值。省略表示没绑定
+   */
+  propRefs?: PropRefs;
+}
+
+/** 绑定到组件属性：哪一项跟着哪个属性（属性的 id） */
+export interface PropRefs {
+  visible?: string;
+  text?: string;
+}
+
+export const COMPONENT_PROP_TYPES = ['boolean', 'text'] as const;
+export type ComponentPropType = (typeof COMPONENT_PROP_TYPES)[number];
+
+/**
+ * 组件属性（Figma 的 component properties）：布尔属性控制绑定的图层显示不显示，文字属性控制绑定的文本的内容。
+ * 定义在主组件上（在变体集里时定义在变体集上，几个变体共用），实例在 GroupNode.propValues 里记自己的值
+ */
+export interface ComponentProp {
+  id: string;
+  name: string;
+  type: ComponentPropType;
+  /** 布尔属性的默认值：主组件里绑定的图层就按它显示。文字属性的默认值是主组件里那段文本自己的内容 */
+  default?: boolean;
 }
 
 /** 占位提示最长几个字 */
@@ -465,6 +491,13 @@ export interface FrameNode extends BaseNode, ShapeStyle {
    * 演示和导出的网页里起作用（画框要是幻灯片的直接子对象、没有转过角度）。省略表示不滚动
    */
   scroll?: FrameScroll;
+  /**
+   * 变体集：里面的主组件是同一个组件的几种变体（GroupNode.variant），放在一起管理。
+   * 只在编辑时的画布上画虚线框，导出、演示时就是一个普通的空画框。省略表示不是
+   */
+  componentSet?: boolean;
+  /** 变体集共用的组件属性。省略表示没有 */
+  componentProps?: readonly ComponentProp[];
 }
 
 export const FRAME_SCROLLS = ['vertical', 'horizontal', 'both'] as const;
@@ -708,6 +741,15 @@ export interface GroupNode extends BaseNode {
    * （按钮的底板拉宽、文字不变），主组件内容外框的左上角对齐。省略表示改大小时整体缩放。见 components.ts
    */
   instanceBox?: readonly [number, number];
+  /**
+   * 变体：主组件在变体集（FrameNode.componentSet）里时，它在各个变体属性上的取值（属性名 → 值，
+   * 比如 { 类型: '主要', 状态: '禁用' }）。实例可以按这些属性换成同一个集里的别的变体。省略表示不是变体
+   */
+  variant?: Readonly<Record<string, string>>;
+  /** 主组件的组件属性（不在变体集里时；在变体集里时定义在集上）。省略表示没有 */
+  componentProps?: readonly ComponentProp[];
+  /** 实例的组件属性取值（属性 id → 布尔或文字）。没写的用默认值 */
+  propValues?: Readonly<Record<string, boolean | string>>;
 }
 
 /** 节点类型表。其他模块可以通过声明合并扩展它 */

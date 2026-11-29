@@ -106,6 +106,9 @@ function wantedAssets(document: DocumentData): Set<string> {
   return wanted;
 }
 
+/** 上次的草稿读不出来、另存了一份时，存在哪（OPFS 里 draft/ 下面的路径）；界面据此提示一下 */
+export let brokenDraft: string | null = null;
+
 /** 读出上次的草稿。没有草稿、草稿损坏或浏览器不让用存储时返回 null */
 export async function loadDraft(): Promise<Draft | null> {
   const files = await opfsDraftFiles();
@@ -131,6 +134,12 @@ export async function loadDraft(): Promise<Draft | null> {
       }
     } catch (error) {
       console.warn('[shiba] 读取本地草稿失败，看看以前存在 IndexedDB 里的', error);
+      // 自动保存马上会用新文档盖掉它：先原样另存一份，免得上次的东西就这么没了
+      try {
+        brokenDraft = await journal.backup(new Date().toISOString());
+      } catch (backupError) {
+        console.warn('[shiba] 另存读不出来的草稿也失败了', backupError);
+      }
     }
     const old = await loadFromIndexedDB();
     migrateFromIndexedDB = old !== null;

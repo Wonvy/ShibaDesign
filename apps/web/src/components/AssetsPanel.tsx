@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
   colorStyles,
+  componentSetOf,
   components,
+  variantsOf,
   effectStyles,
   gradientCss,
   gradientStyles,
@@ -16,6 +18,7 @@ import {
   type ColorStyleDef,
   type Effect,
   type GroupNode,
+  type SceneNode,
   type TextStyleDef,
 } from '@shiba/core';
 import { libraryNames, selectionColor, type Editor } from '@shiba/editor';
@@ -138,8 +141,21 @@ export function AssetsPanel(): ReactNode {
   const version = useEditorState((s) => s.docVersion);
   const selected = useSelectedNodes();
   const { store } = editor;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const mains = useMemo<GroupNode[]>(() => components(store), [store, version]);
+  // 变体集只列一行（名字是集的名字，放的是第一个变体）
+  const mains = useMemo(() => {
+    const out: { main: GroupNode; set: SceneNode | null; count: number }[] = [];
+    const seen = new Set<string>();
+    for (const main of components(store)) {
+      const set = componentSetOf(store, main);
+      if (!set) out.push({ main, set: null, count: 0 });
+      else if (!seen.has(set.id)) {
+        seen.add(set.id);
+        out.push({ main, set, count: variantsOf(store, set.id).length });
+      }
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, version]);
   const colors = colorStyles(store);
   const texts = textStyles(store);
   const fx = effectStyles(store);
@@ -155,7 +171,7 @@ export function AssetsPanel(): ReactNode {
   const hasSelection = selected.length > 0;
   const hasText = selected.some((n) => n.type === 'text');
 
-  const rename = (node: GroupNode, name: string): void => {
+  const rename = (node: SceneNode, name: string): void => {
     store.transact('rename', (tx) => tx.update(node.id, { name }));
     store.sealHistory();
   };
@@ -203,11 +219,12 @@ export function AssetsPanel(): ReactNode {
           </button>
         </h3>
         {mains.length === 0 && <p className="empty-note">{t('component.empty')}</p>}
-        {mains.map((main) => {
-          const name = displayName(main, t);
+        {mains.map(({ main, set, count }) => {
+          const named = set ?? main;
+          const name = displayName(named, t);
           return (
             <div
-              key={main.id}
+              key={named.id}
               className="layer-row asset-row is-component"
               onContextMenu={(event) => openPanelMenu(event, editor, 'asset.component', main.id)}
               draggable
@@ -219,18 +236,20 @@ export function AssetsPanel(): ReactNode {
             >
               <ComponentThumb id={main.id} />
               <EditableName
-                id={main.id}
+                id={named.id}
                 value={name}
-                title={t('component.placeHint')}
+                title={
+                  set ? `${t('component.variants', { count })} · ${t('component.placeHint')}` : t('component.placeHint')
+                }
                 onClick={() => editor.commands.run('component.place', { componentId: main.id })}
-                onRename={(value) => rename(main, value)}
+                onRename={(value) => rename(named, value)}
               />
               <button
                 type="button"
                 className="layer-eye"
                 title={t('component.goToMain')}
                 aria-label={`${t('component.goToMain')}: ${name}`}
-                onClick={() => editor.reveal(main.id)}
+                onClick={() => editor.reveal(named.id)}
               >
                 <Crosshair size={14} />
               </button>

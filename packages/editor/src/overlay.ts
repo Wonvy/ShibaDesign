@@ -4,6 +4,7 @@ import {
   components,
   hasShapeStyle,
   isComponent,
+  isComponentSet,
   isInstance,
   maskParts,
   multiply,
@@ -325,20 +326,37 @@ export class Overlay {
    * 主组件的名字：画在左上角上面，前面一个菱形，用组件色（Figma 的做法），看得出哪些是主组件。
    * 只在画布视图、主组件在屏幕上够宽时画；文字不点（点主组件本身就能选中）
    */
-  private mainCache: { version: number; ids: NodeId[] } | null = null;
+  private mainCache: { version: number; ids: NodeId[]; sets: NodeId[] } | null = null;
 
   private drawComponentLabels(): void {
     const { ctx, editor } = this;
     if (editor.viewMode !== 'canvas') return;
     // 找主组件要把整棵树走一遍：按文档版本缓存，拖动、平移画布时不用每帧都找
     if (this.mainCache?.version !== editor.store.version) {
-      this.mainCache = { version: editor.store.version, ids: components(editor.store).map((n) => n.id) };
+      this.mainCache = {
+        version: editor.store.version,
+        ids: components(editor.store).map((n) => n.id),
+        sets: [...editor.store.all()].filter(isComponentSet).map((n) => n.id),
+      };
     }
     const color = componentColor(editor);
     ctx.save();
     ctx.font = LABEL_FONT;
     ctx.textBaseline = 'bottom';
     ctx.fillStyle = color;
+    // 变体集：虚线框（只在编辑时的画布上画，导出时就是一个空的画框）和它的名字
+    for (const id of this.mainCache.sets) {
+      const set = editor.store.get(id);
+      if (!set?.visible) continue;
+      const rect = this.toScreen(editor.geometry.worldBounds(set));
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(Math.round(rect.x) + 0.5, Math.round(rect.y) + 0.5, Math.round(rect.w), Math.round(rect.h));
+      ctx.restore();
+      if (rect.w >= 24) ctx.fillText(editor.labelOf(set), rect.x, rect.y - 5);
+    }
     for (const id of this.mainCache.ids) {
       const main = editor.store.get(id);
       if (!main) continue;
@@ -365,7 +383,9 @@ export class Overlay {
       ctx.beginPath();
       ctx.rect(rect.x + 11, y - LABEL_HEIGHT, Math.max(0, rect.w - 11), LABEL_HEIGHT + 2);
       ctx.clip();
-      ctx.fillText(editor.labelOf(main), rect.x + 11, y);
+      // 变体写它在各个属性上的值（"次要, 禁用"），一眼看出是哪个
+      const values = main.type === 'group' && main.variant ? Object.values(main.variant).join(', ') : '';
+      ctx.fillText(values || editor.labelOf(main), rect.x + 11, y);
       ctx.restore();
     }
     ctx.restore();

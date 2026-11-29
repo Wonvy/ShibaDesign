@@ -179,3 +179,111 @@ describe('OPFS 里的草稿：底稿加改动日志', () => {
     expect(await files.list('assets')).toEqual([]);
   });
 });
+
+describe('草稿的补充', () => {
+  /** 固定种子的伪随机数，每次跑的一样 */
+  function random(seed: number): () => number {
+    let s = seed;
+    return () => {
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      return s / 0x7fffffff;
+    };
+  }
+
+  it('随机地加、删、改、撤销、重做，按修改通知存：每次读回来都能通过校验，节点和现在的一样', async () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const rand = random(seed);
+      const store = DocStore.create();
+      const files = new MemoryFiles();
+      const journal = new DraftJournal(files);
+      const dirty = new Set<NodeId>();
+      store.subscribe((event) => event.patches.forEach((p) => dirty.add(p.id)));
+      await journal.save(store);
+      for (let step = 0; step < 120; step++) {
+        const r = rand();
+        const all = [...store.all()].filter((n) => n.id !== store.root.id);
+        if (r < 0.3 || all.length === 0) {
+          // 加一个画板（或者往已有的画板、编组里加一个编组），里面三个矩形
+          const host = all.find((n) => (n.type === 'artboard' || n.type === 'group') && rand() < 0.3) ?? store.root;
+          store.transact('add', (tx) => {
+            const container = tx.create(
+              host.type === 'page'
+                ? createNode('artboard', {
+                    parent: host.id,
+                    index: store.indexOnTop(host.id),
+                    seq: 1,
+                    size: [100, 100],
+                    fill: solid(rgba(1, 1, 1)),
+                    deck: null,
+                  })
+                : createNode('group', { parent: host.id, index: store.indexOnTop(host.id), seq: 1 }),
+            );
+            for (let i = 0; i < 3; i++) {
+              tx.create(
+                createNode('rect', {
+                  parent: container.id,
+                  index: `a${i}`,
+                  seq: i,
+                  size: [10, 10],
+                  cornerRadius: 0,
+                  fill: solid(rgba(1, 0, 0)),
+                  stroke: null,
+                }),
+              );
+            }
+          });
+        } else if (r < 0.45) {
+          // 删掉一个对象连同里面的
+          const victim = all[Math.floor(rand() * all.length)]!;
+          store.transact('delete', (tx) => {
+            const remove = (id: NodeId): void => {
+              store.children(id).forEach((c) => remove(c.id));
+              tx.remove(id);
+            };
+            remove(victim.id);
+          });
+        } else if (r < 0.65) {
+          const node = all[Math.floor(rand() * all.length)]!;
+          store.transact(
+            'opacity',
+            (tx) => tx.update(node.id, { opacity: rand() }),
+            rand() < 0.5 ? { mergeKey: 'm' } : {},
+          );
+        } else if (r < 0.85) store.undo();
+        else store.redo();
+        if (rand() < 0.4) {
+          store.sealHistory();
+          const ids = [...dirty];
+          dirty.clear();
+          await journal.save(store, ids);
+          const loaded = await new DraftJournal(files).load();
+          expect(() => validateDocument(loaded)).not.toThrow();
+          expect(Object.keys((loaded as { nodes: object }).nodes).sort()).toEqual(
+            Object.keys(store.toJSON().nodes).sort(),
+          );
+        }
+      }
+    }
+  });
+
+  it('读不出来的草稿另存一份（底稿和日志原样），最多留三份', async () => {
+    const files = new MemoryFiles();
+    const journal = new DraftJournal(files);
+    expect(await journal.backup('2026-11-29T10:00:00.000Z')).toBeNull();
+    files.data.set('document.json', '{"generation":1,"document":{坏了');
+    files.data.set('log.jsonl', '{"g":1}\n');
+    await expect(new DraftJournal(files).load()).rejects.toThrow();
+    const path = await journal.backup('2026-11-29T10:00:00.000Z');
+    expect(path).toBe('broken/2026-11-29T10-00-00-000Z-document.json');
+    expect(await files.readText(path!)).toBe('{"generation":1,"document":{坏了');
+    expect(await files.readText('broken/2026-11-29T10-00-00-000Z-log.jsonl')).toBe('{"g":1}\n');
+    for (const minute of ['01', '02', '03']) await journal.backup(`2026-11-29T10:${minute}:00.000Z`);
+    const kept = (await files.list('broken')).filter((name) => name.endsWith('-document.json')).sort();
+    expect(kept).toEqual([
+      '2026-11-29T10-01-00-000Z-document.json',
+      '2026-11-29T10-02-00-000Z-document.json',
+      '2026-11-29T10-03-00-000Z-document.json',
+    ]);
+    expect(await files.readText('broken/2026-11-29T10-00-00-000Z-log.jsonl')).toBeNull();
+  });
+});

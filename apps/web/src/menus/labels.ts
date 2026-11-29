@@ -58,6 +58,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'arrange.order|"backward"': 'order.backward',
   'arrange.order|"back"': 'order.back',
   'component.swap': 'component.swap',
+  'component.addVariant': 'menu.addVariant',
   'anchor.corner': 'anchor.corner',
   'anchor.smooth': 'anchor.smooth',
   'anchor.radius': 'anchor.setRadius',

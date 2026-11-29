@@ -33,6 +33,10 @@ export interface DraftFiles {
 const BASE = 'document.json';
 const LOG = 'log.jsonl';
 const ASSETS = 'assets';
+/** 读不出来的草稿另存在这里 */
+const BROKEN = 'broken';
+/** 最多留几份读不出来的草稿 */
+const BROKEN_KEEP = 3;
 /** 日志超过这么多字节、并且比底稿还大时重写底稿 */
 const COMPACT_MIN_BYTES = 256 * 1024;
 /** 日志超过这么多行时重写底稿（读的时候一行一行套，太多了启动慢） */
@@ -174,6 +178,27 @@ export class DraftJournal {
     this.logBytes = 0;
     this.logLines = 0;
     return 'compact';
+  }
+
+  /**
+   * 草稿读不出来（文件坏了、校验不过）时，在改写它之前另存一份：底稿和日志原样拷到 broken/<stamp>-document.json、
+   * broken/<stamp>-log.jsonl，最多留 BROKEN_KEEP 份（旧的删掉）。没有底稿时什么都不做。返回存下的底稿的路径
+   */
+  async backup(stamp: string): Promise<string | null> {
+    const base = await this.files.readText(BASE);
+    if (base === null) return null;
+    const safe = stamp.replace(/[^0-9A-Za-z-]/g, '-');
+    const path = `${BROKEN}/${safe}-document.json`;
+    await this.files.write(path, base);
+    const log = await this.files.readText(LOG);
+    if (log) await this.files.write(`${BROKEN}/${safe}-log.jsonl`, log);
+    const kept = (await this.files.list(BROKEN)).filter((name) => name.endsWith('-document.json')).sort();
+    for (const name of kept.slice(0, Math.max(0, kept.length - BROKEN_KEEP))) {
+      const prefix = name.slice(0, -'-document.json'.length);
+      await this.files.remove(`${BROKEN}/${name}`);
+      await this.files.remove(`${BROKEN}/${prefix}-log.jsonl`);
+    }
+    return path;
   }
 
   /** 存着的资源 id（信息文件写好了的） */

@@ -27,6 +27,7 @@ export * from './image-presets';
 export * from './image-adjust';
 export * from './motion';
 export * from './styles';
+export * from './component-props';
 export * from './components';
 export * from './layouts';
 export * from './corners';

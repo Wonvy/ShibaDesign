@@ -9,6 +9,7 @@ import { CURVE_CHANNELS, MAX_CURVE_POINTS } from './curves';
 import { MAX_GRADIENT_STOPS } from './gradient';
 import {
   BLEND_MODES,
+  COMPONENT_PROP_TYPES,
   DOCUMENT_VERSION,
   EXTRA_BLEND_MODES,
   FRAME_SCROLLS,
@@ -198,6 +199,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if (!isFiniteNumber(node.seq)) fail('seq');
   if (node.name !== undefined && typeof node.name !== 'string') fail('name');
   if (node.alt !== undefined && (typeof node.alt !== 'string' || node.alt.length > MAX_ALT_TEXT)) fail('alt');
+  if (node.propRefs !== undefined && !isPropRefs(node.propRefs)) fail('propRefs');
   if (node.parent !== null && (typeof node.parent !== 'string' || !isObject(nodes[node.parent]))) fail('parent');
   if (!isNumberArray(node.transform, 6)) fail('transform');
   if (!isNumberArray(node.size, 2)) fail('size');
@@ -287,6 +289,8 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (!isCornerLook(node)) fail('cornerStyle');
       if (typeof node.clip !== 'boolean') fail('clip');
       if (node.scroll !== undefined && !(FRAME_SCROLLS as readonly unknown[]).includes(node.scroll)) fail('scroll');
+      if (node.componentSet !== undefined && typeof node.componentSet !== 'boolean') fail('componentSet');
+      if (node.componentProps !== undefined && !isComponentPropList(node.componentProps)) fail('componentProps');
       if (node.layout !== undefined && !isAutoLayout(node.layout)) fail('layout');
       if (node.layoutGrids !== undefined && !isLayoutGridList(node.layoutGrids)) fail('layoutGrids');
       if (node.gridStyle !== undefined && typeof node.gridStyle !== 'string') fail('layoutGrids');
@@ -331,6 +335,9 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       ) {
         fail('instanceBox');
       }
+      if (node.variant !== undefined && !isStringRecord(node.variant)) fail('variant');
+      if (node.componentProps !== undefined && !isComponentPropList(node.componentProps)) fail('componentProps');
+      if (node.propValues !== undefined && !isPropValues(node.propValues)) fail('propValues');
       break;
     case 'page':
       if (node.effectStyles !== undefined && !isStyleList(node.effectStyles, (s) => isEffectList(s.effects))) {
@@ -386,6 +393,57 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       break;
     }
   }
+}
+
+/** 组件属性、变体的名字和文字值最长多少；最多几项 */
+const MAX_PROP_NAME = 200;
+const MAX_PROP_TEXT = 10_000;
+const MAX_PROPS = 200;
+
+/** 变体的取值：属性名 → 值，都是不太长的字符串 */
+function isStringRecord(value: unknown): boolean {
+  if (!isObject(value) || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= MAX_PROPS &&
+    entries.every(
+      ([key, v]) => key.length <= MAX_PROP_NAME && typeof v === 'string' && (v as string).length <= MAX_PROP_NAME,
+    )
+  );
+}
+
+function isComponentPropList(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_PROPS &&
+    value.every(
+      (p) =>
+        isObject(p) &&
+        typeof p.id === 'string' &&
+        typeof p.name === 'string' &&
+        p.name.length <= MAX_PROP_NAME &&
+        (COMPONENT_PROP_TYPES as readonly unknown[]).includes(p.type) &&
+        (p.default === undefined || typeof p.default === 'boolean'),
+    )
+  );
+}
+
+function isPropValues(value: unknown): boolean {
+  if (!isObject(value) || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= MAX_PROPS &&
+    entries.every(([, v]) => typeof v === 'boolean' || (typeof v === 'string' && v.length <= MAX_PROP_TEXT))
+  );
+}
+
+function isPropRefs(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    !Array.isArray(value) &&
+    (value.visible === undefined || typeof value.visible === 'string') &&
+    (value.text === undefined || typeof value.text === 'string')
+  );
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

@@ -8,7 +8,8 @@ import { DEFAULT_FONTS, registerDocumentFonts, registerFonts } from '../fonts';
 import { i18n } from '../i18n';
 import { displayName } from '../names';
 import { loadOverrides } from '../shortcuts';
-import { enableDraftAutosave, loadDraft } from '../storage/draft';
+import { brokenDraft, enableDraftAutosave, loadDraft } from '../storage/draft';
+import { toast } from '../ui/toast';
 import { currentTheme, subscribeTheme } from '../theme';
 import { createImageDecoder } from '../workers/image-decoder';
 
@@ -32,6 +33,8 @@ export async function createApp(): Promise<Editor> {
   i18n.on('languageChanged', () => editor.requestRender());
   subscribeTheme(() => editor.setTheme(currentTheme().canvas));
   enableDraftAutosave(store, assets);
+  // 上次的草稿读不出来：已经另存了一份，告诉用户（不然看起来就是东西没了）
+  if (brokenDraft) toast(i18n.t('app.draftBroken', { path: brokenDraft }), 'warning');
   trackChanges(store);
   // 文件菜单的"打开最近"：只在能拿到文件句柄的浏览器里有
   if (supportsRecentFiles()) void loadRecentFiles();
