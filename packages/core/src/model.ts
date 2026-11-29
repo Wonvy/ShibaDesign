@@ -335,10 +335,17 @@ export interface BaseNode {
    * 省略表示是这份文档自己的
    */
   library?: string;
+  /**
+   * 替代文字：图片（填了图片的形状）给看不见的人念的说明。导出 PDF 时是插图的替代文字（没写时用名字），
+   * 导出 SVG 时是这个元素的 aria-label。省略表示没写
+   */
+  alt?: string;
 }
 
 /** 占位提示最长几个字 */
 export const MAX_PLACEHOLDER = 200;
+/** 替代文字最长几个字 */
+export const MAX_ALT_TEXT = 1000;
 
 export interface ShapeStyle {
   fill: Fill | null;
@@ -552,6 +559,11 @@ export interface CharacterStyle {
   colorStyle?: string;
   /** 上标、下标：字号缩小、基线抬高或降低，字的位置照常往后排 */
   script: TextScript;
+  /**
+   * 超链接：这几个字链到一个网址（http、https、mailto、tel）。不改字的样子（要下划线、换颜色自己设），
+   * 导出 PDF 时是链接注释，导出 SVG 时包在 <a> 里，演示和导出的网页里能点。只在一部分字的样式里出现，省略表示没有
+   */
+  link?: string;
 }
 
 /**

@@ -281,3 +281,47 @@ describe('原型的热区', () => {
     expect(prototypeLinks(editor, slide, new Map([[slide, 0]])).filter((l) => l.node === button)).toHaveLength(1);
   });
 });
+
+describe('文字里的超链接在演示里能点', () => {
+  it('链着的几个字每行一块热区（在页上的位置），点了打开网址；文字自己设了交互时以交互为准', async () => {
+    const { store, editor, boards } = setup();
+    const { addInterFont } = await import('../../../packages/editor/test/helpers');
+    addInterFont(editor);
+    const slide = boards[0]!;
+    const node = store.transact('text', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: slide,
+          index: 'a0',
+          seq: 1,
+          transform: translation(100, 200),
+          text: 'Visit example now',
+          style: {
+            fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+            fontSize: 40,
+            fontWeight: 400,
+            lineHeight: 1.4,
+            letterSpacing: 0,
+          },
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(0, 0, 0)),
+          spans: [{ start: 6, end: 13, style: { link: 'https://example.com/' } }],
+        }),
+      ),
+    );
+    await editor.fontsReady(node.id);
+    const links = prototypeLinks(editor, slide, new Map([[slide, 0]]));
+    expect(links).toHaveLength(1);
+    const rect = editor.textLayouts.selectionRects(store.get(node.id) as never, 6, 13)[0]!;
+    expect(links[0]).toMatchObject({ url: 'https://example.com/', target: 0, layer: node.id });
+    expect(links[0]!.x).toBeCloseTo(100 + rect.x, 3);
+    expect(links[0]!.width).toBeCloseTo(rect.w, 3);
+    store.transact('click', (tx) =>
+      tx.update(node.id, { interactions: [{ trigger: 'click', action: { type: 'back' } }] }),
+    );
+    const own = prototypeLinks(editor, slide, new Map([[slide, 0]]));
+    expect(own).toHaveLength(1);
+    expect(own[0]!.url).toBeUndefined();
+  });
+});

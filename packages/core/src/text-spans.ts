@@ -29,6 +29,7 @@ export const CHARACTER_STYLE_KEYS = [
   'color',
   'colorStyle',
   'script',
+  'link',
 ] as const satisfies readonly (keyof CharacterStyle)[];
 
 /** 上标、下标画多大（字号的倍数） */
@@ -215,9 +216,22 @@ export function rangeStyle(node: Source, start: number, end: number): { style: C
  * 这样"整段改成红色"之后，原来单独设了颜色的字也跟着变红。
  */
 export function setCharacterStyle(node: Source, start: number, end: number, patch: Override): NodePatch {
+  // 超链接只记在区间里（整段的默认样式里没有它）：别的几项照常改，链接另外按区间改，哪怕是全部文字
+  if ('link' in patch) {
+    const { link, ...rest } = patch;
+    const changed = Object.keys(rest).length > 0 ? setCharacterStyle(node, start, end, rest) : {};
+    return { ...changed, ...rangeSpans({ ...node, ...changed } as Source, start, end, { link }) };
+  }
   const from = Math.max(0, Math.min(start, end));
   const to = Math.min(node.text.length, Math.max(start, end));
   if (from <= 0 && to >= node.text.length) return setBaseStyle(node, patch);
+  return rangeSpans(node, from, to, patch);
+}
+
+/** 按区间改样式（不动整段的默认样式）：[start, end) 这段字的覆盖样式都换上 patch 里的项 */
+function rangeSpans(node: Source, start: number, end: number, patch: Override): NodePatch {
+  const from = Math.max(0, Math.min(start, end));
+  const to = Math.min(node.text.length, Math.max(start, end));
   if (to <= from) return {};
   const chars = expand(node);
   const memo = new Map<Override | null, Override>();
@@ -231,6 +245,19 @@ export function setCharacterStyle(node: Source, start: number, end: number, patc
     chars[i] = next;
   }
   return { spans: compress(chars, baseCharacterStyle(node)) };
+}
+
+/** 文字里的超链接：链到同一个网址、连着的字合成一段，按先后排 */
+export function linkRuns(node: Source): { start: number; end: number; link: string }[] {
+  const out: { start: number; end: number; link: string }[] = [];
+  for (const span of node.spans ?? []) {
+    const link = span.style.link;
+    if (!link) continue;
+    const last = out[out.length - 1];
+    if (last && last.end === span.start && last.link === link) last.end = span.end;
+    else out.push({ start: span.start, end: span.end, link });
+  }
+  return out;
 }
 
 /** 能按各自的值加减的字符样式（多选时拖数字框的标签用） */

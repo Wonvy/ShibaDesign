@@ -3,6 +3,7 @@ import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'rea
 import { useTranslation } from 'react-i18next';
 import {
   LutError,
+  MAX_ALT_TEXT,
   MAX_LUT_BYTES,
   NO_ADJUSTMENTS,
   cleanAdjustments,
@@ -123,6 +124,36 @@ function SliderRow(props: {
  * 图片调整：滤镜预设、调色、曲线、锐化和模糊，以及图片在形状里的缩放和位置。
  * 全部是非破坏性的——改的只是一组参数，原图不动。多选时显示第一张图片的值，修改作用于全部图片。
  */
+/**
+ * 替代文字：给看不见的人念的说明（导出 PDF 时是插图的替代文字，导出 SVG 时是 aria-label）。
+ * 几张图一起选中时显示第一张的，改了都改；清空就去掉
+ */
+function AltTextField({ editor, nodes }: { editor: Editor; nodes: readonly SceneNode[] }): ReactNode {
+  const { t } = useTranslation();
+  const value = nodes[0]?.alt ?? '';
+  return (
+    <label className="field image-alt" title={t('image.altHint')}>
+      <span className="field-label">{t('image.alt')}</span>
+      <textarea
+        className="field-input"
+        rows={2}
+        maxLength={MAX_ALT_TEXT}
+        placeholder={t('image.altPlaceholder')}
+        defaultValue={value}
+        key={`${nodes.map((n) => n.id).join(',')}|${value}`}
+        onBlur={(event) => {
+          const text = event.target.value.trim();
+          if (text === value) return;
+          editor.store.transact('alt text', (tx) => {
+            for (const node of nodes) tx.update(node.id, { alt: text || undefined });
+          });
+          editor.store.sealHistory();
+        }}
+      />
+    </label>
+  );
+}
+
 export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const { store } = editor;
@@ -276,6 +307,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <div className="image-panel">
+      <AltTextField editor={editor} nodes={nodes} />
       <MatteSection editor={editor} nodes={nodes} first={first} update={update} />
       {title('filter', 'adjust.filter')}
       <FilterPresets editor={editor} fill={first} onSelect={setFilter} />

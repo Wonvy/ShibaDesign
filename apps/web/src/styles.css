@@ -3988,6 +3988,31 @@ button.template-card:hover,
   gap: 4px;
 }
 
+/* 导出的预览：缩略图垫着棋盘格（透明的地方看得出来），每条设置下面写导出来多大 */
+.export-preview {
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  border-radius: 6px;
+  background-color: var(--panel-2);
+  background-image: conic-gradient(var(--border) 25%, transparent 0 50%, var(--border) 0 75%, transparent 0);
+  background-size: 12px 12px;
+}
+
+.export-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 120px;
+  object-fit: contain;
+}
+
+.export-size {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ───────── 原型 ───────── */
 
 .prototype-panel {

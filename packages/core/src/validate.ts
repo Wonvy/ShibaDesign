@@ -2,7 +2,7 @@ import { isAutoLayout, isItemSizing, isLayoutLimits } from './auto-layout';
 import { isConstraints } from './constraints';
 import { isEffectList } from './effects';
 import { isExportList } from './export-settings';
-import { isInteractionList } from './interactions';
+import { isInteractionList, isSafeLinkUrl } from './interactions';
 import { isLayoutGridList } from './layout-grid';
 import { CORNER_STYLES } from './corners';
 import { CURVE_CHANNELS, MAX_CURVE_POINTS } from './curves';
@@ -12,6 +12,7 @@ import {
   DOCUMENT_VERSION,
   EXTRA_BLEND_MODES,
   FRAME_SCROLLS,
+  MAX_ALT_TEXT,
   MAX_PLACEHOLDER,
   MAX_SECTION_NAME,
   MAX_SLIDE_ADVANCE,
@@ -196,6 +197,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if (typeof node.index !== 'string') fail('index');
   if (!isFiniteNumber(node.seq)) fail('seq');
   if (node.name !== undefined && typeof node.name !== 'string') fail('name');
+  if (node.alt !== undefined && (typeof node.alt !== 'string' || node.alt.length > MAX_ALT_TEXT)) fail('alt');
   if (node.parent !== null && (typeof node.parent !== 'string' || !isObject(nodes[node.parent]))) fail('parent');
   if (!isNumberArray(node.transform, 6)) fail('transform');
   if (!isNumberArray(node.size, 2)) fail('size');
@@ -549,6 +551,8 @@ function isSpans(value: unknown, length: number): boolean {
     if (style.script !== undefined && !(TEXT_SCRIPTS as readonly unknown[]).includes(style.script)) return false;
     if (style.color !== undefined && style.color !== null && !isColor(style.color)) return false;
     if (style.colorStyle !== undefined && typeof style.colorStyle !== 'string') return false;
+    // 超链接：只认 http、https、mailto、tel（文件是不可信的输入，javascript: 这类不认）
+    if (style.link !== undefined && !isSafeLinkUrl(style.link)) return false;
   }
   return true;
 }

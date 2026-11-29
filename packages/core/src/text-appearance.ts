@@ -40,6 +40,17 @@ function fnv(text: string, seed: number): string {
 }
 
 /** 文字和排版参数的指纹。只包含会影响排版结果的字段 */
+/** 进指纹的字符样式：去掉超链接（去掉以后什么都不剩的那一段整个不要）；没有链接的原样，以前的指纹对得上 */
+function appearanceSpans(spans: TextNode['spans']): readonly NonNullable<TextNode['spans']>[number][] {
+  if (!spans) return [];
+  if (!spans.some((span) => span.style.link !== undefined)) return spans;
+  return spans.flatMap((span) => {
+    if (span.style.link === undefined) return [span];
+    const { link: _link, ...style } = span.style;
+    return Object.keys(style).length > 0 ? [{ ...span, style }] : [];
+  });
+}
+
 export function textAppearanceBasis(
   node: Pick<
     TextNode,
@@ -58,9 +69,11 @@ export function textAppearanceBasis(
 ): string {
   const { style } = node;
   // 斜体、下划线、删除线、字符级样式、段落样式是后来加的：没有用到时不进指纹，这样之前存下的指纹仍然对得上
+  // 超链接不改字的样子，不进指纹：给 PDF 里打开的字加链接，保真外观照样用
+  const spans = appearanceSpans(node.spans);
   const extra =
-    (style.italic || style.underline || style.strikethrough || node.spans?.length
-      ? JSON.stringify([!!style.italic, !!style.underline, !!style.strikethrough, node.spans ?? []])
+    (style.italic || style.underline || style.strikethrough || spans.length
+      ? JSON.stringify([!!style.italic, !!style.underline, !!style.strikethrough, spans])
       : '') +
     (node.paragraphs?.length ? JSON.stringify(node.paragraphs) : '') +
     (node.autoSpace ? 'autoSpace' : '') +

@@ -17,6 +17,7 @@ import {
   isSafeLinkUrl,
   maskParts,
   multiply,
+  linkRuns,
   transformRect,
   translation,
   worldTransform,
@@ -139,10 +140,23 @@ export interface PdfExportOptions {
 }
 
 /** 无障碍标签：一页里的标记内容编号和对应的结构元素 */
+/** 一个内容流（页面，或者页面里的一个表单）里标记过的内容：第几个 MCID 对应哪个结构元素 */
 interface PageTags {
   page: PdfRef;
+  /** 在 ParentTree 里的编号（页面的 StructParents、表单的 StructParents） */
   index: number;
   elems: PdfRef[];
+  /** 是表单里的内容时，这个表单对象（结构元素要用 MCR 指过来）；页面上的内容是 null */
+  stream: PdfRef | null;
+}
+
+/** 结构树里的一个元素（段落、插图、链接），带着它在页面上的位置，最后按阅读顺序排 */
+export interface TaggedElem {
+  elem: PdfRef;
+  /** 第几页（导出的顺序） */
+  page: number;
+  /** 世界坐标里的范围；没有时排在这一页最后 */
+  box: { x: number; y: number; w: number; h: number } | null;
 }
 
 /** PDF 阅读器能处理的页面边长上限（200 英寸）；更大的页面整体缩小，再用 UserUnit 告诉阅读器实际大小 */
@@ -205,6 +219,8 @@ class PdfExporter {
   private readonly alphaMasks = new Map<string, PdfRef>();
   /** 字体文件 → 嵌入的字体 */
   private readonly embedded = new Map<string, { name: string; ref: PdfRef; font: EmbeddedFont }>();
+  /** 嵌入字体的加宽变体（见 fontVariant）：字体对象 → 资源名 */
+  private readonly variantNames = new Map<PdfRef, string>();
   /** 字形库 → 用它的字形做的 Type3 字体（一个字体只能放 256 个字形，所以可能有好几个） */
   private readonly outlineFonts = new Map<string, { name: string; ref: PdfRef; font: OutlineFont }[]>();
   private readonly shaped = new Map<NodeId, ShapedText>();
@@ -213,7 +229,17 @@ class PdfExporter {
   /** 当前页面用到了透明度或混合模式 */
   private transparent = false;
   /** 加无障碍标签时：文档的结构元素、每一页的标记 */
-  private tagging: { root: PdfRef; document: PdfRef; kids: PdfRef[]; pages: PageTags[] } | null = null;
+  private tagging: {
+    root: PdfRef;
+    document: PdfRef;
+    kids: TaggedElem[];
+    /** ParentTree 的每一项：页面、表单的标记内容（数组），链接注释（一个元素） */
+    parents: { key: number; value: PdfRef[] | PdfRef }[];
+    /** 下一个 ParentTree 编号 */
+    nextKey: number;
+    /** 现在是第几页 */
+    pageNumber: number;
+  } | null = null;
   /** 正在画的这一页的标记；画进表单（透明组）里的内容不标 */
   private pageTags: PageTags | null = null;
   private markable: ContentStream | null = null;
@@ -233,7 +259,16 @@ class PdfExporter {
       .filter((node): node is SceneNode => !!node && node.type !== 'page');
     await this.prepareText(nodes);
     this.standard = options.standard;
-    if (options.tagged) this.tagging = { root: writer.alloc(), document: writer.alloc(), kids: [], pages: [] };
+    if (options.tagged) {
+      this.tagging = {
+        root: writer.alloc(),
+        document: writer.alloc(),
+        kids: [],
+        parents: [],
+        nextKey: 0,
+        pageNumber: -1,
+      };
+    }
 
     const pagesRef = writer.alloc();
     const pageRefs: PdfRef[] = [];
@@ -272,13 +307,18 @@ class PdfExporter {
       catalog.PageMode = pdfName('UseOutlines');
     }
     if (this.tagging) {
-      const { root, document, kids, pages } = this.tagging;
-      writer.set(document, { Type: pdfName('StructElem'), S: pdfName('Document'), P: root, K: kids });
+      const { root, document, kids, parents, nextKey } = this.tagging;
+      writer.set(document, {
+        Type: pdfName('StructElem'),
+        S: pdfName('Document'),
+        P: root,
+        K: readingOrder(kids).map((k) => k.elem),
+      });
       writer.set(root, {
         Type: pdfName('StructTreeRoot'),
         K: document,
-        ParentTree: { Nums: pages.flatMap((page) => [page.index, page.elems]) },
-        ParentTreeNextKey: pages.length,
+        ParentTree: { Nums: parents.flatMap((p) => [p.key, p.value]) },
+        ParentTreeNextKey: nextKey,
       });
       catalog.StructTreeRoot = root;
       catalog.MarkInfo = { Marked: true };
@@ -391,10 +431,58 @@ class PdfExporter {
    * 一页上的链接：画板里点击时打开网址、跳到另一页（导出了的画板）的对象，按它在页面上的范围放一个链接注释。
    * 其余的交互（弹窗、悬停、返回）PDF 里没有对应的写法
    */
-  private links(board: ArtboardNode, height: number, unit: number): PdfRef[] {
+  private links(board: ArtboardNode, height: number, unit: number, tags: PageTags | null): PdfRef[] {
     const out: PdfRef[] = [];
     const inverse = invert(worldTransform(this.c.store, board.id));
     if (!inverse) return out;
+    /** 世界坐标里的一块范围放一个链接注释（加标签时结构树里也放一个 Link 元素） */
+    const add = (box: Rect, target: PdfDict, description: string | undefined): void => {
+      const corners = [
+        [box.x, box.y],
+        [box.x + box.w, box.y],
+        [box.x, box.y + box.h],
+        [box.x + box.w, box.y + box.h],
+      ].map(([x, y]) => [
+        inverse[0] * x! + inverse[2] * y! + inverse[4],
+        inverse[1] * x! + inverse[3] * y! + inverse[5],
+      ]);
+      const xs = corners.map((c) => c[0]!);
+      const ys = corners.map((c) => c[1]!);
+      // PDF 的 y 向上
+      const rect = [
+        Math.min(...xs) / unit,
+        (height - Math.max(...ys)) / unit,
+        Math.max(...xs) / unit,
+        (height - Math.min(...ys)) / unit,
+      ];
+      const annot = this.writer.alloc();
+      const key = this.tagging && tags ? this.tagging.nextKey++ : null;
+      this.writer.set(annot, {
+        Type: pdfName('Annot'),
+        Subtype: pdfName('Link'),
+        Rect: rect,
+        Border: [0, 0, 0],
+        // 打印时也算（PDF/A 要求）
+        F: 4,
+        Contents: description ? pdfText(description) : undefined,
+        StructParent: key ?? undefined,
+        ...target,
+      });
+      // 加标签时：结构树里一个链接（Link）元素，指向这个注释
+      if (this.tagging && tags && key !== null) {
+        const elem = this.writer.add({
+          Type: pdfName('StructElem'),
+          S: pdfName('Link'),
+          P: this.tagging.document,
+          Pg: tags.page,
+          K: [{ Type: pdfName('OBJR'), Obj: annot, Pg: tags.page }],
+          Alt: description ? pdfText(description) : undefined,
+        });
+        this.tagging.parents.push({ key, value: elem });
+        this.tagging.kids.push({ elem, page: this.tagging.pageNumber, box });
+      }
+      out.push(annot);
+    };
     const visit = (node: SceneNode): void => {
       if (!node.visible) return;
       const click = node.interactions?.find((i) => i.trigger === 'click');
@@ -406,36 +494,22 @@ class PdfExporter {
         target = { Dest: [this.boardPages.get(action.target)!, pdfName('Fit')] };
       }
       if (target && node.id !== board.id) {
-        const box = this.c.geometry.worldBounds(node);
-        const corners = [
-          [box.x, box.y],
-          [box.x + box.w, box.y],
-          [box.x, box.y + box.h],
-          [box.x + box.w, box.y + box.h],
-        ].map(([x, y]) => [
-          inverse[0] * x! + inverse[2] * y! + inverse[4],
-          inverse[1] * x! + inverse[3] * y! + inverse[5],
-        ]);
-        const xs = corners.map((c) => c[0]!);
-        const ys = corners.map((c) => c[1]!);
-        // PDF 的 y 向上
-        const rect = [
-          Math.min(...xs) / unit,
-          (height - Math.max(...ys)) / unit,
-          Math.max(...xs) / unit,
-          (height - Math.min(...ys)) / unit,
-        ];
-        out.push(
-          this.writer.add({
-            Type: pdfName('Annot'),
-            Subtype: pdfName('Link'),
-            Rect: rect,
-            Border: [0, 0, 0],
-            // 打印时也算（PDF/A 要求）
-            F: 4,
-            ...target,
-          }),
-        );
+        // 链接说的是什么（读屏软件念的、PDF/UA 要的）：替代文字、名字，打开网址时没有就念网址
+        const description =
+          node.alt || node.name || (action?.type === 'url' ? new URL(action.url).href : undefined) || undefined;
+        add(this.c.geometry.worldBounds(node), target, description);
+      }
+      // 文字里的超链接：链着的那几个字每一行一块，说明是那几个字
+      if (node.type === 'text' && !target) {
+        const world = worldTransform(this.c.store, node.id);
+        for (const run of linkRuns(node)) {
+          if (!isSafeLinkUrl(run.link)) continue;
+          const uri = { A: { S: pdfName('URI'), URI: pdfText(new URL(run.link).href) } };
+          const words = node.text.slice(run.start, run.end).trim() || run.link;
+          for (const rect of this.c.layouts.selectionRects(node, run.start, run.end)) {
+            add(transformRect(world, rect), uri, words);
+          }
+        }
       }
       for (const child of this.c.store.children(node.id)) visit(child);
     };
@@ -459,7 +533,7 @@ class PdfExporter {
     content.transform([1 / unit, 0, 0, -1 / unit, 0, height / unit]);
     this.drawNode(content, board, [1, 0, 0, 1, 0, 0], [0, 0, width, height], [1, 0, 0, 1, 0, 0]);
     const contents = this.writer.stream({}, content.toBytes());
-    const annots = this.links(board, height, unit);
+    const annots = this.links(board, height, unit, tags);
     const box = [0, 0, width / unit, height / unit];
     this.writer.set(ref, {
       Type: pdfName('Page'),
@@ -485,8 +559,9 @@ class PdfExporter {
   /** 加标签时开始一页：这一页的内容流里的对象要标记 */
   private beginPage(content: ContentStream, ref: PdfRef): PageTags | null {
     if (!this.tagging) return null;
-    const tags: PageTags = { page: ref, index: this.tagging.pages.length, elems: [] };
-    this.tagging.pages.push(tags);
+    const tags: PageTags = { page: ref, index: this.tagging.nextKey++, elems: [], stream: null };
+    this.tagging.parents.push({ key: tags.index, value: tags.elems });
+    this.tagging.pageNumber++;
     this.pageTags = tags;
     this.markable = content;
     return tags;
@@ -509,18 +584,20 @@ class PdfExporter {
       content.raw('/Artifact BMC');
       return;
     }
-    const mcid = this.pageTags.elems.length;
+    const tags = this.pageTags;
+    const mcid = tags.elems.length;
     content.raw(`/${role} <</MCID ${mcid}>> BDC`);
     const elem = this.writer.add({
       Type: pdfName('StructElem'),
       S: pdfName(role),
       P: this.tagging.document,
-      Pg: this.pageTags.page,
-      K: mcid,
-      Alt: role === 'Figure' && node.name ? pdfText(node.name) : undefined,
+      Pg: tags.page,
+      // 表单里的内容用 MCR 指过去（表单对象加 MCID）
+      K: tags.stream ? { Type: pdfName('MCR'), Stm: tags.stream, MCID: mcid, Pg: tags.page } : mcid,
+      Alt: role === 'Figure' && (node.alt || node.name) ? pdfText(node.alt || node.name!) : undefined,
     });
-    this.pageTags.elems.push(elem);
-    this.tagging.kids.push(elem);
+    tags.elems.push(elem);
+    this.tagging.kids.push({ elem, page: this.tagging.pageNumber, box: this.c.geometry.worldBounds(node) });
   }
 
   /**
@@ -636,16 +713,22 @@ class PdfExporter {
     content.transform(own);
     if (layered) {
       const form = new ContentStream();
+      // 透明的编组、画框整个画在一个表单里：加标签时表单里的东西照样一个个标（表单带 StructParents，
+      // 结构元素用 MCR 指进表单），读屏软件念得到里面的字和图
+      const formTags = this.markable === content && isContainer ? this.beginFormTags() : null;
+      const outer = { markable: this.markable, tags: this.pageTags };
+      if (formTags) {
+        this.markable = form;
+        this.pageTags = formTags;
+      }
       this.drawSelf(form, node, def, { opacity: 1, blend: 'normal' }, page, toPage);
+      this.markable = outer.markable;
+      this.pageTags = outer.tags;
       if (!form.empty) {
-        const name = this.form(form, toPage, page);
+        const name = this.form(form, toPage, page, formTags);
         const state = this.state(node.opacity, node.opacity, node.blendMode);
         if (state) content.graphicsState(state);
-        // 透明的编组、画框整个画在一个表单里，里面的东西标不了，整个算装饰
-        const mark = this.markable === content && isContainer;
-        if (mark) content.raw('/Artifact BMC');
         content.xobject(name);
-        if (mark) content.raw('EMC');
       }
     } else {
       this.drawSelf(content, node, def, { opacity: node.opacity, blend: node.blendMode }, page, toPage);
@@ -717,9 +800,27 @@ class PdfExporter {
     content.restore();
   }
 
-  /** 一段内容写成透明组，返回它的资源名 */
-  private form(form: ContentStream, toPage: Matrix, page: readonly [number, number, number, number]): string {
-    const ref = this.formRef(form, toPage, page);
+  /** 加标签时：一个要标记里面内容的表单（先占好对象编号，结构元素要指向它） */
+  private beginFormTags(): PageTags | null {
+    if (!this.tagging || !this.pageTags) return null;
+    const tags: PageTags = {
+      page: this.pageTags.page,
+      index: this.tagging.nextKey++,
+      elems: [],
+      stream: this.writer.alloc(),
+    };
+    this.tagging.parents.push({ key: tags.index, value: tags.elems });
+    return tags;
+  }
+
+  /** 一段内容写成透明组，返回它的资源名；tags 是表单里标记过的内容（见 beginFormTags） */
+  private form(
+    form: ContentStream,
+    toPage: Matrix,
+    page: readonly [number, number, number, number],
+    tags: PageTags | null = null,
+  ): string {
+    const ref = this.formRef(form, toPage, page, tags);
     const name = `X${++this.counter}`;
     this.xobjects[name] = ref;
     this.transparent = true;
@@ -727,7 +828,12 @@ class PdfExporter {
   }
 
   /** 一段内容写成透明组（表单），返回它的引用 */
-  private formRef(form: ContentStream, toPage: Matrix, page: readonly [number, number, number, number]): PdfRef {
+  private formRef(
+    form: ContentStream,
+    toPage: Matrix,
+    page: readonly [number, number, number, number],
+    tags: PageTags | null = null,
+  ): PdfRef {
     // 范围取页面在节点本地坐标里的外框：页面外的东西反正看不见
     const inverse = invert(toPage);
     let bbox = [-1e6, -1e6, 1e6, 1e6];
@@ -746,18 +852,20 @@ class PdfExporter {
       const ys = corners.map((p) => p[1]!);
       bbox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     }
-    const ref = this.writer.stream(
-      {
-        Type: pdfName('XObject'),
-        Subtype: pdfName('Form'),
-        BBox: bbox,
-        Resources: this.resourcesRef,
-        // 隔离的透明组：先在透明的底上合成，再整体和下面混合，和渲染器的离屏层一样
-        Group: { Type: pdfName('Group'), S: pdfName('Transparency'), I: true, CS: pdfName('DeviceRGB') },
-      },
-      form.toBytes(),
-    );
-    return ref;
+    const dict = {
+      Type: pdfName('XObject'),
+      Subtype: pdfName('Form'),
+      BBox: bbox,
+      Resources: this.resourcesRef,
+      // 隔离的透明组：先在透明的底上合成，再整体和下面混合，和渲染器的离屏层一样
+      Group: { Type: pdfName('Group'), S: pdfName('Transparency'), I: true, CS: pdfName('DeviceRGB') },
+      StructParents: tags?.stream ? tags.index : undefined,
+    };
+    if (tags?.stream) {
+      this.writer.setStream(tags.stream, dict, form.toBytes());
+      return tags.stream;
+    }
+    return this.writer.stream(dict, form.toBytes());
   }
 
   /** 蒙版组能不能直接按蒙版的轮廓裁剪，和渲染器的判断一样 */
@@ -1268,6 +1376,10 @@ class PdfExporter {
     const writeRuns = (setColor: ((color: Color) => void) | null): void => {
       // 字距、颜色等状态在 q / Q 之间有效，restore 之后自动回到默认值
       const textState: TextState = { spacing: 0 };
+      const gapsByLine = lineGaps(shaped.runs, (r, glyph) => {
+        const embedded = this.embedded.get(shaped.runs[r]!.face.key);
+        return embedded ? embedded.font.width(glyph) : 0;
+      });
       for (const run of shaped.runs) {
         const embedded = this.embedded.get(run.face.key);
         if (!embedded || !run.color) continue;
@@ -1275,6 +1387,12 @@ class PdfExporter {
         const { font } = embedded;
         const { size, glyphs, positions, skew } = run;
         content.font(embedded.name, size);
+        textState.font = embedded.name;
+        const fonts: WriterFonts = {
+          base: embedded.name,
+          variant: (extra, codes) => this.fontVariant(embedded, extra, codes),
+          lineGap: (y) => gapsByLine.get(Math.round(y * 100)) ?? 0,
+        };
         // 模拟的粗体：填充之后再用同样的颜色描一圈边
         if (run.embolden > 0 && setColor) content.raw('2 Tr').strokeColor(run.color).lineWidth(run.embolden);
         // 字号写在 Tf 里，文字矩阵只负责位置、把 y 轴翻回来，以及模拟斜体的斜切；
@@ -1292,7 +1410,7 @@ class PdfExporter {
             const cos = Math.cos(angle);
             const sin = Math.sin(angle);
             linear = [cos, sin, cos * skew + sin, sin * skew - cos];
-            writer = new GlyphWriter(content, size, textState, linear);
+            writer = new GlyphWriter(content, size, textState, linear, fonts);
             current = angle;
           }
           const m = linear;
@@ -1435,6 +1553,18 @@ class PdfExporter {
     }
   }
 
+  /** 嵌入字体加宽 extra 的变体的资源名（第一次用到时起名、登记进资源） */
+  private fontVariant(embedded: { name: string; font: EmbeddedFont }, extra: number, codes: readonly string[]): string {
+    const ref = embedded.font.variant(extra, codes, () => this.writer.alloc());
+    let name = this.variantNames.get(ref);
+    if (!name) {
+      name = `${embedded.name}v${this.variantNames.size + 1}`;
+      this.variantNames.set(ref, name);
+      this.fontResources[name] = ref;
+    }
+    return name;
+  }
+
   /** 放得下这个字形的 Type3 字体：已经有它的、或者还没满的；都没有就新建一个 */
   private outlineFont(library: string, index: number): { name: string; font: OutlineFont } {
     let fonts = this.outlineFonts.get(library);
@@ -1452,19 +1582,67 @@ class PdfExporter {
   }
 }
 
-/** 一个文字对象（BT 到 ET）里当前的字距设置（Tc），几个 GlyphWriter 共用 */
+/** 一个文字对象（BT 到 ET）里当前的字距设置（Tc）和字体，几个 GlyphWriter 共用 */
 interface TextState {
   /** 当前的字距，用 TJ 调整量的单位（千分之一字号，正数往回退）表示 */
   spacing: number;
+  /** 当前 Tf 设的字体资源名（加宽的变体和原来的字体之间换时用） */
+  font?: string;
+}
+
+/** 嵌入的字体和它的加宽变体（见 EmbeddedFont.variant）：GlyphWriter 用它把统一多出来的距离写进字体的宽度里 */
+interface WriterFonts {
+  base: string;
+  /** 每个字加宽 extra（千分之一字号）的变体的资源名；codes 是这一段用到的字 */
+  variant(extra: number, codes: readonly string[]): string;
+  /**
+   * 基线在 y（本地坐标）的那一行字统一多出来的距离（TJ 的单位）：一行字常常分成好几段写（中文字体分片、换颜色），
+   * 只有一个字的段自己算不出来，按整行的算，段的最后一个字也加宽，和下一段接上
+   */
+  lineGap(y: number): number;
+}
+
+/** 一段文字里每一行统一多出来的字距（TJ 的单位），按基线的 y（乘 100 取整）分 */
+function lineGaps(
+  runs: readonly {
+    glyphs: ArrayLike<number>;
+    positions: ArrayLike<number>;
+    size: number;
+    angles?: ArrayLike<number>;
+  }[],
+  advance: (run: number, glyph: number) => number,
+): Map<number, number> {
+  const lines = new Map<number, { x: number; end: number; size: number }[]>();
+  runs.forEach((run, r) => {
+    for (let i = 0; i < run.glyphs.length; i++) {
+      // 竖排转过角度的字不算
+      if (run.angles?.[i]) continue;
+      const x = run.positions[i * 2]!;
+      const key = Math.round(run.positions[i * 2 + 1]! * 100);
+      let list = lines.get(key);
+      if (!list) lines.set(key, (list = []));
+      list.push({ x, end: x + (advance(r, run.glyphs[i]!) / 1000) * run.size, size: run.size });
+    }
+  });
+  const out = new Map<number, number>();
+  for (const [key, list] of lines) {
+    list.sort((a, b) => a.x - b.x);
+    const gaps: number[] = [];
+    for (let i = 1; i < list.length; i++) gaps.push((-(list[i]!.x - list[i - 1]!.end) / list[i - 1]!.size) * 1000);
+    out.set(key, commonGap(gaps));
+  }
+  return out;
 }
 
 /**
  * 把一串定好位置的字写成尽量少的文字指令：同一条基线上的字放进一个 TJ，
  * 字与字之间和默认宽度不一样的距离写成调整量；换行或者方向不对时重设文字矩阵。
  *
- * 大多数字之间都多出来的那一份距离（字距、中文两端对齐时每个字之间拉开的距离）用字距指令 Tc 写，
- * 不写成一个个调整量：阅读器复制文字时会把较大的调整量当成词与词的间隔，在每个字之间都补上空格，
- * 复制出来的中文就成了"导 出 文 字"，也搜不到。
+ * 大多数字之间都多出来的那一份距离（字距、中文两端对齐时每个字之间拉开的距离）不写成一个个调整量：
+ * 阅读器复制文字时会把较大的间隔当成词与词的间隔，在每个字之间都补上空格，复制出来的中文就成了"导 出 文 字"，
+ * 也搜不到。字距指令 Tc 也不行（pdf.js 照样把超过约 0.1 个字的字距当成空格）。有嵌入的字体时换成这个字体
+ * 每个字都加宽这么多的变体（字体文件共用，只是宽度表不一样），阅读器看来字是紧挨着的；
+ * 按原文件字形写的 Type3 字体没有变体，照旧用 Tc
  */
 class GlyphWriter {
   private codes: string[] = [];
@@ -1482,6 +1660,7 @@ class GlyphWriter {
     private readonly size: number,
     private readonly state: TextState,
     linear: readonly [number, number, number, number] = [1, 0, 0, -1],
+    private readonly fonts: WriterFonts | null = null,
   ) {
     const [a, b, c, d] = linear;
     const det = a * d - b * c || 1;
@@ -1522,8 +1701,20 @@ class GlyphWriter {
 
   flush(): void {
     if (this.codes.length === 0) return;
-    const spacing = commonGap(this.gaps);
-    if (spacing !== this.state.spacing) {
+    // 只有一个字的一段算不出自己的字距，按整行的
+    const spacing =
+      this.fonts && this.gaps.length === 0 && this.origin ? this.fonts.lineGap(this.origin[1]) : commonGap(this.gaps);
+    if (this.fonts) {
+      const name = spacing !== 0 ? this.fonts.variant(-spacing, this.codes) : this.fonts.base;
+      if (this.state.font !== name) {
+        this.content.font(name, this.size);
+        this.state.font = name;
+      }
+      if (this.state.spacing !== 0) {
+        this.content.raw('0 Tc');
+        this.state.spacing = 0;
+      }
+    } else if (spacing !== this.state.spacing) {
       this.content.raw(`${formatNumber((-spacing / 1000) * this.size)} Tc`);
       this.state.spacing = spacing;
     }
@@ -1539,6 +1730,41 @@ class GlyphWriter {
     this.codes = [];
     this.gaps = [];
   }
+}
+
+/**
+ * 结构树里的元素按阅读顺序排：一页一页地排（导出的顺序），一页里从上往下、同一行里从左往右。
+ * 两个元素上下有一半以上重叠（较矮的那个）算同一行，比如并排的两张图、标题旁边的图标。
+ * 没有位置的排在这一页最后，顺序不变
+ */
+export function readingOrder<T extends TaggedElem>(kids: readonly T[]): T[] {
+  const pages = new Map<number, T[]>();
+  for (const kid of kids) {
+    let list = pages.get(kid.page);
+    if (!list) pages.set(kid.page, (list = []));
+    list.push(kid);
+  }
+  const out: T[] = [];
+  for (const page of [...pages.keys()].sort((a, b) => a - b)) {
+    const list = pages.get(page)!;
+    const placed = list.filter((k) => k.box).sort((a, b) => a.box!.y - b.box!.y);
+    const rows: T[][] = [];
+    for (const kid of placed) {
+      const box = kid.box!;
+      const row = rows.find((r) =>
+        r.some((other) => {
+          const o = other.box!;
+          const overlap = Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y);
+          return overlap > 0.5 * Math.min(box.h, o.h);
+        }),
+      );
+      if (row) row.push(kid);
+      else rows.push([kid]);
+    }
+    for (const row of rows) out.push(...row.sort((a, b) => a.box!.x - b.box!.x));
+    out.push(...list.filter((k) => !k.box));
+  }
+  return out;
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   partFx,
   invert,
   isSafeLinkUrl,
+  linkRuns,
   multiply,
   scheduleAnimations,
   gradientCss,
@@ -193,6 +194,27 @@ export function prototypeLinks(
       if (interaction.action.type === 'swap') {
         const target = store.get(interaction.action.target);
         if (target) context.swaps?.push({ link, source: node, target, layer, scroll });
+      }
+    }
+    // 文字里的超链接：链着的那几个字每一行一块热区，点了在新窗口打开（文字自己设了交互时以交互为准）
+    if (node.type === 'text' && !(node.interactions?.length ?? 0)) {
+      const world = worldTransform(store, node.id);
+      for (const run of linkRuns(node)) {
+        if (!isSafeLinkUrl(run.link)) continue;
+        editor.textLayouts.selectionRects(node, run.start, run.end).forEach((rect, i) => {
+          const box = transformRect(world, rect);
+          links.push({
+            x: box.x - base.x,
+            y: box.y - base.y,
+            width: box.w,
+            height: box.h,
+            target: 0,
+            url: run.link,
+            layer,
+            node: `${node.id}#${run.start}:${i}`,
+            ...(scroll ? { scroll: true } : {}),
+          });
+        });
       }
     }
     // 会滚动的画框：直接子对象除了固定的，都在滚动的内容里

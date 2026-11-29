@@ -392,7 +392,12 @@
       "listWrap": "折行后从符号底下接着排",
       "listWrapHint": "条款里常见的样子：第一行是符号加正文，其余几行退回到符号的位置（不和正文对齐）",
       "flipPath": "翻到另一侧",
-      "flipPathHint": "字翻到路径的另一边，从终点往起点读。也可以在画布上把起点的控件拖到路径另一边"
+      "flipPathHint": "字翻到路径的另一边，从终点往起点读。也可以在画布上把起点的控件拖到路径另一边",
+      "link": "链接",
+      "linkHint": "这几个字链到一个网址：导出 PDF、SVG 和演示、导出的网页里能点。字的样子不变，要下划线、换颜色自己设",
+      "linkPlaceholder": "网址，比如 example.com",
+      "linkMixed": "选中的字链到了不同的网址",
+      "unlink": "去掉链接"
     },
     "file": {
       "menu": "文件",
@@ -495,7 +500,10 @@
       "fitStretch": "拉伸",
       "unsupported": "无法识别这张图片：{{name}}",
       "downscaled": "「{{name}}」尺寸较大，已缩小到长边 {{size}} 像素",
-      "exportOriginal": "导出原图"
+      "exportOriginal": "导出原图",
+      "alt": "替代文字",
+      "altHint": "给看不见画面的人念的说明：导出 PDF 时是插图的替代文字，导出 SVG 时是 aria-label。没写时用对象的名字",
+      "altPlaceholder": "比如：海边的日落，两个人的剪影"
     },
     "group": {
       "create": "编组",
@@ -1469,7 +1477,13 @@
       "quality": "质量",
       "qualityHint": "JPEG 的压缩质量，1～100，越高越清楚、文件越大",
       "run": "导出",
-      "pdfOnlyBoards": "PDF 只能导出画板"
+      "pdfOnlyBoards": "PDF 只能导出画板",
+      "measuring": "正在计算大小…",
+      "sizeUnknown": "算不出大小",
+      "previewAlt": "导出的预览",
+      "toFolder": "好几个文件时存到一个文件夹",
+      "toFolderHint": "不打成 ZIP，导出时选一个文件夹，文件直接存进去（同名的覆盖）",
+      "savedToFolder": "已把 {{count}} 个文件存进“{{name}}”"
     },
     "prototype": {
       "none": "无",
@@ -1764,7 +1778,8 @@
       "grid_style": "改网格样式",
       "redefine_grid_style": "更新网格样式",
       "remove_grid_style": "删除网格样式",
-      "detach_grid_style": "断开网格样式"
+      "detach_grid_style": "断开网格样式",
+      "alt_text": "改替代文字"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

@@ -106,9 +106,10 @@ export class TextShaper {
   private readonly typefaces = new Map<string, Typeface | null>();
   /** 嵌入用的字体文件做成的 Skia 字体，用来查它的字符映射表 */
   private readonly embeddedTypefaces = new Map<string, Typeface | null>();
-  /** 竖排字形：只装了一个字体文件的字体库（按字体文件和用途分），以及查过的结果 */
+  /** 单独排几个字用的：只装了一个字体文件的字体库（按字体文件和用途分），见 shapedGlyphs */
   private readonly vertProviders = new Map<string, TypefaceFontProvider>();
-  private readonly vertGlyphs = new Map<string, number>();
+  /** 几个字在某个字体文件里排出来的字形编号（见 shapedGlyphs），按字体、方向、文字记 */
+  private readonly vertGlyphs = new Map<string, number[]>();
 
   constructor(
     private readonly ck: CanvasKit,
@@ -425,7 +426,8 @@ export class TextShaper {
    * 排版用的 WOFF2 和嵌入用的 WOFF 本该是同一份字体，但 fontsource 有的分片两者的字形顺序不完全一样
    * （思源黑体放标点的那个分片里，全角冒号在 WOFF2 里是 296 号字形，在 WOFF 里是 291 号），直接用会写出别的字。
    * 所以按字符映射表对一遍：一个字形正好是某个字符在排版字体里的字形时，换成这个字符在嵌入字体里的字形。
-   * 连字、变体这类查不到的保持原样（两边编号一致时它们本来就对）
+   * 连字（一个字形代表好几个字）、变体、竖排的标点这类按字符查不到的：把这几个字在两个文件里各排一次，
+   * 排版字体排出来正是这个字形，就换成嵌入字体排出来的那个。要看前后文的变体（单独排排不出来的）保持原样
    * @param sfnt 嵌入用的字体文件（已经解开的 TrueType / OpenType）
    */
   remapToEmbedded(run: ShapedRun, sfnt: Uint8Array): void {
@@ -434,27 +436,31 @@ export class TextShaper {
     if (!shaping || !embedded) return;
     for (let i = 0; i < run.glyphs.length; i++) {
       const text = run.text[i];
-      if (!text || text.length > 2 || [...text].length !== 1) continue;
-      const [from] = shaping.getGlyphIDs(text);
-      if (from === run.glyphs[i]) {
-        const [to] = embedded.getGlyphIDs(text);
-        if (to) run.glyphs[i] = to;
-        continue;
+      if (!text) continue;
+      const count = [...text].length;
+      if (count === 1) {
+        const [from] = shaping.getGlyphIDs(text);
+        if (from === run.glyphs[i]) {
+          const [to] = embedded.getGlyphIDs(text);
+          if (to) run.glyphs[i] = to;
+          continue;
+        }
       }
-      // 竖排的标点是字体按 vert 特性换过的字形，按字符查不到。两个文件各按 vert 排一次这个字：
-      // 排版字体里排出来正是它，就换成嵌入字体里排出来的那个
-      if (run.angles) {
-        const key = run.face.key;
-        if (this.vertGlyph(`${key}|shaping`, run.face.bytes, text) !== run.glyphs[i]) continue;
-        const to = this.vertGlyph(`${key}|embedded`, sfnt, text);
-        if (to) run.glyphs[i] = to;
-      }
+      if (count > 8) continue;
+      // 按字符查不到：两个文件各排一次这几个字（竖排时按 vert 特性），排版字体里排出来正是它，
+      // 就换成嵌入字体里排出来的那个
+      const key = run.face.key;
+      const vertical = !!run.angles;
+      const from = this.shapedGlyphs(`${key}|shaping`, run.face.bytes, text, vertical);
+      if (from.length !== 1 || from[0] !== run.glyphs[i]) continue;
+      const to = this.shapedGlyphs(`${key}|embedded`, sfnt, text, vertical);
+      if (to.length === 1 && to[0]) run.glyphs[i] = to[0];
     }
   }
 
-  /** 一个字在某个字体文件里按竖排特性（vert）排出来的字形编号；排不出来时是 0 */
-  private vertGlyph(key: string, bytes: ArrayBuffer | Uint8Array, char: string): number {
-    const cacheKey = `${key}|${char}`;
+  /** 几个字在某个字体文件里排出来的字形编号（竖排时按 vert 特性）；排不出来时是空的 */
+  private shapedGlyphs(key: string, bytes: ArrayBuffer | Uint8Array, text: string, vertical: boolean): number[] {
+    const cacheKey = `${key}|${vertical ? 'v' : 'h'}|${text}`;
     const cached = this.vertGlyphs.get(cacheKey);
     if (cached !== undefined) return cached;
     const { ck } = this;
@@ -467,24 +473,28 @@ export class TextShaper {
     }
     const builder = ck.ParagraphBuilder.MakeFromFontProvider(
       new ck.ParagraphStyle({
-        textStyle: { fontFamilies: ['Vert'], fontSize: 16, fontFeatures: [{ name: 'vert', value: 1 }] },
+        textStyle: {
+          fontFamilies: ['Vert'],
+          fontSize: 16,
+          fontFeatures: vertical ? [{ name: 'vert', value: 1 }] : [],
+        },
       }),
       provider,
     );
-    builder.addText(char);
+    builder.addText(text);
     const paragraph = builder.build();
     builder.delete();
-    paragraph.layout(1000);
-    let glyph = 0;
+    paragraph.layout(100_000);
+    const glyphs: number[] = [];
     for (const line of paragraph.getShapedLines()) {
       for (const run of line.runs) {
-        if (glyph === 0 && run.glyphs.length > 0) glyph = run.glyphs[0]!;
+        glyphs.push(...run.glyphs);
         (run.typeface as Typeface | null)?.delete();
       }
     }
     paragraph.delete();
-    this.vertGlyphs.set(cacheKey, glyph);
-    return glyph;
+    this.vertGlyphs.set(cacheKey, glyphs);
+    return glyphs;
   }
 
   dispose(): void {

@@ -17,6 +17,8 @@ import {
   hasBoxCorners,
   rectNeedsCorners,
   invert,
+  isSafeLinkUrl,
+  linkRuns,
   maskParts,
   multiply,
   normalizeStops,
@@ -300,10 +302,25 @@ class SvgExporter {
           this.shaper.remapToEmbedded(run, this.faces.get(run.face.key)!.font.bytes);
           this.remapped.add(run);
         }
-        if (this.mode === 'text') this.registerChars(run);
         if (run.face.italic) this.italicFamilies.add(run.face.family);
       }
     }
+    // 先知道哪些家族用到了真正的斜体文件，再记字：这些家族里模拟的斜体要放进单独的字体（见 syntheticItalic）
+    if (this.mode === 'text') {
+      for (const shaped of this.shaped.values()) {
+        if (shaped === 'raster') continue;
+        for (const run of shaped.runs) this.registerChars(run);
+      }
+    }
+  }
+
+  /**
+   * 这段字是不是"模拟的斜体，可这个家族还用到了真正的斜体文件"：浏览器会拿那个斜体文件来画，
+   * 所以这段字用一个单独的家族名（同一个字体文件，只有正体），写 font-style="italic" 时浏览器还是自己斜切，
+   * 和别的字留在同一个 <text> 里，复制时不断开
+   */
+  private syntheticItalic(run: ShapedRun): boolean {
+    return run.skew > 0 && !run.face.italic && this.italicFamilies.has(run.face.family);
   }
 
   /** 记下一段字要用的字，做字体子集时留下它们的字形 */
@@ -319,9 +336,15 @@ class SvgExporter {
       for (const glyph of typeface.getGlyphIDs(String.fromCodePoint(...chars))) glyphs.add(glyph);
     }
     const { face } = prepared;
+    const synthetic = this.syntheticItalic(run);
     this.fonts.use(
-      face.key,
-      { family: face.family, weight: face.weight, italic: face.italic, font: prepared.font },
+      synthetic ? `${face.key}|synthetic-italic` : face.key,
+      {
+        family: synthetic ? syntheticItalicFamily(face.family) : face.family,
+        weight: face.weight,
+        italic: face.italic,
+        font: prepared.font,
+      },
       chars,
       glyphs,
     );
@@ -487,6 +510,8 @@ class SvgExporter {
           ? `mix-blend-mode:${node.blendMode}`
           : null,
       filter: this.effectFilter(node),
+      // 图片的替代文字：读屏软件念的说明
+      ...(node.alt && 'fill' in node && node.fill?.type === 'image' ? { role: 'img', 'aria-label': node.alt } : {}),
     };
     return wrap(content, attrs);
   }
@@ -1030,6 +1055,10 @@ class SvgExporter {
     // 文本动画的一部分：只留这一段里的字
     const range = this.range;
     const runs = range ? shaped.runs.flatMap((run) => clipRun(run, range) ?? []) : shaped.runs;
+    // 文字里的超链接：链着的字包在 <a> 里
+    const links = linkRuns(node);
+    const linkOf = (offset: number): string | undefined =>
+      links.find((l) => offset >= l.start && offset < l.end && isSafeLinkUrl(l.link))?.link;
     runs.forEach((run, index) => {
       if (!run.color) return;
       if (this.mode === 'outline') {
@@ -1048,9 +1077,8 @@ class SvgExporter {
             ? visibleChars(/^\s*/.exec(node.text.slice(run.stop))![0])
             : [];
       // 模拟的斜体（字体没有斜体文件，中文字体常见）：写成 font-style="italic"，浏览器同样把字形斜切四分之一，
-      // 绕各自的基线，位置不变。只有一种情况不行：这个家族还用到了真正的斜体文件，浏览器会拿那个文件来画，
-      // 这时斜切要写在 transform 里，而 <tspan> 上不能写变换，只能单独成一个 <text>
-      const separate = run.skew > 0 && this.italicFamilies.has(run.face.family);
+      // 绕各自的基线，位置不变。这个家族还用到了真正的斜体文件时，浏览器会拿那个文件来画，这段字改用一个
+      // 只有正体的家族名（见 syntheticItalic），还在同一个 <text> 里
       // 竖排的标点（，。「」……）是字体按 vert 特性换过的字形，嵌进去的字体子集里按字符找不到它们：
       // 这几个字画成路径，文字里照样写着（透明的），复制、搜索时还在
       const hidden = run.angles ? this.substitutedGlyphs(run) : new Set<number>();
@@ -1061,11 +1089,7 @@ class SvgExporter {
         );
         if (path) out.push(path);
       }
-      const runSpans = this.textRun(run, run.color, separate, trailing, hidden);
-      if (runSpans.length === 0) return;
-      if (separate) {
-        out.push(svgEl('text', { ...TEXT_ATTRS, transform: `matrix(1 0 ${svgNumber(-run.skew)} 1 0 0)` }, runSpans));
-      } else spans.push(...runSpans);
+      spans.push(...this.textRun(run, run.color, trailing, hidden, links.length > 0 ? linkOf : undefined));
     });
     if (spans.length > 0) out.unshift(svgEl('text', TEXT_ATTRS, spans));
     // 下划线和删除线画在字的上面，和排版引擎一样
@@ -1124,23 +1148,28 @@ class SvgExporter {
   /**
    * 一段字写成 <tspan>：每个字按排版结果给的位置摆（x 是一串数），所以不管看的人那边怎么排版，位置都和画布上一样。
    * 字体没有斜体文件时斜切模拟（见 text()），没有粗体文件时用同色描边模拟，和排版引擎一样
-   * @param skewed 斜切写在外面 <text> 的 transform 里，位置要预先补偿
    * @param trailing 接在末尾的字（折行处没画出来的空格），放在这段字的终点
    */
   private textRun(
     run: ShapedRun,
     color: Color,
-    skewed: boolean,
     trailing: readonly string[] = [],
     hidden: ReadonlySet<number> = new Set(),
+    linkOf?: (offset: number) => string | undefined,
   ): SvgElement[] {
     const chars: string[] = [];
     const xs: number[] = [];
     const ys: number[] = [];
+    /** 每个字在节点文字里的位置（找超链接用） */
+    const offsets: number[] = [];
     const count = run.glyphs.length;
     if (run.angles) return this.rotatedTextRun(run, color, trailing, hidden);
+    let offset = run.start;
     for (let i = 0; i < count; i++) {
-      const text = visibleChars(run.text[i] ?? '');
+      const raw = run.text[i] ?? '';
+      const at = offset;
+      offset += raw.length;
+      const text = visibleChars(raw);
       if (text.length === 0) continue;
       const x = run.positions[i * 2]!;
       const y = run.positions[i * 2 + 1]!;
@@ -1148,32 +1177,45 @@ class SvgExporter {
       const next = i + 1 < count ? run.positions[(i + 1) * 2]! : run.end;
       text.forEach((char, k) => {
         chars.push(char);
-        // 斜切写在 transform 里时是绕 y = 0 做的：先把位置往右挪，斜切之后正好回到原处
-        xs.push(x + ((next - x) * k) / text.length + (skewed ? run.skew * y : 0));
+        xs.push(x + ((next - x) * k) / text.length);
         ys.push(y);
+        offsets.push(at);
       });
     }
     if (chars.length === 0) return [];
     const lastY = ys[ys.length - 1]!;
     for (const char of trailing) {
       chars.push(char);
-      xs.push(run.end + (skewed ? run.skew * lastY : 0));
+      xs.push(run.end);
       ys.push(lastY);
+      offsets.push(run.stop);
     }
     const prepared = this.faces.get(run.face.key)!;
     const { face } = prepared;
     const attrs: Attrs = {
-      'font-family': cssFamily(face.family),
+      'font-family': cssFamily(this.syntheticItalic(run) ? syntheticItalicFamily(face.family) : face.family),
       'font-size': run.size,
       'font-weight': face.weight !== 400 ? Math.round(face.weight) : null,
-      'font-style': face.italic || (run.skew > 0 && !skewed) ? 'italic' : null,
+      'font-style': face.italic || run.skew > 0 ? 'italic' : null,
       fill: svgColor(color),
       'fill-opacity': svgOpacity(color.a),
       ...(run.embolden > 0
         ? { stroke: svgColor(color), 'stroke-opacity': svgOpacity(color.a), 'stroke-width': run.embolden }
         : {}),
     };
-    return positionedText(chars, xs, ys, attrs);
+    if (!linkOf) return positionedText(chars, xs, ys, attrs);
+    // 有超链接：按链没链、链到哪儿分成几组，链着的那组包在 <a> 里（<text> 里可以放 <a>）
+    const out: SvgElement[] = [];
+    let from = 0;
+    for (let i = 1; i <= chars.length; i++) {
+      const link = linkOf(offsets[from]!);
+      if (i < chars.length && linkOf(offsets[i]!) === link) continue;
+      const spans = positionedText(chars.slice(from, i), xs.slice(from, i), ys.slice(from, i), attrs);
+      if (link) out.push(svgEl('a', { 'xlink:href': link, href: link }, spans));
+      else out.push(...spans);
+      from = i;
+    }
+    return out;
   }
 
   /**
@@ -1295,11 +1337,12 @@ class SvgExporter {
 
   /**
    * 保真外观文字上面那层看不见的文字。每个字形记着它代表的文字；字形之间没画出来的字（多半是空格，
-   * PDF 里常常不画空格）从节点的文字里按顺序找回来，放在前一个字形的末尾
+   * PDF 里常常不画空格）从节点的文字里按顺序找回来，放在前一个字形的末尾。
+   * 整段字放进一个 <text>（选中、复制时是连着的一整段）：每个字按本地坐标摆，方向不同的几段字用 rotate
+   * 让字转到那个方向（以前按方向分成几个 <text>，复制时断开）。斜切这层看不见的字不管
    */
   private hiddenText(node: TextNode): SvgElement[] {
-    // 方向相同的几段字放进同一个 <text>，选中、复制时是连着的
-    const groups = new Map<string, { linear: Matrix; spans: SvgElement[] }>();
+    const spans: SvgElement[] = [];
     const { appearances } = this.context;
     const source = node.text;
     let cursor = 0;
@@ -1308,18 +1351,16 @@ class SvgExporter {
     for (const run of node.appearance!.runs) {
       const library = appearances.library(run.library)!;
       const [a, b, c, d] = run.matrix;
-      // 字号取字形纵向的大小；文字的方向和斜切写进 transform，位置换算到文字自己的坐标里
+      // 字号取字形纵向的大小；方向是字形横轴转过的角度
       const size = Math.hypot(c, d) || Math.hypot(a, b) || 1;
-      const linear: Matrix = [a / size, b / size, -c / size, -d / size, 0, 0];
-      const inverse = invert(linear);
-      if (!inverse) continue;
+      const angle = (Math.atan2(b, a) * 180) / Math.PI;
       const chars: string[] = [];
       const xs: number[] = [];
       const ys: number[] = [];
       const push = (char: string, x: number, y: number): void => {
         chars.push(char);
-        xs.push(inverse[0] * x + inverse[2] * y);
-        ys.push(inverse[1] * x + inverse[3] * y);
+        xs.push(x);
+        ys.push(y);
       };
       for (let i = 0; i < run.glyphs.length; i += 3) {
         const index = run.glyphs[i]!;
@@ -1338,19 +1379,15 @@ class SvgExporter {
         previousEnd = [x + a * advance, y + b * advance];
       }
       if (chars.length === 0) continue;
-      const key = linear.map((v) => v.toFixed(4)).join(',');
-      let group = groups.get(key);
-      if (!group) groups.set(key, (group = { linear, spans: [] }));
-      group.spans.push(
+      spans.push(
         ...positionedText(chars, xs, ys, {
           'font-family': `${cssFamily(node.style.fontFamily.latin)}, ${cssFamily(node.style.fontFamily.cjk)}`,
           'font-size': size,
+          rotate: Math.abs(angle) > 0.01 ? svgNumber(angle) : null,
         }),
       );
     }
-    return [...groups.values()].map(({ linear, spans }) =>
-      svgEl('text', { ...TEXT_ATTRS, 'fill-opacity': '0', transform: svgMatrix(linear) }, spans),
-    );
+    return spans.length > 0 ? [svgEl('text', { ...TEXT_ATTRS, 'fill-opacity': '0' }, spans)] : [];
   }
 }
 
@@ -1370,6 +1407,11 @@ function wrap(content: SvgElement[], attrs: Attrs): SvgElement[] {
     return [only];
   }
   return [svgEl('g', attrs, content)];
+}
+
+/** 模拟斜体单独用的家族名：同一个字体文件，只有正体，浏览器按 font-style="italic" 自己斜切（见 syntheticItalic） */
+function syntheticItalicFamily(family: string): string {
+  return `${family} Synthetic Italic`;
 }
 
 /** <text> 元素的公共属性：空白原样保留（位置是逐字给的，空格也占一个位置） */

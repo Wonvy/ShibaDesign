@@ -61,6 +61,11 @@ export function subsetTag(seed: string): string {
 export class EmbeddedFont {
   /** 用到的字形 → 它代表的文字（第一次出现时的那个） */
   private readonly used = new Map<number, string>();
+  /**
+   * 加宽的变体：每个字的宽度多出 extra（千分之一字号）的另一个字体字典，字体文件、ToUnicode 和原来的共用。
+   * 拉开字距的一行（字距、中文两端对齐）用它写，字和字在阅读器看来是紧挨着的，复制时不会补空格（见 GlyphWriter）
+   */
+  private readonly variants = new Map<number, { ref: PdfRef; glyphs: Set<number> }>();
 
   constructor(
     readonly font: SfntFont,
@@ -84,6 +89,17 @@ export class EmbeddedFont {
 
   get empty(): boolean {
     return this.used.size === 0;
+  }
+
+  /**
+   * 每个字加宽 extra（千分之一字号）的变体：记下这次用到的字形（codes 是 use 返回的代码），返回它的字体对象。
+   * 同一个 extra 共用一个；ref 由调用方分配（调用方还要给它起资源名）
+   */
+  variant(extra: number, codes: readonly string[], alloc: () => PdfRef): PdfRef {
+    let entry = this.variants.get(extra);
+    if (!entry) this.variants.set(extra, (entry = { ref: alloc(), glyphs: new Set() }));
+    for (const code of codes) entry.glyphs.add(parseInt(code, 16));
+    return entry.ref;
   }
 
   write(writer: PdfWriter, ref: PdfRef): void {
@@ -114,34 +130,44 @@ export class EmbeddedFont {
       [font.outlines === 'truetype' ? 'FontFile2' : 'FontFile3']: file,
     });
 
-    // 宽度表：连续的字形编号写成一组
-    const widths: PdfValue[] = [];
-    const glyphs = [...this.used.keys()].sort((a, b) => a - b);
-    for (let i = 0; i < glyphs.length;) {
-      const start = glyphs[i]!;
-      const run: number[] = [];
-      while (i < glyphs.length && glyphs[i] === start + run.length) run.push(this.width(glyphs[i++]!));
-      widths.push(start, run);
-    }
-
-    const descendant = writer.add({
-      Type: pdfName('Font'),
-      Subtype: pdfName(font.outlines === 'truetype' ? 'CIDFontType2' : 'CIDFontType0'),
-      BaseFont: pdfName(name),
-      CIDSystemInfo: { Registry: latinString('Adobe'), Ordering: latinString('Identity'), Supplement: 0 },
-      FontDescriptor: descriptor,
-      DW: 1000,
-      W: widths,
-      CIDToGIDMap: font.outlines === 'truetype' ? pdfName('Identity') : undefined,
-    });
-    writer.set(ref, {
-      Type: pdfName('Font'),
-      Subtype: pdfName('Type0'),
-      BaseFont: pdfName(name),
-      Encoding: pdfName('Identity-H'),
-      DescendantFonts: [descendant],
-      ToUnicode: writer.stream({}, toUnicodeCMap(this.used, 2)),
-    });
+    // 宽度表：连续的字形编号写成一组；加宽的变体每个字多 extra
+    const widthsOf = (used: Iterable<number>, extra: number): PdfValue[] => {
+      const widths: PdfValue[] = [];
+      const glyphs = [...used].sort((a, b) => a - b);
+      for (let i = 0; i < glyphs.length;) {
+        const start = glyphs[i]!;
+        const run: number[] = [];
+        while (i < glyphs.length && glyphs[i] === start + run.length) {
+          run.push(Math.round((this.width(glyphs[i++]!) + extra) * 100) / 100);
+        }
+        widths.push(start, run);
+      }
+      return widths;
+    };
+    const toUnicode = writer.stream({}, toUnicodeCMap(this.used, 2));
+    const writeFont = (target: PdfRef, widths: PdfValue[]): void => {
+      const descendant = writer.add({
+        Type: pdfName('Font'),
+        Subtype: pdfName(font.outlines === 'truetype' ? 'CIDFontType2' : 'CIDFontType0'),
+        BaseFont: pdfName(name),
+        CIDSystemInfo: { Registry: latinString('Adobe'), Ordering: latinString('Identity'), Supplement: 0 },
+        FontDescriptor: descriptor,
+        DW: 1000,
+        W: widths,
+        CIDToGIDMap: font.outlines === 'truetype' ? pdfName('Identity') : undefined,
+      });
+      writer.set(target, {
+        Type: pdfName('Font'),
+        Subtype: pdfName('Type0'),
+        BaseFont: pdfName(name),
+        Encoding: pdfName('Identity-H'),
+        DescendantFonts: [descendant],
+        ToUnicode: toUnicode,
+      });
+    };
+    writeFont(ref, widthsOf(this.used.keys(), 0));
+    // 变体只写它用到的那几个字的宽度，别的字不会用它写
+    for (const [extra, variant] of this.variants) writeFont(variant.ref, widthsOf(variant.glyphs, extra));
   }
 }
 

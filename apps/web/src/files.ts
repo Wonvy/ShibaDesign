@@ -40,6 +40,7 @@ import { BLANK_PRESETS, blankDocument, type BlankPreset } from './templates/pres
 import { bitmapToPng, coverOf, documentThumbnail } from './templates/preview';
 import { VideoUnsupportedError, type VideoSettings } from './present/video-settings';
 import { ensurePermission, forgetRecentFile, rememberRecentFile, type RecentFile } from './storage/recent';
+import { pngSize, writeFilesToFolder, type FolderHandle } from './export-helpers';
 import { busyToast, toast } from './ui/toast';
 import { askPdfPassword } from './components/PasswordDialog';
 
@@ -73,6 +74,7 @@ interface PickerType {
 interface PickerWindow {
   showSaveFilePicker?(options: { suggestedName: string; types: PickerType[] }): Promise<SaveHandle>;
   showOpenFilePicker?(options: { types: PickerType[]; multiple: boolean }): Promise<SaveHandle[]>;
+  showDirectoryPicker?(options: { mode: 'readwrite'; id?: string }): Promise<FolderHandle<SaveHandle>>;
 }
 
 const picker = window as unknown as PickerWindow;
@@ -868,22 +870,28 @@ export async function exportSvg(editor: Editor, choice: SvgExportChoice): Promis
   }
   const single = boards.length === 1;
   const name = single ? `${nodeName(boards[0]!)}.svg` : `${fileSafe(documentTitle())}.zip`;
+  const render = async (): Promise<{ name: string; bytes: Uint8Array }[]> => {
+    const encoder = new TextEncoder();
+    const files: { name: string; bytes: Uint8Array }[] = [];
+    for (const [index, id] of boards.entries()) {
+      const node = store.get(id);
+      const title = node ? displayName(node, t) : undefined;
+      const svg = await editor.exportSvg(id, { text: choice.text, title });
+      // 打包的文件名前面加上序号，解压出来按幻灯片的顺序排
+      const prefix = single ? '' : `${String(index + 1).padStart(String(boards.length).length, '0')} `;
+      files.push({ name: `${prefix}${nodeName(id)}.svg`, bytes: encoder.encode(svg) });
+    }
+    return files;
+  };
+  // 几张画板、选了"存到文件夹"：存进一个文件夹，不打 ZIP
+  if (!single && (await exportToFolder(render, t('file.exportingSvg', { count: boards.length })))) return;
   await saveExported(
     name,
     single ? SVG_TYPES : ZIP_TYPES,
     single ? SVG_MIME : ZIP_MIME,
     t('file.exportingSvg', { count: boards.length }),
     async () => {
-      const encoder = new TextEncoder();
-      const files: { name: string; bytes: Uint8Array }[] = [];
-      for (const [index, id] of boards.entries()) {
-        const node = store.get(id);
-        const title = node ? displayName(node, t) : undefined;
-        const svg = await editor.exportSvg(id, { text: choice.text, title });
-        // 打包的文件名前面加上序号，解压出来按幻灯片的顺序排
-        const prefix = single ? '' : `${String(index + 1).padStart(String(boards.length).length, '0')} `;
-        files.push({ name: `${prefix}${nodeName(id)}.svg`, bytes: encoder.encode(svg) });
-      }
+      const files = await render();
       return single ? files[0]!.bytes : zipFiles(files);
     },
   );
@@ -942,9 +950,103 @@ const EXPORT_TYPES: Record<ExportSetting['format'], { types: PickerType[]; mime:
   pdf: { types: PDF_TYPES, mime: PDF_MIME },
 };
 
+// ───────────── 导出到文件夹、导出的预览 ─────────────
+
+const FOLDER_KEY = 'shiba.exportToFolder';
+
+/** 浏览器能不能把好几个文件直接存进一个文件夹（Chrome、Edge 有 showDirectoryPicker） */
+export function supportsFolderExport(): boolean {
+  return typeof picker.showDirectoryPicker === 'function';
+}
+
+/** 好几个文件时存进文件夹（而不是打成 ZIP）：用户在导出一节里选的，记在浏览器里 */
+export function exportsToFolder(): boolean {
+  try {
+    return supportsFolderExport() && localStorage.getItem(FOLDER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setExportsToFolder(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(FOLDER_KEY, '1');
+    else localStorage.removeItem(FOLDER_KEY);
+  } catch {
+    // 存不了就只在这次有效
+  }
+}
+
+/** 一条导出设置导出来多大：字节数，位图还有像素大小。导出设置一节的预览用；做不成时 null */
+export async function exportPreview(
+  editor: Editor,
+  node: SceneNode,
+  setting: ExportSetting,
+): Promise<{ bytes: number; width?: number; height?: number } | null> {
+  if (setting.format === 'png' || setting.format === 'jpeg') {
+    const png = await editor.exportPng(node.id, setting.scale);
+    if (!png) return null;
+    const size = pngSize(png);
+    const bytes = setting.format === 'png' ? png : await pngToJpeg(png, jpegQuality(setting));
+    return bytes ? { bytes: bytes.length, ...(size ?? {}) } : null;
+  }
+  const bytes = await renderExport(editor, node, setting);
+  return bytes ? { bytes: bytes.length } : null;
+}
+
+/** 按导出设置把这些对象导出成一个个文件（文件名重名的加序号） */
+async function renderJobs(
+  editor: Editor,
+  jobs: readonly { node: SceneNode; setting: ExportSetting }[],
+): Promise<{ name: string; bytes: Uint8Array }[]> {
+  const files: { name: string; bytes: Uint8Array }[] = [];
+  const used = new Map<string, number>();
+  for (const { node, setting } of jobs) {
+    const bytes = await renderExport(editor, node, setting);
+    if (!bytes) continue;
+    let fileName = exportFileName(fileSafe(displayName(node, t)), setting);
+    const seen = used.get(fileName) ?? 0;
+    used.set(fileName, seen + 1);
+    if (seen > 0) fileName = fileName.replace(/(\.[a-z]+)$/, ` (${seen + 1})$1`);
+    files.push({ name: fileName, bytes });
+  }
+  if (files.length === 0) throw new Error('没有导出任何文件');
+  return files;
+}
+
+/**
+ * 好几个文件存进用户选的文件夹（导出一节里选了"存到文件夹"、浏览器支持时）。
+ * 先选文件夹（要在用户点击的那一下里弹），再生成文件。返回 false 表示没走这条路（调用方照常打 ZIP）
+ */
+async function exportToFolder(
+  produce: () => Promise<{ name: string; bytes: Uint8Array }[]>,
+  busyMessage: string,
+): Promise<boolean> {
+  if (!exportsToFolder() || !picker.showDirectoryPicker) return false;
+  let folder: FolderHandle;
+  try {
+    folder = await picker.showDirectoryPicker({ mode: 'readwrite', id: 'shiba-export' });
+  } catch (error) {
+    if (isAbort(error)) return true;
+    console.error(error);
+    return false;
+  }
+  const busy = busyToast(busyMessage);
+  try {
+    const count = await writeFilesToFolder(folder, await produce());
+    busy.close();
+    toast(t('export.savedToFolder', { count, name: folder.name }));
+  } catch (error) {
+    console.error(error);
+    busy.close();
+    toast(t('file.exportFailed'), 'error');
+  }
+  return true;
+}
+
 /**
  * 按对象上的导出设置导出（属性面板"导出"一节的按钮、文件菜单的"导出全部"）：ids 省略时是文档里所有设置了导出的对象。
- * 只有一个文件时直接存，多个打成一个 ZIP，重名的文件后面加序号
+ * 只有一个文件时直接存，多个打成一个 ZIP（选了"存到文件夹"时存进一个文件夹），重名的文件后面加序号
  */
 export async function exportBySettings(editor: Editor, ids?: readonly NodeId[]): Promise<void> {
   const { store } = editor;
@@ -957,6 +1059,12 @@ export async function exportBySettings(editor: Editor, ids?: readonly NodeId[]):
     return;
   }
   const single = jobs.length === 1 ? jobs[0]! : null;
+  if (
+    !single &&
+    (await exportToFolder(() => renderJobs(editor, jobs), t('export.exporting', { count: jobs.length })))
+  ) {
+    return;
+  }
   const name = single
     ? exportFileName(fileSafe(displayName(single.node, t)), single.setting)
     : `${fileSafe(documentTitle())}.zip`;
@@ -967,18 +1075,7 @@ export async function exportBySettings(editor: Editor, ids?: readonly NodeId[]):
     kind.mime,
     t('export.exporting', { count: jobs.length }),
     async () => {
-      const files: { name: string; bytes: Uint8Array }[] = [];
-      const used = new Map<string, number>();
-      for (const { node, setting } of jobs) {
-        const bytes = await renderExport(editor, node, setting);
-        if (!bytes) continue;
-        let fileName = exportFileName(fileSafe(displayName(node, t)), setting);
-        const seen = used.get(fileName) ?? 0;
-        used.set(fileName, seen + 1);
-        if (seen > 0) fileName = fileName.replace(/(\.[a-z]+)$/, ` (${seen + 1})$1`);
-        files.push({ name: fileName, bytes });
-      }
-      if (files.length === 0) throw new Error('没有导出任何文件');
+      const files = await renderJobs(editor, jobs);
       return single ? files[0]!.bytes : zipFiles(files);
     },
     t('file.exportFailed'),

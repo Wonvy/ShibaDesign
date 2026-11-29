@@ -13,6 +13,7 @@ import {
   TextAlignJustify,
   TextAlignStart,
   Underline,
+  Unlink,
   type LucideIcon,
 } from 'lucide-react';
 import { useCallback, type ReactNode } from 'react';
@@ -28,6 +29,7 @@ import {
   MIN_LINE_HEIGHT,
   hasLiveAppearance,
   listNumbers,
+  normalizeLinkUrl,
   paragraphIndexAt,
   paragraphStyles,
   rangeParagraphStyle,
@@ -50,6 +52,7 @@ import { ColorField, IconButton, NumberField } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
 import type { PanelProps } from './registry';
 import { ColorStyleField, TextStyleRow } from './StylePickers';
+import { toast } from '../ui/toast';
 import { GradientEditor } from './GradientEditor';
 
 const ALIGN: { align: TextAlign; icon: LucideIcon; labelKey: string }[] = [
@@ -276,6 +279,45 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
               <Icon size={15} />
             </IconButton>
           ))}
+        </div>
+      </div>
+
+      {/* 超链接：编辑时链的是选中的几个字，没在编辑时是整段 */}
+      <div className="prop-row">
+        <span className="prop-label">{t('text.link')}</span>
+        <div className="prop-controls">
+          <input
+            className="field-input text-link"
+            aria-label={t('text.link')}
+            title={t('text.linkHint')}
+            placeholder={mixed.has('link') ? t('text.linkMixed') : t('text.linkPlaceholder')}
+            defaultValue={mixed.has('link') ? '' : (style.link ?? '')}
+            key={`${first.id}|${mixed.has('link') ? '*' : (style.link ?? '')}`}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+            onBlur={(event) => {
+              const text = event.target.value.trim();
+              const current = mixed.has('link') ? '' : (style.link ?? '');
+              if (text === current) return;
+              if (!text) {
+                if (current) setChars({ link: undefined });
+                return;
+              }
+              const url = normalizeLinkUrl(text);
+              if (!url) {
+                toast(t('prototype.badUrl'), 'error');
+                event.target.value = current;
+                return;
+              }
+              setChars({ link: url });
+            }}
+          />
+          {(style.link !== undefined || mixed.has('link')) && (
+            <IconButton title={t('text.unlink')} onClick={() => setChars({ link: undefined }, { refocus: true })}>
+              <Unlink size={14} />
+            </IconButton>
+          )}
         </div>
       </div>
 

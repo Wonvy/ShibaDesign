@@ -575,6 +575,75 @@ describe('导出 SVG', () => {
     expect(elements(svg, 'text')).toHaveLength(1);
   });
 
+  it('同一个家族既有真正的斜体又有模拟的斜体：模拟的那段用单独的家族名，还在同一个 <text> 里，复制不断开', async () => {
+    const env = setup();
+    // 一个拼出来的家族：拉丁字母只有正体（要模拟斜体），西里尔字母有真正的斜体文件
+    const faces = fontsourceFaces('@fontsource/inter', 'inter').filter(
+      (face) => face.weight === 400 && (face.chunk === 'cyrillic' || (face.chunk === 'latin' && !face.italic)),
+    );
+    env.fonts.addFamily({ name: 'Mix', faces });
+    const style = {
+      ...text(setup(), '').style,
+      fontFamily: { latin: 'Mix', cjk: 'Noto Sans SC' },
+      italic: true,
+    };
+    text(env, 'AЖ', { style });
+    const svg = await exportBoard(env);
+    expect(elements(svg, 'text')).toHaveLength(1);
+    expect(texts(svg)).toEqual(['AЖ']);
+    const spans = elements(svg, 'tspan');
+    expect(spans.every((span) => span['font-style'] === 'italic')).toBe(true);
+    expect(spans.map((span) => span['font-family'])).toEqual(["'Mix Synthetic Italic'", "'Mix'"]);
+    // 模拟斜体的家族只有正体（浏览器自己斜切），真正的斜体文件还在原来的家族里
+    expect(svg).toMatch(/font-family:"Mix Synthetic Italic";[^}]*font-style:normal/);
+    expect(svg).toMatch(/font-family:"Mix";[^}]*font-style:italic/);
+    expect(svg).not.toMatch(/<text[^>]*transform="matrix\(1 0 -/);
+  });
+
+  it('从 PDF 导入的、方向不同的几段字：看不见的那层文字在同一个 <text> 里，转过的那段用 rotate', async () => {
+    const env = setup();
+    const square = [0, 0, 0, 1, 0.7, 0, 1, 0.7, 0.7, 1, 0, 0.7, 4];
+    const meta = await env.assets.add(encodeGlyphLibrary([square, square], { text: ['横', '竖'], advances: [1, 1] }), {
+      mime: GLYPH_LIBRARY_MIME,
+      width: 0,
+      height: 0,
+    });
+    const node = text(env, '横竖', { size: [60, 60] });
+    const appearance = {
+      runs: [
+        { library: meta.id, matrix: [20, 0, 0, -20] as const, glyphs: [0, 0, 20] },
+        // 转了 90° 的一段（竖着写的字）
+        { library: meta.id, matrix: [0, 20, 20, 0] as const, glyphs: [1, 40, 0] },
+      ],
+      basis: textAppearanceBasis(node),
+      baseline: 20,
+    };
+    env.store.transact('freeze', (tx) => tx.update(node.id, { appearance }));
+    const svg = await exportBoard(env);
+    const hidden = elements(svg, 'text');
+    expect(hidden).toHaveLength(1);
+    expect(hidden[0]).toMatchObject({ 'fill-opacity': '0' });
+    expect(hidden[0]!.transform).toBeUndefined();
+    expect(texts(svg)).toEqual(['横竖']);
+    const spans = elements(svg, 'tspan');
+    expect(spans[0]!.rotate).toBeUndefined();
+    expect(spans[1]).toMatchObject({ rotate: '90', x: '40', y: '0' });
+  });
+
+  it('文字里的超链接：链着的字包在 <a> 里，还在同一个 <text> 里，复制出来是连着的', async () => {
+    const env = setup();
+    text(env, 'Visit example now', {
+      spans: [{ start: 6, end: 13, style: { link: 'https://example.com/docs' } }],
+    });
+    const svg = await exportBoard(env);
+    expect(elements(svg, 'text')).toHaveLength(1);
+    expect(texts(svg)).toEqual(['Visit example now']);
+    const anchors = elements(svg, 'a');
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0]).toMatchObject({ 'xlink:href': 'https://example.com/docs', href: 'https://example.com/docs' });
+    expect(svg).toMatch(/<a [^>]*><tspan[^>]*>example<\/tspan><\/a>/);
+  });
+
   it('段落样式：列表的符号和编号写成文字放在缩进里，每段按自己的对齐和缩进摆', async () => {
     const env = setup();
     text(env, '第一项\n第二项\n居中', {

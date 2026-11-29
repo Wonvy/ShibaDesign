@@ -415,6 +415,58 @@ describe('导出 PDF', () => {
     actual.forEach((x, i) => expect(x).toBeCloseTo(expected[i]!, 1));
   });
 
+  it('中文两端对齐、拉开的字距：复制出来字和字之间没有多出来的空格（拉开的距离写进加宽的字体里）', async () => {
+    const env = setup();
+    const line = '导出文字导出文字导出文字导出文字导出文字';
+    // 一行放 10 个字（200）还多 19，又放不下第 11 个：两端对齐时每个字之间拉开 2.1，超过 0.1 个字
+    text(env, `${line}${line}`, {
+      sizing: 'fixed',
+      size: [219, 0],
+      align: 'justify',
+      transform: [1, 0, 0, 1, 20, 20],
+    });
+    text(env, 'Tracked', {
+      transform: [1, 0, 0, 1, 20, 200],
+      style: {
+        fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+        fontSize: 20,
+        fontWeight: 400,
+        lineHeight: 1.4,
+        letterSpacing: 6,
+      },
+    });
+    const { bytes, textContent } = await exportAndOpen(env);
+    // pdf.js 会把超过约 0.1 个字的间隔当成空格；现在拉开的距离在字体的宽度里，看起来没有间隔
+    expect(textContent.replace(/\s+/g, '')).toBe(`${line}${line}Tracked`);
+    expect(textContent).not.toMatch(/导 出/);
+    expect(textContent).not.toMatch(/T r/);
+    // 字的位置还是排版的位置：读回来第一行每个字的横坐标和排版结果一样（拉开的距离在字体宽度里，位置不变）
+    const node = env.store.children(env.board.id)[0] as TextNode;
+    const expected: number[] = [];
+    for (const shaped of env.layouts.get(node).blocks[0]!.paragraph.getShapedLines().slice(0, 1)) {
+      for (const run of shaped.runs)
+        for (let i = 0; i < run.glyphs.length; i++) expected.push(run.positions[i * 2]! + 20);
+    }
+    const back = await reimport(bytes);
+    const read = back.items.find(
+      (item) => item.type === 'text' && (item as TextNode).text.startsWith('导'),
+    ) as TextNode;
+    // 读回来是一整段（两行），只看第一行（y 最小的）的字
+    const glyphs = read.appearance!.runs.flatMap((run) => {
+      const out: { x: number; y: number }[] = [];
+      for (let i = 0; i < run.glyphs.length; i += 3) {
+        out.push({ x: run.glyphs[i + 1]! + read.transform[4], y: run.glyphs[i + 2]! });
+      }
+      return out;
+    });
+    const top = Math.min(...glyphs.map((g) => g.y));
+    const xs = glyphs.filter((g) => Math.abs(g.y - top) < 1).map((g) => g.x);
+    expect(xs).toHaveLength(expected.length);
+    expected.sort((a, b) => a - b);
+    xs.sort((a, b) => a - b);
+    expected.forEach((x, i) => expect(xs[i]).toBeCloseTo(x, 1));
+  });
+
   it('列表的编号写成真正的文字，可以复制出来', async () => {
     const env = setup();
     text(env, 'One\nTwo', { paragraphs: [{ list: 'number' }, { list: 'number' }] });
@@ -1629,6 +1681,30 @@ describe('导出 PDF：链接、书签、无障碍标签、PDF/A 和 PDF/X', () 
     await task.destroy();
   });
 
+  it('文字里的超链接：链着的几个字每行一个链接注释，范围在那几个字上；加标签时说明是那几个字', async () => {
+    const env = setup();
+    const node = text(env, 'Visit example now', { transform: [1, 0, 0, 1, 20, 40] });
+    env.store.transact('link', (tx) =>
+      tx.update(node.id, { spans: [{ start: 6, end: 13, style: { link: 'https://example.com/docs' } }] }),
+    );
+    await ensureTextFonts(env.fonts, env.store.get(node.id) as TextNode);
+    await Promise.resolve();
+    const bytes = await exportPdf(env.context, [env.board.id], { tagged: true });
+    const { doc, task } = await open(bytes);
+    const annotations = await (await doc.getPage(1)).getAnnotations();
+    expect(annotations).toHaveLength(1);
+    expect(annotations[0].url).toBe('https://example.com/docs');
+    // 范围是 "example" 这几个字：在文字里面，比整行窄
+    const rects = env.layouts.selectionRects(env.store.get(node.id) as TextNode, 6, 13);
+    const [x0, , x1] = annotations[0].rect as number[];
+    expect(x0).toBeCloseTo(20 + rects[0]!.x, 1);
+    expect(x1).toBeCloseTo(20 + rects[0]!.x + rects[0]!.w, 1);
+    const raw = new TextDecoder('latin1').decode(bytes);
+    expect(raw).toContain(`/Contents <${Buffer.from('example', 'latin1').toString('hex')}>`);
+    expect(raw).toContain('/S /Link');
+    await task.destroy();
+  });
+
   it('书签：每页一个，同一节的页挂在节下面', async () => {
     const { env, second } = await twoBoards();
     const bytes = await exportPdf(env.context, [env.board.id, second.id], {
@@ -1663,7 +1739,15 @@ describe('导出 PDF：链接、书签、无障碍标签、PDF/A 和 PDF/X', () 
     expect(roles).toContain('Document');
     expect(roles).toContain('P');
     expect(roles).toContain('Figure');
-    expect(alts).toEqual(['Checker']);
+    // 链接也在结构树里（Link，指向注释），说明是替代文字、名字或者网址（跳到第二页的那个这次没导出第二页，没有链接）
+    expect(roles.filter((r) => r === 'Link')).toHaveLength(1);
+    expect(alts).toContain('Checker');
+    expect(alts).toContain('https://example.com/a');
+    // 阅读顺序：从上往下、同一行从左往右——上面一行是打开网址的方块（x 20）、图片（x 300），然后是段落（y 120）
+    const order = (tree as { children?: { role?: string; alt?: string; children?: unknown[] }[] }).children![0]!
+      .children as { role?: string; alt?: string }[];
+    expect(order.map((n) => n.role)).toEqual(['Link', 'Figure', 'P']);
+    expect(order[0]!.alt).toBe('https://example.com/a');
     // 文字照样搜得到
     const content = await page.getTextContent();
     expect(content.items.map((item) => ('str' in item ? item.str : '')).join('')).toContain('Tagged paragraph');
@@ -1671,6 +1755,56 @@ describe('导出 PDF：链接、书签、无障碍标签、PDF/A 和 PDF/X', () 
     const hex = (value: string): string => `<${Buffer.from(value, 'latin1').toString('hex')}>`;
     const text = new TextDecoder('latin1').decode(bytes);
     expect(text).toContain(`/Lang ${hex('zh-CN')}`);
+    await task.destroy();
+  });
+
+  it('半透明的编组里的东西也标上（表单带 StructParents）；图片的替代文字优先用写好的那句', async () => {
+    const env = setup();
+    const group = env.add(createNode('group', { ...env.on(), opacity: 0.5 }));
+    text(env, 'Inside a faded group', { parent: group.id, index: 'a0' } as never);
+    const meta = await env.assets.add(checkerPng(), { mime: 'image/png', width: 2, height: 2 });
+    env.add(
+      createNode('rect', {
+        ...env.on(group.id),
+        name: 'Checker',
+        alt: '红绿蓝白四个方块',
+        transform: [1, 0, 0, 1, 300, 20],
+        size: [40, 40],
+        fill: { type: 'image', assetId: meta.id, fit: 'cover' },
+        stroke: null,
+        cornerRadius: 0,
+      }),
+    );
+    for (const node of env.store.children(group.id)) if (node.type === 'text') await ensureTextFonts(env.fonts, node);
+    const bytes = await exportPdf(env.context, [env.board.id], { tagged: true });
+    // pdf.js 的 getStructTree 只收页面自己的那一份，表单里的结构元素不在里面，所以直接读文件里的对象
+    const raw = new TextDecoder('latin1').decode(bytes);
+    const objects = new Map<number, string>();
+    for (const m of raw.matchAll(/(\d+) 0 obj\n([\s\S]*?)\nendobj/g)) objects.set(Number(m[1]), m[2]!);
+    const utf16 = (hex: string): string => {
+      const bytes = Buffer.from(hex, 'hex');
+      if (bytes[0] !== 0xfe) return bytes.toString('latin1');
+      let out = '';
+      for (let k = 2; k < bytes.length; k += 2) out += String.fromCharCode((bytes[k]! << 8) | bytes[k + 1]!);
+      return out;
+    };
+    const elems = [...objects.values()].filter((o) => o.includes('/Type /StructElem'));
+    // 段落和插图都在表单里：K 是指进表单的 MCR
+    const inForm = elems.filter((o) => /\/Type \/MCR\/Stm (\d+) 0 R/.test(o));
+    expect(inForm.some((o) => o.includes('/S /P'))).toBe(true);
+    const figure = inForm.find((o) => o.includes('/S /Figure'))!;
+    expect(utf16(/\/Alt <([0-9a-f]+)>/.exec(figure)![1]!)).toBe('红绿蓝白四个方块');
+    // 那个表单（半透明编组画成的透明组）上有 StructParents，ParentTree 里有这个编号
+    const formId = Number(/\/Stm (\d+) 0 R/.exec(figure)![1]);
+    const key = /\/StructParents (\d+)/.exec(objects.get(formId)!)![1];
+    expect(objects.get(formId)).toContain('/Subtype /Form');
+    const nums = raw.slice(raw.indexOf('/Nums ['), raw.indexOf('/ParentTreeNextKey'));
+    expect(nums).toMatch(new RegExp(`[\\[ ]${key} \\[`));
+    // 文字照样搜得到
+    const { doc, task } = await open(bytes);
+    const page = await doc.getPage(1);
+    const content = await page.getTextContent();
+    expect(content.items.map((item) => ('str' in item ? item.str : '')).join('')).toContain('Inside a faded group');
     await task.destroy();
   });
 

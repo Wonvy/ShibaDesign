@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DocumentError,
   createNode,
+  linkRuns,
   mapCharacterStyle,
   rangeStyle,
   rgba,
@@ -173,5 +174,47 @@ describe('字符级样式和保真外观、文件校验', () => {
     ]) {
       expect(() => validateDocument(doc(bad))).toThrow(DocumentError);
     }
+  });
+});
+
+describe('文字里的超链接', () => {
+  it('链接只记在区间里：选中几个字、全部文字都一样；去掉链接', () => {
+    const node = text('Visit our site today');
+    const part = styled(node, 10, 14, { link: 'https://example.com/' });
+    expect(linkRuns(part)).toEqual([{ start: 10, end: 14, link: 'https://example.com/' }]);
+    expect(part.style).toEqual(node.style);
+    // 全部文字：还是区间（整段的默认样式里没有链接），别的样式照常改整段
+    const all = styled(node, 0, node.text.length, { link: 'https://example.com/', fontWeight: 700 });
+    expect(all.style.fontWeight).toBe(700);
+    expect(linkRuns(all)).toEqual([{ start: 0, end: 20, link: 'https://example.com/' }]);
+    const removed = styled(part, 0, node.text.length, { link: undefined });
+    expect(linkRuns(removed)).toEqual([]);
+    expect(removed.spans).toBeUndefined();
+  });
+
+  it('连着的、链到同一个网址的几段合成一段（中间有别的样式也一样）；范围里不一样时算混合', () => {
+    const node = styled(styled(text('abcdef'), 0, 6, { link: 'https://a.example/' }), 2, 4, { fontWeight: 700 });
+    expect(linkRuns(node)).toEqual([{ start: 0, end: 6, link: 'https://a.example/' }]);
+    const two = styled(node, 4, 6, { link: 'https://b.example/' });
+    expect(rangeStyle(two, 0, 6).mixed.has('link')).toBe(true);
+  });
+
+  it('文件校验只认 http、https、mailto、tel；保真外观的指纹不管链接', () => {
+    const node = text('Hello world');
+    const linked = styled(node, 0, 5, { link: 'mailto:hi@example.com' });
+    const doc = (n: TextNode) => ({
+      version: 1,
+      rootId: 'p',
+      nodes: {
+        p: { ...createNode('page', { parent: null, index: 'a0', seq: 1 }), id: 'p' },
+        [n.id]: { ...n, parent: 'p' },
+      },
+    });
+    expect(() => validateDocument(doc(linked))).not.toThrow();
+    const bad = { ...linked, spans: [{ start: 0, end: 5, style: { link: 'javascript:alert(1)' } }] } as TextNode;
+    expect(() => validateDocument(doc(bad))).toThrow(DocumentError);
+    expect(textAppearanceBasis(linked)).toBe(textAppearanceBasis(node));
+    const bold = styled(linked, 0, 5, { fontWeight: 700 });
+    expect(textAppearanceBasis(bold)).toBe(textAppearanceBasis(styled(node, 0, 5, { fontWeight: 700 })));
   });
 });

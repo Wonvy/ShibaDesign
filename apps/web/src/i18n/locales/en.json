@@ -393,7 +393,12 @@
       "listWrap": "Wrap lines under the marker",
       "listWrapHint": "Common in clauses: the first line is the marker and text, following lines start back at the marker instead of aligning with the text",
       "flipPath": "Flip side",
-      "flipPathHint": "Move the text to the other side of the path, reading from its end. You can also drag the start handle across the path on the canvas"
+      "flipPathHint": "Move the text to the other side of the path, reading from its end. You can also drag the start handle across the path on the canvas",
+      "link": "Link",
+      "linkHint": "Links these characters to a web address: clickable in exported PDFs and SVGs, presentations and exported web pages. The text keeps its look; add an underline or color yourself",
+      "linkPlaceholder": "Address, e.g. example.com",
+      "linkMixed": "The selection links to different addresses",
+      "unlink": "Remove link"
     },
     "file": {
       "menu": "File",
@@ -497,7 +502,10 @@
       "fitStretch": "Stretch",
       "unsupported": "Could not read this image: {{name}}",
       "downscaled": "“{{name}}” is large and was scaled down to {{size}} pixels on its long side",
-      "exportOriginal": "Export original image"
+      "exportOriginal": "Export original image",
+      "alt": "Alt text",
+      "altHint": "A description read aloud to people who can't see the image: the figure's alternate text in exported PDFs and the aria-label in exported SVGs. The layer name is used when it's empty",
+      "altPlaceholder": "e.g. Sunset over the sea, two people in silhouette"
     },
     "group": {
       "create": "Group",
@@ -1476,7 +1484,14 @@
       "qualityHint": "JPEG compression quality, 1–100. Higher is sharper and larger",
       "run": "Export",
       "pdfOnlyBoards": "PDF works for artboards only",
-      "exporting_one": "Exporting 1 file…"
+      "exporting_one": "Exporting 1 file…",
+      "measuring": "Measuring…",
+      "sizeUnknown": "Size unavailable",
+      "previewAlt": "Export preview",
+      "toFolder": "Save multiple files to a folder",
+      "toFolderHint": "Instead of a ZIP, pick a folder when exporting and the files are saved straight into it (files with the same name are replaced)",
+      "savedToFolder": "Saved {{count}} files to “{{name}}”",
+      "savedToFolder_one": "Saved 1 file to “{{name}}”"
     },
     "prototype": {
       "none": "None",
@@ -1771,7 +1786,8 @@
       "grid_style": "Edit grid style",
       "redefine_grid_style": "Update grid style",
       "remove_grid_style": "Delete grid style",
-      "detach_grid_style": "Detach grid style"
+      "detach_grid_style": "Detach grid style",
+      "alt_text": "Edit alt text"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
