@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { AssetStore, DocStore, createNode, rgba, solid, translation, type Effect } from '@shiba/core';
+import { AssetStore, DocStore, createNode, rgba, solid, translation, type Effect, type SceneNode } from '@shiba/core';
 import {
   GeometryCache,
   ImageCache,
@@ -300,6 +300,24 @@ describe('只画一部分节点', () => {
     );
     expect(rest(25, 25)).toEqual([255, 0, 0, 255]);
     expect(rest(75, 25)).toEqual([0, 0, 255, 255]);
+    // 绿块伸出画框：children 照样按画框裁，open 不裁（裁剪由播放器另外做）
+    store.transact('move', (tx) => tx.update(ids.right, { transform: translation(80, 0) }));
+    const wide = { x: 0, y: 0, w: 150, h: 50 };
+    const only = (node: SceneNode) => node.id === ids.right;
+    const clipped = read(
+      renderer.renderFilteredToPng(ids.frame, 1, wide, (node) =>
+        only(node) ? 'all' : node.id === ids.frame ? 'children' : 'skip',
+      ),
+    );
+    expect(clipped(90, 25)).toEqual([0, 255, 0, 255]);
+    expect(clipped(120, 25)[3]).toBe(0);
+    const open = read(
+      renderer.renderFilteredToPng(ids.frame, 1, wide, (node) =>
+        only(node) ? 'all' : node.id === ids.frame ? 'open' : 'skip',
+      ),
+    );
+    expect(open(120, 25)).toEqual([0, 255, 0, 255]);
+    expect(open(25, 25)[3]).toBe(0);
     renderer.dispose();
   });
 });

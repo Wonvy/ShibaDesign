@@ -812,6 +812,57 @@ describe('导出 SVG', () => {
     layers.dispose();
   });
 
+  it('拆开的一块：只写选中的节点，外面一层不写自己；children 按画框裁，open 不裁；文字还是文字', async () => {
+    const env = setup();
+    const frame = env.add(
+      createNode('frame', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 50, 50],
+        size: [100, 60],
+        cornerRadius: 0,
+        clip: true,
+        fill: solid(rgba(0, 0, 1)),
+        stroke: null,
+      }),
+    );
+    const red = env.add(
+      createNode('rect', {
+        ...env.on(frame.id),
+        transform: [1, 0, 0, 1, 0, 0],
+        size: [40, 40],
+        cornerRadius: 0,
+        fill: solid(rgba(1, 0, 0)),
+        stroke: null,
+      }),
+    );
+    // 文字伸出画框的右边
+    const label = text(env, '飞出去', { ...env.on(frame.id), transform: [1, 0, 0, 1, 70, 10] });
+    await ensureTextFonts(env.fonts, label);
+    const layers = await SvgLayers.create(env.context, [frame.id]);
+    const box = { x: -1, y: -1, w: 200, h: 62 };
+    const filter =
+      (wrap: 'children' | 'open') =>
+      (node: SceneNode): 'all' | 'children' | 'open' | 'skip' =>
+        node.id === label.id ? 'all' : node.id === frame.id ? wrap : 'skip';
+    const clipped = layers.piece(frame.id, box, filter('children'))!;
+    const open = layers.piece(frame.id, box, filter('open'))!;
+    expect(clipped).toContain('viewBox="-1 -1 200 62"');
+    // 只有文字：画框的蓝底、红块都不在
+    expect(clipped).not.toContain('#0000ff');
+    expect(clipped).not.toContain('#ff0000');
+    expect(texts(clipped).join('')).toBe('飞出去');
+    expect(texts(open).join('')).toBe('飞出去');
+    expect(clipped).toContain('clip-path');
+    expect(open).not.toContain('clip-path');
+    // 另一块：画框和红块，没有文字
+    const rest = layers.piece(frame.id, box, (node) => (node.id === label.id ? 'skip' : 'all'))!;
+    expect(rest).toContain('#0000ff');
+    expect(rest).toContain('#ff0000');
+    expect(texts(rest)).toEqual([]);
+    expect(red.id).toBeTruthy();
+    layers.dispose();
+  });
+
   it('文本动画的一部分：只写这一段里的字，下划线截到这几个字；写成轮廓时是路径', async () => {
     const env = setup();
     const plain = text(env, 'Hello world');

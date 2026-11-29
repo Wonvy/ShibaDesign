@@ -443,4 +443,44 @@ describe('按约束改大小的实例', () => {
     data.nodes[instance].instanceBox = [0, 10];
     expect(() => validateDocument(data)).toThrow();
   });
+  it('嵌套的实例也按约束：外层改框时它的框按自己的约束变，里面的底板拉伸、文字居中（不是整体缩放）', () => {
+    const { store } = button();
+    const root = store.root.id;
+    // 卡片：底板 200 × 100 拉伸；里面放一个按钮的实例，在 (50, 30)，左右拉伸、靠上，按约束改大小（框 100 × 40）
+    store.transact('card', (tx) => {
+      tx.create(component('K', root, 'a1'));
+      tx.create({ ...rect('K.bg', 'K', 'a0'), size: [200, 100], constraints: { h: 'leftRight', v: 'topBottom' } });
+    });
+    const nested = instanceNodes(store, 'B', { parent: 'K', index: 'a1', transform: translation(50, 30), seq: 1 });
+    store.transact('nested', (tx) => {
+      nested.forEach((n) => tx.create(n));
+      tx.update(nested[0]!.id, { instanceBox: [100, 40], constraints: { h: 'leftRight', v: 'top' } });
+    });
+    store.sealHistory();
+    const card = place(store, 'K', root, 400);
+    const patch = instanceResizeModePatch(store, store.get(card) as GroupNode, 'constraints')!;
+    store.transact('mode', (tx) => tx.update(card, patch));
+    expect((store.get(card) as GroupNode).instanceBox).toEqual([200, 100]);
+    const inner = () => copyOf(store, card, nested[0]!.id) as GroupNode;
+    const innerBg = () => copyOf(store, inner().id, store.children(nested[0]!.id)[0]!.id);
+    const innerLabel = () => copyOf(store, inner().id, store.children(nested[0]!.id)[1]!.id);
+    expect(inner().instanceBox).toEqual([100, 40]);
+    // 卡片拉宽 100：按钮左右各留 50，框变成 200 × 40，位置不变，没有缩放
+    store.transact('wider', (tx) => tx.update(card, { instanceBox: [300, 100] }));
+    expect(inner().instanceBox).toEqual([200, 40]);
+    expect(inner().transform).toEqual([1, 0, 0, 1, 50, 30]);
+    expect(innerBg().size).toEqual([200, 40]);
+    expect(innerBg().transform[0]).toBe(1);
+    // 文字居中：中心在 100，大小不变
+    expect(innerLabel().size).toEqual([40, 20]);
+    expect(innerLabel().transform[4]).toBeCloseTo(80, 6);
+    // 按钮的主组件改了：照样同步，几何还按约束
+    store.transact('main', (tx) => tx.update('B.bg', { fill: solid(GREEN) }));
+    expect(fillColor(innerBg())).toEqual(GREEN);
+    expect(innerBg().size).toEqual([200, 40]);
+    // 卡片加高：按钮靠上，高度不变
+    store.transact('taller', (tx) => tx.update(card, { instanceBox: [300, 160] }));
+    expect(inner().instanceBox).toEqual([200, 40]);
+    expect(inner().transform[5]).toBe(30);
+  });
 });

@@ -584,6 +584,61 @@ describe('按版式新建幻灯片', () => {
     expect(bBox.y).toBeGreaterThanOrEqual(tBox.y + tBox.h);
   });
 
+  it('按版式新建以后打了很长的标题：正文跟着往下让开，最多让标题长高的那么多；和打字是同一步撤销；删短了不往回收', async () => {
+    const { editor, store, board } = setup();
+    addInterFont(editor);
+    const long = 'A very long slide title that cannot fit on a single line and has to wrap onto several lines';
+    store.transact('probe', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: board,
+          index: 'z0',
+          seq: 99,
+          text: long,
+          style: { ...editor.defaultTextStyle, fontWeight: 700 },
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(0, 0, 0)),
+        }),
+      ),
+    );
+    await editor.fontsReady(board);
+    editor.setActiveArtboard(board);
+    editor.commands.run('artboard.add', {
+      layout: 'titleContent',
+      texts: { title: '单击添加标题', body: '单击添加正文' },
+      placeholders: true,
+    });
+    const [title, body] = store.children(editor.activeArtboard!.id) as [TextNode, TextNode];
+    const box = (id: string) => editor.geometry.worldBounds(store.get(id)!);
+    const bodyTop = box(body.id).y;
+    const titleHeight = box(title.id).h;
+    // 打一个短标题：一行放得下，正文不动
+    store.transact('type', (tx) => tx.update(title.id, { text: 'Short' }));
+    expect(box(body.id).y).toBe(bodyTop);
+    // 打成很长的标题：标题折成几行，正文让开到标题下面，让开的距离不超过标题长高的
+    store.transact('type', (tx) => tx.update(title.id, { text: long }));
+    const grown = box(title.id).h - titleHeight;
+    expect(grown).toBeGreaterThan(title.style.fontSize);
+    const moved = box(body.id).y - bodyTop;
+    expect(moved).toBeGreaterThan(0);
+    expect(moved).toBeLessThanOrEqual(grown + 1e-6);
+    expect(box(body.id).y).toBeGreaterThanOrEqual(box(title.id).y + box(title.id).h);
+    // 一步撤销：标题和正文一起回去
+    store.undo();
+    expect((store.get(title.id) as TextNode).text).toBe('Short');
+    expect(box(body.id).y).toBe(bodyTop);
+    store.redo();
+    // 删短了不往回收
+    store.transact('type', (tx) => tx.update(title.id, { text: '' }));
+    expect(box(body.id).y).toBeCloseTo(bodyTop + moved, 6);
+    // 不是占位框的文本（模板里的示例内容）不管
+    store.transact('plain', (tx) => tx.update(title.id, { placeholder: undefined, text: '' }));
+    const before = box(body.id).y;
+    store.transact('type', (tx) => tx.update(title.id, { text: long }));
+    expect(box(body.id).y).toBe(before);
+  });
+
   it('文档里有"背景"颜色样式时，新幻灯片的背景链接它', () => {
     const { editor, store } = setup();
     editor.commands.run('style.color.add', { id: 'bg', name: '背景', color: rgba(0.9, 0.95, 1) });

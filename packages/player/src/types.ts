@@ -29,7 +29,8 @@ export interface PlayerLayer {
   hidden: boolean;
   /**
    * 拆开播放的文字（文本动画）：图层的内容是这几部分，每部分有自己的位置、平移和效果，
-   * 整个图层的动画照样作用于整个图层。有它时不看 svg、src
+   * 整个图层的动画照样作用于整个图层。有它时不看 svg、src。
+   * 编组、画框里单独加了动画的对象也是这样放：图层是外面那一层，它是唯一的一部分（两边的动画叠在一起）
    */
   parts?: PlayerPart[];
   /**
@@ -96,6 +97,11 @@ export interface PlayerPart {
   br?: boolean;
   /** 文字有背景模糊时这一部分自己的那一块（轮廓在这一部分的盒子坐标里），跟着这一部分一起动 */
   backdrop?: PlayerBackdrop;
+  /**
+   * 不跟着这一部分动的裁剪：轮廓在图层盒子的坐标里（编组、画框里单独加了动画的对象，外面的画框裁着它，
+   * 它飞出画框时裁剪留在原处）。整个图层的动画照样带着它走
+   */
+  clip?: { path: string; evenOdd?: boolean };
 }
 
 export interface PlayerAnimation {

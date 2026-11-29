@@ -2,7 +2,14 @@ import { ChevronLeft, ChevronRight, Minus, MonitorPlay, Pause, Play, Plus, Rotat
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { NodeId } from '@shiba/core';
-import { runPlayer, settlePlayer, type PlayerHandle, type PlayerState, type PresentationData } from '@shiba/player';
+import {
+  followPlayer,
+  runPlayer,
+  settlePlayer,
+  type PlayerHandle,
+  type PlayerState,
+  type PresentationData,
+} from '@shiba/player';
 import { useEditor, useEditorState } from '../editor/context';
 import { NotesText } from './NotesText';
 
@@ -113,19 +120,7 @@ function MirrorPlayer(props: {
       settlePlayer(handle, slide, step);
       return;
     }
-    const now = handle.state();
-    if (now.slide === slide && now.step === step) {
-      // 观众那边把这一步直接播完了：这边也播完
-      if (!busy && now.busy) settlePlayer(handle, slide, step);
-      return;
-    }
-    // 这边还在播的先播完，再看观众那边是不是正好往前走了一步
-    if (now.busy) settlePlayer(handle, now.slide, now.step);
-    const at = handle.state();
-    const nextStep = at.slide === slide && at.step + 1 === step;
-    const nextSlide = slide === at.slide + 1 && step === 0 && at.step + 1 >= at.steps;
-    if (nextStep || nextSlide) handle.next();
-    else settlePlayer(handle, slide, step);
+    followPlayer(handle, slide, step, busy);
   }, [slide, step, busy, live]);
 
   return <div className="pv-player" ref={rootRef} />;

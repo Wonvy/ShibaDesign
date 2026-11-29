@@ -309,7 +309,9 @@ function drawLayer(
   const partsStyle = getComputedStyle(parts);
   if (partsStyle.visibility === 'hidden') return;
   const partsAlpha = alpha * unit(partsStyle.opacity);
-  for (const part of parts.querySelectorAll<HTMLElement>(':scope > [data-shiba="part"]')) {
+  for (const part of parts.querySelectorAll<HTMLElement>(
+    ':scope > [data-shiba="part"], :scope > [data-shiba="pclip"] > [data-shiba="part"]',
+  )) {
     const partStyle = getComputedStyle(part);
     if (partStyle.visibility === 'hidden' || partStyle.display === 'none') continue;
     const pfx = part.querySelector<HTMLElement>(':scope > [data-shiba="pfx"]');
@@ -341,6 +343,12 @@ function drawLayer(
       ctx.beginPath();
       ctx.rect(clip.x, clip.y, clip.w, clip.h);
       ctx.clip();
+    }
+    // 不跟着这一部分动的裁剪（外面的画框）：在图层盒子的坐标里
+    const fixedClip = part.parentElement?.dataset.shiba === 'pclip' ? part.parentElement : null;
+    if (fixedClip?.dataset.path) {
+      setTransform(ctx, matrix);
+      ctx.clip(new Path2D(fixedClip.dataset.path), fixedClip.dataset.evenOdd ? 'evenodd' : 'nonzero');
     }
     setTransform(ctx, partMatrix);
     if (partClip) {

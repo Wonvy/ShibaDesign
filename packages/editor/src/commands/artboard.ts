@@ -20,6 +20,7 @@ import {
   type Color,
   type LayoutTexts,
   type NodeId,
+  type Normalizer,
   type Rect,
   type SceneNode,
   type SlideAnimation,
@@ -171,32 +172,64 @@ export const addArtboard: Command<AddArtboardArgs | undefined> = {
  * 在建这些节点的同一个事务里做（排版用的是事务里最新的节点），是同一步撤销
  */
 function pushDownOverlaps(editor: Editor, tx: Transaction, created: readonly SceneNode[]): void {
-  const box = (id: NodeId): Rect | null => {
-    const node = tx.get(id);
-    return node ? transformRect(node.transform, editor.geometry.localBounds(node)) : null;
-  };
   const ids = created.map((n) => n.id);
+  const top = (id: NodeId): number => boxIn(editor, tx, id)?.y ?? 0;
   // 从上往下看每个文本框
-  const order = [...ids].sort((a, b) => (box(a)?.y ?? 0) - (box(b)?.y ?? 0));
-  for (const id of order) {
-    const text = tx.get(id);
-    const own = box(id);
-    if (text?.type !== 'text' || !own) continue;
-    const gap = text.style.fontSize * 0.5;
-    const bottom = own.y + own.h;
-    const below = ids.filter((other) => {
-      const b = box(other);
-      return other !== id && b !== null && b.y > own.y && b.x < own.x + own.w && b.x + b.w > own.x;
-    });
-    if (below.length === 0) continue;
-    const top = Math.min(...below.map((other) => box(other)!.y));
-    const shift = bottom + gap - top;
-    if (shift <= 0.5) continue;
-    for (const other of below) {
-      const node = tx.get(other)!;
-      tx.update(other, { transform: multiply(translation(0, shift), node.transform) });
-    }
+  for (const id of [...ids].sort((a, b) => top(a) - top(b))) pushBelow(editor, tx, id, ids, Infinity);
+}
+
+/** 节点在父坐标里的外框（事务里最新的样子） */
+function boxIn(editor: Editor, tx: Transaction, id: NodeId): Rect | null {
+  const node = tx.get(id);
+  return node ? transformRect(node.transform, editor.geometry.localBounds(node)) : null;
+}
+
+/**
+ * 文本框 id 下面（顶边在它的顶边下面、左右有重叠）的东西离它的底边不到字号的一半：往下推开，一起推同样的距离。
+ * others 是要看的那些对象，最多推 limit
+ */
+function pushBelow(editor: Editor, tx: Transaction, id: NodeId, others: readonly NodeId[], limit: number): void {
+  const text = tx.get(id);
+  const own = boxIn(editor, tx, id);
+  if (text?.type !== 'text' || !own) return;
+  const gap = text.style.fontSize * 0.5;
+  const bottom = own.y + own.h;
+  const below = others.filter((other) => {
+    const b = boxIn(editor, tx, other);
+    return other !== id && b !== null && b.y > own.y && b.x < own.x + own.w && b.x + b.w > own.x;
+  });
+  if (below.length === 0) return;
+  const top = Math.min(...below.map((other) => boxIn(editor, tx, other)!.y));
+  const shift = Math.min(limit, bottom + gap - top);
+  if (shift <= 0.5) return;
+  for (const other of below) {
+    const node = tx.get(other)!;
+    tx.update(other, { transform: multiply(translation(0, shift), node.transform) });
   }
+}
+
+/**
+ * 版式的排法跟着打的字走（整理器，编辑器建好时加上）：按版式新建的页上的文本框（带 placeholder 的，直接放在幻灯片上）
+ * 改了以后排出来变高了，底边压到了下面（左右有重叠的）东西：把它们往下推开，中间留字号的一半，最多推它长高的那么多
+ * （本来就压着的不算它的事）。只往下推，删短了不往回收（分不清下面的东西是被推下去的还是自己挪过去的）。
+ * 锁定、隐藏的不动。和改字是同一步撤销
+ */
+export function layoutPushNormalizer(editor: Editor): Normalizer {
+  return (tx, store, userPatches) => {
+    for (const patch of userPatches) {
+      const { before, after } = patch;
+      if (before?.type !== 'text' || after?.type !== 'text' || before === after || !after.placeholder) continue;
+      const parent = after.parent ? tx.get(after.parent) : undefined;
+      if (parent?.type !== 'artboard' || !parent.deck) continue;
+      const grown = editor.geometry.localBounds(after).h - editor.geometry.localBounds(before).h;
+      if (!(grown > 0.5)) continue;
+      const others = store
+        .children(parent.id)
+        .filter((node) => node.id !== after.id && node.visible && !node.locked)
+        .map((node) => node.id);
+      pushBelow(editor, tx, after.id, others, grown);
+    }
+  };
 }
 
 /**

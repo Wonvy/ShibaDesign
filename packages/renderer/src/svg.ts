@@ -60,6 +60,7 @@ import { placeImage } from './images';
 import { clipsChildren, isPlainShape, type NodeTypeDef, type ShapeParts } from './node-types';
 import { toPathData } from './path-data';
 import type { PdfExportContext } from './pdf';
+import type { PaintPart } from './renderer';
 import type { LoadedFace } from './text/fonts';
 import { appendRunGlyphs } from './text/outline';
 import {
@@ -182,6 +183,15 @@ export class SvgLayers {
     return node?.type === 'text' ? this.exporter.textPart(node, { start, end }, box) : null;
   }
 
+  /**
+   * 一个节点里的一部分（编组、画框里的对象单独加了动画时，演示稿把外面那一层拆成几块）：从这个节点开始写，
+   * filter 说每个节点怎么写（同渲染器的 paintFilter），viewBox 是 box（节点本地坐标）。什么都不画时返回 null
+   */
+  piece(id: NodeId, box: Rect, filter: (node: SceneNode) => PaintPart): string | null {
+    const node = this.exporter.context.store.get(id);
+    return node ? this.exporter.piece(node, box, filter) : null;
+  }
+
   /** 所有图层用到的字体 */
   fontCss(): string {
     return this.exporter.fonts.css();
@@ -234,6 +244,8 @@ class SvgExporter {
   // 以下是正在写的这一份 SVG 的状态
   /** 只写文字里的这一段（文本动画拆开的一部分），null 表示全写 */
   private range: { start: number; end: number } | null = null;
+  /** 只写一部分节点（见 piece）；平时是 null，全写 */
+  private filter: ((node: SceneNode) => PaintPart) | null = null;
   private prefix = '';
   private counter = 0;
   private defs: SvgElement[] = [];
@@ -419,6 +431,32 @@ class SvgExporter {
     return { svg: serializeSvg(root), box };
   }
 
+  piece(node: SceneNode, box: Rect, filter: (node: SceneNode) => PaintPart): string | null {
+    this.begin(SVG_ID_PLACEHOLDER);
+    this.filter = filter;
+    let body: SvgElement[];
+    try {
+      body = this.node(node, IDENTITY, { blend: false, root: false });
+    } finally {
+      this.filter = null;
+    }
+    if (body.length === 0) return null;
+    const root = svgEl(
+      'svg',
+      {
+        xmlns: SVG_NS,
+        'xmlns:xlink': XLINK_NS,
+        viewBox: [box.x, box.y, box.w, box.h].map(svgNumber).join(' '),
+        width: '100%',
+        height: '100%',
+        preserveAspectRatio: 'none',
+        overflow: 'visible',
+      },
+      [...(this.defs.length > 0 ? [svgEl('defs', {}, this.defs)] : []), ...body],
+    );
+    return serializeSvg(root);
+  }
+
   textPart(node: TextNode, range: { start: number; end: number }, box: Rect): string | null {
     const shaped = this.shaped.get(node.id);
     if (this.shaper.frozen(node) || !shaped || shaped === 'raster') return null;
@@ -463,10 +501,14 @@ class SvgExporter {
     if (!node.visible) return [];
     const def = this.context.registry.get(node.type);
     if (!def) return [];
+    // 只写一部分节点时（见 piece）：跳过的不写，children、open 不写自己、只写里面的东西（open 不裁）
+    const part = this.filter ? this.filter(node) : 'all';
+    if (part === 'skip') return [];
+    const drawSelf = part === 'all';
     // Photoshop 独有的混合模式、背景模糊：SVG 里没有写法（滤镜取不到下面的画面），连同下面的东西烤成图片盖在原处
     // （图片的范围是世界坐标，换回父节点的坐标），和导出 PDF 一样
     const backdrop = activeEffects(node).some((e) => e.type === 'backgroundBlur' && e.radius > 0);
-    if (isExtraBlendMode(node.blendMode) || backdrop) {
+    if (drawSelf && (isExtraBlendMode(node.blendMode) || backdrop)) {
       const patch = this.context.rasterizeComposite?.(node);
       const inverse = patch ? invert(worldTransform(this.context.store, node.id)) : null;
       if (patch && inverse) {
@@ -483,12 +525,12 @@ class SvgExporter {
         ];
       }
     }
-    const content = this.self(node, def);
+    const content = drawSelf ? this.self(node, def) : [];
 
     if (def.children === 'clip') {
       const children = this.children(this.context.store.children(node.id));
       // 画板、画框裁剪子节点。导出的就是这个画板时，画面本身就是它的范围，不用再裁；关了裁剪的画框不裁
-      if (options.root || !clipsChildren(def, node)) content.push(...children);
+      if (options.root || !clipsChildren(def, node) || part === 'open') content.push(...children);
       else if (children.length > 0) {
         const clip = this.clipPath(node, null);
         content.push(clip ? svgEl('g', { 'clip-path': `url(#${clip})` }, children) : svgEl('g', {}, children));
@@ -499,7 +541,7 @@ class SvgExporter {
       else content.push(...this.children(this.context.store.children(node.id)));
     }
     // 画框的描边画在里面的东西上面
-    if (def.strokeOver && !def.draw) content.push(...this.shape(node, 'stroke'));
+    if (drawSelf && def.strokeOver && !def.draw) content.push(...this.shape(node, 'stroke'));
     if (content.length === 0) return [];
 
     const attrs: Attrs = {

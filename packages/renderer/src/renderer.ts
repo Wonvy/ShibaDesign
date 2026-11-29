@@ -139,7 +139,8 @@ export class Renderer {
   /** 只画这个容器自己（填充、描边、效果），不画里面的东西：原型里会滚动的画框，外壳和内容分开放（renderShellToPng） */
   private shellOnly: NodeId | null = null;
   /**
-   * 只画一部分节点（renderFilteredToPng）：all 画自己和里面的东西，children 不画自己、只往里面找，skip 整个跳过。
+   * 只画一部分节点（renderFilteredToPng）：all 画自己和里面的东西，children 不画自己、只往里面找，
+   * open 同 children 但不按自己的轮廓裁里面的东西，skip 整个跳过。
    * 编组、画框里的对象单独加了动画时，编译演示稿把外面那一层拆成几块分别画（见 compile.ts）
    */
   private paintFilter: ((node: SceneNode) => PaintPart) | null = null;
@@ -685,7 +686,7 @@ export class Renderer {
     else drawShape(node, ctx, def.strokeOver ? 'fill' : 'all');
 
     if (isContainer && node.id !== this.shellOnly) {
-      const clip = clipsChildren(def, node);
+      const clip = clipsChildren(def, node) && part !== 'open';
       if (clip) {
         canvas.save();
         canvas.clipPath(outline, ck.ClipOp.Intersect, true);
@@ -763,8 +764,11 @@ export class Renderer {
   }
 }
 
-/** 只画一部分节点时每个节点怎么画：见 Renderer 的 paintFilter */
-export type PaintPart = 'all' | 'children' | 'skip';
+/**
+ * 只画一部分节点时每个节点怎么画：见 Renderer 的 paintFilter。open 和 children 一样不画自己、只往里面找，
+ * 只是不按自己的轮廓裁里面的东西（单独加了动画的对象飞出画框时，裁剪另外做、不跟着它挪）
+ */
+export type PaintPart = 'all' | 'children' | 'open' | 'skip';
 
 const MAX_EXPORT_SIZE = 8192;
 const MISSING_IMAGE_COLOR: Color = { r: 0.82, g: 0.83, b: 0.85, a: 1 };

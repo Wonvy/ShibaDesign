@@ -62,6 +62,7 @@ import type { PdfExportContext, PdfExportOptions } from '@shiba/renderer/pdf';
 import type { SvgExportOptions, SvgLayers, SvgTextMode } from '@shiba/renderer/svg';
 import type { ShapedEmoji, TextOutlinePart } from '@shiba/renderer/text-outline';
 import { autoLayoutNormalizer, relayoutAll } from './auto-layout';
+import { layoutPushNormalizer } from './commands/artboard';
 import { replaceTextWithOutlines } from './commands/path';
 import { CommandRegistry } from './commands/command';
 import { InputController } from './input';
@@ -203,6 +204,8 @@ export class Editor {
     this.geometry = new GeometryCache(this.ck, this.store, this.nodeTypes);
     this.fonts.onChange(() => this.onFontsChange());
     this.store.addNormalizer(autoLayoutNormalizer(this));
+    // 按版式新建的页上，标题打长了把下面的东西推开
+    this.store.addNormalizer(layoutPushNormalizer(this));
     this.images = new ImageCache(this.ck, this.assets);
     this.assets.subscribe(() => this.onAssetsChange());
     // 大图的代理图在 Worker 里解好了：重画

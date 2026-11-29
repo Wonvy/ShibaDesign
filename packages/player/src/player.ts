@@ -29,6 +29,7 @@ import type {
  * 这些元素都带着 data-shiba 标记（frame、slide、mover、layer、fx），图层内容带着 data-layer（图层 id）。
  * 拆开播放的文字（PlayerLayer.parts）：fx 里是一个 parts 容器，每部分又是两层——part（这一部分的位置和平移、显示与隐藏）、
  * pfx（以这一部分中心为原点的效果），内容带着 data-layer（部分的 id）。整个图层的动画照样作用于外面的三层。
+ * 部分有不跟着它动的裁剪（PlayerPart.clip）时，part 外面再包一层 pclip（铺满图层盒子，clip-path 是那个轮廓）。
  * 导出视频时按这些标记读出每一帧的画面（见 record.ts），所以改结构时两边要一起改。
  *
  * 原型：热区（data-link）是透明的方块，同一个对象的几条交互（点击、悬停、按下、拖动）共用一个。
@@ -304,7 +305,17 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       const backdrop = part.backdrop ? makeBackdrop(part.backdrop, part.width, part.height) : undefined;
       if (backdrop) mover.appendChild(backdrop);
       mover.appendChild(fx);
-      root.appendChild(mover);
+      if (part.clip) {
+        // 不跟着这一部分动的裁剪：包在 part 外面，铺满图层盒子。轮廓也写在 data- 上，录视频时照着裁
+        const clip = doc.createElement('div');
+        const rule = part.clip.evenOdd ? 'evenodd,' : '';
+        clip.style.cssText = `position:absolute;inset:0;clip-path:path(${rule}'${part.clip.path}');`;
+        clip.dataset.shiba = 'pclip';
+        clip.dataset.path = part.clip.path;
+        if (part.clip.evenOdd) clip.dataset.evenOdd = '1';
+        clip.appendChild(mover);
+        root.appendChild(clip);
+      } else root.appendChild(mover);
       views.set(part.id, { mover, fx, backdrop });
     }
     return { root, views };
@@ -1103,7 +1114,10 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       if (previous) {
         const previousPart = previous.closest('[data-shiba="part"]') as HTMLElement | null;
         const joined =
-          !!part && !!previousPart && part.parentElement === previousPart.parentElement && !previousPart.dataset.br;
+          !!part &&
+          !!previousPart &&
+          part.closest('[data-shiba="parts"]') === previousPart.closest('[data-shiba="parts"]') &&
+          !previousPart.dataset.br;
         if (!joined) text += '\n';
       }
       text += chunk;

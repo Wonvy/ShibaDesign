@@ -39,7 +39,7 @@ import type {
   PlayerSwap,
   PresentationData,
 } from '@shiba/player';
-import { toPathData, type PaintPart } from '@shiba/renderer';
+import { clipsChildren, toPathData, type PaintPart } from '@shiba/renderer';
 import type { SvgLayers } from '@shiba/renderer/svg';
 
 /**
@@ -330,18 +330,28 @@ export async function compilePresentation(
     const inverses = new Map<NodeId, Matrix>();
     /** 里面有对象单独加了动画、拆成了几块的图层：最外层的 id → 它的几块的图层 id（它自己的动画作用在每一块上） */
     const pieces = new Map<NodeId, NodeId[]>();
+    /** 编组、画框里单独加了动画的对象 → 放它的图层（它是图层里唯一的一部分，部分的 id 是它自己的 id） */
+    const nestedPieces = new Map<NodeId, string>();
     const nested = nestedTargets(editor, slide, animations);
     for (const node of store.children(slide.id)) {
       if (!node.visible) continue;
       // 编组、画框里有对象单独加了动画：拆成几块，加了动画的对象自己一块（会滚动的画框不拆）
       const inside = nested.get(node.id);
       const split =
-        inside && !(node.type === 'frame' && node.scroll) ? await splitLayer(editor, node, inside, scale, toSrc) : null;
+        inside && !(node.type === 'frame' && node.scroll)
+          ? await splitLayer(editor, node, inside, scale, toSrc, svg)
+          : null;
       if (split) {
+        const inverse = invert(node.transform);
         for (const piece of split) {
           layers.push(piece.layer);
           layerBoxes.set(piece.layer.id, piece.box);
-          if (piece.target) boxes.set(piece.target, piece.slideBox);
+          if (piece.target) {
+            boxes.set(piece.target, piece.slideBox);
+            // 它自己的动画作用在图层里的那一部分上：平移要换到最外层的本地坐标里
+            nestedPieces.set(piece.target, piece.layer.id);
+            if (inverse) inverses.set(piece.layer.id, inverse);
+          }
         }
         pieces.set(
           node.id,
@@ -419,6 +429,8 @@ export async function compilePresentation(
     // 拆成几块的：最外层一开始藏着时每一块都藏着
     for (const [outer, ids] of pieces) if (hidden.has(outer)) ids.forEach((id) => hidden.add(id));
     const hiddenParts = new Set(schedule.hiddenPartsAtStart);
+    // 单独加了动画的对象一开始藏着时，藏的是图层里的那一部分（图层跟着最外层）
+    for (const target of nestedPieces.keys()) if (hidden.has(target)) hiddenParts.add(target);
     for (const layer of layers) {
       layer.hidden = hidden.has(layer.id);
       for (const part of layer.parts ?? []) part.hidden = hiddenParts.has(part.id);
@@ -449,7 +461,7 @@ export async function compilePresentation(
           : toCssColor(slide.fill.color),
       layers,
       steps: schedule.steps.map((step) =>
-        spreadPieces(step, pieces).map(({ target, part, group, move, fx, ...rest }) => {
+        spreadPieces(nestedParts(step, nestedPieces), pieces).map(({ target, part, group, move, fx, ...rest }) => {
           // 部分的平移在图层里面做：幻灯片坐标里的位移换算到文本的本地坐标（文本转过、缩放过时方向才对）
           const inverse = part ? inverses.get(target) : undefined;
           // 一组一起播的几部分（按段落播、按字拆开）：缩放、旋转、擦除按整组的中心和范围做
@@ -664,18 +676,22 @@ export function nestedTargets(
 
 interface Piece {
   layer: PlayerLayer;
-  /** 图片在最外层节点本地坐标里的范围 */
+  /** 图层盒子在最外层节点本地坐标里的范围 */
   box: Rect;
-  /** 这一块是一个加了动画的对象：它的 id 和在幻灯片上的外框（排动画用） */
+  /** 这一块是一个加了动画的对象：它的 id 和在幻灯片上的外框（排动画用）。它是图层里唯一的一部分 */
   target?: NodeId;
   slideBox: Rect;
 }
 
 /**
  * 把一个编组（画框）拆成几块：按画的顺序（容器先画自己再画里面的东西）往下走，加了动画的对象连同里面的东西是一块，
- * 它前面、后面没加动画的各是一块。每块都是从最外层开始画、只画属于这一块的节点（渲染器的 paintFilter），
- * 所以外面几层的变换、透明度、画框的裁剪都还在。没加动画的块和最外层一样大，加了动画的块只框住那个对象
- * （动画的缩放、旋转按它的中心）。都是图片，文字不能选中。画不出来时返回 null（照旧整个一层，里面的动画不播）
+ * 它前面、后面没加动画的各是一块。每块都是从最外层开始画、只画属于这一块的节点（渲染器的 paintFilter，
+ * SVG 的 piece），所以外面几层的变换、透明度都还在。能写成 SVG 时是 SVG（文字可以选中），否则是图片。
+ *
+ * 每块的图层都和最外层一样大（最外层的动画在每一块上按同一个中心转、缩放）。加了动画的对象在它那一块的图层里是
+ * 唯一的一部分（PlayerPart），自己的动画作用在这一部分上、最外层的作用在图层上，两边改同一个属性时叠在一起；
+ * 外面裁着它的画框不烤进它的画面，而是这一部分的固定裁剪（不跟着它挪，飞出画框时照样被裁）。
+ * 画不出来时返回 null（照旧整个一层，里面的动画不播）
  */
 async function splitLayer(
   editor: Editor,
@@ -683,6 +699,7 @@ async function splitLayer(
   targets: readonly NodeId[],
   scale: number,
   toSrc: (png: Uint8Array) => string,
+  svg: SvgLayers | null,
 ): Promise<Piece[] | null> {
   const { store } = editor;
   const wanted = new Set(targets);
@@ -711,57 +728,129 @@ async function splitLayer(
   walk(root);
   if (!units.some((unit) => unit.target)) return null;
 
+  /** 一块的内容：先试 SVG，写不成时画成图片 */
+  const content = async (
+    box: Rect,
+    filter: (node: SceneNode) => PaintPart,
+  ): Promise<{ svg: string } | { src: string } | null> => {
+    if (svg) {
+      try {
+        const markup = svg.piece(root.id, box, filter);
+        if (markup) return { svg: markup };
+      } catch (error) {
+        console.warn('[shiba] 拆开的一块写不成 SVG，改用图片', error);
+      }
+    }
+    const png = await editor.snapshotPart(root.id, scale, box, filter);
+    return png ? { src: toSrc(png) } : null;
+  };
+
   const drawn = editor.geometry.drawnBounds(root);
   const whole = { x: drawn.x - 1, y: drawn.y - 1, w: drawn.w + 2, h: drawn.h + 2 };
+  const m = multiply(root.transform, translation(whole.x, whole.y));
+  const matrix: PlayerLayer['matrix'] = [m[0], m[1], m[2], m[3], m[4], m[5]];
   const out: Piece[] = [];
   let runIndex = 0;
   for (const unit of units) {
-    // 属于这一块的节点画自己；它们外面的几层只往里面找；别的跳过
+    // 属于这一块的节点画自己；它们外面的几层只往里面找（加了动画的对象外面的几层不裁它）；别的跳过
     const outer = new Set<NodeId>();
     for (const id of unit.selfs) for (const up of ancestors(store, id)) outer.add(up.id);
+    const wrap: PaintPart = unit.target ? 'open' : 'children';
     const filter = (node: SceneNode): PaintPart =>
-      unit.selfs.has(node.id) ? 'all' : outer.has(node.id) ? 'children' : 'skip';
-    let box = whole;
-    let slideBox = transformRect(root.transform, editor.geometry.localBounds(root));
-    if (unit.target) {
-      const node = store.get(unit.target)!;
-      const toRoot = relativeTransform(store, node, root.id);
-      const area = transformRect(toRoot, editor.geometry.drawnBounds(node));
-      box = { x: area.x - 1, y: area.y - 1, w: area.w + 2, h: area.h + 2 };
-      slideBox = transformRect(multiply(root.transform, toRoot), editor.geometry.localBounds(node));
+      unit.selfs.has(node.id) ? 'all' : outer.has(node.id) ? wrap : 'skip';
+    if (!unit.target) {
+      const body = await content(whole, filter);
+      if (!body) return null;
+      const id = runIndex === 0 ? root.id : `${root.id}~${runIndex}`;
+      const key = runIndex === 0 ? root.lineageId : `${root.lineageId}~${runIndex}`;
+      runIndex += 1;
+      out.push({
+        box: whole,
+        slideBox: transformRect(root.transform, editor.geometry.localBounds(root)),
+        layer: { id, key, ...body, width: whole.w, height: whole.h, matrix, blend: root.blendMode, hidden: false },
+      });
+      continue;
     }
-    const png = await editor.snapshotPart(root.id, scale, box, filter);
-    if (!png) return null;
-    const id = unit.target ?? (runIndex === 0 ? root.id : `${root.id}~${runIndex}`);
-    const key = unit.target
-      ? store.get(unit.target)!.lineageId
-      : runIndex === 0
-        ? root.lineageId
-        : `${root.lineageId}~${runIndex}`;
-    if (!unit.target) runIndex += 1;
-    const m = multiply(root.transform, translation(box.x, box.y));
+    const node = store.get(unit.target)!;
+    const toRoot = relativeTransform(store, node, root.id);
+    const area = transformRect(toRoot, editor.geometry.drawnBounds(node));
+    const box = { x: area.x - 1, y: area.y - 1, w: area.w + 2, h: area.h + 2 };
+    const body = await content(box, filter);
+    if (!body) return null;
+    const clip = fixedClip(editor, root, node, whole);
     out.push({
-      box,
-      slideBox,
-      ...(unit.target ? { target: unit.target } : {}),
+      box: whole,
+      target: unit.target,
+      slideBox: transformRect(multiply(root.transform, toRoot), editor.geometry.localBounds(node)),
       layer: {
-        id,
-        key,
-        src: toSrc(png),
-        width: box.w,
-        height: box.h,
-        matrix: [m[0], m[1], m[2], m[3], m[4], m[5]],
+        id: `${unit.target}~piece`,
+        key: node.lineageId,
+        width: whole.w,
+        height: whole.h,
+        matrix,
         blend: root.blendMode,
         hidden: false,
+        parts: [
+          {
+            id: unit.target,
+            ...body,
+            x: box.x - whole.x,
+            y: box.y - whole.y,
+            width: box.w,
+            height: box.h,
+            hidden: false,
+            ...(clip ? { clip } : {}),
+          },
+        ],
       },
     });
   }
-  // 最外层的 id 要有一块（热区、动画都按它找）：第一块是加了动画的对象时，后面没加动画的块里第一个改用它的 id
-  if (!out.some((piece) => piece.layer.id === root.id)) {
-    const first = out.find((piece) => !piece.target);
-    if (first) first.layer = { ...first.layer, id: root.id, key: root.lineageId };
-  }
+  // 最外层自己总在第一块没加动画的块里（它不会是加了动画的对象），那一块用它的 id（热区、动画都按它找）
   return out;
+}
+
+/**
+ * 加了动画的对象外面裁着它的几层（画框、画板，到最外层为止）的轮廓取交集，换到图层盒子（最外层本地坐标里的 box）
+ * 的坐标里。没有裁它的时返回 null
+ */
+export function fixedClip(editor: Editor, root: SceneNode, node: SceneNode, box: Rect): PlayerPart['clip'] | null {
+  const { store, ck } = editor;
+  const clippers: SceneNode[] = [];
+  for (const up of ancestors(store, node.id)) {
+    const def = editor.nodeTypes.get(up.type);
+    if (def && clipsChildren(def, up)) clippers.push(up);
+    if (up.id === root.id) break;
+  }
+  if (clippers.length === 0) return null;
+  let result: ReturnType<typeof ck.Path.MakeFromOp> = null;
+  for (const clipper of clippers) {
+    const m = clipper.id === root.id ? null : relativeTransform(store, clipper, root.id);
+    const outline = editor.geometry.outlineOf(clipper);
+    const builder = new ck.PathBuilder();
+    builder.setFillType(outline.getFillType());
+    if (m) builder.addPath(outline, [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1]);
+    else builder.addPath(outline);
+    const path = builder.detach();
+    builder.delete();
+    if (!result) {
+      result = path;
+      continue;
+    }
+    const next = ck.Path.MakeFromOp(result, path, ck.PathOp.Intersect);
+    result.delete();
+    path.delete();
+    result = next;
+    if (!result) return null;
+  }
+  if (!result) return null;
+  try {
+    // 交集是空的（整个被裁掉）：裁成什么都看不见
+    const path = result.isEmpty() ? 'M0 0Z' : svgPath(toPathData(ck, result), (x, y) => [x - box.x, y - box.y]);
+    const evenOdd = result.getFillType() === ck.FillType.EvenOdd;
+    return { path, ...(evenOdd ? { evenOdd: true } : {}) };
+  } finally {
+    result.delete();
+  }
 }
 
 /** 节点的本地坐标 → 外面某一层（不含它自己的变换）的坐标 */
@@ -773,6 +862,21 @@ function relativeTransform(store: Editor['store'], node: SceneNode, rootId: Node
     up = up.parent ? store.get(up.parent) : undefined;
   }
   return m;
+}
+
+/**
+ * 编组、画框里单独加了动画的对象：它的动画作用在放它的那块图层里的那一部分上（部分的 id 就是它的 id），
+ * 不是一个单独的图层
+ */
+export function nestedParts<T extends { target: NodeId; part?: string }>(
+  step: readonly T[],
+  nested: ReadonlyMap<NodeId, string>,
+): T[] {
+  if (nested.size === 0) return [...step];
+  return step.map((entry) => {
+    const layer = entry.part ? undefined : nested.get(entry.target);
+    return layer ? { ...entry, target: layer, part: entry.target } : entry;
+  });
 }
 
 /** 拆成几块的图层：作用在最外层的动画，每一块都要一份（一起动） */

@@ -286,8 +286,34 @@ function fitInto(main: SceneNode, box: Rect, target: Rect): Record<string, unkno
 }
 
 /**
+ * 嵌套在实例里、也按约束改大小的实例（副本的 source 是主组件里那个带 instanceBox 的实例）：它的框在父坐标里的位置
+ * （frame），以及它里面的东西是按哪个框摆的（origin 是框的左上角、size 是框的大小，都在它自己的坐标里）。
+ * 换过主组件的按换上的那个主组件的内容外框摆（副本照它同步，是它原来的样子）。不是这种时返回 null
+ */
+function nestedInstanceBox(
+  tx: Transaction,
+  store: DocStore,
+  source: SceneNode,
+  copyId: NodeId,
+): { frame: Rect; origin: { x: number; y: number }; size: [number, number] } | null {
+  if (!isInstance(source) || !source.instanceBox) return null;
+  const base = componentContentBox(store, source.instanceOf);
+  if (!base) return null;
+  const [w, h] = source.instanceBox;
+  const frame = transformRect(source.transform, { x: base.x, y: base.y, w, h });
+  const swapped = swappedComponent(tx, copyId);
+  if (swapped) {
+    const own = componentContentBox(store, swapped.id);
+    if (!own || own.w <= 0 || own.h <= 0) return null;
+    return { frame, origin: { x: own.x, y: own.y }, size: [own.w, own.h] };
+  }
+  return { frame, origin: { x: base.x, y: base.y }, size: [w, h] };
+}
+
+/**
  * 按约束摆实例里的东西：主组件内容外框 → 实例的框（左上角对齐），每个直接子副本按主组件里那个节点的约束算出新的位置和大小；
- * 副本是画框、大小变了时，画框里的东西再按它们自己的约束跟着变。用户自己挪过的（transform 是覆盖）不动。返回是否改了
+ * 副本是画框、大小变了时，画框里的东西再按它们自己的约束跟着变；副本是也按约束改大小的嵌套实例时，改它的框
+ * （instanceBox），里面的东西再按它们的约束摆进去（以前整体缩放）。用户自己挪过的（transform 是覆盖）不动。返回是否改了
  */
 export function relayoutInstance(tx: Transaction, store: DocStore, instanceId: NodeId): boolean {
   const instance = tx.get(instanceId);
@@ -307,6 +333,34 @@ export function relayoutInstance(tx: Transaction, store: DocStore, instanceId: N
     for (const copy of store.children(copyParent)) {
       const source = copy.source ? tx.get(copy.source) : undefined;
       if (!source || copy.overrides?.includes('transform')) continue;
+      // 也按约束改大小的嵌套实例：按它的框摆，改框的大小，里面的东西再按约束摆
+      const nested = copy.overrides?.includes('instanceBox') ? null : nestedInstanceBox(tx, store, source, copy.id);
+      if (nested) {
+        const c = source.constraints ?? DEFAULT_CONSTRAINTS;
+        const { frame } = nested;
+        const hx = constrainAxis(c.h, frame.x - origin.x, frame.w, oldSize[0], newSize[0]);
+        const vy = constrainAxis(c.v, frame.y - origin.y, frame.h, oldSize[1], newSize[1]);
+        const t = source.transform;
+        const sx = Math.hypot(t[0], t[1]) || 1;
+        const sy = Math.hypot(t[2], t[3]) || 1;
+        const size: [number, number] = [Math.max(1e-6, hx.length / sx), Math.max(1e-6, vy.length / sy)];
+        // 框的左上角（它自己坐标里的 origin）落到算出来的位置上
+        const [lx, ly] = [
+          t[0] * nested.origin.x + t[2] * nested.origin.y,
+          t[1] * nested.origin.x + t[3] * nested.origin.y,
+        ];
+        const patch = {
+          transform: [t[0], t[1], t[2], t[3], origin.x + hx.start - lx, origin.y + vy.start - ly] as Matrix,
+          instanceBox: size,
+        };
+        const own = tx.get(copy.id) as unknown as Record<string, unknown>;
+        if (Object.entries(patch).some(([key, value]) => !sameValue(own[key], value))) {
+          tx.update(copy.id, patch);
+          changed = true;
+        }
+        place(copy.id, nested.size, size, nested.origin);
+        continue;
+      }
       const box = nodeBox(store, source);
       const c = source.constraints ?? DEFAULT_CONSTRAINTS;
       const hx = constrainAxis(c.h, box.x - origin.x, box.w, oldSize[0], newSize[0]);
