@@ -26,6 +26,7 @@ import {
   multiply,
   rectsIntersect,
   transformRect,
+  unionRects,
   worldTransform,
   type Color,
   type Stroke,
@@ -354,6 +355,39 @@ export class Renderer {
     raster.surface.delete();
     // 编码结果在 WASM 内存里，拷出来再返回，免得之后被覆盖
     return bytes ? bytes.slice() : null;
+  }
+
+  /**
+   * 把几个对象合成一张 PNG（导出、复制选中的几个对象时用），画面正好框住它们画出来的范围（世界坐标）。
+   * 每个对象按自己在世界里的位置画，不画它们下面和上面的别的东西。ids 按从下到上的顺序给。
+   * @returns 没有能画的对象、或尺寸超过上限时返回 null
+   */
+  renderNodesToPng(ids: readonly NodeId[], scale: number): { png: Uint8Array; box: Rect } | null {
+    const nodes = ids.map((id) => this.store.get(id)).filter((node): node is SceneNode => !!node?.visible);
+    const box = unionRects(
+      nodes.map((node) => transformRect(worldTransform(this.store, node.id), this.geometry.drawnBounds(node))),
+    );
+    if (!box || box.w <= 0 || box.h <= 0) return null;
+    const width = Math.max(1, Math.round(box.w * scale));
+    const height = Math.max(1, Math.round(box.h * scale));
+    if (width > MAX_EXPORT_SIZE || height > MAX_EXPORT_SIZE) return null;
+    const { ck } = this;
+    const surface = ck.MakeSurface(width, height);
+    if (!surface) return null;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.TRANSPARENT);
+    canvas.scale(scale, scale);
+    canvas.translate(-box.x, -box.y);
+    this.drawRoots(
+      canvas,
+      nodes.map((node) => node.id),
+      null,
+    );
+    const image = surface.makeImageSnapshot();
+    const bytes = image.encodeToBytes();
+    image.delete();
+    surface.delete();
+    return bytes ? { png: bytes.slice(), box } : null;
   }
 
   /**

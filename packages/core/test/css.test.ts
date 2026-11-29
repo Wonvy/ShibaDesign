@@ -4,6 +4,7 @@ import {
   cssText,
   exportFileName,
   isExportList,
+  jpegQuality,
   isMirrored,
   multiply,
   nodeCss,
@@ -205,6 +206,17 @@ describe('导出设置', () => {
     expect(isExportList([{ scale: 9, format: 'png' }])).toBe(false);
     expect(isExportList([{ scale: 1, format: 'gif' }])).toBe(false);
     expect(isExportList([{ scale: 1, format: 'png', suffix: 'x'.repeat(65) }])).toBe(false);
+    expect(isExportList([{ scale: 1, format: 'jpeg', quality: 80 }])).toBe(true);
+    expect(isExportList([{ scale: 1, format: 'jpeg', quality: 0 }])).toBe(false);
+    expect(isExportList([{ scale: 1, format: 'jpeg', quality: 101 }])).toBe(false);
+    expect(isExportList([{ scale: 1, format: 'jpeg', quality: 50.5 }])).toBe(false);
+  });
+
+  it('JPEG 质量：省略时是 0.92，夹在 0.01～1 之间', () => {
+    expect(jpegQuality({})).toBe(0.92);
+    expect(jpegQuality({ quality: 60 })).toBe(0.6);
+    expect(jpegQuality({ quality: 300 })).toBe(1);
+    expect(jpegQuality({ quality: -5 })).toBe(0.01);
   });
 });
 

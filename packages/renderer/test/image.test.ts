@@ -183,6 +183,49 @@ describe('导出 PNG', () => {
     expect(renderer.renderToPng(node.id, 500)).toBeNull();
     expect(renderer.renderToPng('nope', 1)).toBeNull();
   });
+
+  it('几个对象合成一张：画面框住它们在世界坐标里的范围，各自画在自己的位置，编组里的按编组的变换', async () => {
+    const { store, renderer, meta } = await setup();
+    const a = addShape(store, 'rect', [40, 20], meta.id, 'stretch');
+    const b = addShape(store, 'rect', [40, 20], meta.id, 'stretch');
+    const group = store.transact('group', (tx) =>
+      tx.create(
+        createNode('group', {
+          parent: store.root.id,
+          index: store.indexOnTop(store.root.id),
+          seq: 2,
+          transform: [1, 0, 0, 1, 100, 50],
+        }),
+      ),
+    );
+    store.transact('move', (tx) => {
+      tx.update(a.id, { transform: [1, 0, 0, 1, 10, 10] });
+      tx.update(b.id, { parent: group.id, index: 'a0', transform: [1, 0, 0, 1, 20, 0] });
+    });
+    // a 在 (10,10)～(50,30)，b 在 (120,50)～(160,70)：合起来 150 × 60
+    const result = renderer.renderNodesToPng([a.id, b.id], 1)!;
+    expect(result.box).toEqual({ x: 10, y: 10, w: 150, h: 60 });
+    const image = ck.MakeImageFromEncoded(result.png)!;
+    expect([image.width(), image.height()]).toEqual([150, 60]);
+    const pixels = image.readPixels(0, 0, {
+      width: 150,
+      height: 60,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    })!;
+    image.delete();
+    const bitmap: Bitmap = { width: 150, height: 60, data: new Uint8ClampedArray(pixels) };
+    // a 的左半红、右半蓝；b 同样，在右下角
+    expect(pixel(bitmap, 5, 5)).toEqual([255, 0, 0, 255]);
+    expect(pixel(bitmap, 35, 5)).toEqual([0, 0, 255, 255]);
+    expect(pixel(bitmap, 115, 45)).toEqual([255, 0, 0, 255]);
+    expect(pixel(bitmap, 145, 45)).toEqual([0, 0, 255, 255]);
+    // 两个对象之间是透明的
+    expect(pixel(bitmap, 80, 30)[3]).toBe(0);
+    expect(renderer.renderNodesToPng([a.id, b.id], 100)).toBeNull();
+    expect(renderer.renderNodesToPng(['nope'], 1)).toBeNull();
+  });
 });
 
 describe('渐变填充', () => {

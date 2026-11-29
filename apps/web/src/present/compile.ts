@@ -1,6 +1,7 @@
 import {
   clickInteraction,
   finestTextUnit,
+  partFx,
   invert,
   isSafeLinkUrl,
   multiply,
@@ -9,6 +10,7 @@ import {
   toCssColor,
   transformRect,
   translation,
+  unionRects,
   type Keyframe,
   type Matrix,
   type NodeId,
@@ -210,6 +212,13 @@ export async function compilePresentation(
 
       const [width, height] = slide.size;
       const schedule = scheduleAnimations(animations, { slide: { width, height }, boxes, parts });
+      /** 拆开的各部分在图层盒子里的外框 */
+      const partBoxes = new Map<string, Rect>();
+      for (const layer of layers) {
+        for (const part of layer.parts ?? []) {
+          partBoxes.set(part.id, { x: part.x, y: part.y, w: part.width, h: part.height });
+        }
+      }
       const hidden = new Set(schedule.hiddenAtStart);
       const hiddenParts = new Set(schedule.hiddenPartsAtStart);
       for (const layer of layers) {
@@ -230,13 +239,17 @@ export async function compilePresentation(
             : toCssColor(slide.fill.color),
         layers,
         steps: schedule.steps.map((step) =>
-          step.map(({ target, part, move, ...rest }) => {
+          step.map(({ target, part, group, move, fx, ...rest }) => {
             // 部分的平移在图层里面做：幻灯片坐标里的位移换算到文本的本地坐标（文本转过、缩放过时方向才对）
             const inverse = part ? inverses.get(target) : undefined;
+            // 一组一起播的几部分（按段落播、按字拆开）：缩放、旋转、擦除按整组的中心和范围做
+            const box = part ? partBoxes.get(part) : undefined;
+            const groupBox = box && group ? unionRects(group.flatMap((id) => partBoxes.get(id) ?? [])) : null;
             return {
               layer: target,
               ...(part ? { part } : {}),
               ...(move ? { move: inverse ? localMove(move, inverse) : move } : {}),
+              ...(fx ? { fx: box ? partFx(fx, box, groupBox) : fx } : {}),
               ...rest,
             };
           }),
@@ -287,6 +300,8 @@ function splitText(
   const parts: PlayerPart[] = pieces.map((piece, i) => {
     const id = `${node.id}~${i}`;
     const content = contents[i]!;
+    // 一段的最后一部分：跨部分复制文字时它后面换行
+    const br = i + 1 < pieces.length && pieces[i + 1]!.paragraph !== piece.paragraph;
     const common = {
       id,
       x: piece.box.x - box.x,
@@ -294,6 +309,7 @@ function splitText(
       width: piece.box.w,
       height: piece.box.h,
       hidden: false,
+      ...(br ? { br: true } : {}),
     };
     if (options.layers !== 'png') return { ...common, svg: content };
     // 当图片用：id 的占位符换成普通的字（单独一张图，不会和别的冲突），写明像素大小，画到画布上时按这个清晰度

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Editor } from '@shiba/editor';
 import { useEditor } from '../editor/context';
 import { exportImage, openDocument, saveDocument, saveDocumentAs, useFileState } from '../files';
+import { ExportJpegDialog } from './ExportJpegDialog';
 import { ExportSvgDialog } from './ExportSvgDialog';
 import { ExportVideoDialog } from './ExportVideoDialog';
 import { NewDocumentDialog } from './NewDocumentDialog';
@@ -13,12 +14,12 @@ import { SaveTemplateDialog } from './SaveTemplateDialog';
  * 要打开对话框时调 openFileDialog
  */
 
-export type FileDialog = 'new' | 'template' | 'svg' | 'video';
+export type FileDialog = 'new' | 'template' | 'svg' | 'jpeg' | 'video';
 
 let dialog: FileDialog | null = null;
 const listeners = new Set<() => void>();
 
-/** 打开文件相关的对话框（新建、存为模板、导出 SVG、导出视频）；null 关掉 */
+/** 打开文件相关的对话框（新建、存为模板、导出 SVG、导出 JPEG、导出视频）；null 关掉 */
 export function openFileDialog(next: FileDialog | null): void {
   dialog = next;
   for (const listener of [...listeners]) listener();
@@ -78,6 +79,7 @@ export function FileMenu(): ReactNode {
       {open === 'new' && <NewDocumentDialog onClose={close} />}
       {open === 'template' && <SaveTemplateDialog onClose={close} />}
       {open === 'svg' && <ExportSvgDialog onClose={close} />}
+      {open === 'jpeg' && <ExportJpegDialog onClose={close} />}
       {open === 'video' && <ExportVideoDialog onClose={close} />}
     </>
   );

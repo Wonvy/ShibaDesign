@@ -7,6 +7,7 @@ import {
   createNode,
   finestTextUnit,
   groupOf,
+  partFx,
   repeatOf,
   scheduleAnimations,
   stepDuration,
@@ -110,6 +111,36 @@ describe('文本动画的时间安排', () => {
     // 整体的强调在最后一段（300 开始）播完以后：800；它作用于整个对象
     expect(step[3]!.part).toBeUndefined();
     expect(step[3]!.start).toBe(800);
+    // 同一段的两部分记着一起播的是哪几部分；第二段只有一部分，不记
+    expect(step[0]!.group).toEqual(['p0', 'p1']);
+    expect(step[2]!.group).toBeUndefined();
+  });
+
+  it('一组一起播的几部分：缩放旋转绕整组的中心，擦除按整组的范围', () => {
+    const part = { x: 50, y: 0, w: 50, h: 40 };
+    const group = { x: 0, y: 0, w: 100, h: 40 };
+    const zoom = partFx(
+      [
+        { transform: 'scale(0.3)', opacity: 0 },
+        { transform: 'scale(1)', opacity: 1 },
+      ],
+      part,
+      group,
+    );
+    // 整组的中心 (50, 20) 在这一部分的左边缘上
+    expect(zoom.map((f) => f.transformOrigin)).toEqual(['0px 20px', '0px 20px']);
+    expect(zoom[0]!.opacity).toBe(0);
+    // 从左擦入：整组从全裁掉到全显示。左边一直伸出到整组的左边缘（-50）；右边一开始裁掉 100，
+    // 和左边加起来正好是这一部分的宽度（看不见），最后裁掉 0。线性插值到一半时右边裁掉 50，露出 -50～0，
+    // 这一部分还看不见——和整组擦到一半、只露出左边那一部分一致
+    const wipe = partFx([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], part, group);
+    expect(wipe.map((f) => f.clipPath)).toEqual(['inset(0px 100px 0px -50px)', 'inset(0px 0px 0px -50px)']);
+    // 不是一组时原点写成自己的中心，擦除不变
+    const alone = partFx([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], part, null);
+    expect(alone.map((f) => f.transformOrigin)).toEqual(['50% 50%', '50% 50%']);
+    expect(partFx([{ clipPath: 'inset(0 100% 0 0)' }], part, null)[0]!.clipPath).toBe('inset(0 100% 0 0)');
+    // 只有透明度的效果不加原点
+    expect(partFx([{ opacity: 0 }, { opacity: 1 }], part, group)[0]!.transformOrigin).toBeUndefined();
   });
 
   it('没有拆开的部分（不是文本、拆不了）时整体播放；动作路径不拆', () => {

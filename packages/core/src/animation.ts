@@ -409,6 +409,11 @@ export interface ScheduledAnimation {
   target: NodeId;
   /** 文本动画：作用于对象里的哪一部分（TextPartBox.id）。省略表示整个对象 */
   part?: string;
+  /**
+   * 文本动画：和这一部分一起播的几部分（含它自己，按粗一些的单位播时同一段、同一个词的几部分）。
+   * 缩放、旋转、擦除要按这一组的中心和范围做（见 partFx）。只有一部分时省略
+   */
+  group?: readonly string[];
   /** 相对这一步开始的时刻，毫秒 */
   start: number;
   /** 播一遍的时长 */
@@ -561,10 +566,12 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
           }
         }
         last = at;
+        const together = group.length > 1 ? group.map((part) => part.id) : undefined;
         for (const part of group) {
           steps[steps.length - 1]!.push({
             target: animation.target,
             part: part.id,
+            ...(together ? { group: together } : {}),
             start: at,
             easing: frames.easing,
             fx: frames.fx,
@@ -604,6 +611,51 @@ function unionRects(rects: readonly Rect[]): Rect {
   const right = Math.max(...rects.map((r) => r.x + r.w));
   const bottom = Math.max(...rects.map((r) => r.y + r.h));
   return { x, y, w: right - x, h: bottom - y };
+}
+
+/**
+ * 文本动画里一部分文字的效果关键帧。效果是按一个对象写的：以它自己的中心为原点、按它自己的范围擦除。
+ * 按粗一些的单位播、文字却按更细的拆开时（按段落播、同一个文本还有逐字的动画），同一段的几个字是一组（group）：
+ * 缩放、旋转的原点换成整组的中心（transformOrigin，相对这一部分的左上角），擦除的 inset 百分比换成
+ * 整组的范围落在这一部分上的像素（可以是负的，伸出这一部分；相对的两边加起来不会超过这一部分的大小，CSS 不会再按比例缩）。
+ * 不是一组时原点明确写成这一部分的中心：播完的动画停在最后一帧（fill: forwards），前一条按整组的原点会留在元素上。
+ * part、group 是同一个坐标系里的外框
+ */
+export function partFx(fx: readonly Keyframe[], part: Rect, group?: Rect | null): Keyframe[] {
+  const transforms = fx.some((frame) => frame.transform !== undefined);
+  const round = (n: number): number => Math.round(n * 100) / 100;
+  const origin = group
+    ? `${round(group.x + group.w / 2 - part.x)}px ${round(group.y + group.h / 2 - part.y)}px`
+    : '50% 50%';
+  return fx.map((frame) => {
+    const out: Keyframe = { ...frame };
+    if (transforms) out.transformOrigin = origin;
+    const inset = group && typeof frame.clipPath === 'string' ? insetFractions(frame.clipPath) : null;
+    if (group && inset) {
+      const [t, r, b, l] = inset;
+      const left = group.x + l * group.w - part.x;
+      const right = part.x + part.w - (group.x + group.w - r * group.w);
+      const top = group.y + t * group.h - part.y;
+      const bottom = part.y + part.h - (group.y + group.h - b * group.h);
+      out.clipPath = `inset(${[top, right, bottom, left].map((v) => `${round(v)}px`).join(' ')})`;
+    }
+    return out;
+  });
+}
+
+/** inset(...) 里按百分比（或 0）写的四个边 → 比例 [上, 右, 下, 左]；写法不认识时返回 null */
+function insetFractions(value: string): [number, number, number, number] | null {
+  const match = /^inset\(([^)]*)\)$/.exec(value.trim());
+  if (!match) return null;
+  const values: number[] = [];
+  for (const token of match[1]!.trim().split(/\s+/)) {
+    const m = /^(-?\d*\.?\d+)(%?)$/.exec(token);
+    if (!m || (m[2] !== '%' && Number(m[1]) !== 0)) return null;
+    values.push(Number(m[1]) / 100);
+  }
+  if (values.length === 0 || values.length > 4) return null;
+  const [t, r = t, b = t, l = r] = values as [number, number?, number?, number?];
+  return [t, r, b, l];
 }
 
 /** 一步动画从开始到全部播完要多久，毫秒 */

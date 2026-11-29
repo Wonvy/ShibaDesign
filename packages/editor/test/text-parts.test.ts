@@ -1,7 +1,15 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createNode, rgba, solid, translation, type ArtboardNode, type TextNode } from '@shiba/core';
+import {
+  createNode,
+  rgba,
+  solid,
+  translation,
+  type ArtboardNode,
+  type SlideAnimation,
+  type TextNode,
+} from '@shiba/core';
 import { ensureTextFonts, type CanvasKit } from '@shiba/renderer';
-import { MAX_TEXT_PARTS, textAnimationParts } from '../src';
+import { MAX_TEXT_PARTS, textAnimationParts, textAnimationSplittable } from '../src';
 import { addInterFont, canvasKit, scene } from './helpers';
 
 let ck: CanvasKit;
@@ -71,6 +79,32 @@ describe('文本动画的拆分', () => {
     const long = await textScene('x'.repeat(MAX_TEXT_PARTS + 1));
     expect(textAnimationParts(long.s.editor, long.node, 'char')).toBeNull();
     expect(textAnimationParts(long.s.editor, long.node, 'paragraph')).toHaveLength(1);
+  });
+
+  it('拆不拆得开按这一页的动画里最细的单位算，和编译演示稿时一样', async () => {
+    const anim = (target: string, patch: Partial<SlideAnimation>): SlideAnimation => ({
+      id: Math.random().toString(36),
+      target,
+      effect: 'entrance.fade',
+      start: 'onClick',
+      duration: 500,
+      delay: 0,
+      ...patch,
+    });
+    const { s, node } = await textScene('Hello world\nsecond line');
+    expect(textAnimationSplittable(s.editor, node, [])).toBe(false);
+    expect(textAnimationSplittable(s.editor, node, [anim(node.id, { textUnit: 'paragraph' })])).toBe(true);
+    // 动作路径不拆
+    expect(
+      textAnimationSplittable(s.editor, node, [anim(node.id, { effect: 'motion.line', textUnit: 'paragraph' })]),
+    ).toBe(false);
+    // 很长的一段字：按段落拆得开，但同一页上还有逐字的动画时要按字拆，太多了就整体播放
+    const long = await textScene('x'.repeat(MAX_TEXT_PARTS + 1));
+    const byParagraph = anim(long.node.id, { textUnit: 'paragraph', paragraphClick: true });
+    expect(textAnimationSplittable(long.s.editor, long.node, [byParagraph])).toBe(true);
+    expect(
+      textAnimationSplittable(long.s.editor, long.node, [byParagraph, anim(long.node.id, { textUnit: 'char' })]),
+    ).toBe(false);
   });
 });
 

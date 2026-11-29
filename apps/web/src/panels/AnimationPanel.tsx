@@ -112,7 +112,7 @@ export function AnimationList(props: {
       {animations.map((animation, index) => {
         if (animation.start === 'onClick') click += 1;
         const first = click;
-        click += clicksOf(editor, animation) - 1;
+        click += clicksOf(editor, animation, animations) - 1;
         // 这条动画占的单击：从哪一次到哪一次（不是"单击时"开始的，第一段跟着上一次单击，从下一次算起）
         const from = animation.start === 'onClick' ? first : first + 1;
         const clicks = click >= from ? (click > from ? `${from}–${click}` : String(from)) : '';

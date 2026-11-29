@@ -1,4 +1,13 @@
-import { groupOf, textSegments, type Rect, type TextNode, type TextUnit } from '@shiba/core';
+import {
+  finestTextUnit,
+  groupOf,
+  hasLiveAppearance,
+  textSegments,
+  type Rect,
+  type SlideAnimation,
+  type TextNode,
+  type TextUnit,
+} from '@shiba/core';
 import type { Editor } from './editor';
 
 /**
@@ -56,4 +65,26 @@ export function textAnimationParts(editor: Editor, node: TextNode, unit: TextUni
     });
   });
   return parts.length > 0 ? parts : null;
+}
+
+/**
+ * 一个文本在这一页的文本动画里拆不拆得开，和编译演示稿时一样：没有要拆的动画、没有字、拆出来太多时整体播放；
+ * 按原文件字形显示的文字（打开 PDF 后没改过、字形库都在，同渲染器的 TextShaper.frozen）写不成拆开的部分，也整体播放。
+ * 字体文件嵌不进去、只能画成图片的文字要到编译时才知道，这里不算
+ */
+export function textAnimationSplittable(
+  editor: Editor,
+  node: TextNode,
+  animations: readonly SlideAnimation[],
+): boolean {
+  const unit = finestTextUnit(animations, node.id);
+  if (!unit) return false;
+  if (
+    hasLiveAppearance(node) &&
+    node.appearance!.runs.every((run) => editor.textAppearances.library(run.library) !== null)
+  ) {
+    return false;
+  }
+  const count = textSegments(node.text, unit).length;
+  return count > 0 && count <= MAX_TEXT_PARTS;
 }

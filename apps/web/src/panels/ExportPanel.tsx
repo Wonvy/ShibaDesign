@@ -1,9 +1,9 @@
 import { Download, Minus, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EXPORT_FORMATS, EXPORT_SCALES, type ExportSetting } from '@shiba/core';
+import { DEFAULT_JPEG_QUALITY, EXPORT_FORMATS, EXPORT_SCALES, type ExportSetting } from '@shiba/core';
 import { exportBySettings } from '../files';
-import { IconButton } from '../ui/controls';
+import { IconButton, NumberField } from '../ui/controls';
 import type { PanelProps } from './registry';
 
 /**
@@ -26,51 +26,69 @@ export function ExportPanel({ editor, nodes }: PanelProps): ReactNode {
   return (
     <div className="export-settings">
       {settings.map((setting, index) => (
-        <div className="export-row" key={index}>
-          <select
-            className="select"
-            aria-label={t('export.scale')}
-            value={setting.scale}
-            disabled={setting.format === 'svg' || setting.format === 'pdf'}
-            onChange={(event) => update(index, { scale: Number(event.target.value) })}
-          >
-            {EXPORT_SCALES.map((scale) => (
-              <option key={scale} value={scale}>
-                {scale}x
-              </option>
-            ))}
-          </select>
-          <input
-            className="field-input export-suffix"
-            aria-label={t('export.suffix')}
-            title={t('export.suffixHint')}
-            placeholder={t('export.suffix')}
-            defaultValue={setting.suffix ?? ''}
-            key={`${index}-${setting.suffix ?? ''}`}
-            onBlur={(event) => {
-              const text = event.target.value;
-              const { suffix: _old, ...rest } = setting;
-              write(settings.map((s, i) => (i === index ? (text ? { ...setting, suffix: text } : rest) : s)));
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur();
-            }}
-          />
-          <select
-            className="select"
-            aria-label={t('export.format')}
-            value={setting.format}
-            onChange={(event) => update(index, { format: event.target.value as ExportSetting['format'] })}
-          >
-            {EXPORT_FORMATS.map((format) => (
-              <option key={format} value={format}>
-                {format.toUpperCase()}
-              </option>
-            ))}
-          </select>
-          <IconButton title={t('prop.remove')} onClick={() => write(settings.filter((_, i) => i !== index))}>
-            <Minus size={14} />
-          </IconButton>
+        <div className="export-item" key={index}>
+          <div className="export-row">
+            <select
+              className="select"
+              aria-label={t('export.scale')}
+              value={setting.scale}
+              disabled={setting.format === 'svg' || setting.format === 'pdf'}
+              onChange={(event) => update(index, { scale: Number(event.target.value) })}
+            >
+              {EXPORT_SCALES.map((scale) => (
+                <option key={scale} value={scale}>
+                  {scale}x
+                </option>
+              ))}
+            </select>
+            <input
+              className="field-input export-suffix"
+              aria-label={t('export.suffix')}
+              title={t('export.suffixHint')}
+              placeholder={t('export.suffix')}
+              defaultValue={setting.suffix ?? ''}
+              key={`${index}-${setting.suffix ?? ''}`}
+              onBlur={(event) => {
+                const text = event.target.value;
+                const { suffix: _old, ...rest } = setting;
+                write(settings.map((s, i) => (i === index ? (text ? { ...setting, suffix: text } : rest) : s)));
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+              }}
+            />
+            <select
+              className="select"
+              aria-label={t('export.format')}
+              value={setting.format}
+              onChange={(event) => {
+                const format = event.target.value as ExportSetting['format'];
+                // 质量只对 JPEG 有用，换成别的格式时去掉
+                const { quality: _quality, ...rest } = setting;
+                write(settings.map((s, i) => (i === index ? { ...(format === 'jpeg' ? setting : rest), format } : s)));
+              }}
+            >
+              {EXPORT_FORMATS.map((format) => (
+                <option key={format} value={format}>
+                  {format.toUpperCase()}
+                </option>
+              ))}
+            </select>
+            <IconButton title={t('prop.remove')} onClick={() => write(settings.filter((_, i) => i !== index))}>
+              <Minus size={14} />
+            </IconButton>
+          </div>
+          {setting.format === 'jpeg' && (
+            <div className="export-quality" title={t('export.qualityHint')}>
+              <NumberField
+                label={t('export.quality')}
+                value={setting.quality ?? DEFAULT_JPEG_QUALITY}
+                min={1}
+                max={100}
+                onCommit={(value) => update(index, { quality: Math.round(value) })}
+              />
+            </div>
+          )}
         </div>
       ))}
       <div className="export-actions">

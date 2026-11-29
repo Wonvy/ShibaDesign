@@ -10,7 +10,7 @@ import {
   type Editor,
   type PasteMode,
 } from '@shiba/editor';
-import { isDocumentFile, isImageFile, openDroppedDocument, placeImageFiles } from './files';
+import { isDocumentFile, isImageFile, openDroppedDocument, placeImageFiles, selectionExportIds } from './files';
 import { i18n } from './i18n';
 import { selectionCss } from './inspect';
 import { toast } from './ui/toast';
@@ -139,29 +139,11 @@ async function copyToSystem(editor: Editor): Promise<boolean> {
   return true;
 }
 
-/** 选中的对象画成 PNG：一个对象直接用渲染器导出，几个对象先导出成 SVG（文字转轮廓）再画到画布上 */
+/** 选中的对象画成两倍的 PNG：几个对象合成一张，画面正好框住它们（和导出 PNG 一样走渲染器，和画布上一模一样） */
 async function selectionPng(editor: Editor, ids: readonly NodeId[]): Promise<Blob> {
-  if (ids.length === 1) {
-    const bytes = await editor.exportPng(ids[0]!, 2);
-    if (!bytes) throw new Error('export failed');
-    return new Blob([bytes.slice().buffer], { type: 'image/png' });
-  }
-  const svg = await editor.exportSvgNodes(ids, { text: 'outline' });
-  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * 2));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * 2));
-    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('encode failed'))), 'image/png'),
-    );
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const bytes = await editor.exportPngNodes(ids, 2);
+  if (!bytes) throw new Error('export failed');
+  return new Blob([bytes.slice().buffer], { type: 'image/png' });
 }
 
 /**
@@ -187,7 +169,7 @@ export function installClipboard(editor: Editor): () => void {
       id: 'edit.copyAsPng',
       enabled: hasSelection,
       run(e) {
-        const ids = [...e.selection];
+        const ids = selectionExportIds(e);
         // ClipboardItem 收一个 Promise：Safari 要求写剪贴板的调用发生在这次点击里，内容可以晚一点到
         navigator.clipboard
           .write([new ClipboardItem({ 'image/png': selectionPng(e, ids) })])
@@ -209,7 +191,7 @@ export function installClipboard(editor: Editor): () => void {
       id: 'edit.copyAsSvg',
       enabled: hasSelection,
       run(e) {
-        e.exportSvgNodes([...e.selection], { text: 'text' })
+        e.exportSvgNodes(selectionExportIds(e), { text: 'text' })
           .then((svg) => navigator.clipboard.writeText(svg))
           .then(() => toast(t('clipboard.copiedSvg')))
           .catch(() => toast(t('clipboard.writeFailed'), 'error'));

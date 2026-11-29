@@ -205,6 +205,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       mover.style.cssText = `position:absolute;left:0;top:0;transform-origin:0 0;transform:translate(${part.x}px,${part.y}px);`;
       if (part.hidden) mover.style.visibility = 'hidden';
       mover.dataset.shiba = 'part';
+      if (part.br) mover.dataset.br = '1';
       const fx = doc.createElement('div');
       fx.style.cssText = `position:absolute;left:0;top:0;width:${part.width}px;height:${part.height}px;transform-origin:50% 50%;`;
       fx.dataset.shiba = 'pfx';
@@ -660,6 +661,50 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     next();
   }
 
+  /**
+   * 复制选中的文字：拆开播放的文字每部分是一个绝对定位的块，浏览器复制时在每两部分之间插一个换行（"F\ni\nr"）。
+   * 选中的范围碰到拆开的文字时自己拼：每块（一部分，或者一个没拆的图层）各取选中的那一截，同一个文本里接着的部分直接接上
+   * （词后面的空格写在了部分里），一段的最后一部分（data-br）后面、不同的图层之间换行。没碰到拆开的文字时照浏览器的来
+   */
+  function onCopy(event: ClipboardEvent): void {
+    const selection = doc.getSelection ? doc.getSelection() : null;
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed || !event.clipboardData) return;
+    const range = selection.getRangeAt(0);
+    const containers = stage.querySelectorAll('[data-shiba="parts"]');
+    let touches = false;
+    for (let i = 0; i < containers.length; i++) if (range.intersectsNode(containers[i]!)) touches = true;
+    if (!touches) return;
+    const blocks = stage.querySelectorAll<HTMLElement>('[data-layer]');
+    let text = '';
+    let previous: HTMLElement | null = null;
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i]!;
+      if (!range.intersectsNode(block)) continue;
+      const piece = doc.createRange();
+      piece.selectNodeContents(block);
+      if (range.compareBoundaryPoints(Range.START_TO_START, piece) > 0)
+        piece.setStart(range.startContainer, range.startOffset);
+      if (range.compareBoundaryPoints(Range.END_TO_END, piece) < 0) piece.setEnd(range.endContainer, range.endOffset);
+      // 按网页上显示的样子取字（跳过 <style> 这类不显示的）：临时把选区换成这一截
+      selection.removeAllRanges();
+      selection.addRange(piece);
+      const chunk = selection.toString();
+      const part = block.closest('[data-shiba="part"]') as HTMLElement | null;
+      if (previous) {
+        const previousPart = previous.closest('[data-shiba="part"]') as HTMLElement | null;
+        const joined =
+          !!part && !!previousPart && part.parentElement === previousPart.parentElement && !previousPart.dataset.br;
+        if (!joined) text += '\n';
+      }
+      text += chunk;
+      previous = block;
+    }
+    selection.removeAllRanges();
+    selection.addRange(range);
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+  }
+
   const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => current && fit(current));
   if (observer) observer.observe(stage);
   stage.addEventListener('click', onClick);
@@ -667,6 +712,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   stage.addEventListener('pointerdown', onPointerDown);
   stage.addEventListener('pointerup', onPointerUp);
   stage.addEventListener('pointercancel', onPointerCancel);
+  stage.addEventListener('copy', onCopy);
   // 虚拟时钟下是在后台逐帧取画面，不要抢走焦点
   if (!manual) stage.focus();
   showSlide(Math.min(Math.max(0, options.startSlide || 0), Math.max(0, data.slides.length - 1)), false);
@@ -692,6 +738,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       stage.removeEventListener('pointerdown', onPointerDown);
       stage.removeEventListener('pointerup', onPointerUp);
       stage.removeEventListener('pointercancel', onPointerCancel);
+      stage.removeEventListener('copy', onCopy);
       stage.remove();
     },
   };

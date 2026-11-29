@@ -1000,11 +1000,16 @@ class SvgExporter {
         if (path) out.push(path);
         return;
       }
-      // 折行处的空格排版引擎不画，也不在任何一段字里；接在这段字的末尾写出来，复制、搜索时词才不会粘在一起
-      // （拆开的部分不管：部分的两头不会是空白）
+      // 折行处的空格排版引擎不画，也不在任何一段字里；接在这段字的末尾写出来，复制、搜索时词才不会粘在一起。
+      // 文本动画拆开的一部分：最后一段字后面紧跟的空白（词与词之间、折行处）不属于任何一部分，也写在这部分的末尾，
+      // 导出的网页里跨部分选中复制时词才不会粘在一起
       const next = runs[index + 1];
       const trailing =
-        !range && next && next.start > run.stop ? visibleChars(node.text.slice(run.stop, next.start)) : [];
+        next && next.start > run.stop
+          ? visibleChars(node.text.slice(run.stop, next.start))
+          : !next && range
+            ? visibleChars(/^\s*/.exec(node.text.slice(run.stop))![0])
+            : [];
       // 模拟的斜体（字体没有斜体文件，中文字体常见）：写成 font-style="italic"，浏览器同样把字形斜切四分之一，
       // 绕各自的基线，位置不变。只有一种情况不行：这个家族还用到了真正的斜体文件，浏览器会拿那个文件来画，
       // 这时斜切要写在 transform 里，而 <tspan> 上不能写变换，只能单独成一个 <text>

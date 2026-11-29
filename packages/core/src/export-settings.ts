@@ -12,6 +12,17 @@ export interface ExportSetting {
   format: ExportFormat;
   /** 文件名后缀，加在名字后面（比如 @2x）。省略时按倍率自动加 */
   suffix?: string;
+  /** JPEG 的压缩质量，1～100。省略时用 DEFAULT_JPEG_QUALITY；别的格式不看 */
+  quality?: number;
+}
+
+/** JPEG 默认的压缩质量：浏览器默认的 0.92，看不出压缩的痕迹，文件比 PNG 小得多 */
+export const DEFAULT_JPEG_QUALITY = 92;
+
+/** 一条导出设置实际用的 JPEG 质量（0～1，交给浏览器的编码器） */
+export function jpegQuality(setting: Pick<ExportSetting, 'quality'>): number {
+  const quality = setting.quality ?? DEFAULT_JPEG_QUALITY;
+  return Math.min(100, Math.max(1, Math.round(quality))) / 100;
 }
 
 export const MAX_EXPORTS = 16;
@@ -36,7 +47,9 @@ export function isExportList(value: unknown): boolean {
       e.scale > 0 &&
       e.scale <= 8 &&
       (EXPORT_FORMATS as readonly unknown[]).includes(e.format) &&
-      (e.suffix === undefined || (typeof e.suffix === 'string' && e.suffix.length <= 64))
+      (e.suffix === undefined || (typeof e.suffix === 'string' && e.suffix.length <= 64)) &&
+      (e.quality === undefined ||
+        (typeof e.quality === 'number' && Number.isInteger(e.quality) && e.quality >= 1 && e.quality <= 100))
     );
   });
 }

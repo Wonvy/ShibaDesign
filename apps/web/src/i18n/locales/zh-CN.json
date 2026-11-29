@@ -369,8 +369,7 @@
       "exportSvg": "导出 SVG…",
       "exportPng": "导出 PNG",
       "exportPng2x": "导出 PNG（2 倍）",
-      "exportJpeg": "导出 JPEG",
-      "exportJpeg2x": "导出 JPEG（2 倍）",
+      "exportJpeg": "导出 JPEG…",
       "untitled": "未命名",
       "unsaved": "有未保存的修改",
       "discardConfirm": "当前文档有未保存的修改，继续会丢失这些修改。要继续吗？",
@@ -699,6 +698,15 @@
       "asTextHint": "可以搜索、复制。用到的字体做成子集内嵌在文件里，在装了同样字体的设计软件里可以直接改字",
       "outline": "转成轮廓",
       "outlineHint": "在哪里打开都一样，但不能再改字",
+      "export": "导出",
+      "cancel": "取消"
+    },
+    "jpegExport": {
+      "title": "导出 JPEG",
+      "target": "导出：{{name}}",
+      "selection": "选中的 {{count}} 个对象，合成一张",
+      "nothing": "没有可以导出的：先选中对象或画板",
+      "qualityHint": "越高越清楚、文件越大；92 是浏览器的默认值，看不出压缩的痕迹",
       "export": "导出",
       "cancel": "取消"
     },
@@ -1288,6 +1296,8 @@
       "format": "格式",
       "suffix": "后缀",
       "suffixHint": "空着时按倍率自动加，比如 @2x",
+      "quality": "质量",
+      "qualityHint": "JPEG 的压缩质量，1～100，越高越清楚、文件越大",
       "run": "导出",
       "pdfOnlyBoards": "PDF 只能导出画板"
     },

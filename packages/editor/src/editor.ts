@@ -1259,6 +1259,18 @@ export class Editor {
   }
 
   /**
+   * 把选中的几个对象合成一张 PNG，画面正好框住它们（和导出 SVG 选中的对象一样）。ids 按从下到上的顺序给。
+   * 只有一个对象时和 exportPng 一样。编辑器未挂载、没有能画的对象或尺寸超过上限时返回 null
+   */
+  async exportPngNodes(ids: readonly NodeId[], scale: number): Promise<Uint8Array | null> {
+    if (ids.length === 1) return this.exportPng(ids[0]!, scale);
+    await Promise.all(ids.map((id) => this.fontsReady(id)));
+    if (!this.renderer) return null;
+    const renderer = this.renderer;
+    return this.withOriginals(() => renderer.renderNodesToPng(ids, scale)?.png ?? null);
+  }
+
+  /**
    * 导出时用大图的原图（编辑时用的是缩小的代理图，见 ImageCache），导完放掉原图。
    * 期间画布上重画的话也会用原图，只是慢一点
    */

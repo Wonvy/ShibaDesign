@@ -32,4 +32,4 @@ export * from './layout-handles';
 export * from './spacing-handles';
 export { scaleUniform, scaledParams } from './scale';
 export { fitCurve } from './curve-fit';
-export { MAX_TEXT_PARTS, textAnimationParts, type TextPart } from './text-parts';
+export { MAX_TEXT_PARTS, textAnimationParts, textAnimationSplittable, type TextPart } from './text-parts';

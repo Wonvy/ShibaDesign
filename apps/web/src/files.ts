@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from 'react';
 import {
+  DEFAULT_JPEG_QUALITY,
   encodedImageSize,
   exportFileName,
+  jpegQuality,
   type ExportSetting,
   type SceneNode,
   DocStore,
@@ -110,8 +112,6 @@ const OPEN_TYPES: PickerType[] = [
 const MAX_PDF_BYTES = 512 * 1024 * 1024;
 const PNG_TYPES: PickerType[] = [{ description: 'PNG', accept: { 'image/png': ['.png'] } }];
 const JPEG_TYPES: PickerType[] = [{ description: 'JPEG', accept: { 'image/jpeg': ['.jpg', '.jpeg'] } }];
-/** JPEG 的压缩质量。0.92 是浏览器默认的质量，看不出压缩的痕迹，文件比 PNG 小得多 */
-const JPEG_QUALITY = 0.92;
 const HTML_TYPES: PickerType[] = [{ description: 'HTML', accept: { 'text/html': ['.html'] } }];
 const PDF_TYPES: PickerType[] = [{ description: 'PDF', accept: { [PDF_MIME]: [PDF_EXTENSION] } }];
 const SVG_MIME = 'image/svg+xml';
@@ -419,7 +419,7 @@ export type ImageFormat = 'png' | 'jpeg';
  * PNG → JPEG，用浏览器自己的编码器（渲染引擎的默认构建里没有 JPEG 编码器）。
  * JPEG 没有透明，透明的地方垫成白色，不然会变成黑色。编码失败时返回 null
  */
-async function pngToJpeg(png: Uint8Array): Promise<Uint8Array | null> {
+async function pngToJpeg(png: Uint8Array, quality: number): Promise<Uint8Array | null> {
   try {
     const bitmap = await createImageBitmap(new Blob([toBuffer(png)], { type: 'image/png' }));
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -429,7 +429,7 @@ async function pngToJpeg(png: Uint8Array): Promise<Uint8Array | null> {
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0);
     bitmap.close();
-    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: JPEG_QUALITY });
+    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
     return new Uint8Array(await blob.arrayBuffer());
   } catch (error) {
     console.error(error);
@@ -437,19 +437,36 @@ async function pngToJpeg(png: Uint8Array): Promise<Uint8Array | null> {
   }
 }
 
-/** 导出 PNG 或 JPEG：选中了一个对象就导出它，否则导出当前画板 */
-export async function exportImage(editor: Editor, format: ImageFormat, scale: number): Promise<void> {
-  const selected = editor.selectedNodes();
-  const target = selected.length === 1 ? selected[0]! : editor.activeArtboard;
-  if (!target) return;
-  const png = await editor.exportPng(target.id, scale);
-  const bytes = png && format === 'jpeg' ? await pngToJpeg(png) : png;
+/** 导出 PNG 或 JPEG 时导出什么：选中了对象就导出它们（几个合成一张），否则导出当前画板 */
+export function imageExportIds(editor: Editor): NodeId[] {
+  const selected = selectionExportIds(editor);
+  if (selected.length > 0) return selected;
+  const board = editor.activeArtboard;
+  return board ? [board.id] : [];
+}
+
+/**
+ * 导出 PNG 或 JPEG：选中了对象就导出它们，几个对象合成一张，画面正好框住它们；没选中时导出当前画板。
+ * @param quality JPEG 的压缩质量（1～100），省略时用默认的 92
+ */
+export async function exportImage(
+  editor: Editor,
+  format: ImageFormat,
+  scale: number,
+  quality = DEFAULT_JPEG_QUALITY,
+): Promise<void> {
+  const ids = imageExportIds(editor);
+  if (ids.length === 0) return;
+  const png = await editor.exportPngNodes(ids, scale);
+  const bytes = png && format === 'jpeg' ? await pngToJpeg(png, jpegQuality({ quality })) : png;
   if (!bytes) {
     toast(t('file.exportFailed'), 'error');
     return;
   }
+  const single = ids.length === 1 ? editor.store.get(ids[0]!) : undefined;
+  const base = single ? displayName(single, t) : documentTitle();
   const extension = format === 'jpeg' ? 'jpg' : 'png';
-  const name = `${fileSafe(displayName(target, t))}${scale === 1 ? '' : `@${scale}x`}.${extension}`;
+  const name = `${fileSafe(base)}${scale === 1 ? '' : `@${scale}x`}.${extension}`;
   try {
     if (picker.showSaveFilePicker) {
       const types = format === 'jpeg' ? JPEG_TYPES : PNG_TYPES;
@@ -571,7 +588,8 @@ export interface SvgExportChoice {
 }
 
 /** 导出"选中的对象"时导出哪些：选区里最外层的那些，按层序从下到上 */
-function selectionExportIds(editor: Editor): NodeId[] {
+/** 选中的对象里要导出的：只取最上层的（选了编组又选了组里的东西时只算编组）、看得见的，按从下到上的顺序 */
+export function selectionExportIds(editor: Editor): NodeId[] {
   const { store } = editor;
   return sortByZOrder(store, topLevelOnly(store, editor.selection))
     .filter((node) => node.visible)
@@ -673,7 +691,7 @@ async function renderExport(editor: Editor, node: SceneNode, setting: ExportSett
       return editor.exportPng(node.id, setting.scale);
     case 'jpeg': {
       const png = await editor.exportPng(node.id, setting.scale);
-      return png ? pngToJpeg(png) : null;
+      return png ? pngToJpeg(png, jpegQuality(setting)) : null;
     }
     case 'svg': {
       const svg =

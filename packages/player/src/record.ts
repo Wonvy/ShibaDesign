@@ -364,7 +364,7 @@ function insetRect(
   const right = length(r, width);
   const bottom = length(b, height);
   const left = length(l, width);
-  return { x: left, y: top, w: width - left - right, h: height - top - bottom };
+  return { x: left, y: top, w: Math.max(0, width - left - right), h: Math.max(0, height - top - bottom) };
 }
 
 /** 按空白拆开，但不拆括号里面的（calc(10% + 2px)） */

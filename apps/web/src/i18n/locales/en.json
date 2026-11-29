@@ -369,8 +369,7 @@
       "exportSvg": "Export SVG…",
       "exportPng": "Export PNG",
       "exportPng2x": "Export PNG (2×)",
-      "exportJpeg": "Export JPEG",
-      "exportJpeg2x": "Export JPEG (2×)",
+      "exportJpeg": "Export JPEG…",
       "untitled": "Untitled",
       "unsaved": "Unsaved changes",
       "discardConfirm": "This document has unsaved changes that will be lost. Continue?",
@@ -699,6 +698,15 @@
       "asTextHint": "Searchable and copyable. The fonts used are embedded as subsets; design tools with the same fonts installed can edit the text",
       "outline": "Convert to outlines",
       "outlineHint": "Looks the same everywhere, but the text can no longer be edited",
+      "export": "Export",
+      "cancel": "Cancel"
+    },
+    "jpegExport": {
+      "title": "Export JPEG",
+      "target": "Exporting: {{name}}",
+      "selection": "{{count}} selected objects, combined into one image",
+      "nothing": "Nothing to export: select objects or an artboard first",
+      "qualityHint": "Higher is sharper and larger; 92 is the browser default and shows no visible compression",
       "export": "Export",
       "cancel": "Cancel"
     },
@@ -1288,6 +1296,8 @@
       "format": "Format",
       "suffix": "Suffix",
       "suffixHint": "Leave empty to add one from the scale, like @2x",
+      "quality": "Quality",
+      "qualityHint": "JPEG compression quality, 1–100. Higher is sharper and larger",
       "run": "Export",
       "pdfOnlyBoards": "PDF works for artboards only"
     },

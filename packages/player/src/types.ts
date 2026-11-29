@@ -47,6 +47,8 @@ export interface PlayerPart {
   height: number;
   /** 进入这一页时先不显示，等它的进入动画开始 */
   hidden: boolean;
+  /** 这一部分是一段的最后一部分：跨部分复制文字时它后面换行（别的部分之间直接接上） */
+  br?: boolean;
 }
 
 export interface PlayerAnimation {

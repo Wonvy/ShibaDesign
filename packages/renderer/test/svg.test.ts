@@ -751,7 +751,8 @@ describe('导出 SVG', () => {
     const hello = layers.textPart(node.id, 0, 5, box)!;
     expect(texts(whole).join('')).toBe('Hello world');
     expect(texts(world).join('')).toBe('world');
-    expect(texts(hello).join('')).toBe('Hello');
+    // 后面紧跟的空格写在这部分的末尾，跨部分复制时词不会粘在一起
+    expect(texts(hello).join('')).toBe('Hello ');
     expect(world).toContain('viewBox="-5 -5 200 40"');
     // 两部分的字位置不变（和整段里的一样），下划线各截一段、合起来不超过整段的
     const xs = (svg: string) => elements(svg, 'tspan')[0]!.x!.split(' ').map(Number);
