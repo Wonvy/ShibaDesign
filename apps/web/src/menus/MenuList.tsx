@@ -156,6 +156,12 @@ export function MenuList(props: {
             >
               <span className="menu-check">{item.checked ? '✓' : ''}</span>
               {def.icon && <def.icon size={14} className="menu-icon" />}
+              {def.image !== undefined &&
+                (def.image ? (
+                  <img className="menu-thumb" src={def.image} alt="" draggable={false} />
+                ) : (
+                  <span className="menu-thumb is-empty" />
+                ))}
               <span className="menu-text">{labelOf(item)}</span>
               {def.submenu ? (
                 <ChevronRight size={14} className="menu-chevron" />

@@ -1,14 +1,51 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import pkg from '../../package.json';
+import { formatBytes } from '../export-helpers';
+import { persistState, requestPersist, type PersistState } from '../storage/persist';
 import { openOverlay } from './overlays';
 
 const REPOSITORY = 'https://github.com/Wonvy/ShibaDesign';
 
-/** 帮助菜单的"关于"：名字、版本、一句话介绍、作者和仓库地址。按 Esc、点背景、点"好"关掉 */
+const STORAGE_TEXT: Record<PersistState, string> = {
+  persisted: 'about.storagePersisted',
+  transient: 'about.storageTransient',
+  unsupported: 'about.storageUnsupported',
+};
+
+/** 这个网站在浏览器里占了多少空间（草稿、模板、缓存的程序文件）；浏览器不给时是 null */
+async function storageUsage(): Promise<number | null> {
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    return typeof estimate?.usage === 'number' ? estimate.usage : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 帮助菜单的"关于"：名字、版本、一句话介绍、作者和仓库地址，以及本地草稿会不会被浏览器清掉（可以在这里申请保留，
+ * 见 storage/persist.ts）。按 Esc、点背景、点"好"关掉
+ */
 export function AboutDialog(): ReactNode {
   const { t } = useTranslation();
   const close = (): void => openOverlay(null);
+  const [persist, setPersist] = useState<PersistState | null>(null);
+  const [usage, setUsage] = useState<number | null>(null);
+  const [denied, setDenied] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void persistState().then((value) => alive && setPersist(value));
+    void storageUsage().then((value) => alive && setUsage(value));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const ask = async (): Promise<void> => {
+    const granted = await requestPersist();
+    setDenied(!granted);
+    setPersist(await persistState());
+  };
   return (
     <div
       className="dialog-backdrop"
@@ -40,6 +77,19 @@ export function AboutDialog(): ReactNode {
           </dd>
           <dt>{t('about.engine')}</dt>
           <dd>{t('about.engineValue')}</dd>
+          <dt>{t('about.storage')}</dt>
+          <dd className="about-storage">
+            <span>
+              {persist ? t(STORAGE_TEXT[persist]) : '…'}
+              {usage !== null && ` · ${t('about.storageUsed', { size: formatBytes(usage) })}`}
+            </span>
+            {persist === 'transient' && (
+              <button type="button" className="text-btn text-btn-small" onClick={() => void ask()}>
+                {t('about.storageRequest')}
+              </button>
+            )}
+            {denied && persist !== 'persisted' && <span className="dialog-hint">{t('about.storageDenied')}</span>}
+          </dd>
         </dl>
         <div className="dialog-actions">
           <button type="button" className="text-btn is-primary" autoFocus onClick={close}>

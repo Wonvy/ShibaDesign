@@ -950,6 +950,7 @@
       "title": "New",
       "close": "Close",
       "blank": "Blank",
+      "recent": "Recent files",
       "builtinTitle": "Templates",
       "mine": "My templates",
       "import": "Import template file…",
@@ -1936,6 +1937,13 @@
       "repository": "Repository",
       "engine": "Rendering",
       "engineValue": "Skia (CanvasKit), WebGL accelerated",
+      "storage": "Local drafts",
+      "storagePersisted": "Kept by the browser until you clear site data",
+      "storageTransient": "May be cleared when the browser runs low on space",
+      "storageUnsupported": "This browser can’t be asked to keep them",
+      "storageRequest": "Ask to keep",
+      "storageDenied": "The browser declined. Chrome and Edge decide by how much you use the site: install ShibaDesign as an app or bookmark it, then try again. In Firefox, change it in the site permissions.",
+      "storageUsed": "{{size}} used by the site",
       "ok": "OK"
     },
     "hint": {

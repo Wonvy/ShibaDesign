@@ -68,7 +68,7 @@ import {
 import { openSaveWorkspace } from '../dock/SaveWorkspaceDialog';
 import { labelKeyFor } from './labels';
 import { registerMenu, type MenuContext, type MenuEntry, type MenuItemDef } from './model';
-import { forgetRecentFile, recentFiles } from '../storage/recent';
+import { forgetRecentFile, recentFiles, recentThumbnailUrl } from '../storage/recent';
 import { revealSection } from '../ui/controls';
 import { requestAssetRename } from '../ui/rename';
 import { toast } from '../ui/toast';
@@ -1105,7 +1105,7 @@ function renameAsset(id: string): MenuItemDef {
   };
 }
 
-/** 打开最近：每个文件一项（最近的在前），最后是清除记录；没有时一项灰的说明 */
+/** 打开最近：每个文件一项（最近的在前，带封面的缩略图），最后是清除记录；没有时一项灰的说明 */
 function recentItems(): MenuEntry[] {
   const files = recentFiles();
   if (files.length === 0) return [{ id: 'recent.none', labelKey: 'file.noRecent' }];
@@ -1114,6 +1114,7 @@ function recentItems(): MenuEntry[] {
       id: `recent:${index}`,
       labelKey: '',
       label: file.name,
+      image: recentThumbnailUrl(file) ?? '',
       run: (c) => void openRecentFile(c.editor, file),
     })),
     'separator',

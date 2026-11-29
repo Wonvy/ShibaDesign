@@ -483,6 +483,16 @@ button {
   gap: 6px;
 }
 
+/* "打开最近"里文件的封面：长边放进 40 × 30 的格子 */
+.menu-thumb {
+  flex: none;
+  width: 40px;
+  height: 30px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  object-fit: contain;
+}
+
 .menu-icon {
   flex: none;
   display: inline-flex;
@@ -2046,6 +2056,14 @@ button {
   color: var(--accent);
 }
 
+/* 本地草稿一行：说明、申请保留的按钮、被拒时的提示，从上往下排 */
+.about-storage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
 .dialog-target {
   margin: -4px 0 12px;
 }
@@ -2513,6 +2531,11 @@ button.template-card:hover,
 
 .template-actions .template-hint {
   flex: 1;
+}
+
+/* 最近打开的文件：卡片和模板一样大，名字下面是什么时候打开的 */
+.template-grid.recent-files {
+  margin-bottom: 4px;
 }
 
 .preset-card {

@@ -40,6 +40,8 @@ export interface MenuItemDef {
   hoverNode?: string;
   /** 名字前面的小图标（"选择图层"里每一层的类型） */
   icon?: ComponentType<{ size?: number; className?: string }>;
+  /** 名字前面的缩略图地址（"打开最近"里每个文件的封面）；空字符串表示这一项没有图，留出同样大的空位对齐 */
+  image?: string;
 }
 
 export type MenuEntry = MenuItemDef | 'separator';

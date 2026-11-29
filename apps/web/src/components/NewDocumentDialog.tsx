@@ -1,5 +1,5 @@
 import { Archive, Download, FileUp, Search, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEditor } from '../editor/context';
 import {
@@ -9,7 +9,10 @@ import {
   newFromBuiltin,
   newFromUserTemplate,
   exportUserTemplate,
+  openRecentFile,
+  supportsRecentFiles,
 } from '../files';
+import { onRecentFilesChange, recentFiles, recentThumbnailUrl, type RecentFile } from '../storage/recent';
 import { BUILTIN_TEMPLATES, type TemplateDef } from '../templates/builtin';
 import { TEMPLATE_CATEGORIES, type TemplateCategory } from '../templates/kit';
 import {
@@ -22,6 +25,7 @@ import {
 } from '../templates/library';
 import { BLANK_PRESETS, type BlankPreset } from '../templates/presets';
 import { documentThumbnail } from '../templates/preview';
+import { formatWhen } from '../ui/when';
 
 const PREVIEW_SIZE = 360;
 
@@ -100,6 +104,22 @@ function BuiltinCard(props: { template: TemplateDef; onPick: () => void }): Reac
   );
 }
 
+/** 最近打开的一个文件：封面（打开、保存时记下的），名字，什么时候打开的 */
+function RecentCard(props: { file: RecentFile; onPick: () => void }): ReactNode {
+  const { i18n } = useTranslation();
+  const { file } = props;
+  const url = recentThumbnailUrl(file);
+  return (
+    <button type="button" className="template-card" title={file.name} onClick={props.onPick}>
+      <span className="template-thumb">
+        {url ? <img src={url} alt="" /> : <span className="template-loading is-empty" />}
+      </span>
+      <span className="template-name">{file.name}</span>
+      <span className="template-hint">{formatWhen(file.at, Date.now(), i18n.language)}</span>
+    </button>
+  );
+}
+
 function UserCard(props: { template: TemplateMeta; onPick: () => void }): ReactNode {
   const { t } = useTranslation();
   const { template } = props;
@@ -170,8 +190,9 @@ function UserCard(props: { template: TemplateMeta; onPick: () => void }): ReactN
 }
 
 /**
- * 新建：空白尺寸、内置模板、我的模板。选一个就换成新文档（当前文档有没保存的修改时先问）。
- * 我的模板可以改名（双击名字）、导出成 .shiba 文件、删除，也可以导入 .shiba 文件当模板
+ * 新建：最近打开的文件、空白尺寸、内置模板、我的模板。选一个就换成新文档（当前文档有没保存的修改时先问）。
+ * 我的模板可以改名（双击名字）、导出成 .shiba 文件、删除，也可以导入 .shiba 文件当模板。
+ * 最近打开的文件只在能记住文件的浏览器里有（Chrome、Edge），选分类时不显示（它们不属于哪一类）
  */
 export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
   const editor = useEditor();
@@ -200,6 +221,8 @@ export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
       matches(t(`template.preset.${preset.id}`)),
   );
   const minePicked = (mine ?? []).filter((template) => matches(template.name));
+  const recent = useSyncExternalStore(onRecentFilesChange, recentFiles);
+  const recentPicked = supportsRecentFiles() && category === 'all' ? recent.filter((file) => matches(file.name)) : [];
   const panelRef = useRef<HTMLDivElement>(null);
   // 焦点放进对话框：Esc 才能关掉它，按键也不会传到画布的快捷键
   useEffect(() => panelRef.current?.focus(), []);
@@ -285,6 +308,21 @@ export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
           </div>
         </div>
 
+        {recentPicked.length > 0 && (
+          <>
+            <h3 className="gallery-heading">{t('template.recent')}</h3>
+            <div className="template-grid recent-files">
+              {recentPicked.map((file) => (
+                <RecentCard
+                  key={`${file.name}:${file.at}`}
+                  file={file}
+                  onPick={() => void openRecentFile(editor, file).then(finish)}
+                />
+              ))}
+            </div>
+          </>
+        )}
+
         {presets.some((p) => !p.group) && (
           <>
             <h3 className="gallery-heading">{t('template.blank')}</h3>
@@ -332,9 +370,11 @@ export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
               />
             ))}
         </div>
-        {needle && builtins.length === 0 && presets.length === 0 && minePicked.length === 0 && (
-          <p className="empty-note">{t('template.noMatch')}</p>
-        )}
+        {needle &&
+          builtins.length === 0 &&
+          presets.length === 0 &&
+          minePicked.length === 0 &&
+          recentPicked.length === 0 && <p className="empty-note">{t('template.noMatch')}</p>}
 
         <h3 className="gallery-heading">
           {t('template.mine')}

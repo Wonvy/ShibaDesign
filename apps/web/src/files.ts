@@ -43,7 +43,14 @@ import { addTemplate, templateFile, type TemplateMeta } from './templates/librar
 import { BLANK_PRESETS, blankDocument, type BlankPreset } from './templates/presets';
 import { bitmapToPng, coverOf, documentThumbnail } from './templates/preview';
 import { VideoUnsupportedError, type VideoSettings } from './present/video-settings';
-import { ensurePermission, forgetRecentFile, rememberRecentFile, type RecentFile } from './storage/recent';
+import {
+  ensurePermission,
+  forgetRecentFile,
+  rememberRecentFile,
+  setRecentThumbnail,
+  type RecentFile,
+  type RecentHandle,
+} from './storage/recent';
 import { pngSize, writeFilesToFolder, type FolderHandle } from './export-helpers';
 import { busyToast, toast } from './ui/toast';
 import { askPdfPassword } from './components/PasswordDialog';
@@ -364,7 +371,8 @@ export async function importTemplateFiles(editor: Editor): Promise<void> {
 }
 
 /** 把一个 .shiba 文件的内容装进编辑器。文件有问题时提示原因，当前文档不受影响 */
-async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): Promise<boolean> {
+/** 打开 .shiba 文件。成功时返回文件里带的封面缩略图（以前的版本存的文件没有，是 null），失败时返回 false */
+async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): Promise<Uint8Array | null | false> {
   try {
     const parsed = unpackShiba(new Uint8Array(await file.arrayBuffer()));
     editor.setTool('select');
@@ -374,7 +382,7 @@ async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): P
     editor.zoomToFit();
     handle = from;
     setState({ name: file.name, dirty: false });
-    return true;
+    return parsed.thumbnail ?? null;
   } catch (error) {
     const reason = error instanceof ShibaFileError ? error.reason : 'badDocument';
     if (!(error instanceof ShibaFileError)) console.error(error);
@@ -517,15 +525,33 @@ async function loadPsd(editor: Editor, file: File): Promise<boolean> {
  * 有句柄、打开成功时记进"打开最近"（PDF 也记：再打开时重新转换一次）。返回打开成功没有
  */
 async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Promise<boolean> {
-  const ok = isPdfFile(file)
-    ? await loadPdf(editor, file)
-    : isPptxFile(file)
-      ? await loadPptx(editor, file)
-      : isPsdFile(file)
-        ? await loadPsd(editor, file)
-        : await loadShiba(editor, file, from);
-  if (ok && from) void rememberRecentFile(from);
-  return ok;
+  if (isPdfFile(file) || isPptxFile(file) || isPsdFile(file)) {
+    const ok = isPdfFile(file)
+      ? await loadPdf(editor, file)
+      : isPptxFile(file)
+        ? await loadPptx(editor, file)
+        : await loadPsd(editor, file);
+    if (ok && from) void rememberOpened(editor, from, null);
+    return ok;
+  }
+  const loaded = await loadShiba(editor, file, from);
+  if (loaded !== false && from) void rememberOpened(editor, from, loaded);
+  return loaded !== false;
+}
+
+/**
+ * 打开的文件记进"打开最近"，带上封面的缩略图：.shiba 文件里带着的直接用；
+ * PDF、PPTX、PSD 和以前存的 .shiba 文件没有，先记下来（沿用这个文件上次的缩略图），画好封面再补上
+ */
+async function rememberOpened(editor: Editor, from: RecentHandle, embedded: Uint8Array | null): Promise<void> {
+  if (embedded) return rememberRecentFile(from, pngBlob(embedded));
+  await rememberRecentFile(from);
+  const drawn = await coverThumbnail(editor);
+  if (drawn) await setRecentThumbnail(from, pngBlob(drawn));
+}
+
+function pngBlob(bytes: Uint8Array): Blob {
+  return new Blob([toBuffer(bytes)], { type: 'image/png' });
 }
 
 /** 浏览器能不能记住最近打开的文件（有文件系统访问接口才行） */
@@ -534,14 +560,14 @@ export function supportsRecentFiles(): boolean {
 }
 
 /**
- * 打开最近的一个文件（文件菜单的"打开最近"）：先要读写的权限（浏览器会问一下），文件已经不在了时提示并从列表里去掉。
- * 要在用户点菜单的那一下里调用
+ * 打开最近的一个文件（文件菜单的"打开最近"、新建对话框里的"最近打开"）：先要读写的权限（浏览器会问一下），
+ * 文件已经不在了时提示并从列表里去掉。要在用户点的那一下里调用。返回打开了没有
  */
-export async function openRecentFile(editor: Editor, recent: RecentFile): Promise<void> {
-  if (!confirmDiscard()) return;
+export async function openRecentFile(editor: Editor, recent: RecentFile): Promise<boolean> {
+  if (!confirmDiscard()) return false;
   if (!(await ensurePermission(recent.handle))) {
     toast(t('file.recentDenied', { name: recent.name }), 'error');
-    return;
+    return false;
   }
   let file: File;
   try {
@@ -550,9 +576,9 @@ export async function openRecentFile(editor: Editor, recent: RecentFile): Promis
     console.warn(error);
     toast(t('file.recentMissing', { name: recent.name }), 'error');
     void forgetRecentFile(recent.handle);
-    return;
+    return false;
   }
-  await loadFile(editor, file, recent.handle as SaveHandle);
+  return loadFile(editor, file, recent.handle as SaveHandle);
 }
 
 export async function openDocument(editor: Editor): Promise<void> {
@@ -619,10 +645,11 @@ export async function saveDocumentAs(editor: Editor): Promise<void> {
     if (picker.showSaveFilePicker) {
       // 先弹保存框（要在用户点击的那一下里弹），选好了再打包
       const target = await picker.showSaveFilePicker({ suggestedName: suggested, types: SHIBA_TYPES });
-      await writeTo(target, (await buildFile(editor)).bytes);
+      const built = await buildFile(editor);
+      await writeTo(target, built.bytes);
       handle = target;
       setState({ name: target.name, dirty: false });
-      void rememberRecentFile(target);
+      void rememberRecentFile(target, built.thumbnail ? pngBlob(built.thumbnail) : null);
       toast(t('file.saved', { name: target.name }));
       return;
     }
@@ -639,8 +666,11 @@ export async function saveDocumentAs(editor: Editor): Promise<void> {
 export async function saveDocument(editor: Editor): Promise<void> {
   if (!handle) return saveDocumentAs(editor);
   try {
-    await writeTo(handle, (await buildFile(editor)).bytes);
+    const built = await buildFile(editor);
+    await writeTo(handle, built.bytes);
     setState({ dirty: false });
+    // 存回原文件：最近文件里这一条换上新的缩略图，排到最前面
+    void rememberRecentFile(handle, built.thumbnail ? pngBlob(built.thumbnail) : null);
     toast(t('file.saved', { name: handle.name }));
   } catch (error) {
     if (isAbort(error)) return;

@@ -9,6 +9,7 @@ import {
 } from '@shiba/core';
 import { DraftJournal } from './draft-journal';
 import { opfsDraftFiles } from './opfs';
+import { requestPersistAfterDraftSave } from './persist';
 
 /**
  * 本地草稿：把正在编辑的文档自动存在浏览器里，刷新或意外关闭后能接着做。
@@ -236,6 +237,8 @@ export function enableDraftAutosave(store: DocStore, assets: AssetStore): () => 
       delay = Math.min(MAX_SAVE_DELAY, Math.max(SAVE_DELAY, (performance.now() - started) * SAVE_BACKOFF));
       localStorage.removeItem(LEGACY_KEY);
       failed = false;
+      // 真的有草稿要保留了：申请浏览器别在空间紧张时清掉它（这次打开以后只申请一次，见 persist.ts）
+      void requestPersistAfterDraftSave();
     } catch (error) {
       // 隐私模式或空间不足时存不进去。只提示一次，不打断编辑
       if (!failed) console.warn('[shiba] 自动保存草稿失败', error);

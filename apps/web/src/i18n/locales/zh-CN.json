@@ -944,6 +944,7 @@
       "title": "新建",
       "close": "关闭",
       "blank": "空白",
+      "recent": "最近打开",
       "builtinTitle": "模板",
       "mine": "我的模板",
       "import": "导入模板文件…",
@@ -1926,6 +1927,13 @@
       "repository": "仓库",
       "engine": "渲染",
       "engineValue": "Skia（CanvasKit），WebGL 加速",
+      "storage": "本地草稿",
+      "storagePersisted": "浏览器会一直保留，只有清除网站数据时才删",
+      "storageTransient": "浏览器空间紧张时可能清掉",
+      "storageUnsupported": "这个浏览器不能申请保留",
+      "storageRequest": "申请保留",
+      "storageDenied": "浏览器没有同意。Chrome、Edge 按网站用得多不多决定，把 ShibaDesign 装成应用或加进书签后再试；Firefox 可以在网站权限里改。",
+      "storageUsed": "网站一共占了 {{size}}",
       "ok": "好"
     },
     "hint": {
