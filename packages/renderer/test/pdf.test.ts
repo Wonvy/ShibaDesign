@@ -26,7 +26,7 @@ import {
   type Stroke,
   type TextNode,
 } from '@shiba/core';
-import { encodePng, importPdf, readCmap, type PdfEnvironment } from '@shiba/io';
+import { encodePng, importPdf, readCmap, srgbProfile, type PdfEnvironment } from '@shiba/io';
 import {
   FontManager,
   GeometryCache,
@@ -1490,5 +1490,165 @@ describe('打开 PDF：改字之后还用原来的字体', () => {
     expect(layout.width).toBeCloseTo(width, 0);
     // 字体菜单里不列它
     expect(view.fonts.familyNames()).not.toContain(node.style.fontFamily.latin);
+  });
+});
+
+describe('导出 PDF：链接、书签、无障碍标签、PDF/A 和 PDF/X', () => {
+  async function open(bytes: Uint8Array) {
+    const { standardFontDataUrl, cMapUrl } = environment;
+    const task = pdfjs.getDocument({ data: bytes.slice(), standardFontDataUrl, cMapUrl });
+    return { doc: await task.promise, task };
+  }
+
+  /** 两个画板：第一个上面一个点了打开网址的矩形、一个点了跳到第二页的矩形和一段字、一张图 */
+  async function twoBoards() {
+    const env = setup();
+    const second = env.store.transact('board', (tx) =>
+      tx.create(
+        createNode('artboard', {
+          parent: env.store.root.id,
+          index: env.store.indexOnTop(env.store.root.id),
+          seq: 2,
+          transform: [1, 0, 0, 1, 500, 0],
+          size: [400, 300],
+          fill: solid(rgba(1, 1, 1)),
+          deck: null,
+        }),
+      ),
+    ) as ArtboardNode;
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 20, 20],
+        size: [100, 40],
+        fill: solid(rgba(0, 0, 1)),
+        stroke: null,
+        cornerRadius: 0,
+        interactions: [{ trigger: 'click', action: { type: 'url', url: 'https://example.com/a' } }],
+      }),
+    );
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 20, 200],
+        size: [60, 30],
+        fill: solid(rgba(0, 1, 0)),
+        stroke: null,
+        cornerRadius: 0,
+        interactions: [{ trigger: 'click', action: { type: 'navigate', target: second.id } }],
+      }),
+    );
+    text(env, 'Tagged paragraph 段落');
+    const meta = await env.assets.add(checkerPng(), { mime: 'image/png', width: 2, height: 2 });
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        name: 'Checker',
+        transform: [1, 0, 0, 1, 300, 20],
+        size: [40, 40],
+        fill: { type: 'image', assetId: meta.id, fit: 'cover' },
+        stroke: null,
+        cornerRadius: 0,
+      }),
+    );
+    for (const node of env.store.children(env.board.id))
+      if (node.type === 'text') await ensureTextFonts(env.fonts, node);
+    return { env, second };
+  }
+
+  it('点击打开网址、跳到另一页的对象变成链接，范围是对象在页面上的位置', async () => {
+    const { env, second } = await twoBoards();
+    const bytes = await exportPdf(env.context, [env.board.id, second.id], {});
+    const { doc, task } = await open(bytes);
+    const annotations = await (await doc.getPage(1)).getAnnotations();
+    const url = annotations.find((a: { url?: string }) => a.url);
+    expect(url).toMatchObject({ subtype: 'Link', url: 'https://example.com/a' });
+    // 页面 300 高：矩形 (20, 20)–(120, 60) 在 PDF 里是 (20, 240)–(120, 280)
+    expect(url.rect.map((v: number) => Math.round(v))).toEqual([20, 240, 120, 280]);
+    const jump = annotations.find((a: { dest?: unknown }) => a.dest);
+    expect(jump).toBeDefined();
+    const target = await doc.getPageIndex((jump.dest as [{ num: number; gen: number }])[0]);
+    expect(target).toBe(1);
+    await task.destroy();
+  });
+
+  it('书签：每页一个，同一节的页挂在节下面', async () => {
+    const { env, second } = await twoBoards();
+    const bytes = await exportPdf(env.context, [env.board.id, second.id], {
+      bookmarks: [
+        { title: '封面', section: '开头' },
+        { title: '第二页', section: '开头' },
+      ],
+    });
+    const { doc, task } = await open(bytes);
+    const outline = await doc.getOutline();
+    expect(outline.map((item: { title: string }) => item.title)).toEqual(['开头']);
+    expect(outline[0]!.items.map((item: { title: string }) => item.title)).toEqual(['封面', '第二页']);
+    await task.destroy();
+  });
+
+  it('无障碍标签：文字是段落、图片是插图（替代文字是名字），别的是装饰；有语言', async () => {
+    const { env } = await twoBoards();
+    const bytes = await exportPdf(env.context, [env.board.id], { tagged: true, language: 'zh-CN' });
+    const { doc, task } = await open(bytes);
+    const mark = (await doc.getMarkInfo()) as Map<string, unknown> | { Marked?: boolean } | null;
+    expect(mark instanceof Map ? mark.get('Marked') : mark?.Marked).toBe(true);
+    const page = await doc.getPage(1);
+    const tree = await page.getStructTree();
+    const roles: string[] = [];
+    const alts: string[] = [];
+    const walk = (node: { role?: string; alt?: string; children?: unknown[] }): void => {
+      if (node.role) roles.push(node.role);
+      if (node.alt) alts.push(node.alt);
+      for (const child of node.children ?? []) walk(child as typeof node);
+    };
+    walk(tree);
+    expect(roles).toContain('Document');
+    expect(roles).toContain('P');
+    expect(roles).toContain('Figure');
+    expect(alts).toEqual(['Checker']);
+    // 文字照样搜得到
+    const content = await page.getTextContent();
+    expect(content.items.map((item) => ('str' in item ? item.str : '')).join('')).toContain('Tagged paragraph');
+    // 字符串写成十六进制
+    const hex = (value: string): string => `<${Buffer.from(value, 'latin1').toString('hex')}>`;
+    const text = new TextDecoder('latin1').decode(bytes);
+    expect(text).toContain(`/Lang ${hex('zh-CN')}`);
+    await task.destroy();
+  });
+
+  it('PDF/A-2b：XMP 元数据、sRGB 的输出意图、设备 RGB 按 sRGB；PDF/X-4：印刷条件、成品范围、版本', async () => {
+    const { env } = await twoBoards();
+    const date = new Date('2026-11-28T10:00:00Z');
+    const pdfa = await exportPdf(env.context, [env.board.id], { title: '存档', date, standard: 'pdfa-2b' });
+    const a = new TextDecoder('latin1').decode(pdfa);
+    expect(a).toContain('/GTS_PDFA1');
+    expect(a).toContain('<pdfaid:part>2</pdfaid:part>');
+    expect(a).toContain('<pdfaid:conformance>B</pdfaid:conformance>');
+    expect(a).toContain('<xmp:CreateDate>2026-11-28T10:00:00Z</xmp:CreateDate>');
+    expect(a).toMatch(/\/DefaultRGB \[\/ICCBased \d+ 0 R\]/);
+    // 生成的 sRGB 配置文件：头里的标识、大小
+    const profile = srgbProfile();
+    expect(String.fromCharCode(...profile.subarray(36, 40))).toBe('acsp');
+    expect(new DataView(profile.buffer).getUint32(0)).toBe(profile.length);
+    const { doc, task } = await open(pdfa);
+    const { info } = await doc.getMetadata();
+    expect(info).toMatchObject({ Title: '存档' });
+    await task.destroy();
+
+    const cmyk = new Uint8Array([1, 2, 3, 4]);
+    const pdfx = await exportPdf(env.context, [env.board.id], {
+      date,
+      standard: 'pdfx-4',
+      outputIntent: { profile: cmyk, components: 4, condition: 'CGATS TR 001', info: 'SWOP' },
+    });
+    const x = new TextDecoder('latin1').decode(pdfx);
+    const hex = (value: string): string => `<${Buffer.from(value, 'latin1').toString('hex')}>`;
+    expect(x).toContain('/GTS_PDFX');
+    expect(x).toContain(hex('CGATS TR 001'));
+    expect(x).toMatch(/\/TrimBox \[0 0 400 300\]/);
+    expect(x).toContain(`/GTS_PDFXVersion ${hex('PDF/X-4')}`);
+    expect(x).toContain('<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>');
+    expect(x).toContain('/Trapped /False');
   });
 });

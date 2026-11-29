@@ -448,7 +448,10 @@
       "exportPdfPlayable": "Export PDF (without hidden slides)",
       "sendToPhone": "Send to Phone…",
       "sentToPhone": "Sent. Open the web page file in the phone's browser to page through it and tap prototype hotspots.",
-      "phoneDownloaded": "Downloaded {{name}}. Send it to your phone (message, email, cloud drive) and open it in the phone's browser — no network needed."
+      "phoneDownloaded": "Downloaded {{name}}. Send it to your phone (message, email, cloud drive) and open it in the phone's browser — no network needed.",
+      "exportPdfA": "Export PDF/A (archive)",
+      "exportPdfX": "Export PDF/X-4 (print)…",
+      "iccInvalid": "This file can't be used as a printing condition: choose the output (printer) ICC profile from your print provider (CMYK, RGB or gray)"
     },
     "matte": {
       "title": "Remove background",

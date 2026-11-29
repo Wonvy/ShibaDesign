@@ -828,6 +828,9 @@ export function registerBuiltinMenus(): void {
           },
         ]
       : []),
+    // 符合标准的 PDF：长期存档（PDF/A-2b）、印刷（PDF/X-4，按 SWOP 的印刷条件）
+    { id: 'file.exportPdfA', labelKey: 'file.exportPdfA', run: (c) => void exportPdf(c.editor, false, 'pdfa-2b') },
+    { id: 'file.exportPdfX', labelKey: 'file.exportPdfX', run: (c) => void exportPdf(c.editor, false, 'pdfx-4') },
     { id: 'file.exportSvg', labelKey: 'file.exportSvg', run: () => openFileDialog('svg') },
     {
       id: 'file.exportPng',

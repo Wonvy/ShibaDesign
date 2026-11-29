@@ -14,6 +14,7 @@ import {
   normalizeStops,
   radialEllipseMatrix,
   invert,
+  isSafeLinkUrl,
   maskParts,
   multiply,
   transformRect,
@@ -46,6 +47,8 @@ import {
   pdfDate,
   pdfName,
   pdfText,
+  srgbProfile,
+  xmpMetadata,
   writeAlphaMask,
   writeJpeg,
   writeRgbaImage,
@@ -106,10 +109,40 @@ export interface PdfExportContext {
   rasterizeComposite?(node: SceneNode): { png: Uint8Array; box: Rect } | null;
 }
 
+/** 一页的书签：标题，以及它属于哪一节（幻灯片的节）；同一节的页挂在节的书签下面 */
+export interface PdfBookmark {
+  title: string;
+  section?: string;
+}
+
+/** 印刷条件：目标设备的色彩配置文件（ICC）、几个通道、印刷条件的名字（PDF/X 要） */
+export interface PdfOutputIntent {
+  profile: Uint8Array;
+  components: 3 | 4;
+  condition: string;
+  info?: string;
+}
+
 export interface PdfExportOptions {
   title?: string;
   /** 文件里记的创建时间，默认是现在 */
   date?: Date;
+  /** 每一页的书签（和 roots 一一对应，null 的页不出书签） */
+  bookmarks?: readonly (PdfBookmark | null)[];
+  /** 加无障碍标签：文字是段落、图片是插图、别的是装饰，屏幕朗读、重排按它来 */
+  tagged?: boolean;
+  /** 文档的语言（BCP 47，比如 zh-CN），无障碍标签用 */
+  language?: string;
+  /** 符合的标准：PDF/A-2b（长期存档）、PDF/X-4（印刷，印刷条件见 outputIntent，要给输出设备类的配置文件；不给时按 sRGB） */
+  standard?: 'pdfa-2b' | 'pdfx-4';
+  outputIntent?: PdfOutputIntent;
+}
+
+/** 无障碍标签：一页里的标记内容编号和对应的结构元素 */
+interface PageTags {
+  page: PdfRef;
+  index: number;
+  elems: PdfRef[];
 }
 
 /** PDF 阅读器能处理的页面边长上限（200 英寸）；更大的页面整体缩小，再用 UserUnit 告诉阅读器实际大小 */
@@ -179,6 +212,14 @@ class PdfExporter {
   private counter = 0;
   /** 当前页面用到了透明度或混合模式 */
   private transparent = false;
+  /** 加无障碍标签时：文档的结构元素、每一页的标记 */
+  private tagging: { root: PdfRef; document: PdfRef; kids: PdfRef[]; pages: PageTags[] } | null = null;
+  /** 正在画的这一页的标记；画进表单（透明组）里的内容不标 */
+  private pageTags: PageTags | null = null;
+  private markable: ContentStream | null = null;
+  /** 画板 → 它那一页（跳页的链接用） */
+  private readonly boardPages = new Map<NodeId, PdfRef>();
+  private standard: PdfExportOptions['standard'];
 
   constructor(private readonly c: PdfExportContext) {
     this.resourcesRef = this.writer.alloc();
@@ -191,31 +232,215 @@ class PdfExporter {
       .map((id) => this.c.store.get(id))
       .filter((node): node is SceneNode => !!node && node.type !== 'page');
     await this.prepareText(nodes);
+    this.standard = options.standard;
+    if (options.tagged) this.tagging = { root: writer.alloc(), document: writer.alloc(), kids: [], pages: [] };
 
     const pagesRef = writer.alloc();
     const pageRefs: PdfRef[] = [];
-    for (const node of nodes) {
-      const ref = node.type === 'artboard' ? this.page(node, pagesRef) : this.objectPage(node, pagesRef);
-      if (ref) pageRefs.push(ref);
-    }
+    // 画板的页先占好位置：链接可以跳到后面的页
+    for (const node of nodes) if (node.type === 'artboard') this.boardPages.set(node.id, writer.alloc());
+    /** 出了页的节点和它的页（书签用） */
+    const written: { index: number; ref: PdfRef }[] = [];
+    nodes.forEach((node, index) => {
+      const ref =
+        node.type === 'artboard'
+          ? this.page(node, pagesRef, this.boardPages.get(node.id)!)
+          : this.objectPage(node, pagesRef);
+      if (!ref) return;
+      pageRefs.push(ref);
+      written.push({ index, ref });
+    });
 
     for (const { ref, font } of this.embedded.values()) font.write(writer, ref);
     for (const fonts of this.outlineFonts.values()) for (const { ref, font } of fonts) font.write(writer, ref);
+    // PDF/A、PDF/X：设备 RGB 按 sRGB 解释（DefaultRGB），颜色在哪里都一样
+    const srgb = this.standard ? writer.stream({ N: 3, Alternate: pdfName('DeviceRGB') }, srgbProfile()) : null;
     writer.set(this.resourcesRef, {
       Font: this.fontResources,
       Shading: this.shadings,
       XObject: this.xobjects,
       ExtGState: this.states,
+      ColorSpace: srgb ? { DefaultRGB: [pdfName('ICCBased'), srgb] } : undefined,
     });
     writer.set(pagesRef, { Type: pdfName('Pages'), Kids: pageRefs, Count: pageRefs.length });
-    const catalog = writer.add({ Type: pdfName('Catalog'), Pages: pagesRef });
+
+    const date = options.date ?? new Date();
+    const catalog: PdfDict = { Type: pdfName('Catalog'), Pages: pagesRef };
+    const outlines = this.outlines(options.bookmarks ?? [], written);
+    if (outlines) {
+      catalog.Outlines = outlines;
+      catalog.PageMode = pdfName('UseOutlines');
+    }
+    if (this.tagging) {
+      const { root, document, kids, pages } = this.tagging;
+      writer.set(document, { Type: pdfName('StructElem'), S: pdfName('Document'), P: root, K: kids });
+      writer.set(root, {
+        Type: pdfName('StructTreeRoot'),
+        K: document,
+        ParentTree: { Nums: pages.flatMap((page) => [page.index, page.elems]) },
+        ParentTreeNextKey: pages.length,
+      });
+      catalog.StructTreeRoot = root;
+      catalog.MarkInfo = { Marked: true };
+      catalog.ViewerPreferences = { DisplayDocTitle: true };
+    }
+    if (options.language) catalog.Lang = pdfText(options.language);
+    if (this.standard) {
+      const intent = this.standard === 'pdfx-4' ? options.outputIntent : undefined;
+      const profile = intent ? writer.stream({ N: intent.components }, intent.profile) : srgb!;
+      catalog.OutputIntents = [
+        {
+          Type: pdfName('OutputIntent'),
+          S: pdfName(this.standard === 'pdfa-2b' ? 'GTS_PDFA1' : 'GTS_PDFX'),
+          OutputConditionIdentifier: pdfText(intent?.condition ?? 'sRGB IEC61966-2.1'),
+          RegistryName: pdfText('http://www.color.org'),
+          Info: pdfText(intent?.info ?? intent?.condition ?? 'sRGB IEC61966-2.1'),
+          DestOutputProfile: profile,
+        },
+      ];
+    }
+    // XMP 元数据：和 Info 字典的标题、日期、制作工具一致（PDF/A、PDF/X 要求）；不压缩，别的工具不用解压就能读
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    catalog.Metadata = writer.stream(
+      { Type: pdfName('Metadata'), Subtype: pdfName('XML') },
+      xmpMetadata({
+        ...(options.title ? { title: options.title } : {}),
+        date,
+        producer: 'ShibaDesign',
+        ...(options.language ? { language: options.language } : {}),
+        ...(this.standard === 'pdfa-2b' ? { pdfa: { part: 2, conformance: 'B' } } : {}),
+        ...(this.standard === 'pdfx-4'
+          ? { pdfx: { version: 'PDF/X-4', documentId: `uuid:${id}`, instanceId: `uuid:${id}` } }
+          : {}),
+      }),
+      { compress: false },
+    );
     const info = writer.add({
       Title: options.title ? pdfText(options.title) : undefined,
       Creator: pdfText('ShibaDesign'),
       Producer: pdfText('ShibaDesign'),
-      CreationDate: pdfDate(options.date ?? new Date()),
+      CreationDate: pdfDate(date),
+      ModDate: pdfDate(date),
+      ...(this.standard === 'pdfx-4' ? { GTS_PDFXVersion: pdfText('PDF/X-4'), Trapped: pdfName('False') } : {}),
     });
-    return writer.finish(catalog, info);
+    return writer.finish(writer.add(catalog), info);
+  }
+
+  /**
+   * 书签：每一页一个，标题是页面的名字；属于同一节的几页挂在节的书签下面（点节跳到它的第一页）。
+   * 没有书签时返回 null
+   */
+  private outlines(
+    bookmarks: readonly (PdfBookmark | null)[],
+    written: readonly { index: number; ref: PdfRef }[],
+  ): PdfRef | null {
+    interface Item {
+      title: string;
+      page: PdfRef;
+      children: Item[];
+    }
+    const top: Item[] = [];
+    let section = null as Item | null;
+    for (const { index, ref } of written) {
+      const bookmark = bookmarks[index];
+      if (!bookmark) continue;
+      const item: Item = { title: bookmark.title, page: ref, children: [] };
+      if (bookmark.section) {
+        if (section?.title !== bookmark.section) {
+          section = { title: bookmark.section, page: ref, children: [] };
+          top.push(section);
+        }
+        section.children.push(item);
+      } else {
+        section = null;
+        top.push(item);
+      }
+    }
+    if (top.length === 0) return null;
+    const root = this.writer.alloc();
+    const count = (items: readonly Item[]): number => items.reduce((n, item) => n + 1 + count(item.children), 0);
+    const write = (items: readonly Item[], parent: PdfRef): PdfRef[] => {
+      const refs = items.map(() => this.writer.alloc());
+      items.forEach((item, i) => {
+        const kids = write(item.children, refs[i]!);
+        this.writer.set(refs[i]!, {
+          Title: pdfText(item.title),
+          Parent: parent,
+          Prev: refs[i - 1],
+          Next: refs[i + 1],
+          First: kids[0],
+          Last: kids[kids.length - 1],
+          // 有子项的书签默认展开
+          Count: kids.length > 0 ? count(item.children) : undefined,
+          Dest: [item.page, pdfName('Fit')],
+        });
+      });
+      return refs;
+    };
+    const items = write(top, root);
+    this.writer.set(root, {
+      Type: pdfName('Outlines'),
+      First: items[0],
+      Last: items[items.length - 1],
+      Count: count(top),
+    });
+    return root;
+  }
+
+  /**
+   * 一页上的链接：画板里点击时打开网址、跳到另一页（导出了的画板）的对象，按它在页面上的范围放一个链接注释。
+   * 其余的交互（弹窗、悬停、返回）PDF 里没有对应的写法
+   */
+  private links(board: ArtboardNode, height: number, unit: number): PdfRef[] {
+    const out: PdfRef[] = [];
+    const inverse = invert(worldTransform(this.c.store, board.id));
+    if (!inverse) return out;
+    const visit = (node: SceneNode): void => {
+      if (!node.visible) return;
+      const click = node.interactions?.find((i) => i.trigger === 'click');
+      const action = click?.action;
+      let target: PdfDict | null = null;
+      if (action?.type === 'url' && isSafeLinkUrl(action.url)) {
+        target = { A: { S: pdfName('URI'), URI: pdfText(new URL(action.url).href) } };
+      } else if (action?.type === 'navigate' && this.boardPages.has(action.target)) {
+        target = { Dest: [this.boardPages.get(action.target)!, pdfName('Fit')] };
+      }
+      if (target && node.id !== board.id) {
+        const box = this.c.geometry.worldBounds(node);
+        const corners = [
+          [box.x, box.y],
+          [box.x + box.w, box.y],
+          [box.x, box.y + box.h],
+          [box.x + box.w, box.y + box.h],
+        ].map(([x, y]) => [
+          inverse[0] * x! + inverse[2] * y! + inverse[4],
+          inverse[1] * x! + inverse[3] * y! + inverse[5],
+        ]);
+        const xs = corners.map((c) => c[0]!);
+        const ys = corners.map((c) => c[1]!);
+        // PDF 的 y 向上
+        const rect = [
+          Math.min(...xs) / unit,
+          (height - Math.max(...ys)) / unit,
+          Math.max(...xs) / unit,
+          (height - Math.min(...ys)) / unit,
+        ];
+        out.push(
+          this.writer.add({
+            Type: pdfName('Annot'),
+            Subtype: pdfName('Link'),
+            Rect: rect,
+            Border: [0, 0, 0],
+            // 打印时也算（PDF/A 要求）
+            F: 4,
+            ...target,
+          }),
+        );
+      }
+      for (const child of this.c.store.children(node.id)) visit(child);
+    };
+    visit(board);
+    return out;
   }
 
   dispose(): void {
@@ -224,26 +449,78 @@ class PdfExporter {
 
   // ───────────── 页面与节点 ─────────────
 
-  private page(board: ArtboardNode, parent: PdfRef): PdfRef {
+  private page(board: ArtboardNode, parent: PdfRef, ref: PdfRef): PdfRef {
     const [width, height] = board.size;
     const unit = Math.max(1, Math.max(width, height) / MAX_PAGE_SIDE);
     const content = new ContentStream();
     this.transparent = false;
+    const tags = this.beginPage(content, ref);
     // PDF 的 y 轴向上，原点在左下角；翻过来以后就和文档坐标一样了
     content.transform([1 / unit, 0, 0, -1 / unit, 0, height / unit]);
     this.drawNode(content, board, [1, 0, 0, 1, 0, 0], [0, 0, width, height], [1, 0, 0, 1, 0, 0]);
     const contents = this.writer.stream({}, content.toBytes());
-    return this.writer.add({
+    const annots = this.links(board, height, unit);
+    const box = [0, 0, width / unit, height / unit];
+    this.writer.set(ref, {
       Type: pdfName('Page'),
       Parent: parent,
-      MediaBox: [0, 0, width / unit, height / unit],
+      MediaBox: box,
+      // PDF/X：成品的范围（我们的页面就是成品）
+      TrimBox: this.standard === 'pdfx-4' ? box : undefined,
       UserUnit: unit > 1 ? unit : undefined,
       Resources: this.resourcesRef,
       Contents: contents,
+      Annots: annots.length > 0 ? annots : undefined,
+      StructParents: tags?.index,
+      Tabs: tags ? pdfName('S') : undefined,
       Group: this.transparent
         ? { Type: pdfName('Group'), S: pdfName('Transparency'), CS: pdfName('DeviceRGB') }
         : undefined,
     });
+    this.pageTags = null;
+    this.markable = null;
+    return ref;
+  }
+
+  /** 加标签时开始一页：这一页的内容流里的对象要标记 */
+  private beginPage(content: ContentStream, ref: PdfRef): PageTags | null {
+    if (!this.tagging) return null;
+    const tags: PageTags = { page: ref, index: this.tagging.pages.length, elems: [] };
+    this.tagging.pages.push(tags);
+    this.pageTags = tags;
+    this.markable = content;
+    return tags;
+  }
+
+  /**
+   * 一个对象在无障碍标签里是什么：文字是段落（P），图片是插图（Figure，替代文字是对象的名字），
+   * 别的形状、背景是装饰（Artifact，朗读时跳过）。容器自己不标（里面的东西各标各的）
+   */
+  private roleOf(node: SceneNode, isContainer: boolean): 'P' | 'Figure' | 'Artifact' | null {
+    if (node.type === 'text') return 'P';
+    if (isContainer) return null;
+    if ('fill' in node && node.fill?.type === 'image') return 'Figure';
+    return 'Artifact';
+  }
+
+  /** 开始标记一段内容；返回要不要在后面补 EMC */
+  private beginMark(content: ContentStream, role: 'P' | 'Figure' | 'Artifact', node: SceneNode): void {
+    if (role === 'Artifact' || !this.pageTags || !this.tagging) {
+      content.raw('/Artifact BMC');
+      return;
+    }
+    const mcid = this.pageTags.elems.length;
+    content.raw(`/${role} <</MCID ${mcid}>> BDC`);
+    const elem = this.writer.add({
+      Type: pdfName('StructElem'),
+      S: pdfName(role),
+      P: this.tagging.document,
+      Pg: this.pageTags.page,
+      K: mcid,
+      Alt: role === 'Figure' && node.name ? pdfText(node.name) : undefined,
+    });
+    this.pageTags.elems.push(elem);
+    this.tagging.kids.push(elem);
   }
 
   /**
@@ -251,6 +528,7 @@ class PdfExporter {
    * 它的世界变换挪到页面左上角，页面上其余的地方透明。范围是空的（看不见的、什么都没画的）不出页
    */
   private objectPage(node: SceneNode, parent: PdfRef): PdfRef | null {
+    const ref = this.writer.alloc();
     const world = worldTransform(this.c.store, node.id);
     const parentWorld = node.parent ? worldTransform(this.c.store, node.parent) : IDENTITY;
     const bounds = transformRect(world, this.c.geometry.drawnBounds(node));
@@ -259,6 +537,7 @@ class PdfExporter {
     const unit = Math.max(1, Math.max(width, height) / MAX_PAGE_SIDE);
     const content = new ContentStream();
     this.transparent = false;
+    const tags = this.beginPage(content, ref);
     content.transform([1 / unit, 0, 0, -1 / unit, 0, height / unit]);
     // 父节点坐标 → 页面坐标：先按父节点的世界变换换到世界坐标，再把范围的左上角挪到原点
     const parentToPage = multiply(translation(-bounds.x, -bounds.y), parentWorld);
@@ -267,17 +546,24 @@ class PdfExporter {
     this.drawNode(content, node, node.transform, [0, 0, width, height], parentToPage);
     content.restore();
     const contents = this.writer.stream({}, content.toBytes());
-    return this.writer.add({
+    const box = [0, 0, width / unit, height / unit];
+    this.writer.set(ref, {
       Type: pdfName('Page'),
       Parent: parent,
-      MediaBox: [0, 0, width / unit, height / unit],
+      MediaBox: box,
+      TrimBox: this.standard === 'pdfx-4' ? box : undefined,
       UserUnit: unit > 1 ? unit : undefined,
       Resources: this.resourcesRef,
       Contents: contents,
+      StructParents: tags?.index,
+      Tabs: tags ? pdfName('S') : undefined,
       Group: this.transparent
         ? { Type: pdfName('Group'), S: pdfName('Transparency'), CS: pdfName('DeviceRGB') }
         : undefined,
     });
+    this.pageTags = null;
+    this.markable = null;
+    return ref;
   }
 
   /**
@@ -295,6 +581,22 @@ class PdfExporter {
     if (!node.visible) return;
     const def = this.c.registry.get(node.type);
     if (!def) return;
+    // 无障碍标签：只标在页面的内容流里（画进透明组的东西整个标成一段）
+    const role =
+      this.markable === content ? this.roleOf(node, def.children === 'draw' || def.children === 'clip') : null;
+    if (role) this.beginMark(content, role, node);
+    this.drawNodeInner(content, node, def, own, page, parentToPage);
+    if (role) content.raw('EMC');
+  }
+
+  private drawNodeInner(
+    content: ContentStream,
+    node: SceneNode,
+    def: NodeTypeDef,
+    own: Matrix,
+    page: readonly [number, number, number, number],
+    parentToPage: Matrix,
+  ): void {
     const toPage = multiply(parentToPage, own);
     const isContainer = def.children === 'draw' || def.children === 'clip';
     const effects = activeEffects(node);
@@ -339,7 +641,11 @@ class PdfExporter {
         const name = this.form(form, toPage, page);
         const state = this.state(node.opacity, node.opacity, node.blendMode);
         if (state) content.graphicsState(state);
+        // 透明的编组、画框整个画在一个表单里，里面的东西标不了，整个算装饰
+        const mark = this.markable === content && isContainer;
+        if (mark) content.raw('/Artifact BMC');
         content.xobject(name);
+        if (mark) content.raw('EMC');
       }
     } else {
       this.drawSelf(content, node, def, { opacity: node.opacity, blend: node.blendMode }, page, toPage);
@@ -356,6 +662,9 @@ class PdfExporter {
     toPage: Matrix,
   ): void {
     const effects = activeEffects(node);
+    // 容器自己画的东西（画板背景、画框的填充和描边、阴影）在标签里算装饰
+    const decor = this.markable === content && (def.children === 'draw' || def.children === 'clip');
+    if (decor) content.raw('/Artifact BMC');
     // 投影烤成图片垫在矢量内容下面，内阴影烤成图片盖在上面
     if (effects.some((e) => e.type === 'dropShadow')) this.drawEffectImage(content, node, 'below', paint);
     switch (node.type) {
@@ -376,6 +685,7 @@ class PdfExporter {
         if (def.draw) this.drawRaster(content, node);
         else this.drawShape(content, node, paint, def.strokeOver ? 'fill' : 'all');
     }
+    if (decor) content.raw('EMC');
 
     if (def.children === 'clip') {
       content.save();
@@ -390,8 +700,10 @@ class PdfExporter {
           this.drawNode(content, child, child.transform, page, toPage);
     }
     // 画框的描边画在里面的东西上面
+    if (decor) content.raw('/Artifact BMC');
     if (def.strokeOver && !def.draw) this.drawShape(content, node, paint, 'stroke');
     if (effects.some((e) => e.type === 'innerShadow')) this.drawEffectImage(content, node, 'above', paint);
+    if (decor) content.raw('EMC');
   }
 
   /** 把节点的效果（或者带着效果的整个节点）画成图片放进去，按 paint 的不透明度和混合模式 */

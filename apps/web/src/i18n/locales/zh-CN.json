@@ -448,7 +448,10 @@
       "exportPdfPlayable": "导出 PDF（不含隐藏的幻灯片）",
       "sendToPhone": "发到手机上看…",
       "sentToPhone": "已经发出去了。在手机的浏览器里打开这个网页文件，就能翻页、点原型的热区。",
-      "phoneDownloaded": "已下载 {{name}}。把它发到手机上（比如用微信、邮件、网盘），在手机的浏览器里打开就能看，不用联网。"
+      "phoneDownloaded": "已下载 {{name}}。把它发到手机上（比如用微信、邮件、网盘），在手机的浏览器里打开就能看，不用联网。",
+      "exportPdfA": "导出 PDF/A（长期存档）",
+      "exportPdfX": "导出 PDF/X-4（印刷）…",
+      "iccInvalid": "这个文件不能当印刷条件：要印刷厂给的输出设备（打印机）色彩配置文件（CMYK、RGB 或灰度的 .icc）"
     },
     "matte": {
       "title": "去背景",

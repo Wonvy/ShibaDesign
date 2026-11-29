@@ -30,6 +30,7 @@ import {
   type PdfIssues,
 } from '@shiba/io';
 import { buildPresentationHtml } from '@shiba/player';
+import type { PdfExportOptions, PdfOutputIntent } from '@shiba/renderer/pdf';
 import { i18n } from './i18n';
 import { displayName } from './names';
 import { compilePresentation } from './present/compile';
@@ -671,13 +672,65 @@ export function hasHiddenSlides(store: DocStore): boolean {
 }
 
 /**
- * 导出 PDF：每个画板一页，图形是矢量，文字可以搜索和复制。
+ * 导出 PDF 的书签、标签这些附加信息：每页一个书签（页面的名字，幻灯片按节分组）、无障碍标签，
+ * 文档的语言（有中文时是 zh-CN，否则 en）
+ */
+function pdfExtras(
+  editor: Editor,
+  pages: readonly NodeId[],
+): Pick<PdfExportOptions, 'bookmarks' | 'tagged' | 'language'> {
+  const { store } = editor;
+  // 节从有名字的那一页开始，接着往后的页都属于它，直到下一个有名字的节
+  const sections = new Map<NodeId, string | undefined>();
+  let section: string | undefined;
+  for (const slide of slides(store)) {
+    if (slide.deck?.section) section = slide.deck.section;
+    sections.set(slide.id, section);
+  }
+  const bookmarks = pages.map((id) => {
+    const node = store.get(id);
+    if (!node) return null;
+    const name = sections.get(id);
+    return { title: displayName(node, t), ...(name ? { section: name } : {}) };
+  });
+  const cjk = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
+  const hasCjk = [...store.all()].some((node) => node.type === 'text' && cjk.test(node.text));
+  return { bookmarks, tagged: true, language: hasCjk ? 'zh-CN' : 'en' };
+}
+
+/**
+ * PDF/X 的印刷条件：让用户选印刷厂给的色彩配置文件（.icc），要是输出设备（打印机）类的 CMYK、RGB 或灰度配置文件。
+ * 我们不随应用带印刷用的配置文件（版权、而且印刷条件因厂而异）。取消时返回 null，配置文件不对时提示后返回 null
+ */
+async function pickOutputIntent(): Promise<PdfOutputIntent | null> {
+  const [file] = await pickFiles('.icc,.icm', false);
+  if (!file) return null;
+  const profile = new Uint8Array(await file.arrayBuffer());
+  const tag = (at: number): string => String.fromCharCode(...profile.subarray(at, at + 4));
+  const components = { CMYK: 4, 'RGB ': 3, GRAY: 1 }[tag(16)];
+  if (profile.length < 132 || tag(36) !== 'acsp' || tag(12) !== 'prtr' || !components) {
+    toast(t('file.iccInvalid'), 'error');
+    return null;
+  }
+  const name = file.name.replace(/\.ic[cm]$/i, '');
+  return { profile, components: components as 3 | 4, condition: 'Custom', info: name };
+}
+
+/**
+ * 导出 PDF：每个画板一页，图形是矢量，文字可以搜索和复制，带书签、链接、无障碍标签。
  * 能直接写文件的浏览器先选好保存位置再导出：导出要取字体文件，可能要好几秒，
  * 而选择保存位置的对话框只能在用户刚点过菜单时弹出。
- * skipHidden 为 true 时不带隐藏的幻灯片（和演示时一样）
+ * skipHidden 为 true 时不带隐藏的幻灯片（和演示时一样）；standard 是要符合的标准（PDF/A-2b、PDF/X-4）
  */
-export async function exportPdf(editor: Editor, skipHidden = false): Promise<void> {
+export async function exportPdf(
+  editor: Editor,
+  skipHidden = false,
+  standard?: PdfExportOptions['standard'],
+): Promise<void> {
   const pages = exportOrder(editor.store, skipHidden);
+  // PDF/X：先选印刷条件的配置文件
+  const outputIntent = standard === 'pdfx-4' && pages.length > 0 ? await pickOutputIntent() : undefined;
+  if (outputIntent === null) return;
   if (pages.length === 0) {
     toast(t('file.noArtboards'), 'error');
     return;
@@ -695,7 +748,12 @@ export async function exportPdf(editor: Editor, skipHidden = false): Promise<voi
   const busy = busyToast(t('file.exportingPdf', { count: pages.length }));
   let bytes: Uint8Array;
   try {
-    bytes = await editor.exportPdf(pages, { title });
+    bytes = await editor.exportPdf(pages, {
+      title,
+      ...pdfExtras(editor, pages),
+      ...(standard ? { standard } : {}),
+      ...(outputIntent ? { outputIntent } : {}),
+    });
   } catch (error) {
     console.error(error);
     busy.close();
