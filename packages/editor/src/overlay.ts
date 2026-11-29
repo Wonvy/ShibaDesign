@@ -1,7 +1,10 @@
 import {
   applyToPoint,
   artboards,
+  components,
   hasShapeStyle,
+  isComponent,
+  isInstance,
   maskParts,
   multiply,
   normalizeStops,
@@ -20,6 +23,7 @@ import { drawPolygonHandles } from './polygon-handles';
 import { drawLayoutHandles } from './layout-handles';
 import { drawSpacingHandles } from './spacing-handles';
 import { drawMotionPaths } from './motion-handles';
+import { drawPlaceholders } from './placeholders';
 import {
   drawGuides,
   drawConstraints,
@@ -44,6 +48,11 @@ const ROTATE_HIT = 9;
 const ROTATE_CORNER_ZONE = 20;
 const LABEL_FONT = '12px system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
 const LABEL_HEIGHT = 18;
+
+/** 主组件、实例的颜色：主题给了就用主题的，没给用紫色 */
+function componentColor(editor: Editor): string {
+  return editor.theme.component ?? '#7c3aed';
+}
 
 interface LabelBox extends Rect {
   id: NodeId;
@@ -124,6 +133,8 @@ export class Overlay {
     drawLayoutGrids(ctx, editor);
     drawGuides(ctx, editor);
     this.drawArtboardLabels();
+    this.drawComponentLabels();
+    if (editor.viewMode === 'canvas' || editor.viewMode === 'slides') drawPlaceholders(ctx, editor);
     this.drawHover();
     this.drawSelection();
     drawConstraints(ctx, editor);
@@ -309,6 +320,56 @@ export class Overlay {
     });
   }
 
+  /**
+   * 主组件的名字：画在左上角上面，前面一个菱形，用组件色（Figma 的做法），看得出哪些是主组件。
+   * 只在画布视图、主组件在屏幕上够宽时画；文字不点（点主组件本身就能选中）
+   */
+  private mainCache: { version: number; ids: NodeId[] } | null = null;
+
+  private drawComponentLabels(): void {
+    const { ctx, editor } = this;
+    if (editor.viewMode !== 'canvas') return;
+    // 找主组件要把整棵树走一遍：按文档版本缓存，拖动、平移画布时不用每帧都找
+    if (this.mainCache?.version !== editor.store.version) {
+      this.mainCache = { version: editor.store.version, ids: components(editor.store).map((n) => n.id) };
+    }
+    const color = componentColor(editor);
+    ctx.save();
+    ctx.font = LABEL_FONT;
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = color;
+    for (const id of this.mainCache.ids) {
+      const main = editor.store.get(id);
+      if (!main) continue;
+      // 主组件正好在画板的左上角：名字会和画板的名字叠在一起，画板的名字已经写着了，不画
+      const parent = main.parent ? editor.store.get(main.parent) : undefined;
+      if (parent?.type === 'artboard') {
+        const a = editor.geometry.worldBounds(parent);
+        const b = editor.geometry.worldBounds(main);
+        if (Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2) continue;
+      }
+      if (!main.visible) continue;
+      const rect = this.toScreen(editor.geometry.worldBounds(main));
+      if (rect.w < 24) continue;
+      const y = rect.y - 5;
+      // 菱形
+      ctx.beginPath();
+      ctx.moveTo(rect.x + 4, y - 9);
+      ctx.lineTo(rect.x + 8, y - 5);
+      ctx.lineTo(rect.x + 4, y - 1);
+      ctx.lineTo(rect.x, y - 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rect.x + 11, y - LABEL_HEIGHT, Math.max(0, rect.w - 11), LABEL_HEIGHT + 2);
+      ctx.clip();
+      ctx.fillText(editor.labelOf(main), rect.x + 11, y);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   private drawArtboardLabels(): void {
     const { ctx, editor } = this;
     this.labels = [];
@@ -415,7 +476,7 @@ export class Overlay {
     const node = id ? editor.store.get(id) : undefined;
     if (!node || !node.visible || editor.selection.includes(node.id)) return;
     ctx.save();
-    ctx.strokeStyle = editor.theme.accent;
+    ctx.strokeStyle = isComponent(node) || isInstance(node) ? componentColor(editor) : editor.theme.accent;
     ctx.lineWidth = 1.5;
     if (hasShapeStyle(node) && node.type !== 'boolean') {
       // 形状描它自己的轮廓
@@ -437,7 +498,10 @@ export class Overlay {
     const frame = this.screenFrame();
     if (nodes.length === 0 || !frame) return;
     ctx.save();
-    ctx.strokeStyle = editor.theme.accent;
+    // 选中的都是主组件或者实例：选区框用组件色（Figma 的紫色），一眼看出选的是组件
+    ctx.strokeStyle = nodes.every((n) => isComponent(n) || isInstance(n))
+      ? componentColor(editor)
+      : editor.theme.accent;
 
     // 多选时先给每个对象各画一个贴合它自己方向的细框；对齐基准画粗框（和 Illustrator 的关键对象一样）
     if (nodes.length > 1) {

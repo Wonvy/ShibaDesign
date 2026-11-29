@@ -76,6 +76,7 @@ import {
   type MotionPart,
   type MotionPathView,
 } from '../motion-handles';
+import { isImagePlaceholder } from '../placeholders';
 import { reparentByPosition, translateFromOriginals, translateNode } from '../ops';
 import {
   captureOriginals,
@@ -95,6 +96,11 @@ const DRAG_THRESHOLD = 3;
 const LINK_DRAG_MIN = 8;
 /** 按住 Shift 旋转时吸附的步长：15° */
 const ROTATE_SNAP = Math.PI / 12;
+/** 空着的文字占位框：单击就开始打字（PPT 的"单击此处添加标题"） */
+function isEmptyPlaceholder(node: SceneNode | undefined): boolean {
+  return node?.type === 'text' && node.text === '' && !!node.placeholder && !node.locked;
+}
+
 /** 按住 Shift 移动时方向吸附的步长：45° */
 const MOVE_SNAP = Math.PI / 4;
 
@@ -107,6 +113,8 @@ type Drag =
       collapseTo: NodeId | null;
       /** ⌥ 单击多选中的某一个、没有拖动：松开时把它设为对齐基准（已经是就取消） */
       keyToggle: NodeId | null;
+      /** 点的是空着的文字占位框（"单击添加标题"）、没有拖动：松开时直接开始打字 */
+      editPlaceholder: NodeId | null;
     }
   // copies：按着 Alt 拖动时复制出来的副本（原件 id → 副本 id），拖动的是副本，原件留在原处
   | {
@@ -601,6 +609,7 @@ export function createSelectTool(): Tool {
         // 点在多选中的某一个上且没有拖动：松开时收拢成只选它；按着 ⌥ 时改成设为对齐基准
         collapseTo: !e.shift && !e.alt && !keepsInner && wasSelected && editor.selection.length > 1 ? target : null,
         keyToggle: !e.shift && e.alt && !keepsInner && wasSelected && editor.selection.length > 1 ? target : null,
+        editPlaceholder: !e.shift && !e.alt && isEmptyPlaceholder(editor.store.get(target)) ? target : null,
       };
     },
 
@@ -995,6 +1004,10 @@ export function createSelectTool(): Tool {
         return;
       }
       if (finished.kind === 'pending' && finished.collapseTo) editor.select([finished.collapseTo]);
+      if (finished.kind === 'pending' && finished.editPlaceholder) {
+        editor.select([finished.editPlaceholder]);
+        editor.commands.run('text.edit', { id: finished.editPlaceholder, world: finished.world });
+      }
       if (finished.kind === 'pending' && finished.keyToggle) {
         editor.setKeyObject(editor.keyObject === finished.keyToggle ? null : finished.keyToggle);
       }
@@ -1047,6 +1060,12 @@ export function createSelectTool(): Tool {
       }
       const picked = editor.pick(e.world);
       const hit = picked.node;
+      // 双击图片占位框：选一张图片放进去
+      if (hit && isImagePlaceholder(hit) && editor.imagePlaceholderHandler) {
+        editor.select([hit.id]);
+        editor.imagePlaceholderHandler(hit.id);
+        return;
+      }
       // 在组（画框）里双击空白处：退回上一层，选中这个组
       const outer = enteredContainer(editor, selectionBeforeClick);
       if (outer && (!hit || !isDescendantOf(editor.store, hit.id, outer.id))) {

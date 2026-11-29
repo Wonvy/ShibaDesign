@@ -1,5 +1,6 @@
 import {
   rgba,
+  type Asset,
   type Color,
   type ColorRole,
   type ColorStyleDef,
@@ -14,13 +15,21 @@ import {
 
 export type Translate = (key: string) => string;
 
+/** 模板的分类：新建对话框里按它筛选 */
+export const TEMPLATE_CATEGORIES = ['slides', 'ui', 'print', 'social'] as const;
+export type TemplateCategory = (typeof TEMPLATE_CATEGORIES)[number];
+
 export interface TemplateDef {
   id: string;
   /** 演示稿：打开后进幻灯片视图 */
   slides: boolean;
   /** 界面模板：新建对话框里放在"界面"一组 */
   ui?: boolean;
+  /** 分类（演示稿、界面、印刷品、社交媒体） */
+  category: TemplateCategory;
   build(t: Translate): DocumentData;
+  /** 模板用到的图片（文档里图片填充的 assetId 对得上）。只在浏览器里能生成；省略表示没有图片 */
+  assets?(): Asset[];
 }
 
 export interface Palette {

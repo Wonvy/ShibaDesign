@@ -1,13 +1,16 @@
 import {
   createId,
   type Color,
+  type GradientFill,
   type NodePatch,
   type PageNode,
   type SceneNode,
+  type TextAlign,
   type TextNode,
   type TextStyle,
 } from './model';
 import type { Effect } from './effects';
+import { paragraphStyles, setParagraphStyle, type ParagraphOverride } from './paragraphs';
 import type { DocStore, Patch, Transaction } from './store';
 import { normalizeSpans, setBaseStyle } from './text-spans';
 
@@ -38,6 +41,8 @@ export interface ColorStyleDef {
   id: string;
   name: string;
   color: Color;
+  /** 从组件库导入的：库的名字（见 BaseNode.library） */
+  library?: string;
   /** 用途。省略表示没有特别的用途 */
   role?: ColorRole;
 }
@@ -47,8 +52,28 @@ export interface TextStyleDef {
   name: string;
   /** 字体、字号、字重、行高、字距、斜体、下划线、删除线。颜色不在里面，和常见的设计软件一样 */
   style: TextStyle;
+  /** 段落参数：对齐、段前距、段后距。省略（或者省略其中一项）表示样式不管这一项，套用时不动它 */
+  paragraph?: TextStyleParagraph;
+  /** 从组件库导入的：库的名字 */
+  library?: string;
   /** 用途。省略表示没有特别的用途 */
   role?: TextRole;
+}
+
+export interface TextStyleParagraph {
+  align?: TextAlign;
+  spaceBefore?: number;
+  spaceAfter?: number;
+}
+
+/** 渐变样式：一套渐变（种类、色标、方向），像颜色样式一样起名字反复用。填充链接时记在 `GradientFill.gradientStyle` */
+export interface GradientStyleDef {
+  id: string;
+  name: string;
+  /** 不带 gradientStyle 的渐变 */
+  gradient: GradientFill;
+  /** 从组件库导入的：库的名字 */
+  library?: string;
 }
 
 /**
@@ -59,6 +84,8 @@ export interface EffectStyleDef {
   id: string;
   name: string;
   effects: readonly Effect[];
+  /** 从组件库导入的：库的名字 */
+  library?: string;
 }
 
 /** 每种样式最多几个 */
@@ -81,6 +108,49 @@ export function textStyles(store: DocStore): readonly TextStyleDef[] {
 
 export function effectStyles(store: DocStore): readonly EffectStyleDef[] {
   return rootPage(store)?.effectStyles ?? [];
+}
+
+export function gradientStyles(store: DocStore): readonly GradientStyleDef[] {
+  return rootPage(store)?.gradientStyles ?? [];
+}
+
+export function findGradientStyle(store: DocStore, id: string | undefined): GradientStyleDef | null {
+  return id === undefined ? null : (gradientStyles(store).find((s) => s.id === id) ?? null);
+}
+
+/** 存成渐变样式时的渐变：去掉链接 */
+export function plainGradient(fill: GradientFill): GradientFill {
+  const { gradientStyle: _drop, ...rest } = fill;
+  return rest;
+}
+
+/** 两个渐变是否一样（不管链接） */
+export function sameGradient(a: GradientFill, b: GradientFill): boolean {
+  return JSON.stringify(plainGradient(a)) === JSON.stringify(plainGradient(b));
+}
+
+/**
+ * 从一段文本取文字样式的段落参数（新建、重新定义样式时）：左对齐、段距都是 0 的不记，
+ * 所以普通的文本建出来的样式不管段落，套用时不会把别的文本的对齐改掉
+ */
+export function paragraphOfText(node: TextNode): TextStyleParagraph | undefined {
+  const first = paragraphStyles(node)[0];
+  const out: TextStyleParagraph = {};
+  if (node.align !== 'left') out.align = node.align;
+  if (first && first.spaceBefore > 0) out.spaceBefore = first.spaceBefore;
+  if (first && first.spaceAfter > 0) out.spaceAfter = first.spaceAfter;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** 套上段落参数：对齐写在整个文本的默认值上，段距写到每一段 */
+function paragraphPatch(node: TextNode, paragraph: TextStyleParagraph | undefined): NodePatch {
+  if (!paragraph) return {};
+  const patch: ParagraphOverride = {};
+  if (paragraph.align !== undefined) patch.align = paragraph.align;
+  if (paragraph.spaceBefore !== undefined) patch.spaceBefore = paragraph.spaceBefore;
+  if (paragraph.spaceAfter !== undefined) patch.spaceAfter = paragraph.spaceAfter;
+  if (Object.keys(patch).length === 0) return {};
+  return setParagraphStyle(node, 0, node.text.length, patch);
 }
 
 export function findEffectStyle(store: DocStore, id: string | undefined): EffectStyleDef | null {
@@ -163,7 +233,7 @@ export function cleanTextStyle(style: TextStyle): TextStyle {
  */
 export function applyTextStyle(node: TextNode, def: TextStyleDef): NodePatch {
   const { style } = def;
-  const patch = setBaseStyle(node, {
+  const base = setBaseStyle(node, {
     fontFamily: style.fontFamily,
     fontSize: style.fontSize,
     fontWeight: style.fontWeight,
@@ -172,16 +242,24 @@ export function applyTextStyle(node: TextNode, def: TextStyleDef): NodePatch {
     underline: !!style.underline,
     strikethrough: !!style.strikethrough,
   });
-  return { ...patch, style: cleanTextStyle(style), textStyle: def.id };
+  const next = { ...base, style: cleanTextStyle(style), textStyle: def.id };
+  return { ...next, ...paragraphPatch({ ...node, ...next } as TextNode, def.paragraph) };
 }
 
 /**
  * 样式改了之后更新链接它的文本：只换整段的默认样式，单独设过样式的字（比如加粗的一个词）保留，
  * 和新的默认样式一样的项从区间里去掉
  */
-function restyleText(node: TextNode, style: TextStyle): NodePatch {
+function restyleText(node: TextNode, style: TextStyle, paragraph?: TextStyleParagraph): NodePatch {
   const next = cleanTextStyle(style);
-  return { style: next, spans: normalizeSpans({ ...node, style: next }) };
+  const patch: NodePatch = { style: next, spans: normalizeSpans({ ...node, style: next }) };
+  return { ...patch, ...paragraphPatch({ ...node, ...patch } as TextNode, paragraph) };
+}
+
+/** 文字样式的值：字的样式和段落参数 */
+interface TextStyleValue {
+  style: TextStyle;
+  paragraph?: TextStyleParagraph;
 }
 
 /** 填充、描边链接的颜色样式 */
@@ -194,11 +272,13 @@ function strokeStyleOf(node: SceneNode): string | undefined {
   return 'stroke' in node && node.stroke ? node.stroke.colorStyle : undefined;
 }
 
-/** 有没有链接任何样式（填充、描边、阴影颜色、文字样式、效果样式） */
+/** 有没有链接任何样式（填充、描边、阴影颜色、文字样式、效果样式、渐变样式、一部分字的颜色） */
 export function hasStyleLinks(node: SceneNode): boolean {
   return (
     node.effectStyle !== undefined ||
     fillStyleOf(node) !== undefined ||
+    ('fill' in node && node.fill?.type === 'gradient' && node.fill.gradientStyle !== undefined) ||
+    (node.type === 'text' && !!node.spans?.some((span) => span.style.colorStyle !== undefined)) ||
     strokeStyleOf(node) !== undefined ||
     (node.effects ?? []).some((e) => 'colorStyle' in e && e.colorStyle !== undefined) ||
     (node.type === 'text' && node.textStyle !== undefined)
@@ -215,11 +295,42 @@ type Lookup<T> = (id: string) => T | null | undefined;
 function relink(
   node: SceneNode,
   colors: Lookup<Color>,
-  texts: Lookup<TextStyle>,
+  texts: Lookup<TextStyleValue>,
   keepEdited: boolean,
   effectSets: Lookup<readonly Effect[]> = () => undefined,
+  gradients: Lookup<GradientFill> = () => undefined,
 ): NodePatch | null {
   const patch: Record<string, unknown> = {};
+  // 渐变样式：和颜色样式一样，整个渐变跟着样式
+  if ('fill' in node && node.fill?.type === 'gradient' && node.fill.gradientStyle !== undefined) {
+    const gradient = gradients(node.fill.gradientStyle);
+    if (gradient === null || (keepEdited && gradient && !sameGradient(gradient, node.fill))) {
+      patch.fill = plainGradient(node.fill);
+    } else if (gradient && !sameGradient(gradient, node.fill)) {
+      patch.fill = { ...plainGradient(gradient), gradientStyle: node.fill.gradientStyle };
+    }
+  }
+  // 一部分字自己的颜色链接的样式
+  if (node.type === 'text' && node.spans?.some((span) => span.style.colorStyle !== undefined)) {
+    let changed = false;
+    const spans = node.spans.map((span) => {
+      const id = span.style.colorStyle;
+      if (id === undefined) return span;
+      const color = colors(id);
+      const own = span.style.color;
+      if (color === null || (keepEdited && color && (!own || !sameColor(color, own)))) {
+        changed = true;
+        const { colorStyle: _drop, ...rest } = span.style;
+        return { ...span, style: rest };
+      }
+      if (color && (!own || !sameColor(color, own))) {
+        changed = true;
+        return { ...span, style: { ...span.style, color } };
+      }
+      return span;
+    });
+    if (changed) patch.spans = normalizeSpans({ ...node, spans });
+  }
   // 效果样式：整套效果跟着样式；手动改过（和样式对不上）或者样式没了就断开
   if (node.effectStyle !== undefined) {
     const effects = effectSets(node.effectStyle);
@@ -269,11 +380,12 @@ function relink(
     if (changed) patch.effects = effects;
   }
   if (node.type === 'text' && node.textStyle !== undefined) {
-    const style = texts(node.textStyle);
-    if (style === null || (keepEdited && style && !sameTextStyle(style, node.style))) {
+    const value = texts(node.textStyle);
+    // 用户改了字的样式就断开；只改了段落（对齐、段距）不断开，和常见的设计软件一样
+    if (value === null || (keepEdited && value && !sameTextStyle(value.style, node.style))) {
       patch.textStyle = undefined;
-    } else if (style && !sameTextStyle(style, node.style)) {
-      Object.assign(patch, restyleText(node, style));
+    } else if (value && !keepEdited) {
+      Object.assign(patch, restyleText(node, value.style, value.paragraph));
     }
   }
   return Object.keys(patch).length > 0 ? (patch as NodePatch) : null;
@@ -313,26 +425,37 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
   // 改了、删了样式：所有链接它的对象跟着改
   if (before && after) {
     const colorChanges = changedStyles(before.colorStyles, after.colorStyles, (a, b) => sameColor(a.color, b.color));
-    const textChanges = changedStyles(before.textStyles, after.textStyles, (a, b) => sameTextStyle(a.style, b.style));
+    const textChanges = changedStyles(
+      before.textStyles,
+      after.textStyles,
+      (a, b) => sameTextStyle(a.style, b.style) && JSON.stringify(a.paragraph) === JSON.stringify(b.paragraph),
+    );
     const effectChanges = changedStyles(before.effectStyles, after.effectStyles, (a, b) =>
       sameEffects(a.effects, b.effects),
     );
-    if (colorChanges.size > 0 || textChanges.size > 0 || effectChanges.size > 0) {
+    const gradientChanges = changedStyles(before.gradientStyles, after.gradientStyles, (a, b) =>
+      sameGradient(a.gradient, b.gradient),
+    );
+    if (colorChanges.size > 0 || textChanges.size > 0 || effectChanges.size > 0 || gradientChanges.size > 0) {
       const colors: Lookup<Color> = (id) => {
         const change = colorChanges.get(id);
         return change === undefined ? undefined : (change?.color ?? null);
       };
-      const texts: Lookup<TextStyle> = (id) => {
+      const texts: Lookup<TextStyleValue> = (id) => {
         const change = textChanges.get(id);
-        return change === undefined ? undefined : (change?.style ?? null);
+        return change === undefined ? undefined : change && { style: change.style, paragraph: change.paragraph };
       };
       const effectSets: Lookup<readonly Effect[]> = (id) => {
         const change = effectChanges.get(id);
         return change === undefined ? undefined : (change?.effects ?? null);
       };
+      const gradients: Lookup<GradientFill> = (id) => {
+        const change = gradientChanges.get(id);
+        return change === undefined ? undefined : (change?.gradient ?? null);
+      };
       for (const node of [...store.all()]) {
         if (!hasStyleLinks(node)) continue;
-        const patch = relink(node, colors, texts, false, effectSets);
+        const patch = relink(node, colors, texts, false, effectSets, gradients);
         if (patch) write(tx, node, patch);
       }
     }
@@ -342,6 +465,7 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
   let colorMap: Map<string, Color> | null = null;
   let textMap: Map<string, TextStyle> | null = null;
   let effectMap: Map<string, readonly Effect[]> | null = null;
+  let gradientMap: Map<string, GradientFill> | null = null;
   for (const patch of userPatches) {
     if (!patch.after) continue;
     const node = tx.get(patch.id);
@@ -349,16 +473,22 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
     const page = tx.get(rootId);
     colorMap ??= new Map(((page?.type === 'page' && page.colorStyles) || []).map((s) => [s.id, s.color]));
     textMap ??= new Map(((page?.type === 'page' && page.textStyles) || []).map((s) => [s.id, s.style]));
+    gradientMap ??= new Map(((page?.type === 'page' && page.gradientStyles) || []).map((s) => [s.id, s.gradient]));
     effectMap ??= new Map(((page?.type === 'page' && page.effectStyles) || []).map((s) => [s.id, s.effects]));
     const colors = colorMap;
     const texts = textMap;
     const effectSets = effectMap;
+    const gradientSets = gradientMap;
     const fix = relink(
       node,
       (id) => colors.get(id) ?? null,
-      (id) => texts.get(id) ?? null,
+      (id) => {
+        const style = texts.get(id);
+        return style ? { style } : null;
+      },
       true,
       (id) => effectSets.get(id) ?? null,
+      (id) => gradientSets.get(id) ?? null,
     );
     if (fix) write(tx, node, fix);
   }

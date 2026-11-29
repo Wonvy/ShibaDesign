@@ -17,7 +17,7 @@ import {
   type NodeId,
   type Point,
 } from '@shiba/core';
-import { playableSlides, relayoutAll, type Editor } from '@shiba/editor';
+import { importLibrary, playableSlides, relayoutAll, type Editor } from '@shiba/editor';
 import {
   PdfImportError,
   SHIBA_EXTENSION,
@@ -205,7 +205,7 @@ export function newBlankDocument(editor: Editor, preset: BlankPreset): boolean {
 
 /** 从内置模板新建，示例文字用当前的语言 */
 export function newFromBuiltin(editor: Editor, template: TemplateDef): boolean {
-  return startFrom(editor, template.build(t), []);
+  return startFrom(editor, template.build(t), template.assets?.() ?? []);
 }
 
 /** 从"我的模板"新建。模板文件坏了时提示原因 */
@@ -255,6 +255,60 @@ export async function exportUserTemplate(template: TemplateMeta): Promise<void> 
       return bytes;
     },
   );
+}
+
+/**
+ * 把"我的模板"全部导出成一个 ZIP（里面每个模板一个 .shiba 文件）：发给同事，解压后在新建对话框里"导入"
+ * 就能用（可以一次选好几个）。团队共享要靠云端同步，现在没有服务器，先这样传文件
+ */
+export async function exportAllTemplates(templates: readonly TemplateMeta[]): Promise<void> {
+  if (templates.length === 0) return;
+  await saveExported(t('template.bundleName'), ZIP_TYPES, ZIP_MIME, t('template.exporting'), async () => {
+    const used = new Set<string>();
+    const files: { name: string; bytes: Uint8Array }[] = [];
+    for (const template of templates) {
+      const bytes = await templateFile(template.id);
+      if (!bytes) continue;
+      // 同名的模板加个序号，ZIP 里的文件名不能重
+      let name = `${fileSafe(template.name)}${SHIBA_EXTENSION}`;
+      for (let n = 2; used.has(name); n++) name = `${fileSafe(template.name)} ${n}${SHIBA_EXTENSION}`;
+      used.add(name);
+      files.push({ name, bytes });
+    }
+    return zipFiles(files);
+  });
+}
+
+/**
+ * 导入组件库：选一个 .shiba 文件，把里面的主组件和样式导进来（见 editor 的 commands/library.ts）。
+ * 库名是文件名；再选同名的文件就是更新。文件按不可信输入解包、校验
+ */
+export async function importLibraryFile(editor: Editor): Promise<void> {
+  const [file] = await pickFiles(SHIBA_EXTENSION, false);
+  if (!file) return;
+  try {
+    const parsed = unpackShiba(new Uint8Array(await file.arrayBuffer()));
+    const name = file.name.replace(/\.shiba$/i, '');
+    const result = importLibrary(editor, {
+      name,
+      boardName: t('library.board', { name }),
+      document: parsed.document,
+      assets: parsed.assets,
+    });
+    if (result.components === 0 && result.styles === 0) toast(t('library.empty', { name }), 'error');
+    else
+      toast(
+        t(result.updated ? 'library.updated' : 'library.imported', {
+          name,
+          components: result.components,
+          styles: result.styles,
+        }),
+      );
+  } catch (error) {
+    const reason = error instanceof ShibaFileError ? error.reason : 'badDocument';
+    if (!(error instanceof ShibaFileError)) console.error(error);
+    toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
+  }
 }
 
 /** 把 .shiba 文件导入成"我的模板"。文件按不可信输入解包、校验，坏的提示原因 */

@@ -7,16 +7,24 @@ import {
   effectStyles,
   findColorStyle,
   findEffectStyle,
+  findGradientStyle,
   findTextStyle,
+  gradientStyles,
   hasShapeStyle,
   isShadow,
   newStyleId,
+  paragraphOfText,
   plainEffects,
+  plainGradient,
   setBaseStyle,
   textStyles,
   type Color,
+  type ColorRole,
   type ColorStyleDef,
   type EffectStyleDef,
+  type GradientFill,
+  type GradientStyleDef,
+  type TextRole,
   type NodePatch,
   type SceneNode,
   type ShadowEffect,
@@ -207,8 +215,16 @@ export const addTextStyle: Command<AddTextStyleArgs> = {
   enabled: (editor, args) =>
     textStyles(editor.store).length < MAX_STYLES && (!!args?.style || selectedTexts(editor).length > 0),
   run(editor, { id, name, style, link }) {
-    const source = style ?? selectedTexts(editor)[0]?.style ?? editor.defaultTextStyle;
-    const def: TextStyleDef = { id: id ?? newStyleId(), name: tidyName(name), style: cleanTextStyle(source) };
+    const text = style ? undefined : selectedTexts(editor)[0];
+    const source = style ?? text?.style ?? editor.defaultTextStyle;
+    // 段落参数（对齐、段距）从选中的文本取；左对齐、没有段距的不记
+    const paragraph = text ? paragraphOfText(text) : undefined;
+    const def: TextStyleDef = {
+      id: id ?? newStyleId(),
+      name: tidyName(name),
+      style: cleanTextStyle(source),
+      ...(paragraph ? { paragraph } : {}),
+    };
     editor.store.transact('add text style', (tx) => {
       writeTextStyles(tx, editor, [...textStyles(editor.store), def]);
       if (link) for (const node of selectedTexts(editor)) tx.update(node.id, applyTextStyle(node, def));
@@ -246,7 +262,9 @@ export const redefineTextStyle: Command<{ id: string }> = {
     const source = texts[0];
     const current = findTextStyle(editor.store, id);
     if (!source || !current) return;
-    const def: TextStyleDef = { ...current, style: cleanTextStyle(source.style) };
+    const { paragraph: _old, ...rest } = current;
+    const paragraph = paragraphOfText(source);
+    const def: TextStyleDef = { ...rest, style: cleanTextStyle(source.style), ...(paragraph ? { paragraph } : {}) };
     editor.store.transact('redefine text style', (tx) => {
       writeTextStyles(
         tx,
@@ -410,6 +428,181 @@ export const detachEffectStyle: Command = {
         tx.replace(rest as SceneNode);
       }
     });
+    editor.store.sealHistory();
+  },
+};
+
+// ───────────── 渐变样式 ─────────────
+
+function writeGradientStyles(tx: Transaction, editor: Editor, next: readonly GradientStyleDef[]): void {
+  tx.update(editor.store.root.id, { gradientStyles: next.length > 0 ? next : undefined });
+}
+
+/** 选中的、填充是渐变的对象（文本的渐变是另一个字段 fillGradient，不在这里） */
+function gradientTargets(editor: Editor): SceneNode[] {
+  return editor.selectedNodes().filter((n) => !n.locked && 'fill' in n && n.type !== 'text');
+}
+
+function gradientOf(node: SceneNode): GradientFill | null {
+  return 'fill' in node && node.fill?.type === 'gradient' ? node.fill : null;
+}
+
+/** 给一个对象的填充套上渐变样式 */
+function linkGradient(def: GradientStyleDef): NodePatch {
+  return { fill: { ...plainGradient(def.gradient), gradientStyle: def.id } } as NodePatch;
+}
+
+export interface AddGradientStyleArgs {
+  id?: string;
+  name: string;
+}
+
+/** 用选中的第一个渐变填充新建渐变样式，选中的对象都链接上 */
+export const addGradientStyle: Command<AddGradientStyleArgs> = {
+  id: 'style.gradient.add',
+  enabled: (editor) =>
+    gradientStyles(editor.store).length < MAX_STYLES && gradientTargets(editor).some((n) => gradientOf(n) !== null),
+  run(editor, { id, name }) {
+    const source = gradientTargets(editor)
+      .map(gradientOf)
+      .find((g) => g !== null);
+    if (!source) return;
+    const def: GradientStyleDef = { id: id ?? newStyleId(), name: tidyName(name), gradient: plainGradient(source) };
+    editor.store.transact('add gradient style', (tx) => {
+      writeGradientStyles(tx, editor, [...gradientStyles(editor.store), def]);
+      for (const node of gradientTargets(editor)) tx.update(node.id, linkGradient(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+export const applyGradientStyle: Command<{ id: string }> = {
+  id: 'style.gradient.apply',
+  enabled: (editor, args) => findGradientStyle(editor.store, args?.id) !== null && gradientTargets(editor).length > 0,
+  run(editor, { id }) {
+    const def = findGradientStyle(editor.store, id);
+    if (!def) return;
+    editor.store.transact('apply gradient style', (tx) => {
+      for (const node of gradientTargets(editor)) tx.update(node.id, linkGradient(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 改名 */
+export const updateGradientStyle: Command<{ id: string; name: string }> = {
+  id: 'style.gradient.update',
+  enabled: (editor, args) => findGradientStyle(editor.store, args?.id) !== null,
+  run(editor, { id, name }) {
+    const next = gradientStyles(editor.store).map((s) => (s.id === id ? { ...s, name: tidyName(name) } : s));
+    editor.store.transact('gradient style', (tx) => writeGradientStyles(tx, editor, next));
+    editor.store.sealHistory();
+  },
+};
+
+/** 用选中的第一个渐变填充重新定义样式：所有链接它的对象跟着变，选中的也链接上 */
+export const redefineGradientStyle: Command<{ id: string }> = {
+  id: 'style.gradient.redefine',
+  enabled: (editor, args) =>
+    findGradientStyle(editor.store, args?.id) !== null && gradientTargets(editor).some((n) => gradientOf(n) !== null),
+  run(editor, { id }) {
+    const current = findGradientStyle(editor.store, id);
+    const source = gradientTargets(editor)
+      .map(gradientOf)
+      .find((g) => g !== null);
+    if (!current || !source) return;
+    const def: GradientStyleDef = { ...current, gradient: plainGradient(source) };
+    editor.store.transact('redefine gradient style', (tx) => {
+      writeGradientStyles(
+        tx,
+        editor,
+        gradientStyles(editor.store).map((s) => (s.id === id ? def : s)),
+      );
+      for (const node of gradientTargets(editor)) tx.update(node.id, linkGradient(def));
+    });
+    editor.store.sealHistory();
+  },
+};
+
+export const removeGradientStyle: Command<{ id: string }> = {
+  id: 'style.gradient.remove',
+  enabled: (editor, args) => findGradientStyle(editor.store, args?.id) !== null,
+  run(editor, { id }) {
+    const next = gradientStyles(editor.store).filter((s) => s.id !== id);
+    editor.store.transact('remove gradient style', (tx) => writeGradientStyles(tx, editor, next));
+    editor.store.sealHistory();
+  },
+};
+
+/** 断开选中对象的填充和渐变样式的链接，渐变留着 */
+export const detachGradientStyle: Command = {
+  id: 'style.gradient.detach',
+  enabled: (editor) => gradientTargets(editor).some((n) => gradientOf(n)?.gradientStyle !== undefined),
+  run(editor) {
+    editor.updateSelection('detach gradient style', (node) => {
+      const fill = gradientOf(node);
+      return fill?.gradientStyle !== undefined ? ({ fill: plainGradient(fill) } as NodePatch) : null;
+    });
+    editor.store.sealHistory();
+  },
+};
+
+// ───────────── 用途、排序 ─────────────
+
+/** 样式的种类：颜色、文字、效果、渐变 */
+export type StyleKind = 'color' | 'text' | 'effect' | 'gradient';
+
+const STYLE_FIELDS = {
+  color: 'colorStyles',
+  text: 'textStyles',
+  effect: 'effectStyles',
+  gradient: 'gradientStyles',
+} as const;
+
+function stylesOf(editor: Editor, kind: StyleKind): readonly { id: string }[] {
+  const root = editor.store.root;
+  return (root.type === 'page' ? root[STYLE_FIELDS[kind]] : undefined) ?? [];
+}
+
+/**
+ * 给自己的样式指定用途（颜色：背景、文字、强调、次要；文字：标题、副标题、正文、说明），幻灯片版式按用途取样式。
+ * 一种用途只给一个样式：别的样式原来是这个用途的去掉。role 为 null 时去掉这个样式的用途
+ */
+export const setStyleRole: Command<{ kind: 'color' | 'text'; id: string; role: ColorRole | TextRole | null }> = {
+  id: 'style.role',
+  enabled: (editor, args) => !!args && stylesOf(editor, args.kind).some((s) => s.id === args.id),
+  run(editor, { kind, id, role }) {
+    const list = stylesOf(editor, kind) as readonly (ColorStyleDef | TextStyleDef)[];
+    const next = list.map((s) => {
+      if (s.id === id) {
+        const { role: _old, ...rest } = s;
+        return role ? { ...rest, role } : rest;
+      }
+      if (role && s.role === role) {
+        const { role: _drop, ...rest } = s;
+        return rest;
+      }
+      return s;
+    });
+    editor.store.transact('style role', (tx) => tx.update(editor.store.root.id, { [STYLE_FIELDS[kind]]: next }));
+    editor.store.sealHistory();
+  },
+};
+
+/** 调整样式的顺序：把 id 挪到 before 前面（before 为 null 时挪到最后）。资源面板里拖动样式时用 */
+export const moveStyle: Command<{ kind: StyleKind; id: string; before: string | null }> = {
+  id: 'style.move',
+  enabled: (editor, args) => !!args && stylesOf(editor, args.kind).some((s) => s.id === args.id),
+  run(editor, { kind, id, before }) {
+    const list = stylesOf(editor, kind);
+    const moving = list.find((s) => s.id === id);
+    if (!moving || before === id) return;
+    const rest = list.filter((s) => s.id !== id);
+    const at = before === null ? rest.length : rest.findIndex((s) => s.id === before);
+    if (at < 0) return;
+    const next = [...rest.slice(0, at), moving, ...rest.slice(at)];
+    if (next.every((s, i) => s === list[i])) return;
+    editor.store.transact('move style', (tx) => tx.update(editor.store.root.id, { [STYLE_FIELDS[kind]]: next }));
     editor.store.sealHistory();
   },
 };

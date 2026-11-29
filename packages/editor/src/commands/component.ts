@@ -6,6 +6,7 @@ import {
   descendants,
   detachInstance,
   instanceNodes,
+  instanceResizeModePatch,
   invert,
   multiply,
   isComponent,
@@ -20,6 +21,7 @@ import {
   worldTransform,
   type GroupNode,
   type NodeId,
+  type NodePatch,
   type Point,
   type SceneNode,
 } from '@shiba/core';
@@ -130,16 +132,22 @@ export const detachInstances: Command = {
   },
 };
 
+/** 选中的实例：最外层的，加上嵌套在实例里、深选中的实例（都能换主组件） */
+function selectedInstances(editor: Editor): GroupNode[] {
+  return editor.selectedNodes().filter((n): n is GroupNode => isInstance(n));
+}
+
 /**
- * 换主组件：选中的最外层实例都换成 componentId 的实例，按图层名尽量保留覆盖（见 core 的 swapInstance）
+ * 换主组件：选中的实例（最外层的，或者嵌套在实例里的）都换成 componentId 的实例，按图层名尽量保留覆盖
+ * （见 core 的 swapInstance）。嵌套的实例换了以后 instanceOf 记成覆盖，外层同步时照换上的主组件
  */
 export const swapInstances: Command<NodeId> = {
   id: 'component.swap',
   enabled: (editor, componentId) =>
-    outerInstances(editor).some((n) => canSwapInstance(editor.store, n.id, componentId)),
+    selectedInstances(editor).some((n) => canSwapInstance(editor.store, n.id, componentId)),
   run(editor, componentId) {
     const { store } = editor;
-    const targets = outerInstances(editor).filter((n) => canSwapInstance(store, n.id, componentId));
+    const targets = selectedInstances(editor).filter((n) => canSwapInstance(store, n.id, componentId));
     if (targets.length === 0) return;
     // 换之前记下每个实例内容的左上角（实例自己的坐标）；新主组件的内容可能在它自己坐标里的别处，
     // 换完把实例挪一下，让新内容的左上角落在原来的位置（和 Figma 一样，看起来是原地换掉）
@@ -189,5 +197,23 @@ export const goToMainComponent: Command = {
   run(editor) {
     const main = mainOf(editor, editor.selectedNodes()[0]);
     if (main) editor.reveal(main.id);
+  },
+};
+
+/**
+ * 实例改大小的方式：scale 整体缩放（字号、描边按比例变），constraints 按约束（主组件里每个对象按自己的约束跟着变，
+ * 按钮的底板拉宽、文字不变）。换的时候画面上看起来不变（见 core 的 instanceResizeModePatch）
+ */
+export const setInstanceResizeMode: Command<{ mode: 'scale' | 'constraints' }> = {
+  id: 'component.resizeMode',
+  enabled: (editor) => outerInstances(editor).length > 0,
+  run(editor, { mode }) {
+    const { store } = editor;
+    editor.updateSelection('instance resize mode', (node) =>
+      isInstance(node) && !isInstanceCopy(node)
+        ? (instanceResizeModePatch(store, node, mode) as NodePatch | null)
+        : null,
+    );
+    store.sealHistory();
   },
 };

@@ -794,7 +794,11 @@
       "resetItem": "重置这一项",
       "detach": "分离实例",
       "copyHint": "这是实例「{{name}}」里的对象：颜色、文字、显示隐藏都可以改，改过的会保留；增删和顺序跟着主组件。",
-      "findInMain": "在主组件里找到它"
+      "findInMain": "在主组件里找到它",
+      "resizeMode": "改大小时",
+      "resizeScale": "整体缩放",
+      "resizeConstraints": "按约束",
+      "resizeConstraintsHint": "改实例的大小时，里面的东西按主组件里设的约束跟着变（比如按钮的底板左右拉伸、文字居中不变），主组件改了照样跟着变。"
     },
     "style": {
       "colors": "颜色样式",
@@ -826,7 +830,29 @@
       "addEffectHint": "先选中一个有阴影或模糊的对象",
       "noEffects": "还没有效果样式",
       "effectCount": "{{count}} 个效果",
-      "redefineEffect": "用选中对象的效果更新样式"
+      "redefineEffect": "用选中对象的效果更新样式",
+      "gradients": "渐变样式",
+      "addGradient": "用选中对象的渐变新建渐变样式",
+      "addGradientHint": "先选中一个渐变填充的对象",
+      "noGradients": "还没有渐变样式",
+      "gradientName": "渐变 {{n}}",
+      "gradientStyle": "渐变样式",
+      "newFromGradient": "用现在的渐变新建渐变样式",
+      "redefineGradient": "按选中对象的渐变重新定义",
+      "role": "用作",
+      "roleNone": "没有特别的用途",
+      "colorRole": {
+        "background": "背景",
+        "text": "文字",
+        "accent": "强调色",
+        "muted": "次要"
+      },
+      "textRole": {
+        "title": "标题",
+        "subtitle": "副标题",
+        "body": "正文",
+        "caption": "说明"
+      }
     },
     "template": {
       "title": "新建",
@@ -888,7 +914,9 @@
         "dashboard": "仪表盘（桌面）",
         "dashboardHint": "1440 × 1024，侧栏、数据卡片、柱状图",
         "landing": "落地页（网页）",
-        "landingHint": "1440 宽，首屏、特性、行动号召"
+        "landingHint": "1440 宽，首屏、特性、行动号召",
+        "photo": "图片故事",
+        "photoHint": "大图封面、左图右文、三图排列"
       },
       "styleName": {
         "background": "背景",
@@ -1037,9 +1065,30 @@
         "landingCtaBody": "不用安装，打开浏览器就能用。",
         "landingCtaButton": "创建账号",
         "landingCopyright": "© 2026 ShibaDesign",
-        "landingFooterLinks": "隐私 · 条款 · 联系我们"
+        "landingFooterLinks": "隐私 · 条款 · 联系我们",
+        "photoTitle": "山与湖的一年",
+        "photoSubtitle": "用图片讲一个故事",
+        "photoStoryTitle": "清晨",
+        "photoStoryBody": "第一缕光落在湖面上。选中图片，在属性面板里可以换成自己的照片。",
+        "photoGridTitle": "一天里的三个时刻",
+        "photoCaption1": "清晨 · 薄雾",
+        "photoCaption2": "正午 · 晴空",
+        "photoCaption3": "黄昏 · 晚霞"
       },
-      "uiTitle": "界面"
+      "uiTitle": "界面",
+      "search": "搜索模板",
+      "categoryLabel": "分类",
+      "category": {
+        "all": "全部",
+        "slides": "演示稿",
+        "ui": "界面",
+        "print": "印刷品",
+        "social": "社交媒体"
+      },
+      "noMatch": "没有找到符合的模板",
+      "exportAll": "全部导出",
+      "exportAllHint": "把我的模板打包成一个 ZIP 发给同事，解压后在这里\"导入\"就能用",
+      "bundleName": "我的模板.zip"
     },
     "layout": {
       "heading": "选择版式",
@@ -1096,14 +1145,15 @@
       "firstOnTopHint": "排在前面的压在后面的上面（做互相压着的头像列表时用）"
     },
     "layoutText": {
-      "title": "标题",
-      "subtitle": "副标题",
-      "body": "要点一\n要点二\n要点三",
-      "body2": "要点一\n要点二",
-      "caption": "说明文字",
-      "quote": "在这里写一句想让人记住的话",
+      "title": "单击添加标题",
+      "subtitle": "单击添加副标题",
+      "body": "单击添加正文",
+      "body2": "单击添加正文",
+      "caption": "单击添加说明",
+      "quote": "单击添加一句想让人记住的话",
       "number": "01",
-      "image": "图片"
+      "image": "图片",
+      "imageHint": "双击添加图片"
     },
     "clipboard": {
       "assetsMissing": "有 {{count}} 张图片没能一起复制过来（太大），粘贴后显示不出来",
@@ -1647,7 +1697,19 @@
       "remove_effect_style": "删除效果样式",
       "detach_effect_style": "断开效果样式",
       "prototype_scroll": "原型滚动",
-      "prototype_fixed": "滚动时固定"
+      "prototype_fixed": "滚动时固定",
+      "add_gradient_style": "新建渐变样式",
+      "apply_gradient_style": "套用渐变样式",
+      "gradient_style": "渐变样式",
+      "redefine_gradient_style": "重新定义渐变样式",
+      "remove_gradient_style": "删除渐变样式",
+      "detach_gradient_style": "断开渐变样式",
+      "style_role": "样式的用途",
+      "move_style": "调整样式的顺序",
+      "instance_resize_mode": "实例改大小的方式",
+      "make_master": "做成母版",
+      "add_slide_from_master": "用母版新建幻灯片",
+      "import_library": "导入组件库"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -1772,6 +1834,24 @@
       "strike": "删除线（~~字~~）",
       "bullets": "项目列表（- 开头）",
       "numbers": "编号列表（1. 开头）"
+    },
+    "master": {
+      "heading": "母版",
+      "board": "母版",
+      "name": "母版 {{n}}",
+      "make": "把当前这一页做成母版",
+      "hint": "用母版新建的页跟着母版变：到\"母版\"画板上改母版，用它的页一起改；页上改了的字留着自己的。"
+    },
+    "library": {
+      "title": "组件库",
+      "import": "导入组件库（选一个 .shiba 文件）",
+      "update": "更新（再选一次这个库的文件）",
+      "none": "还没有导入组件库",
+      "board": "组件库：{{name}}",
+      "hint": "选一个 .shiba 文件，把它的组件和样式导进来；库文件改过以后再选它，就会更新这里的组件和样式，用到它们的地方跟着变。",
+      "imported": "已导入组件库\"{{name}}\"：{{components}} 个组件、{{styles}} 个样式",
+      "updated": "已更新组件库\"{{name}}\"：{{components}} 个组件、{{styles}} 个样式",
+      "empty": "\"{{name}}\"里没有组件，也没有样式"
     }
   }
 }

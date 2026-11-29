@@ -1,4 +1,7 @@
+import { DEFAULT_CONSTRAINTS, constrainAxis } from './constraints';
+import { multiply, scaling, translation } from './matrix';
 import { createId, type GroupNode, type Matrix, type NodeId, type SceneNode } from './model';
+import { transformRect, unionRects, type Rect } from './rect';
 import type { DocStore, Patch, Transaction } from './store';
 import { descendants, isDescendantOf } from './tree';
 
@@ -17,10 +20,13 @@ import { descendants, isDescendantOf } from './tree';
  *
  * 实例改大小时整体缩放：缩放写进实例根节点的变换矩阵，描边、圆角、字号跟着按比例变，
  * 副本的几何始终和主组件一样，所以缩放过的实例照样同步（见 editor 的 resize.ts）。
+ * 也可以按约束改大小（实例的 instanceBox）：同步时副本先照主组件抄，再按主组件里每个对象的约束摆进实例的框里
+ * （relayoutInstance），所以主组件改了几何也照样跟着变；用户自己挪过的副本（transform 是覆盖）不动。
  *
  * 嵌套：主组件里可以放别的组件的实例。实例里的副本也可以是嵌套实例的副本，它的子节点对应
  * 主组件里那个嵌套实例的子节点。同步一层一层传下去：A 改了 → 主组件 M 里 A 的实例跟着改 → M 变了 → M 的实例跟着改。
  * 只有最外层的实例（没有 source 的）直接照它的主组件同步，嵌套在实例里的实例靠外层传下来。
+ * 嵌套的实例换了主组件（instanceOf 记成一项覆盖）：它里面照换上的那个主组件同步，那个主组件改了也直接跟着改。
  *
  * 规则：主组件不能放进主组件里，主组件里不能（直接或间接）出现它自己的实例；实例里的结构不能改
  * （不能往里加、删、编组、调层序），这些由编辑器的命令检查，打开文件时由 validate.ts 检查。
@@ -71,11 +77,10 @@ export function components(store: DocStore): GroupNode[] {
 
 /** 某个主组件的所有最外层实例 */
 export function instancesOf(store: DocStore, componentId: NodeId): GroupNode[] {
-  const out: GroupNode[] = [];
-  for (const node of store.all()) {
-    if (isInstance(node) && node.instanceOf === componentId && node.source === undefined) out.push(node);
-  }
-  return out;
+  return store.instanceIds(componentId).flatMap((id) => {
+    const node = store.get(id);
+    return isInstance(node) && node.source === undefined ? [node] : [];
+  });
 }
 
 // ───────────── 副本 ─────────────
@@ -199,9 +204,19 @@ function syncChildren(tx: Transaction, store: DocStore, copyParentId: NodeId, ma
       continue;
     }
     if (syncCopy(tx, copy, main)) changed = true;
-    if (syncChildren(tx, store, copy.id, main.id)) changed = true;
+    // 嵌套的实例换过主组件：里面照换上的主组件同步
+    const swapped = swappedComponent(tx, copy.id);
+    if (syncChildren(tx, store, copy.id, swapped?.id ?? main.id)) changed = true;
   }
   return changed;
+}
+
+/** 嵌套在实例里、换过主组件的实例（instanceOf 是覆盖）：换上的那个主组件；别的返回 null */
+function swappedComponent(store: Reader, id: NodeId): GroupNode | null {
+  const node = store.get(id);
+  if (!isInstance(node) || node.source === undefined || !node.overrides?.includes('instanceOf')) return null;
+  const main = store.get(node.instanceOf);
+  return isComponent(main) ? main : null;
 }
 
 /** 把一个最外层实例照它的主组件同步一遍。返回是否改了 */
@@ -214,7 +229,145 @@ function syncInstance(tx: Transaction, store: DocStore, instance: GroupNode, mai
     tx.replace(next as unknown as SceneNode);
     changed = true;
   }
-  return syncChildren(tx, store, instance.id, main.id) || changed;
+  if (syncChildren(tx, store, instance.id, main.id)) changed = true;
+  // 按约束改大小的实例：副本照主组件抄完以后，再按约束摆进实例的框里
+  if (instance.instanceBox && relayoutInstance(tx, store, instance.id)) changed = true;
+  return changed;
+}
+
+// ───────────── 按约束改大小的实例 ─────────────
+
+/** 节点在父坐标里的外接框：编组、布尔组是里面看得见的东西合起来的范围，别的是自己的盒子（和编辑器 resize.ts 一样） */
+function nodeBox(store: Reader & Pick<DocStore, 'children'>, node: SceneNode): Rect {
+  if (node.type === 'group' || node.type === 'boolean') {
+    const inner = store
+      .children(node.id)
+      .filter((c) => c.visible)
+      .map((c) => nodeBox(store, c));
+    return transformRect(node.transform, unionRects(inner) ?? { x: 0, y: 0, w: 0, h: 0 });
+  }
+  return transformRect(node.transform, { x: 0, y: 0, w: node.size[0], h: node.size[1] });
+}
+
+/** 主组件内容的外框（主组件自己的坐标里）；没有看得见的内容时 null */
+export function componentContentBox(store: DocStore, mainId: NodeId): Rect | null {
+  return unionRects(
+    store
+      .children(mainId)
+      .filter((c) => c.visible)
+      .map((c) => nodeBox(store, c)),
+  );
+}
+
+/**
+ * 把主组件里的一个节点（外接框 box）摆进新的框 target：改位置，能改大小的改大小（矩形、椭圆、多边形、画框、
+ * 横排文本的宽度），别的（路径、编组……）把缩放写进变换。返回要写到副本上的几何字段
+ */
+function fitInto(main: SceneNode, box: Rect, target: Rect): Record<string, unknown> {
+  const sx = box.w > 0 ? target.w / box.w : 1;
+  const sy = box.h > 0 ? target.h / box.h : 1;
+  const t = main.transform;
+  const moved: Matrix = [t[0], t[1], t[2], t[3], target.x + (t[4] - box.x) * sx, target.y + (t[5] - box.y) * sy];
+  if (sx === 1 && sy === 1) return { transform: moved };
+  const [w, h] = main.size;
+  switch (main.type) {
+    case 'rect':
+    case 'ellipse':
+    case 'polygon':
+    case 'frame':
+      return { transform: moved, size: [w * sx, h * sy] };
+    case 'text':
+      // 横着拉宽文本框是改折行的宽度，字号不变；高度由排版决定
+      if (!main.vertical && !main.onPath && sx !== 1) return { transform: moved, size: [w * sx, h], sizing: 'fixed' };
+      return { transform: moved };
+    default:
+      return { transform: multiply(moved, scaling(sx, sy)) };
+  }
+}
+
+/**
+ * 按约束摆实例里的东西：主组件内容外框 → 实例的框（左上角对齐），每个直接子副本按主组件里那个节点的约束算出新的位置和大小；
+ * 副本是画框、大小变了时，画框里的东西再按它们自己的约束跟着变。用户自己挪过的（transform 是覆盖）不动。返回是否改了
+ */
+export function relayoutInstance(tx: Transaction, store: DocStore, instanceId: NodeId): boolean {
+  const instance = tx.get(instanceId);
+  if (!isInstance(instance) || !instance.instanceBox) return false;
+  const main = tx.get(instance.instanceOf);
+  if (!isComponent(main)) return false;
+  const base = componentContentBox(store, main.id);
+  if (!base || base.w <= 0 || base.h <= 0) return false;
+  const [w, h] = instance.instanceBox;
+  let changed = false;
+  const place = (
+    copyParent: NodeId,
+    oldSize: readonly [number, number],
+    newSize: readonly [number, number],
+    origin: { x: number; y: number },
+  ): void => {
+    for (const copy of store.children(copyParent)) {
+      const source = copy.source ? tx.get(copy.source) : undefined;
+      if (!source || copy.overrides?.includes('transform')) continue;
+      const box = nodeBox(store, source);
+      const c = source.constraints ?? DEFAULT_CONSTRAINTS;
+      const hx = constrainAxis(c.h, box.x - origin.x, box.w, oldSize[0], newSize[0]);
+      const vy = constrainAxis(c.v, box.y - origin.y, box.h, oldSize[1], newSize[1]);
+      const target = { x: origin.x + hx.start, y: origin.y + vy.start, w: hx.length, h: vy.length };
+      const patch = fitInto(source, box, target);
+      const current = tx.get(copy.id)!;
+      const own = current as unknown as Record<string, unknown>;
+      if (Object.entries(patch).some(([key, value]) => !sameValue(own[key], value))) {
+        tx.update(copy.id, patch);
+        changed = true;
+      }
+      // 画框改了大小：里面的东西按它们自己的约束跟着变（画框的坐标原点是它自己的左上角）
+      const after = tx.get(copy.id)!;
+      if ((source.type === 'frame' || source.type === 'artboard') && after.type === source.type) {
+        const sizeNow = after.size;
+        if (sizeNow[0] !== source.size[0] || sizeNow[1] !== source.size[1]) {
+          place(copy.id, source.size, sizeNow, { x: 0, y: 0 });
+        }
+      }
+    }
+  };
+  place(instance.id, [base.w, base.h], [w, h], { x: base.x, y: base.y });
+  return changed;
+}
+
+/**
+ * 换实例改大小的方式：整体缩放 → 按约束时，把变换里的缩放换成框的大小（看起来不变）；反过来把框的大小换回缩放。
+ * 都保持内容左上角在画面上的位置不动。返回要写到实例根节点上的字段
+ */
+export function instanceResizeModePatch(
+  store: DocStore,
+  instance: GroupNode,
+  mode: 'scale' | 'constraints',
+): Record<string, unknown> | null {
+  if (!instance.instanceOf) return null;
+  const base = componentContentBox(store, instance.instanceOf);
+  if (!base || base.w <= 0 || base.h <= 0) return null;
+  const m = instance.transform;
+  const at = (matrix: Matrix): [number, number] => [
+    matrix[0] * base.x + matrix[2] * base.y + matrix[4],
+    matrix[1] * base.x + matrix[3] * base.y + matrix[5],
+  ];
+  const [ox, oy] = at(m);
+  if (mode === 'constraints') {
+    if (instance.instanceBox) return null;
+    const sx = Math.hypot(m[0], m[1]) || 1;
+    const sy = Math.hypot(m[2], m[3]) || 1;
+    const unscaled = multiply(m, scaling(1 / sx, 1 / sy));
+    const [nx, ny] = at(unscaled);
+    return {
+      transform: multiply(translation(ox - nx, oy - ny), unscaled),
+      instanceBox: [base.w * sx, base.h * sy],
+    };
+  }
+  if (!instance.instanceBox) return null;
+  const sx = instance.instanceBox[0] / base.w;
+  const sy = instance.instanceBox[1] / base.h;
+  const scaled = multiply(m, scaling(sx, sy));
+  const [nx, ny] = at(scaled);
+  return { transform: multiply(translation(ox - nx, oy - ny), scaled), instanceBox: undefined };
 }
 
 /** 用户直接改了副本：哪些属性改得和主组件不一样了，记进 overrides；改回一样的去掉 */
@@ -264,6 +417,7 @@ export function syncComponents(tx: Transaction, store: DocStore, userPatches: re
     dirty.push(id);
   };
   const retarget: GroupNode[] = [];
+  const relayout: NodeId[] = [];
   for (const patch of [...tx.patches.values()]) {
     if (patch.before === patch.after) continue;
     const start = patch.after ? patch.id : (patch.before?.parent ?? null);
@@ -273,17 +427,21 @@ export function syncComponents(tx: Transaction, store: DocStore, userPatches: re
     if (isInstance(after) && after.source === undefined && patch.before && !sameRef(patch.before, after)) {
       retarget.push(after);
     }
+    // 按约束改大小的实例换了框的大小（或者刚换成按约束）：重新摆一遍
+    if (
+      isInstance(after) &&
+      after.source === undefined &&
+      after.instanceBox &&
+      (patch.before?.type !== 'group' || !sameValue(patch.before.instanceBox, after.instanceBox))
+    ) {
+      relayout.push(after.id);
+    }
   }
+  for (const id of relayout) relayoutInstance(tx, store, id);
   if (dirty.length === 0 && retarget.length === 0) return;
 
-  // 每个主组件的最外层实例。同步只会在实例里面加副本，加出来的都带 source，所以这张表在整个过程中都有效
-  const instances = new Map<NodeId, NodeId[]>();
-  for (const node of store.all()) {
-    if (!isInstance(node) || node.source !== undefined) continue;
-    let list = instances.get(node.instanceOf);
-    if (!list) instances.set(node.instanceOf, (list = []));
-    list.push(node.id);
-  }
+  // 每个主组件的最外层实例：存储里有随改随更新的索引（store.instanceIds），不用每次扫一遍所有节点。
+  // 同步只会在实例里面加副本，加出来的都带 source，所以这张表在整个过程中都有效
 
   const afterSync = (instanceId: NodeId): void => {
     // 实例本身在另一个主组件里：那个主组件也变了，它的实例也要同步
@@ -302,10 +460,15 @@ export function syncComponents(tx: Transaction, store: DocStore, userPatches: re
   for (let i = 0; i < dirty.length && budget > 0; i++) {
     const main = tx.get(dirty[i]!);
     if (!isComponent(main)) continue;
-    for (const id of instances.get(main.id) ?? []) {
+    for (const id of store.instanceIds(main.id)) {
       budget -= 1;
       const instance = tx.get(id);
-      if (!isInstance(instance) || instance.instanceOf !== main.id || instance.source !== undefined) continue;
+      if (!isInstance(instance) || instance.instanceOf !== main.id) continue;
+      // 嵌套在别的实例里、换成了这个主组件的：直接照它同步里面
+      if (instance.source !== undefined) {
+        if (swappedComponent(tx, id)?.id === main.id && syncChildren(tx, store, id, main.id)) afterSync(id);
+        continue;
+      }
       // 主组件里放着自己的实例（按规则不会有）：跳过，免得越长越大
       if (isDescendantOf(store, id, main.id)) continue;
       if (syncInstance(tx, store, instance, main)) afterSync(id);
@@ -453,10 +616,20 @@ function slotPaths(store: DocStore, rootId: NodeId): Map<NodeId, string> {
   return out;
 }
 
-/** 能不能把这个实例换成 componentId 的实例：得是最外层实例、目标是别的主组件，而且不会让主组件用到它自己 */
+/**
+ * 能不能把这个实例换成 componentId 的实例：目标是别的主组件，而且不会让主组件用到它自己。
+ * 嵌套在实例里的实例也能换（换成的主组件不能是外层实例的主组件或者用到它的，免得自己套自己）
+ */
 export function canSwapInstance(store: DocStore, id: NodeId, componentId: NodeId): boolean {
   const node = store.get(id);
-  if (!isInstance(node) || node.source !== undefined || node.instanceOf === componentId) return false;
+  if (!isInstance(node) || node.instanceOf === componentId) return false;
+  if (node.source !== undefined) {
+    const outer = outerInstanceOf(store, id);
+    const outerMain = outer?.instanceOf;
+    if (outerMain && (outerMain === componentId || componentsUsedBy(store, [componentId]).has(outerMain))) {
+      return false;
+    }
+  }
   if (!isComponent(store.get(componentId))) return false;
   const host = componentOf(store, node.parent);
   return !host || (host.id !== componentId && !componentsUsedBy(store, [componentId]).has(host.id));

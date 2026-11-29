@@ -154,6 +154,8 @@ export class Editor {
   guideEditHandler: ((guide: { container: NodeId; id: string }) => void) | null = null;
   /** 双击画布上的圆角控件：界面在这个点（画布的 CSS 像素）旁边弹出圆角的小面板 */
   cornerEditHandler: ((point: { x: number; y: number }) => void) | null = null;
+  /** 双击图片占位框（见 placeholders.ts）：界面让用户选一张图片，放进选中的这个占位框 */
+  imagePlaceholderHandler: ((id: NodeId) => void) | null = null;
   private snapFeedbackValue: SnapFeedback | null = null;
   private measuringValue = false;
   private pointTargetCache: { key: string; targets: PointTargets } | null = null;

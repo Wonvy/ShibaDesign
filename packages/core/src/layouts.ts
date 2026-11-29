@@ -36,10 +36,27 @@ import {
  */
 
 /** 版式里要填文字的地方 */
-export const LAYOUT_SLOTS = ['title', 'subtitle', 'body', 'body2', 'caption', 'quote', 'number', 'image'] as const;
+export const LAYOUT_SLOTS = [
+  'title',
+  'subtitle',
+  'body',
+  'body2',
+  'caption',
+  'quote',
+  'number',
+  'image',
+  'imageHint',
+] as const;
 export type LayoutSlot = (typeof LAYOUT_SLOTS)[number];
-/** 各处的占位文字；image 是图片占位框的名字。正文里每行一个要点 */
+/**
+ * 各处的文字：模板里是示例内容，新建幻灯片时是占位提示（LayoutContext.placeholders，文本框是空的，
+ * 提示只在画布上显示，见 BaseNode.placeholder；number 照旧是真的文字）。正文里每行一个要点。
+ * image 是图片占位框的名字，imageHint 是它在画布上的提示
+ */
 export type LayoutTexts = Partial<Record<LayoutSlot, string>>;
+
+/** 这几处放真的文字，别的是占位提示 */
+const LITERAL_SLOTS: ReadonlySet<LayoutSlot> = new Set(['number']);
 
 export interface LayoutContext {
   /** 新幻灯片（画板）的 id 和大小 */
@@ -52,6 +69,11 @@ export interface LayoutContext {
   textStyles: readonly TextStyleDef[];
   /** 幻灯片的背景色：没有"文字"颜色样式时，按它的深浅决定文字用深色还是浅色 */
   background: Color;
+  /**
+   * 文字当占位提示用（新建幻灯片时）：文本框是空的，texts 写进 placeholder，只在画布上显示；
+   * 省略时 texts 就是文本框里的字（模板里的示例内容）
+   */
+  placeholders?: boolean;
 }
 
 export interface SlideLayout {
@@ -161,8 +183,13 @@ interface TextOptions {
 }
 
 function textBox(ctx: LayoutContext, options: TextOptions): TextNode {
-  const text = ctx.texts[options.slot] ?? '';
+  const given = ctx.texts[options.slot] ?? '';
+  // 占位框：文字是空的，提示写在 placeholder 里（PPT 的"单击此处添加标题"）；编号那样的、模板的示例内容是真的文字
+  const literal = !ctx.placeholders || LITERAL_SLOTS.has(options.slot);
+  const text = literal ? given : '';
+  const hint = literal ? '' : given.split('\n')[0]!.trim();
   const { style, link } = textStyleOf(ctx, options.role);
+  // 列表：空的一段先设成项目符号，打的每一行都是一个要点
   const paragraphs: ParagraphOverride[] | undefined = options.list
     ? text.split('\n').map(() => ({ list: 'bullet' as const }))
     : undefined;
@@ -179,6 +206,7 @@ function textBox(ctx: LayoutContext, options: TextOptions): TextNode {
     fill: colorFill(ctx, options.color ?? 'text'),
     ...(paragraphs && { paragraphs }),
     ...(link && { textStyle: link }),
+    ...(hint && { placeholder: hint }),
   });
 }
 
@@ -192,6 +220,7 @@ function imageBox(ctx: LayoutContext, x: number, y: number, w: number, h: number
     index: '',
     seq: 0,
     name: ctx.texts.image,
+    ...(ctx.placeholders && ctx.texts.imageHint && { placeholder: ctx.texts.imageHint }),
     transform: translation(x, y),
     size: [w, h],
     fill: { type: 'solid', color: isDark(ctx) ? rgba(1, 1, 1, 0.14) : rgba(0.8, 0.82, 0.86) },

@@ -22,6 +22,7 @@ export { flowChildren, layoutFrame, layoutFrames, layoutOrder, relayoutAll } fro
 export * from './ops';
 export * from './fill-handles';
 export * from './motion-handles';
+export { isImagePlaceholder, showsPlaceholder } from './placeholders';
 export * from './clipboard';
 export * from './snap';
 export { RULER_SIZE, rulerStep } from './guides';

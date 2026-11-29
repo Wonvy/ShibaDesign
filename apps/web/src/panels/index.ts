@@ -1,4 +1,4 @@
-import { hasShapeStyle } from '@shiba/core';
+import { hasShapeStyle, isInstanceCopy } from '@shiba/core';
 import { slideLayerOf } from '@shiba/editor';
 import { AnimationPanel } from './AnimationPanel';
 import { AppearancePanel } from './AppearancePanel';
@@ -44,7 +44,8 @@ export function registerBuiltinPanels(): void {
     id: 'path',
     titleKey: 'panel.path',
     order: 33,
-    when: ({ nodes }) => nodes.some((n) => n.type === 'text' || hasShapeStyle(n)),
+    // 实例里的对象不能改结构（轮廓化、偏移路径都会换掉节点），按钮全是灰的，干脆不显示
+    when: ({ nodes }) => nodes.some((n) => (n.type === 'text' || hasShapeStyle(n)) && !isInstanceCopy(n)),
     component: PathPanel,
   });
   registerPanel({

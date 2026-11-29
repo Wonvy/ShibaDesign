@@ -27,7 +27,10 @@ import {
   placeInstance,
   resetInstances,
   swapInstances,
+  setInstanceResizeMode,
 } from './component';
+import { addSlideFromMaster, makeMaster } from './master';
+import { importLibraryCommand } from './library';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
 import { insertIcon } from './icon';
 import { copyImageAdjustments, pasteImageAdjustments, placeImage, setImageFill, setImageMatte } from './image';
@@ -65,6 +68,14 @@ import {
   redefineEffectStyle,
   removeEffectStyle,
   updateEffectStyle,
+  addGradientStyle,
+  applyGradientStyle,
+  detachGradientStyle,
+  redefineGradientStyle,
+  removeGradientStyle,
+  updateGradientStyle,
+  setStyleRole,
+  moveStyle,
 } from './style';
 import { DEFAULT_REASONS } from './reasons';
 import { placeTextOnPath, releaseTextPath } from './text-path';
@@ -172,6 +183,10 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(detachInstances)
     .register(resetInstances)
     .register(swapInstances)
+    .register(setInstanceResizeMode)
+    .register(makeMaster)
+    .register(addSlideFromMaster)
+    .register(importLibraryCommand)
     .register(goToMainComponent)
     .register(addColorStyle)
     .register(updateColorStyle)
@@ -220,6 +235,14 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(redefineEffectStyle)
     .register(removeEffectStyle)
     .register(detachEffectStyle)
+    .register(addGradientStyle)
+    .register(applyGradientStyle)
+    .register(updateGradientStyle)
+    .register(redefineGradientStyle)
+    .register(removeGradientStyle)
+    .register(detachGradientStyle)
+    .register(setStyleRole)
+    .register(moveStyle)
     .register(scaleSelection)
     .register(toggleView)
     .register(setRulerUnit)
@@ -253,6 +276,10 @@ export {
 } from './animation';
 export { isMaskNode } from './mask';
 export { mainOf } from './component';
+export { masterOfSlide, slideMasters, slidesUsingMaster } from './master';
+export { importLibrary, libraryId, libraryNames } from './library';
+export type { ImportLibraryArgs, ImportLibraryResult } from './library';
+export type { MakeMasterArgs } from './master';
 export type { PlaceInstanceArgs } from './component';
 export { selectionColor } from './style';
 export { hasCopiedProperties } from './properties';
@@ -260,8 +287,10 @@ export { hasCopiedImageAdjustments } from './image';
 export type {
   AddColorStyleArgs,
   AddEffectStyleArgs,
+  AddGradientStyleArgs,
   AddTextStyleArgs,
   ColorTarget,
+  StyleKind,
   UpdateColorStyleArgs,
   UpdateTextStyleArgs,
 } from './style';

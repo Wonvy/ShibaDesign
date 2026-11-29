@@ -2,17 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   DocStore,
   breaksComponentRules,
+  canSwapInstance,
   canPlaceInstance,
   cloneSubtree,
   createNode,
   descendants,
   detachInstance,
   instanceNodes,
+  instanceResizeModePatch,
   instancesOf,
   isInstance,
   resetOverrides,
   rgba,
   solid,
+  swapInstance,
   translation,
   validateDocument,
   type GroupNode,
@@ -273,6 +276,35 @@ describe('嵌套的组件', () => {
     expect(store.children(freed.id)).toHaveLength(2);
   });
 
+  it('嵌套在实例里的实例也能换：instanceOf 记成覆盖，换上的主组件改了它跟着变，外层主组件改了也不换回去；重置换回来', () => {
+    const { store, nestedInMain, outer } = nested();
+    const root = store.root.id;
+    store.transact('B', (tx) => {
+      tx.create(component('B', root, 'b0'));
+      tx.create(rect('B.r', 'B', 'a0', GREEN));
+    });
+    const nestedCopy = copyOf(store, outer, nestedInMain);
+    // 不能换成外层的主组件 M（自己套自己）
+    expect(canSwapInstance(store, nestedCopy.id, 'M')).toBe(false);
+    expect(canSwapInstance(store, nestedCopy.id, 'B')).toBe(true);
+    store.transact('swap', (tx) => swapInstance(tx, store, nestedCopy.id, 'B'));
+    const swapped = store.get(nestedCopy.id) as GroupNode;
+    expect(swapped.instanceOf).toBe('B');
+    expect(swapped.overrides).toContain('instanceOf');
+    expect(store.children(swapped.id).map((n) => n.source)).toEqual(['B.r']);
+    // 换上的主组件改了：跟着改
+    store.transact('B color', (tx) => tx.update('B.r', { fill: solid(BLUE) }));
+    expect(fillColor(store.children(swapped.id)[0]!)).toEqual(BLUE);
+    // 外层主组件 M 改了：照常同步，嵌套的实例还是 B 的
+    store.transact('M text', (tx) => tx.update('M.t', { fill: solid(GREEN) }));
+    expect((store.get(nestedCopy.id) as GroupNode).instanceOf).toBe('B');
+    expect(store.children(nestedCopy.id).map((n) => n.source)).toEqual(['B.r']);
+    // 重置：换回主组件里的样子（A 的内容）
+    store.transact('reset', (tx) => resetOverrides(tx, store, nestedCopy.id));
+    expect((store.get(nestedCopy.id) as GroupNode).instanceOf).toBe('A');
+    expect(store.children(nestedCopy.id)).toHaveLength(2);
+  });
+
   it('规则：主组件不能进主组件，不能用到自己', () => {
     const { store, outer } = nested();
     expect(canPlaceInstance(store, 'A', 'M')).toBe(true);
@@ -316,5 +348,99 @@ describe('嵌套的组件', () => {
     expect(a.lineageId).toBe(b.lineageId);
     expect(a.id).not.toBe(b.id);
     expect(descendants(store, outer).length).toBe(descendants(store, clone[0]!.id).length);
+  });
+});
+
+describe('主组件 → 实例的索引', () => {
+  it('随新建、删除、换主组件、撤销重做更新，不用每次扫一遍', () => {
+    const { store, instance } = setup();
+    const root = store.root.id;
+    expect(store.instanceIds('C')).toEqual([instance]);
+    const second = place(store, 'C', root, 300);
+    expect([...store.instanceIds('C')].sort()).toEqual([instance, second].sort());
+    store.transact('remove', (tx) => tx.remove(second));
+    expect(store.instanceIds('C')).toEqual([instance]);
+    store.undo();
+    expect(store.instanceIds('C')).toHaveLength(2);
+    store.redo();
+    expect(store.instanceIds('C')).toEqual([instance]);
+    // 换成另一个主组件
+    store.transact('D', (tx) => {
+      tx.create(component('D', root, 'b0'));
+      tx.create(rect('D.r', 'D', 'a0', GREEN));
+    });
+    store.transact('swap', (tx) => swapInstance(tx, store, instance, 'D'));
+    expect(store.instanceIds('C')).toEqual([]);
+    expect(store.instanceIds('D')).toEqual([instance]);
+    // 事务中途出错回滚：索引也回到原样
+    expect(() =>
+      store.transact('boom', (tx) => {
+        tx.remove(instance);
+        throw new Error('boom');
+      }),
+    ).toThrow();
+    expect(store.instanceIds('D')).toEqual([instance]);
+  });
+});
+
+describe('按约束改大小的实例', () => {
+  /** 按钮：底板 100 × 40（左右上下都拉伸），文字居中；I 是它的实例 */
+  function button(): { store: DocStore; instance: NodeId } {
+    const store = DocStore.create();
+    const root = store.root.id;
+    store.transact('setup', (tx) => {
+      tx.create(component('B', root, 'a0'));
+      tx.create({ ...rect('B.bg', 'B', 'a0'), size: [100, 40], constraints: { h: 'leftRight', v: 'topBottom' } });
+      tx.create({
+        ...text('B.t', 'B', 'a1', '确定'),
+        transform: translation(30, 10),
+        size: [40, 20],
+        constraints: { h: 'center', v: 'center' },
+      });
+    });
+    store.sealHistory();
+    return { store, instance: place(store, 'B', root) };
+  }
+
+  it('换成按约束：变换里的缩放换成框的大小；改框时底板拉伸、文字居中不变形；主组件改了照样跟着变', () => {
+    const { store, instance } = button();
+    // 先整体放大一倍，再换成按约束：看起来不变
+    store.transact('scale', (tx) => tx.update(instance, { transform: [2, 0, 0, 2, 100, 0] }));
+    const patch = instanceResizeModePatch(store, store.get(instance) as GroupNode, 'constraints')!;
+    store.transact('mode', (tx) => tx.update(instance, patch));
+    const root = () => store.get(instance) as GroupNode;
+    expect(root().instanceBox).toEqual([200, 80]);
+    expect(root().transform).toEqual([1, 0, 0, 1, 100, 0]);
+    const bg = () => copyOf(store, instance, 'B.bg');
+    const label = () => copyOf(store, instance, 'B.t');
+    expect(bg().size).toEqual([200, 80]);
+    // 文字居中：中心在 (100, 40)，大小不变
+    expect(label().size).toEqual([40, 20]);
+    expect(label().transform[4]).toBeCloseTo(80, 6);
+    expect(label().transform[5]).toBeCloseTo(30, 6);
+    // 改框：拉宽到 300
+    store.transact('wider', (tx) => tx.update(instance, { instanceBox: [300, 80] }));
+    expect(bg().size).toEqual([300, 80]);
+    expect(label().transform[4]).toBeCloseTo(130, 6);
+    // 主组件的底板改了颜色、文字改了内容：照样同步，几何还按约束
+    store.transact('main', (tx) => {
+      tx.update('B.bg', { fill: solid(GREEN) });
+      tx.update('B.t', { text: '好' });
+    });
+    expect(fillColor(bg())).toEqual(GREEN);
+    expect((label() as TextNode).text).toBe('好');
+    expect(bg().size).toEqual([300, 80]);
+    // 换回整体缩放：框换回缩放，看起来不变
+    const back = instanceResizeModePatch(store, root(), 'scale')!;
+    store.transact('mode back', (tx) => tx.update(instance, back));
+    expect(root().instanceBox).toBeUndefined();
+    expect(root().transform[0]).toBeCloseTo(3, 6);
+    expect(root().transform[3]).toBeCloseTo(2, 6);
+    // 文件校验认得 instanceBox
+    store.transact('again', (tx) => tx.update(instance, { instanceBox: [120, 40] }));
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+    const data = JSON.parse(JSON.stringify(store.toJSON()));
+    data.nodes[instance].instanceBox = [0, 10];
+    expect(() => validateDocument(data)).toThrow();
   });
 });

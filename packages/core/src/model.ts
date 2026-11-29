@@ -19,7 +19,7 @@ import type { ArrowHead } from './stroke';
 import type { SlideAnimation, SlideTransition } from './animation';
 import type { ParagraphOverride } from './paragraphs';
 import type { StrokeAlign, StrokeCap, StrokeJoin } from './stroke';
-import type { ColorStyleDef, EffectStyleDef, TextStyleDef } from './styles';
+import type { ColorStyleDef, EffectStyleDef, GradientStyleDef, TextStyleDef } from './styles';
 
 export type NodeId = string;
 
@@ -225,6 +225,8 @@ export interface GradientStop {
 export interface GradientFill {
   type: 'gradient';
   kind: GradientKind;
+  /** 链接的渐变样式（见 styles.ts），渐变照常存着样式当前的样子。省略表示没有链接 */
+  gradientStyle?: string;
   /** 线性：起点；径向、角度：圆心 */
   start: { x: number; y: number };
   /**
@@ -322,7 +324,21 @@ export interface BaseNode {
   interactions?: readonly Interaction[];
   /** 在会滚动的画框（FrameNode.scroll）里时，滚动时不动（比如固定在顶部的导航栏）。省略表示跟着滚 */
   scrollFixed?: boolean;
+  /**
+   * 版式的占位提示（PPT 的占位框）：文本是空的时在画布上用灰字显示这句话，打了字就不显示；
+   * 图形是图片占位框，还没放图片时画布上显示这句提示，双击选一张图片。只在编辑时的画布上画，导出、演示时都不出现。
+   * 省略表示不是占位框
+   */
+  placeholder?: string;
+  /**
+   * 从组件库导入的（主组件、放主组件的画板）：库的名字（库文件的文件名）。再导入同一个库时按它找到对应的东西更新。
+   * 省略表示是这份文档自己的
+   */
+  library?: string;
 }
+
+/** 占位提示最长几个字 */
+export const MAX_PLACEHOLDER = 200;
 
 export interface ShapeStyle {
   fill: Fill | null;
@@ -352,6 +368,8 @@ export interface PageNode extends BaseNode {
   textStyles?: readonly TextStyleDef[];
   /** 效果样式（一套阴影、模糊），按显示顺序。省略表示没有 */
   effectStyles?: readonly EffectStyleDef[];
+  /** 渐变样式，见 styles.ts */
+  gradientStyles?: readonly GradientStyleDef[];
   /** 演示时循环播放：播完最后一页回到第一页（展台、自动放映用，和每页的自动翻页一起用）。省略表示不循环 */
   loop?: boolean;
 }
@@ -524,6 +542,8 @@ export interface CharacterStyle {
   letterSpacing: number;
   /** 文字颜色；null 表示不画 */
   color: Color | null;
+  /** 文字颜色链接的颜色样式（一部分字自己的颜色也能链接样式）。省略表示没有链接 */
+  colorStyle?: string;
   /** 上标、下标：字号缩小、基线抬高或降低，字的位置照常往后排 */
   script: TextScript;
 }
@@ -646,8 +666,15 @@ export interface GroupNode extends BaseNode {
    * 组件和实例都是编组，渲染、导出、选中、缩放这些按编组处理的地方不用另外认它们
    */
   component?: boolean;
+  /** 主组件是幻灯片的母版（见 editor 的 commands/master.ts）。省略表示普通组件 */
+  slideMaster?: boolean;
   /** 组件实例：主组件的 id。子节点是主组件内容的副本（带 source），主组件改了跟着同步 */
   instanceOf?: NodeId;
+  /**
+   * 按约束改大小的实例（最外层实例才有）：里面的东西按这个宽高摆，主组件里每个对象按自己的约束跟着变
+   * （按钮的底板拉宽、文字不变），主组件内容外框的左上角对齐。省略表示改大小时整体缩放。见 components.ts
+   */
+  instanceBox?: readonly [number, number];
 }
 
 /** 节点类型表。其他模块可以通过声明合并扩展它 */

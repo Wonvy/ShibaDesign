@@ -794,7 +794,11 @@
       "resetItem": "Reset this layer",
       "detach": "Detach instance",
       "copyHint": "This layer is part of the instance \"{{name}}\": you can change its colors, text and visibility, and your changes are kept; adding, removing and ordering follow the main component.",
-      "findInMain": "Find in main component"
+      "findInMain": "Find in main component",
+      "resizeMode": "On resize",
+      "resizeScale": "Scale everything",
+      "resizeConstraints": "Use constraints",
+      "resizeConstraintsHint": "When this instance is resized, its contents follow the constraints set in the main component (for example a button's background stretches while the label stays centered), and still update when the main component changes."
     },
     "style": {
       "colors": "Color styles",
@@ -826,7 +830,29 @@
       "addEffectHint": "Select an object with shadows or blur first",
       "noEffects": "No effect styles yet",
       "effectCount": "{{count}} effect(s)",
-      "redefineEffect": "Update style from the selection's effects"
+      "redefineEffect": "Update style from the selection's effects",
+      "gradients": "Gradient styles",
+      "addGradient": "New gradient style from the selection's gradient",
+      "addGradientHint": "Select an object with a gradient fill first",
+      "noGradients": "No gradient styles yet",
+      "gradientName": "Gradient {{n}}",
+      "gradientStyle": "Gradient style",
+      "newFromGradient": "New gradient style from this gradient",
+      "redefineGradient": "Update style from the selection's gradient",
+      "role": "Use as",
+      "roleNone": "No particular use",
+      "colorRole": {
+        "background": "Background",
+        "text": "Text",
+        "accent": "Accent",
+        "muted": "Muted"
+      },
+      "textRole": {
+        "title": "Title",
+        "subtitle": "Subtitle",
+        "body": "Body",
+        "caption": "Caption"
+      }
     },
     "template": {
       "title": "New",
@@ -888,7 +914,9 @@
         "dashboard": "Dashboard (desktop)",
         "dashboardHint": "1440 × 1024, sidebar, stats, bar chart",
         "landing": "Landing page (web)",
-        "landingHint": "1440 wide, hero, features, call to action"
+        "landingHint": "1440 wide, hero, features, call to action",
+        "photo": "Photo story",
+        "photoHint": "Full-bleed cover, image and text, three-photo row"
       },
       "styleName": {
         "background": "Background",
@@ -1037,9 +1065,30 @@
         "landingCtaBody": "Nothing to install. Open your browser and go.",
         "landingCtaButton": "Create an account",
         "landingCopyright": "© 2026 ShibaDesign",
-        "landingFooterLinks": "Privacy · Terms · Contact"
+        "landingFooterLinks": "Privacy · Terms · Contact",
+        "photoTitle": "A Year of Mountains and Lakes",
+        "photoSubtitle": "Telling a story with pictures",
+        "photoStoryTitle": "Dawn",
+        "photoStoryBody": "The first light touches the lake. Select a picture and replace it with your own photo in the properties panel.",
+        "photoGridTitle": "Three moments in a day",
+        "photoCaption1": "Dawn · mist",
+        "photoCaption2": "Noon · clear sky",
+        "photoCaption3": "Dusk · afterglow"
       },
-      "uiTitle": "Interface"
+      "uiTitle": "Interface",
+      "search": "Search templates",
+      "categoryLabel": "Category",
+      "category": {
+        "all": "All",
+        "slides": "Presentations",
+        "ui": "Interfaces",
+        "print": "Print",
+        "social": "Social media"
+      },
+      "noMatch": "No templates match",
+      "exportAll": "Export all",
+      "exportAllHint": "Bundle your templates into one ZIP to share; colleagues unzip it and use Import here",
+      "bundleName": "My templates.zip"
     },
     "layout": {
       "heading": "Choose a layout",
@@ -1096,14 +1145,15 @@
       "firstOnTopHint": "Earlier items overlap later ones (for overlapping avatar stacks)"
     },
     "layoutText": {
-      "title": "Title",
-      "subtitle": "Subtitle",
-      "body": "First point\nSecond point\nThird point",
-      "body2": "First point\nSecond point",
-      "caption": "Caption",
-      "quote": "Write something memorable here",
+      "title": "Click to add title",
+      "subtitle": "Click to add subtitle",
+      "body": "Click to add text",
+      "body2": "Click to add text",
+      "caption": "Click to add caption",
+      "quote": "Click to add a memorable quote",
       "number": "01",
-      "image": "Image"
+      "image": "Image",
+      "imageHint": "Double-click to add an image"
     },
     "clipboard": {
       "assetsMissing": "{{count}} image(s) were too large to copy along and won't show after pasting",
@@ -1647,7 +1697,19 @@
       "remove_effect_style": "Delete effect style",
       "detach_effect_style": "Detach effect style",
       "prototype_scroll": "Prototype scrolling",
-      "prototype_fixed": "Fix when scrolling"
+      "prototype_fixed": "Fix when scrolling",
+      "add_gradient_style": "New gradient style",
+      "apply_gradient_style": "Apply gradient style",
+      "gradient_style": "Gradient style",
+      "redefine_gradient_style": "Redefine gradient style",
+      "remove_gradient_style": "Delete gradient style",
+      "detach_gradient_style": "Detach gradient style",
+      "style_role": "Style use",
+      "move_style": "Reorder styles",
+      "instance_resize_mode": "Instance resize mode",
+      "make_master": "Make master",
+      "add_slide_from_master": "New slide from master",
+      "import_library": "Import library"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -1772,6 +1834,24 @@
       "strike": "Strikethrough (~~text~~)",
       "bullets": "Bulleted list (lines starting with -)",
       "numbers": "Numbered list (lines starting with 1.)"
+    },
+    "master": {
+      "heading": "Masters",
+      "board": "Masters",
+      "name": "Master {{n}}",
+      "make": "Make this slide a master",
+      "hint": "Slides made from a master follow it: edit the master on the \"Masters\" artboard and every slide using it changes; text you changed on a slide is kept."
+    },
+    "library": {
+      "title": "Libraries",
+      "import": "Import a library (pick a .shiba file)",
+      "update": "Update (pick this library's file again)",
+      "none": "No libraries imported yet",
+      "board": "Library: {{name}}",
+      "hint": "Pick a .shiba file to bring in its components and styles; after the library file changes, pick it again to update them here and everywhere they are used.",
+      "imported": "Imported library \"{{name}}\": {{components}} components, {{styles}} styles",
+      "updated": "Updated library \"{{name}}\": {{components}} components, {{styles}} styles",
+      "empty": "\"{{name}}\" has no components or styles"
     }
   }
 }

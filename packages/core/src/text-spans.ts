@@ -27,6 +27,7 @@ export const CHARACTER_STYLE_KEYS = [
   'strikethrough',
   'letterSpacing',
   'color',
+  'colorStyle',
   'script',
 ] as const satisfies readonly (keyof CharacterStyle)[];
 
@@ -57,6 +58,7 @@ export function baseCharacterStyle(node: Pick<TextNode, 'style' | 'fill'>): Char
     strikethrough: style.strikethrough ?? false,
     letterSpacing: style.letterSpacing,
     color: node.fill?.color ?? null,
+    ...(node.fill?.colorStyle !== undefined ? { colorStyle: node.fill.colorStyle } : {}),
     script: style.script ?? 'normal',
   };
 }

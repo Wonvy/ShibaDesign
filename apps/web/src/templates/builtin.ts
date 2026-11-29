@@ -17,6 +17,7 @@ import {
   type TextRole,
 } from '@shiba/core';
 import { colorOf, hex, textOf, theme, type, type TemplateDef, type Theme, type Translate } from './kit';
+import { PHOTOS, paintPhotos } from './photos';
 import { CARDS, DASHBOARD, LANDING, SETTINGS } from './screens';
 
 export type { TemplateDef } from './kit';
@@ -215,6 +216,7 @@ function design(
 const MINIMAL: TemplateDef = {
   id: 'minimal',
   slides: true,
+  category: 'slides',
   build(t) {
     const look = theme(
       t,
@@ -246,6 +248,7 @@ const MINIMAL: TemplateDef = {
 const DARK: TemplateDef = {
   id: 'dark',
   slides: true,
+  category: 'slides',
   build(t) {
     const look = theme(
       t,
@@ -268,9 +271,143 @@ const DARK: TemplateDef = {
   },
 };
 
+/** 图片放进一个矩形（铺满、居中裁切） */
+function photoRect(
+  store: DocStore,
+  parent: NodeId,
+  box: [number, number, number, number],
+  assetId: string,
+  cornerRadius = 0,
+): SceneNode {
+  return shape(store, parent, 'rect', box, { type: 'image', assetId, fit: 'cover' }, cornerRadius);
+}
+
+/**
+ * 图片故事：大图做底的封面、左图右文、三张图排一排。图片是程序画的风景（photos.ts），
+ * 选中图片在属性面板里换成自己的照片
+ */
+const PHOTO: TemplateDef = {
+  id: 'photo',
+  slides: true,
+  category: 'slides',
+  assets: paintPhotos,
+  build(t) {
+    const look = theme(
+      t,
+      { background: hex('#fbfaf8'), text: hex('#1f1d1a'), accent: hex('#d97706'), muted: hex('#78716c') },
+      {
+        title: type('Tinos', 'Noto Serif SC', 60, 700, 1.15),
+        subtitle: type('Inter', 'Noto Sans SC', 26, 400, 1.4),
+        body: type('Inter', 'Noto Sans SC', 24, 400, 1.6),
+        caption: type('Inter', 'Noto Sans SC', 16, 400, 1.4),
+      },
+    );
+    const s = (key: string): string => t(`template.sample.${key}`);
+    const store = DocStore.create();
+    const root = store.root.id;
+    const size: [number, number] = [1280, 720];
+    const background = colorOf(look, 'background');
+    const white = { type: 'solid' as const, color: hex('#ffffff') };
+    store.transact('template', (tx) => tx.update(root, { colorStyles: look.colors, textStyles: look.texts }));
+    const orders = keysBetween(null, null, 3);
+    const slide = (i: number, draw: (board: NodeId) => (() => SceneNode)[]): void => {
+      const board = createNode('artboard', {
+        parent: root,
+        index: store.indexOnTop(root),
+        seq: nextSeq(store, 'artboard'),
+        transform: translation(i * (size[0] + GAP), 0),
+        size,
+        fill: background,
+        deck: { order: orders[i]!, notes: '' },
+      });
+      store.transact('slide', (tx) => {
+        tx.create(board);
+        for (const make of draw(board.id)) tx.create(make());
+      });
+    };
+    // 封面：大图铺满，下面压一层渐变的暗色，白字
+    slide(0, (board) => [
+      () => photoRect(store, board, [0, 0, 1280, 720], PHOTOS[2]!.id),
+      () =>
+        shape(store, board, 'rect', [0, 360, 1280, 360], {
+          type: 'gradient',
+          kind: 'linear',
+          start: { x: 0.5, y: 0 },
+          end: { x: 0.5, y: 1 },
+          stops: [
+            { offset: 0, color: hex('#000000', 0) },
+            { offset: 1, color: hex('#000000', 0.6) },
+          ],
+        }),
+      () =>
+        textNode(store, board, look, { x: 80, y: 470, w: 1000, text: s('photoTitle'), role: 'title', color: white }),
+      () =>
+        textNode(store, board, look, {
+          x: 80,
+          y: 560,
+          w: 900,
+          text: s('photoSubtitle'),
+          role: 'subtitle',
+          color: white,
+        }),
+    ]);
+    // 左图右文
+    slide(1, (board) => [
+      () => photoRect(store, board, [0, 0, 600, 720], PHOTOS[0]!.id),
+      () =>
+        textNode(store, board, look, {
+          x: 680,
+          y: 140,
+          w: 520,
+          text: s('photoStoryTitle'),
+          role: 'title',
+          color: colorOf(look, 'text'),
+          fontSize: 48,
+        }),
+      () => shape(store, board, 'rect', [680, 290, 56, 5], colorOf(look, 'accent'), 2),
+      () =>
+        textNode(store, board, look, {
+          x: 680,
+          y: 330,
+          w: 520,
+          text: s('photoStoryBody'),
+          role: 'body',
+          color: colorOf(look, 'muted'),
+        }),
+    ]);
+    // 三张图排一排，下面各一行说明
+    slide(2, (board) => [
+      () =>
+        textNode(store, board, look, {
+          x: 80,
+          y: 70,
+          w: 1120,
+          text: s('photoGridTitle'),
+          role: 'title',
+          color: colorOf(look, 'text'),
+          fontSize: 44,
+        }),
+      ...PHOTOS.flatMap((photo, i): (() => SceneNode)[] => [
+        () => photoRect(store, board, [80 + i * 384, 200, 352, 300], photo.id, 12),
+        () =>
+          textNode(store, board, look, {
+            x: 80 + i * 384,
+            y: 520,
+            w: 352,
+            text: s(`photoCaption${i + 1}`),
+            role: 'caption',
+            color: colorOf(look, 'muted'),
+          }),
+      ]),
+    ]);
+    return store.toJSON();
+  },
+};
+
 const POSTER: TemplateDef = {
   id: 'poster',
   slides: false,
+  category: 'print',
   build(t) {
     const white = hex('#ffffff');
     const look = theme(
@@ -343,6 +480,7 @@ const POSTER: TemplateDef = {
 const SOCIAL: TemplateDef = {
   id: 'social',
   slides: false,
+  category: 'social',
   build(t) {
     const look = theme(
       t,
@@ -387,6 +525,7 @@ const SOCIAL: TemplateDef = {
 const LOGIN: TemplateDef = {
   id: 'login',
   slides: false,
+  category: 'ui',
   ui: true,
   build(t) {
     const look = theme(
@@ -535,6 +674,7 @@ const LOGIN: TemplateDef = {
 export const BUILTIN_TEMPLATES: readonly TemplateDef[] = [
   MINIMAL,
   DARK,
+  PHOTO,
   POSTER,
   SOCIAL,
   LOGIN,

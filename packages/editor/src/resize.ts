@@ -2,6 +2,7 @@ import {
   DEFAULT_CONSTRAINTS,
   applyToPoint,
   around,
+  componentContentBox,
   constrainAxis,
   descendants,
   hasLiveAppearance,
@@ -400,6 +401,20 @@ function scaleContent(
       else tx.update(id, { size: orig.size, sizing: orig.sizing });
       break;
     case 'group':
+      // 按约束改大小的组件实例：改它的框，里面的东西由组件的同步按约束摆（见 core 的 relayoutInstance）。
+      // 内容的左上角在自己坐标里不动（框的原点就是主组件内容的左上角），调用方按缩放算的平移要扣回去
+      if (orig.instanceOf !== undefined && orig.instanceBox && orig.source === undefined) {
+        const base = componentContentBox(store, orig.instanceOf);
+        const current = tx.get(id) ?? orig;
+        if (base) {
+          const [bw, bh] = orig.instanceBox;
+          tx.update(id, {
+            transform: multiply(current.transform, translation(base.x * (sx - 1), base.y * (sy - 1))),
+            instanceBox: [Math.max(1, bw * Math.abs(sx)), Math.max(1, bh * Math.abs(sy))],
+          });
+        }
+        break;
+      }
       // 组件实例整体缩放：写进自己的变换矩阵，描边、圆角、字号按比例变，里面的副本和主组件保持一样，照样同步
       if (orig.instanceOf !== undefined) {
         const current = tx.get(id) ?? orig;

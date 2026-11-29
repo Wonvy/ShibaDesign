@@ -54,8 +54,11 @@ export class Transaction {
 
   constructor(
     private readonly nodes: Map<NodeId, SceneNode>,
-    /** 每次写入后调用，让存储丢弃派生缓存，保证事务内读到的子节点列表是最新的 */
-    private readonly invalidate: () => void,
+    /**
+     * 每次写入时调用（before 是这个节点现在的样子，after 是要写成的样子），让存储丢弃或更新派生的缓存和索引，
+     * 保证事务内读到的子节点列表、实例索引是最新的
+     */
+    private readonly invalidate: (before: SceneNode | undefined, after: SceneNode | undefined) => void,
   ) {}
 
   get(id: NodeId): SceneNode | undefined {
@@ -102,7 +105,7 @@ export class Transaction {
     const existing = this.patches.get(id);
     if (existing) existing.after = after;
     else this.patches.set(id, { id, before, after });
-    this.invalidate();
+    this.invalidate(this.nodes.get(id), after);
   }
 }
 
@@ -117,6 +120,11 @@ export class DocStore {
   private redoStack: HistoryEntry[] = [];
   private listeners = new Set<Listener>();
   private childrenCache: Map<NodeId, SceneNode[]> | null = null;
+  /**
+   * 主组件 → 它的最外层实例（实例根节点的 id）。第一次用到时扫一遍，之后每次改动只按改了的节点增减，
+   * 同步组件时不用每次把所有节点扫一遍（节点很多时拖主组件里的东西，每一帧都要同步）
+   */
+  private instanceIndex: Map<NodeId, Set<NodeId>> | null = null;
   private sealed = true;
   private _version = 0;
   private normalizers: Normalizer[] = [...BUILTIN_NORMALIZERS];
@@ -149,6 +157,7 @@ export class DocStore {
     const patches: Patch[] = [];
     for (const node of this.nodes.values()) patches.push({ id: node.id, before: node, after: undefined });
     this.nodes = new Map(Object.values(data.nodes).map((n) => [n.id, n]));
+    this.instanceIndex = null;
     for (const node of this.nodes.values()) patches.push({ id: node.id, before: undefined, after: node });
     this.rootId = data.rootId;
     this.undoStack = [];
@@ -203,6 +212,27 @@ export class DocStore {
     return this.childrenCache.get(id) ?? EMPTY;
   }
 
+  /** 某个主组件的所有最外层实例的 id，加上嵌套在实例里、换成了它的实例（见 instanceIndex） */
+  instanceIds(componentId: NodeId): readonly NodeId[] {
+    if (!this.instanceIndex) {
+      this.instanceIndex = new Map();
+      for (const node of this.nodes.values()) this.indexInstance(node, true);
+    }
+    const set = this.instanceIndex.get(componentId);
+    return set ? [...set] : EMPTY_IDS;
+  }
+
+  private indexInstance(node: SceneNode | undefined, add: boolean): void {
+    if (!this.instanceIndex || node?.type !== 'group' || typeof node.instanceOf !== 'string') return;
+    // 嵌套在实例里的实例只有换过主组件的（instanceOf 是覆盖）才直接跟着它的主组件
+    if (node.source !== undefined && !node.overrides?.includes('instanceOf')) return;
+    let set = this.instanceIndex.get(node.instanceOf);
+    if (add) {
+      if (!set) this.instanceIndex.set(node.instanceOf, (set = new Set()));
+      set.add(node.id);
+    } else set?.delete(node.id);
+  }
+
   /** 在某个父节点的最上层追加时应使用的索引 */
   indexOnTop(parentId: NodeId): string {
     const siblings = this.children(parentId);
@@ -211,8 +241,10 @@ export class DocStore {
 
   /** 执行一次事务。fn 抛错时全部回滚 */
   transact<R>(label: string, fn: (tx: Transaction) => R, options: TransactOptions = {}): R {
-    const tx = new Transaction(this.nodes, () => {
+    const tx = new Transaction(this.nodes, (before, after) => {
       this.childrenCache = null;
+      this.indexInstance(before, false);
+      this.indexInstance(after, true);
     });
     let result: R;
     try {
@@ -369,8 +401,10 @@ export class DocStore {
   private apply(patches: Iterable<Patch>, side: 'before' | 'after'): void {
     for (const patch of patches) {
       const node = patch[side];
+      this.indexInstance(this.nodes.get(patch.id), false);
       if (node) this.nodes.set(patch.id, node);
       else this.nodes.delete(patch.id);
+      this.indexInstance(node, true);
     }
     this.childrenCache = null;
   }
@@ -383,6 +417,7 @@ export class DocStore {
 }
 
 const EMPTY: readonly SceneNode[] = Object.freeze([]);
+const EMPTY_IDS: readonly NodeId[] = Object.freeze([]);
 
 function compareIndex(a: SceneNode, b: SceneNode): number {
   if (a.index < b.index) return -1;

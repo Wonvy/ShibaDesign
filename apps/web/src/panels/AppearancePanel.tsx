@@ -36,7 +36,7 @@ import { useEditorState } from '../editor/context';
 import { pickImageFill } from '../files';
 import { ColorField, IconButton, NumberField } from '../ui/controls';
 import { GradientEditor } from './GradientEditor';
-import { ColorStyleField } from './StylePickers';
+import { ColorStyleField, GradientStyleRow } from './StylePickers';
 import type { PanelProps } from './registry';
 
 /** 有填充的节点。文本的颜色可以按字设置，放在文本面板里改，这里不管 */
@@ -313,6 +313,9 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
         </div>
       )}
 
+      {fill?.type === 'gradient' && fillable[0] && first.type !== 'text' && (
+        <GradientStyleRow editor={editor} linked={fill.gradientStyle} />
+      )}
       {fill?.type === 'gradient' && fillable[0] && (
         <div className="prop-row">
           <span className="prop-label" />

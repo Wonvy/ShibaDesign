@@ -1,7 +1,11 @@
 import {
+  COLOR_ROLES,
   DEFAULT_TRANSITION,
+  TEXT_ROLES,
   TRANSITION_EFFECTS,
   components,
+  findColorStyle,
+  findTextStyle,
   hasShapeStyle,
   isComponent,
   isInstance,
@@ -546,7 +550,7 @@ export function registerBuiltinMenus(): void {
           labelKey: `layout.${layout.id}`,
           run: () => {
             editor.setActiveArtboard(id);
-            editor.commands.run('artboard.add', { layout: layout.id, texts: layoutTexts() });
+            editor.commands.run('artboard.add', { layout: layout.id, texts: layoutTexts(), placeholders: true });
           },
         })),
       ),
@@ -726,16 +730,52 @@ export function registerBuiltinMenus(): void {
     ];
   });
 
+  /** 样式的用途（幻灯片版式按用途取样式）：一种用途只给一个样式 */
+  const roleMenu = (kind: 'color' | 'text', id: string): MenuItemDef =>
+    sub(`styleRole:${id}`, 'style.role', () => {
+      const current = (c: MenuContext): string | undefined =>
+        (kind === 'color' ? findColorStyle(c.editor.store, id) : findTextStyle(c.editor.store, id))?.role;
+      const roles: readonly string[] = kind === 'color' ? COLOR_ROLES : TEXT_ROLES;
+      return [
+        {
+          id: `role:${id}:none`,
+          labelKey: 'style.roleNone',
+          checked: (c) => current(c) === undefined,
+          run: (c) => c.editor.commands.run('style.role', { kind, id, role: null }),
+        },
+        'separator',
+        ...roles.map((role): MenuItemDef => ({
+          id: `role:${id}:${role}`,
+          labelKey: `style.${kind}Role.${role}`,
+          checked: (c) => current(c) === role,
+          run: (c) => c.editor.commands.run('style.role', { kind, id, role }),
+        })),
+      ];
+    });
+
   registerMenu('asset.colorStyle', (ctx) => {
     const id = ctx.subject ?? '';
     return [
       cmd('style.color.apply', { id, target: 'fill' }, { labelKey: 'menu.applyToFill' }),
       cmd('style.color.apply', { id, target: 'stroke' }, { labelKey: 'menu.applyToStroke' }),
       'separator',
+      roleMenu('color', id),
       renameAsset(id),
       cmd('select.byStyle', id, { labelKey: 'menu.selectUsers' }),
       'separator',
       cmd('style.color.remove', { id }, { labelKey: 'style.delete' }),
+    ];
+  });
+
+  registerMenu('asset.gradientStyle', (ctx) => {
+    const id = ctx.subject ?? '';
+    return [
+      cmd('style.gradient.apply', { id }, { labelKey: 'menu.applyEffectStyle' }),
+      cmd('style.gradient.redefine', { id }, { labelKey: 'style.redefineGradient' }),
+      'separator',
+      renameAsset(id),
+      'separator',
+      cmd('style.gradient.remove', { id }, { labelKey: 'style.delete' }),
     ];
   });
 
@@ -757,6 +797,7 @@ export function registerBuiltinMenus(): void {
       cmd('style.text.apply', { id }, { labelKey: 'menu.applyStyle' }),
       cmd('style.text.redefine', { id }, { labelKey: 'style.redefine' }),
       'separator',
+      roleMenu('text', id),
       renameAsset(id),
       cmd('select.byStyle', id, { labelKey: 'menu.selectUsers' }),
       'separator',

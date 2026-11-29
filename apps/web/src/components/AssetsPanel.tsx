@@ -5,6 +5,8 @@ import {
   colorStyles,
   components,
   effectStyles,
+  gradientCss,
+  gradientStyles,
   rgba,
   textStyles,
   toHex,
@@ -13,13 +15,15 @@ import {
   type GroupNode,
   type TextStyleDef,
 } from '@shiba/core';
-import { selectionColor, type Editor } from '@shiba/editor';
+import { libraryNames, selectionColor, type Editor } from '@shiba/editor';
+import { importLibraryFile } from '../files';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
 import { ColorSwatch } from '../ui/controls';
 import { onAssetRenameRequest } from '../ui/rename';
 import { displayName } from '../names';
 import { nextStyleName as nextName } from '../panels/StylePickers';
+import { StyleList } from './StyleList';
 
 /** 拖组件到画布上时 dataTransfer 里用的类型，CanvasHost 认这个 */
 export const COMPONENT_DRAG_TYPE = 'application/x-shiba-component';
@@ -136,6 +140,9 @@ export function AssetsPanel(): ReactNode {
   const colors = colorStyles(store);
   const texts = textStyles(store);
   const fx = effectStyles(store);
+  const gradients = gradientStyles(store);
+  const libraries = libraryNames(editor);
+  const hasGradient = selected.some((n) => n.type !== 'text' && 'fill' in n && n.fill?.type === 'gradient');
   const hasEffects = selected.some((n) => (n.effects?.length ?? 0) > 0);
   const hasSelection = selected.length > 0;
   const hasText = selected.some((n) => n.type === 'text');
@@ -157,6 +164,10 @@ export function AssetsPanel(): ReactNode {
 
   const addEffect = (): void => {
     editor.commands.run('style.effect.add', { name: nextName(fx, (n) => t('style.effectName', { n })) });
+  };
+
+  const addGradient = (): void => {
+    editor.commands.run('style.gradient.add', { name: nextName(gradients, (n) => t('style.gradientName', { n })) });
   };
 
   const addText = (): void => {
@@ -230,35 +241,43 @@ export function AssetsPanel(): ReactNode {
           </button>
         </h3>
         {colors.length === 0 && <p className="empty-note">{t('style.noColors')}</p>}
-        {colors.map((style) => (
-          <div
-            key={style.id}
-            className="layer-row asset-row"
-            onContextMenu={(event) => openPanelMenu(event, editor, 'asset.colorStyle', style.id)}
-          >
-            <StyleSwatch editor={editor} style={style} />
-            <EditableName
-              id={style.id}
-              value={style.name}
-              title={hasSelection ? t('style.applyHint') : t('style.renameHint')}
-              onClick={() => hasSelection && editor.commands.run('style.color.apply', { id: style.id, target: 'fill' })}
-              onRename={(name) => editor.commands.run('style.color.update', { id: style.id, name })}
-            />
-            <span className="asset-meta">
-              {toHex(style.color).slice(1).toUpperCase()}
-              {style.color.a < 1 && ` ${Math.round(style.color.a * 100)}%`}
-            </span>
-            <button
-              type="button"
-              className="layer-eye"
-              title={t('style.delete')}
-              aria-label={`${t('style.delete')}: ${style.name}`}
-              onClick={() => editor.commands.run('style.color.remove', { id: style.id })}
+        <StyleList
+          editor={editor}
+          kind="color"
+          items={colors}
+          row={(style, label, rename) => (
+            <div
+              key={style.id}
+              className="layer-row asset-row"
+              onContextMenu={(event) => openPanelMenu(event, editor, 'asset.colorStyle', style.id)}
             >
-              <Trash2 size={13} />
-            </button>
-          </div>
-        ))}
+              <StyleSwatch editor={editor} style={style} />
+              <EditableName
+                id={style.id}
+                value={label}
+                title={hasSelection ? t('style.applyHint') : t('style.renameHint')}
+                onClick={() =>
+                  hasSelection && editor.commands.run('style.color.apply', { id: style.id, target: 'fill' })
+                }
+                onRename={(name) => editor.commands.run('style.color.update', { id: style.id, name: rename(name) })}
+              />
+              <span className="asset-meta">
+                {style.role && <span className="style-role">{t(`style.colorRole.${style.role}`)}</span>}
+                {toHex(style.color).slice(1).toUpperCase()}
+                {style.color.a < 1 && ` ${Math.round(style.color.a * 100)}%`}
+              </span>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.delete')}
+                aria-label={`${t('style.delete')}: ${style.name}`}
+                onClick={() => editor.commands.run('style.color.remove', { id: style.id })}
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          )}
+        />
       </section>
 
       <section className="asset-section">
@@ -276,51 +295,119 @@ export function AssetsPanel(): ReactNode {
           </button>
         </h3>
         {texts.length === 0 && <p className="empty-note">{t('style.noTexts')}</p>}
-        {texts.map((style) => (
-          <div
-            key={style.id}
-            className="layer-row asset-row text-style-row"
-            onContextMenu={(event) => openPanelMenu(event, editor, 'asset.textStyle', style.id)}
+        <StyleList
+          editor={editor}
+          kind="text"
+          items={texts}
+          row={(style, label, rename) => (
+            <div
+              key={style.id}
+              className="layer-row asset-row text-style-row"
+              onContextMenu={(event) => openPanelMenu(event, editor, 'asset.textStyle', style.id)}
+            >
+              <span
+                className="text-style-sample"
+                aria-hidden="true"
+                style={{
+                  fontWeight: style.style.fontWeight,
+                  fontStyle: style.style.italic ? 'italic' : undefined,
+                }}
+              >
+                Aa
+              </span>
+              <EditableName
+                id={style.id}
+                value={label}
+                title={hasText ? t('style.applyHint') : t('style.renameHint')}
+                onClick={() => hasText && editor.commands.run('style.text.apply', { id: style.id })}
+                onRename={(name) => editor.commands.run('style.text.update', { id: style.id, name: rename(name) })}
+              />
+              <span className="asset-meta">
+                {style.role && <span className="style-role">{t(`style.textRole.${style.role}`)}</span>}
+                {textMeta(style.style)}
+              </span>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.redefine')}
+                aria-label={`${t('style.redefine')}: ${style.name}`}
+                disabled={!hasText}
+                onClick={() => editor.commands.run('style.text.redefine', { id: style.id })}
+              >
+                <RefreshCw size={13} />
+              </button>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.delete')}
+                aria-label={`${t('style.delete')}: ${style.name}`}
+                onClick={() => editor.commands.run('style.text.remove', { id: style.id })}
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          )}
+        />
+      </section>
+      <section className="asset-section">
+        <h3 className="asset-heading">
+          {t('style.gradients')}
+          <button
+            type="button"
+            className="icon-btn"
+            title={hasGradient ? t('style.addGradient') : t('style.addGradientHint')}
+            aria-label={t('style.addGradient')}
+            disabled={!hasGradient}
+            onClick={addGradient}
           >
-            <span
-              className="text-style-sample"
-              aria-hidden="true"
-              style={{
-                fontWeight: style.style.fontWeight,
-                fontStyle: style.style.italic ? 'italic' : undefined,
-              }}
+            <Plus size={14} />
+          </button>
+        </h3>
+        {gradients.length === 0 && <p className="empty-note">{t('style.noGradients')}</p>}
+        <StyleList
+          editor={editor}
+          kind="gradient"
+          items={gradients}
+          row={(style, label, rename) => (
+            <div
+              className="layer-row asset-row"
+              onContextMenu={(event) => openPanelMenu(event, editor, 'asset.gradientStyle', style.id)}
             >
-              Aa
-            </span>
-            <EditableName
-              id={style.id}
-              value={style.name}
-              title={hasText ? t('style.applyHint') : t('style.renameHint')}
-              onClick={() => hasText && editor.commands.run('style.text.apply', { id: style.id })}
-              onRename={(name) => editor.commands.run('style.text.update', { id: style.id, name })}
-            />
-            <span className="asset-meta">{textMeta(style.style)}</span>
-            <button
-              type="button"
-              className="layer-eye"
-              title={t('style.redefine')}
-              aria-label={`${t('style.redefine')}: ${style.name}`}
-              disabled={!hasText}
-              onClick={() => editor.commands.run('style.text.redefine', { id: style.id })}
-            >
-              <RefreshCw size={13} />
-            </button>
-            <button
-              type="button"
-              className="layer-eye"
-              title={t('style.delete')}
-              aria-label={`${t('style.delete')}: ${style.name}`}
-              onClick={() => editor.commands.run('style.text.remove', { id: style.id })}
-            >
-              <Trash2 size={13} />
-            </button>
-          </div>
-        ))}
+              <span
+                className="gradient-style-sample"
+                aria-hidden="true"
+                style={{ background: gradientCss(style.gradient, 18, 18) }}
+              />
+              <EditableName
+                id={style.id}
+                value={label}
+                title={hasSelection ? t('style.applyHint') : t('style.renameHint')}
+                onClick={() => hasSelection && editor.commands.run('style.gradient.apply', { id: style.id })}
+                onRename={(name) => editor.commands.run('style.gradient.update', { id: style.id, name: rename(name) })}
+              />
+              <span className="asset-meta">{t(`gradient.${style.gradient.kind}`)}</span>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.redefineGradient')}
+                aria-label={`${t('style.redefineGradient')}: ${style.name}`}
+                disabled={!hasGradient}
+                onClick={() => editor.commands.run('style.gradient.redefine', { id: style.id })}
+              >
+                <RefreshCw size={13} />
+              </button>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.delete')}
+                aria-label={`${t('style.delete')}: ${style.name}`}
+                onClick={() => editor.commands.run('style.gradient.remove', { id: style.id })}
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          )}
+        />
       </section>
       <section className="asset-section">
         <h3 className="asset-heading">
@@ -337,42 +424,83 @@ export function AssetsPanel(): ReactNode {
           </button>
         </h3>
         {fx.length === 0 && <p className="empty-note">{t('style.noEffects')}</p>}
-        {fx.map((style) => (
-          <div
-            key={style.id}
-            className="layer-row asset-row"
-            onContextMenu={(event) => openPanelMenu(event, editor, 'asset.effectStyle', style.id)}
+        <StyleList
+          editor={editor}
+          kind="effect"
+          items={fx}
+          row={(style, label, rename) => (
+            <div
+              key={style.id}
+              className="layer-row asset-row"
+              onContextMenu={(event) => openPanelMenu(event, editor, 'asset.effectStyle', style.id)}
+            >
+              <span
+                className="effect-style-sample"
+                aria-hidden="true"
+                style={{ boxShadow: effectsCss(style.effects) }}
+              />
+              <EditableName
+                id={style.id}
+                value={label}
+                title={hasSelection ? t('style.applyHint') : t('style.renameHint')}
+                onClick={() => hasSelection && editor.commands.run('style.effect.apply', { id: style.id })}
+                onRename={(name) => editor.commands.run('style.effect.update', { id: style.id, name: rename(name) })}
+              />
+              <span className="asset-meta">{t('style.effectCount', { count: style.effects.length })}</span>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.redefineEffect')}
+                aria-label={`${t('style.redefineEffect')}: ${style.name}`}
+                disabled={!hasSelection}
+                onClick={() => editor.commands.run('style.effect.redefine', { id: style.id })}
+              >
+                <RefreshCw size={13} />
+              </button>
+              <button
+                type="button"
+                className="layer-eye"
+                title={t('style.delete')}
+                aria-label={`${t('style.delete')}: ${style.name}`}
+                onClick={() => editor.commands.run('style.effect.remove', { id: style.id })}
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          )}
+        />
+      </section>
+      <section className="asset-section">
+        <h3 className="asset-heading">
+          {t('library.title')}
+          <button
+            type="button"
+            className="icon-btn"
+            title={t('library.import')}
+            aria-label={t('library.import')}
+            onClick={() => void importLibraryFile(editor)}
           >
-            <span className="effect-style-sample" aria-hidden="true" style={{ boxShadow: effectsCss(style.effects) }} />
-            <EditableName
-              id={style.id}
-              value={style.name}
-              title={hasSelection ? t('style.applyHint') : t('style.renameHint')}
-              onClick={() => hasSelection && editor.commands.run('style.effect.apply', { id: style.id })}
-              onRename={(name) => editor.commands.run('style.effect.update', { id: style.id, name })}
-            />
-            <span className="asset-meta">{t('style.effectCount', { count: style.effects.length })}</span>
+            <Plus size={14} />
+          </button>
+        </h3>
+        {libraries.length === 0 && <p className="empty-note">{t('library.none')}</p>}
+        {libraries.map((name) => (
+          <div key={name} className="layer-row asset-row">
+            <span className="layer-main">
+              <span className="layer-name">{name}</span>
+            </span>
             <button
               type="button"
               className="layer-eye"
-              title={t('style.redefineEffect')}
-              aria-label={`${t('style.redefineEffect')}: ${style.name}`}
-              disabled={!hasSelection}
-              onClick={() => editor.commands.run('style.effect.redefine', { id: style.id })}
+              title={t('library.update')}
+              aria-label={`${t('library.update')}: ${name}`}
+              onClick={() => void importLibraryFile(editor)}
             >
               <RefreshCw size={13} />
             </button>
-            <button
-              type="button"
-              className="layer-eye"
-              title={t('style.delete')}
-              aria-label={`${t('style.delete')}: ${style.name}`}
-              onClick={() => editor.commands.run('style.effect.remove', { id: style.id })}
-            >
-              <Trash2 size={13} />
-            </button>
           </div>
         ))}
+        <p className="panel-hint">{t('library.hint')}</p>
       </section>
       <section className="asset-section">
         <h3 className="asset-heading">{t('icons.title')}</h3>

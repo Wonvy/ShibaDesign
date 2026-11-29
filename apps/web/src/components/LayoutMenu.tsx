@@ -2,7 +2,9 @@ import { ChevronDown, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LAYOUT_SLOTS, slideLayouts, type LayoutTexts } from '@shiba/core';
+import { slideMasters } from '@shiba/editor';
 import { useEditor } from '../editor/context';
+import { displayName } from '../names';
 import { Menu } from '../ui/Menu';
 
 /** 每个版式的示意图：48 × 27 的框里几块条、块。没有示意图的版式（扩展的）画一个空框 */
@@ -72,7 +74,7 @@ export function LayoutMenu(): ReactNode {
         className="menu-trigger"
         title={t('slide.addBlank')}
         aria-label={t('slide.addBlank')}
-        onClick={() => editor.commands.run('artboard.add', { layout: 'blank', texts: texts() })}
+        onClick={() => editor.commands.run('artboard.add', { layout: 'blank', texts: texts(), placeholders: true })}
       >
         <Plus size={15} />
       </button>
@@ -95,7 +97,7 @@ export function LayoutMenu(): ReactNode {
                   role="menuitem"
                   onClick={() => {
                     close();
-                    editor.commands.run('artboard.add', { layout: layout.id, texts: texts() });
+                    editor.commands.run('artboard.add', { layout: layout.id, texts: texts(), placeholders: true });
                   }}
                 >
                   <LayoutSketch id={layout.id} />
@@ -103,6 +105,38 @@ export function LayoutMenu(): ReactNode {
                 </button>
               ))}
             </div>
+            {/* 母版：用母版新建的页上放母版的实例，改母版时各页跟着变 */}
+            <p className="menu-hint">{t('master.heading')}</p>
+            {slideMasters(editor).map((master) => (
+              <button
+                key={master.id}
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  editor.commands.run('slide.addFromMaster', { masterId: master.id });
+                }}
+              >
+                <span className="menu-text">{displayName(master, t)}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              className="menu-item"
+              role="menuitem"
+              disabled={!editor.commands.canRun('slide.makeMaster', { boardName: '', name: '' })}
+              onClick={() => {
+                close();
+                editor.commands.run('slide.makeMaster', {
+                  boardName: t('master.board'),
+                  name: t('master.name', { n: slideMasters(editor).length + 1 }),
+                });
+              }}
+            >
+              <span className="menu-text">{t('master.make')}</span>
+            </button>
+            <p className="menu-hint">{t('master.hint')}</p>
           </div>
         )}
       </Menu>

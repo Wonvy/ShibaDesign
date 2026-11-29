@@ -12,6 +12,7 @@ import {
   DOCUMENT_VERSION,
   EXTRA_BLEND_MODES,
   FRAME_SCROLLS,
+  MAX_PLACEHOLDER,
   MAX_SECTION_NAME,
   MAX_SLIDE_ADVANCE,
   TEXT_ALIGNS,
@@ -179,6 +180,7 @@ function isStyleList(value: unknown, check: (style: Record<string, unknown>) => 
         s.id.length <= 64 &&
         typeof s.name === 'string' &&
         s.name.length <= MAX_STYLE_NAME &&
+        (s.library === undefined || (typeof s.library === 'string' && s.library.length <= 200)) &&
         check(s),
     )
   );
@@ -215,6 +217,13 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if (node.exports !== undefined && !isExportList(node.exports)) fail('exports');
   if (node.interactions !== undefined && !isInteractionList(node.interactions)) fail('interactions');
   if (node.scrollFixed !== undefined && typeof node.scrollFixed !== 'boolean') fail('scrollFixed');
+  if (node.library !== undefined && (typeof node.library !== 'string' || node.library.length > 200)) fail('library');
+  if (
+    node.placeholder !== undefined &&
+    (typeof node.placeholder !== 'string' || node.placeholder.length > MAX_PLACEHOLDER)
+  ) {
+    fail('placeholder');
+  }
 
   if ('fill' in node && node.fill !== null && !isFill(node.fill)) fail('fill');
   if ('stroke' in node && node.stroke !== null) {
@@ -307,6 +316,17 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.component !== undefined && typeof node.component !== 'boolean') fail('component');
       if (node.instanceOf !== undefined && typeof node.instanceOf !== 'string') fail('instanceOf');
       if (node.component === true && node.instanceOf !== undefined) fail('component/instanceOf');
+      if (node.slideMaster !== undefined && typeof node.slideMaster !== 'boolean') fail('slideMaster');
+      if (
+        node.instanceBox !== undefined &&
+        !(
+          Array.isArray(node.instanceBox) &&
+          node.instanceBox.length === 2 &&
+          node.instanceBox.every((v: unknown) => isFiniteNumber(v) && (v as number) > 0 && (v as number) <= 1e6)
+        )
+      ) {
+        fail('instanceBox');
+      }
       break;
     case 'page':
       if (node.effectStyles !== undefined && !isStyleList(node.effectStyles, (s) => isEffectList(s.effects))) {
@@ -317,9 +337,21 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       }
       if (
         node.textStyles !== undefined &&
-        !isStyleList(node.textStyles, (s) => isTextStyle(s.style) && isRole(s.role))
+        !isStyleList(
+          node.textStyles,
+          (s) => isTextStyle(s.style) && isRole(s.role) && (s.paragraph === undefined || isStyleParagraph(s.paragraph)),
+        )
       ) {
         fail('textStyles');
+      }
+      if (
+        node.gradientStyles !== undefined &&
+        !isStyleList(
+          node.gradientStyles,
+          (s) => isFill(s.gradient) && (s.gradient as { type?: unknown }).type === 'gradient',
+        )
+      ) {
+        fail('gradientStyles');
       }
       if (node.guides !== undefined && !isGuideList(node.guides)) fail('guides');
       if (node.loop !== undefined && typeof node.loop !== 'boolean') fail('loop');
@@ -511,6 +543,18 @@ function isSpans(value: unknown, length: number): boolean {
     }
     if (style.script !== undefined && !(TEXT_SCRIPTS as readonly unknown[]).includes(style.script)) return false;
     if (style.color !== undefined && style.color !== null && !isColor(style.color)) return false;
+    if (style.colorStyle !== undefined && typeof style.colorStyle !== 'string') return false;
+  }
+  return true;
+}
+
+/** 文字样式里的段落参数：对齐、段前距、段后距（都可以省略） */
+function isStyleParagraph(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  if (value.align !== undefined && !(TEXT_ALIGNS as readonly unknown[]).includes(value.align)) return false;
+  for (const key of ['spaceBefore', 'spaceAfter']) {
+    const v = value[key];
+    if (v !== undefined && !(isFiniteNumber(v) && (v as number) >= 0 && (v as number) <= 10_000)) return false;
   }
   return true;
 }

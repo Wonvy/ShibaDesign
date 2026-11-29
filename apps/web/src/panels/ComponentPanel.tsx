@@ -105,6 +105,23 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
         </p>
         {changed > 0 && <p className="menu-hint">{t('component.overrides', { count: changed })}</p>}
         <SwapSelect editor={editor} instance={only} />
+        <div className="prop-row">
+          <span className="prop-label">{t('component.resizeMode')}</span>
+          <div className="prop-controls">
+            <select
+              className="select"
+              aria-label={t('component.resizeMode')}
+              value={only.instanceBox ? 'constraints' : 'scale'}
+              onChange={(e) =>
+                editor.commands.run('component.resizeMode', { mode: e.target.value as 'scale' | 'constraints' })
+              }
+            >
+              <option value="scale">{t('component.resizeScale')}</option>
+              <option value="constraints">{t('component.resizeConstraints')}</option>
+            </select>
+          </div>
+        </div>
+        {only.instanceBox && <p className="menu-hint">{t('component.resizeConstraintsHint')}</p>}
         <div className="action-row">
           <ActionButton disabled={!main} onClick={() => editor.commands.run('component.goToMain')}>
             <Crosshair size={13} />
@@ -131,6 +148,8 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
       <div className="component-info">
         <p className="menu-hint">{t('component.copyHint', { name: outer ? displayName(outer, t, store) : '' })}</p>
         {changed > 0 && <p className="menu-hint">{t('component.overrides', { count: changed })}</p>}
+        {/* 嵌套在实例里的实例也能换主组件 */}
+        {isInstance(only) && <SwapSelect editor={editor} instance={only} />}
         <div className="action-row">
           <ActionButton disabled={!source} onClick={() => source && editor.reveal(source.id)}>
             <Crosshair size={13} />

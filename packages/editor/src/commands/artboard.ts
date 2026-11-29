@@ -8,16 +8,20 @@ import {
   createNode,
   descendants,
   keyBetween,
+  multiply,
   nextSeq,
   rgba,
   slides,
   solid,
   textStyles,
+  transformRect,
   translation,
   type ArtboardNode,
   type Color,
   type LayoutTexts,
   type NodeId,
+  type Rect,
+  type SceneNode,
   type SlideAnimation,
   type SlideDeck,
   type Transaction,
@@ -41,6 +45,8 @@ export interface AddArtboardArgs {
   layout?: string;
   /** 版式里的占位文字，界面层按当前语言给 */
   texts?: LayoutTexts;
+  /** texts 当占位提示用（文本框是空的，见 core 的 LayoutContext.placeholders）；省略时是文本框里的字 */
+  placeholders?: boolean;
 }
 
 /** 背景的代表色：纯色就是它，渐变取第一个色标。版式按它决定文字用深色还是浅色 */
@@ -141,6 +147,7 @@ export const addArtboard: Command<AddArtboardArgs | undefined> = {
             colorStyles: colorStyles(store),
             textStyles: textStyles(store),
             background: backgroundColor(board.fill),
+            ...(args.placeholders ? { placeholders: true } : {}),
           },
           (type) => nextSeq(store, type),
         )
@@ -148,6 +155,8 @@ export const addArtboard: Command<AddArtboardArgs | undefined> = {
     store.transact('add artboard', (tx) => {
       tx.create(board);
       for (const node of content) tx.create(node);
+      // 版式按一行估算文字的高度：排版以后真的高度超出了（标题折成两行），把下面的东西往下推
+      pushDownOverlaps(editor, tx, content);
     });
     store.sealHistory();
     editor.select([]);
@@ -155,6 +164,40 @@ export const addArtboard: Command<AddArtboardArgs | undefined> = {
     if (editor.viewMode === 'canvas') editor.zoomToFit();
   },
 };
+
+/**
+ * 按真的排版结果挪开版式里压在一起的东西：每个文本框画出来的底边要是超过了它下面（左右有重叠的）对象的顶边，
+ * 把那个对象和它下面同一列的都往下推，中间留出原来估算时的间距（文本字号的一半）。
+ * 在建这些节点的同一个事务里做（排版用的是事务里最新的节点），是同一步撤销
+ */
+function pushDownOverlaps(editor: Editor, tx: Transaction, created: readonly SceneNode[]): void {
+  const box = (id: NodeId): Rect | null => {
+    const node = tx.get(id);
+    return node ? transformRect(node.transform, editor.geometry.localBounds(node)) : null;
+  };
+  const ids = created.map((n) => n.id);
+  // 从上往下看每个文本框
+  const order = [...ids].sort((a, b) => (box(a)?.y ?? 0) - (box(b)?.y ?? 0));
+  for (const id of order) {
+    const text = tx.get(id);
+    const own = box(id);
+    if (text?.type !== 'text' || !own) continue;
+    const gap = text.style.fontSize * 0.5;
+    const bottom = own.y + own.h;
+    const below = ids.filter((other) => {
+      const b = box(other);
+      return other !== id && b !== null && b.y > own.y && b.x < own.x + own.w && b.x + b.w > own.x;
+    });
+    if (below.length === 0) continue;
+    const top = Math.min(...below.map((other) => box(other)!.y));
+    const shift = bottom + gap - top;
+    if (shift <= 0.5) continue;
+    for (const other of below) {
+      const node = tx.get(other)!;
+      tx.update(other, { transform: multiply(translation(0, shift), node.transform) });
+    }
+  }
+}
 
 /**
  * 在调用方的事务里复制一个画板，返回新画板的 id。

@@ -1,8 +1,9 @@
-import { Download, FileUp, Trash2, X } from 'lucide-react';
+import { Archive, Download, FileUp, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEditor } from '../editor/context';
 import {
+  exportAllTemplates,
   importTemplateFiles,
   newBlankDocument,
   newFromBuiltin,
@@ -10,6 +11,7 @@ import {
   exportUserTemplate,
 } from '../files';
 import { BUILTIN_TEMPLATES, type TemplateDef } from '../templates/builtin';
+import { TEMPLATE_CATEGORIES, type TemplateCategory } from '../templates/kit';
 import {
   MAX_TEMPLATE_NAME,
   deleteTemplate,
@@ -35,7 +37,7 @@ function useBuiltinPreview(template: TemplateDef): string | null {
     let alive = true;
     let pending = previewCache.get(key);
     if (!pending) {
-      pending = documentThumbnail(editor.ck, template.build(t), [], PREVIEW_SIZE)
+      pending = documentThumbnail(editor.ck, template.build(t), template.assets?.() ?? [], PREVIEW_SIZE)
         .then((blob) => (blob ? URL.createObjectURL(blob) : null))
         .catch((error: unknown) => {
           console.error(error);
@@ -177,6 +179,27 @@ export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
   const { onClose } = props;
   const [mine, setMine] = useState<TemplateMeta[] | null>(null);
   const [failed, setFailed] = useState(false);
+  // 搜索（按名字和说明）和分类（演示稿、界面、印刷品、社交媒体）
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<TemplateCategory | 'all'>('all');
+  const needle = query.trim().toLowerCase();
+  const matches = (...texts: string[]): boolean => !needle || texts.some((text) => text.toLowerCase().includes(needle));
+  const builtins = BUILTIN_TEMPLATES.filter(
+    (template) =>
+      (category === 'all' || template.category === category) &&
+      matches(
+        t(`template.builtin.${template.id}`),
+        t(`template.builtin.${template.id}Hint`),
+        t(`template.category.${template.category}`),
+      ),
+  );
+  // 空白尺寸：没选分类时都显示（搜索时按名字找）；选了"界面"只显示界面的尺寸；别的分类不显示空白尺寸
+  const presets = BLANK_PRESETS.filter(
+    (preset) =>
+      (category === 'all' || (category === 'ui' && preset.group === 'ui')) &&
+      matches(t(`template.preset.${preset.id}`)),
+  );
+  const minePicked = (mine ?? []).filter((template) => matches(template.name));
   const panelRef = useRef<HTMLDivElement>(null);
   // 焦点放进对话框：Esc 才能关掉它，按键也不会传到画布的快捷键
   useEffect(() => panelRef.current?.focus(), []);
@@ -235,39 +258,83 @@ export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
           </button>
         </div>
 
-        <h3 className="gallery-heading">{t('template.blank')}</h3>
-        <div className="template-grid presets">
-          {BLANK_PRESETS.filter((p) => !p.group).map((preset) => (
-            <PresetCard key={preset.id} preset={preset} onPick={() => finish(newBlankDocument(editor, preset))} />
-          ))}
+        <div className="gallery-filter">
+          <label className="gallery-search">
+            <Search size={14} />
+            <input
+              type="search"
+              className="field-input"
+              placeholder={t('template.search')}
+              aria-label={t('template.search')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <div className="gallery-chips" role="group" aria-label={t('template.categoryLabel')}>
+            {(['all', ...TEMPLATE_CATEGORIES] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={`chip${category === value ? ' is-active' : ''}`}
+                aria-pressed={category === value}
+                onClick={() => setCategory(value)}
+              >
+                {t(`template.category.${value}`)}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <h3 className="gallery-heading">{t('template.uiTitle')}</h3>
+        {presets.some((p) => !p.group) && (
+          <>
+            <h3 className="gallery-heading">{t('template.blank')}</h3>
+            <div className="template-grid presets">
+              {presets
+                .filter((p) => !p.group)
+                .map((preset) => (
+                  <PresetCard key={preset.id} preset={preset} onPick={() => finish(newBlankDocument(editor, preset))} />
+                ))}
+            </div>
+          </>
+        )}
+
+        {(presets.some((p) => p.group === 'ui') || builtins.some((template) => template.ui)) && (
+          <h3 className="gallery-heading">{t('template.uiTitle')}</h3>
+        )}
         <div className="template-grid presets">
-          {BLANK_PRESETS.filter((p) => p.group === 'ui').map((preset) => (
-            <PresetCard key={preset.id} preset={preset} onPick={() => finish(newBlankDocument(editor, preset))} />
-          ))}
+          {presets
+            .filter((p) => p.group === 'ui')
+            .map((preset) => (
+              <PresetCard key={preset.id} preset={preset} onPick={() => finish(newBlankDocument(editor, preset))} />
+            ))}
         </div>
         <div className="template-grid ui-templates">
-          {BUILTIN_TEMPLATES.filter((template) => template.ui).map((template) => (
-            <BuiltinCard
-              key={template.id}
-              template={template}
-              onPick={() => finish(newFromBuiltin(editor, template))}
-            />
-          ))}
+          {builtins
+            .filter((template) => template.ui)
+            .map((template) => (
+              <BuiltinCard
+                key={template.id}
+                template={template}
+                onPick={() => finish(newFromBuiltin(editor, template))}
+              />
+            ))}
         </div>
 
-        <h3 className="gallery-heading">{t('template.builtinTitle')}</h3>
+        {builtins.some((template) => !template.ui) && <h3 className="gallery-heading">{t('template.builtinTitle')}</h3>}
         <div className="template-grid">
-          {BUILTIN_TEMPLATES.filter((template) => !template.ui).map((template) => (
-            <BuiltinCard
-              key={template.id}
-              template={template}
-              onPick={() => finish(newFromBuiltin(editor, template))}
-            />
-          ))}
+          {builtins
+            .filter((template) => !template.ui)
+            .map((template) => (
+              <BuiltinCard
+                key={template.id}
+                template={template}
+                onPick={() => finish(newFromBuiltin(editor, template))}
+              />
+            ))}
         </div>
+        {needle && builtins.length === 0 && presets.length === 0 && minePicked.length === 0 && (
+          <p className="empty-note">{t('template.noMatch')}</p>
+        )}
 
         <h3 className="gallery-heading">
           {t('template.mine')}
@@ -275,13 +342,24 @@ export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
             <FileUp size={13} />
             {t('template.import')}
           </button>
+          {mine && mine.length > 1 && (
+            <button
+              type="button"
+              className="text-btn action-btn"
+              title={t('template.exportAllHint')}
+              onClick={() => void exportAllTemplates(mine)}
+            >
+              <Archive size={13} />
+              {t('template.exportAll')}
+            </button>
+          )}
         </h3>
         {failed && <p className="empty-note">{t('template.unavailable')}</p>}
         {mine && mine.length === 0 && <p className="empty-note">{t('template.mineEmpty')}</p>}
         {mine && mine.length > 0 && (
           <>
             <div className="template-grid">
-              {mine.map((template) => (
+              {minePicked.map((template) => (
                 <UserCard
                   key={template.id}
                   template={template}

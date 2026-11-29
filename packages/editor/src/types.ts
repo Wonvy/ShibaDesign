@@ -153,6 +153,8 @@ export interface CanvasTheme {
   label: string;
   /** 控制柄的填充色 */
   handleFill: string;
+  /** 选中主组件、实例时选区框的颜色，以及画布上主组件的名字。省略时用紫色 */
+  component?: string;
   /** 智能参考线、测距的颜色。省略时用洋红色 */
   snap?: string;
   /** 辅助线的颜色。省略时用青色 */

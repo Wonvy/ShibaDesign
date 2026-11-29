@@ -4,8 +4,10 @@ import {
   DocStore,
   applyToPoint,
   colorStyles,
+  components,
   effectStyles,
   createNode,
+  descendants,
   isComponent,
   isInstance,
   rgba,
@@ -13,6 +15,7 @@ import {
   textStyles,
   translation,
   worldTransform,
+  type ArtboardNode,
   type GroupNode,
   type NodeId,
   type RectNode,
@@ -20,7 +23,19 @@ import {
   type TextNode,
 } from '@shiba/core';
 import { loadCanvasKit, type CanvasKit } from '@shiba/renderer';
-import { captureOriginals, createEditor, resizeLocal, type Editor } from '../src';
+import {
+  captureOriginals,
+  createEditor,
+  importLibrary,
+  libraryId,
+  libraryNames,
+  masterOfSlide,
+  resizeLocal,
+  slideMasters,
+  slidesUsingMaster,
+  type Editor,
+} from '../src';
+import { addInterFont } from './helpers';
 
 const require = createRequire(import.meta.url);
 let ck: CanvasKit;
@@ -168,6 +183,30 @@ describe('组件命令', () => {
     // 主组件里的东西不能再做组件
     editor.select([store.children(main.id)[0]!.id]);
     expect(editor.commands.canRun('component.create')).toBe(false);
+  });
+
+  it('按约束改大小的实例拖大：改的是框，左上角不动，底板（左右拉伸）变宽、描边不变粗', () => {
+    const { editor, store, board } = setup();
+    const { main, instance } = makeComponent(editor, store, board);
+    const mainRect = store.children(main.id)[0]!;
+    store.transact('constraints', (tx) => tx.update(mainRect.id, { constraints: { h: 'leftRight', v: 'top' } }));
+    editor.select([instance.id]);
+    editor.commands.run('component.resizeMode', { mode: 'constraints' });
+    const box = editor.geometry.localBounds(store.get(instance.id)!);
+    const left = applyToPoint(worldTransform(store, instance.id), box.x, box.y);
+    const originals = captureOriginals(store, [instance.id]);
+    store.transact('resize', (tx) => resizeLocal(tx, store, originals, instance.id, box, { ...box, w: box.w * 2 }));
+    store.sealHistory();
+    const root = store.get(instance.id) as GroupNode;
+    expect(root.instanceBox?.[0]).toBeCloseTo(box.w * 2);
+    expect(root.transform[0]).toBeCloseTo(1);
+    const copy = store.children(instance.id)[0] as RectNode;
+    expect(copy.size[0]).toBeCloseTo(box.w * 2);
+    expect(copy.stroke?.width).toBe(2);
+    const after = editor.geometry.localBounds(root);
+    expect(applyToPoint(worldTransform(store, instance.id), after.x, after.y)).toEqual(left);
+    store.undo();
+    expect((store.get(instance.id) as GroupNode).instanceBox?.[0]).toBeCloseTo(box.w);
   });
 
   it('实例拖大一倍：写进变换矩阵，主组件改了照样同步，一步撤销', () => {
@@ -351,6 +390,48 @@ describe('按版式新建幻灯片', () => {
     expect(kids.every((k) => !store.has(k.id))).toBe(true);
   });
 
+  it('新建幻灯片时文字是占位提示：文本框是空的，提示记在 placeholder；图片占位框带提示；标题折行时下面的往下推', async () => {
+    const { editor, store, board } = setup();
+    // 要真的排字：装上 Inter，先在这一页上放一段同样的字把字体加载好
+    addInterFont(editor);
+    const long = 'A very long slide title that cannot fit on a single line and has to wrap onto several lines';
+    store.transact('probe', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: board,
+          index: 'z0',
+          seq: 99,
+          text: long,
+          style: { ...editor.defaultTextStyle, fontWeight: 700 },
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(0, 0, 0)),
+        }),
+      ),
+    );
+    await editor.fontsReady(board);
+    editor.setActiveArtboard(board);
+    editor.commands.run('artboard.add', {
+      layout: 'imageText',
+      texts: { title: '单击添加标题', body: '单击添加正文', image: '图片', imageHint: '双击添加图片' },
+      placeholders: true,
+    });
+    const kids = store.children(editor.activeArtboard!.id);
+    const [image, title, body] = kids as [SceneNode, TextNode, TextNode];
+    expect(image.placeholder).toBe('双击添加图片');
+    expect(title.text).toBe('');
+    expect(title.placeholder).toBe('单击添加标题');
+    expect(body.text).toBe('');
+    expect(body.paragraphs).toEqual([{ list: 'bullet' }]);
+    // 不当占位时是真的字（模板的示例内容），标题很长折成好几行：正文被推到标题下面
+    editor.commands.run('artboard.add', { layout: 'titleContent', texts: { title: long, body: '一\n二' } });
+    const [t, b] = store.children(editor.activeArtboard!.id) as [TextNode, TextNode];
+    const tBox = editor.geometry.worldBounds(t);
+    const bBox = editor.geometry.worldBounds(b);
+    expect(tBox.h).toBeGreaterThan(t.style.fontSize * t.style.lineHeight * 1.5);
+    expect(bBox.y).toBeGreaterThanOrEqual(tBox.y + tBox.h);
+  });
+
   it('文档里有"背景"颜色样式时，新幻灯片的背景链接它', () => {
     const { editor, store } = setup();
     editor.commands.run('style.color.add', { id: 'bg', name: '背景', color: rgba(0.9, 0.95, 1) });
@@ -426,5 +507,166 @@ describe('换主组件', () => {
     expect(editor.commands.canRun('component.swap', other.id)).toBe(false);
     expect(editor.commands.canRun('component.swap', main.id)).toBe(false);
     expect(board).toBeTruthy();
+  });
+});
+
+describe('母版', () => {
+  it('把这一页做成母版：页上的东西搬进母版画板上的主组件，这一页换成按约束的实例，看起来不变；用母版新建一页；改母版各页跟着变；页上改字是覆盖', () => {
+    const { editor, store, board } = setup();
+    const title = store.transact('title', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: board,
+          index: 'a5',
+          seq: 50,
+          transform: translation(100, 80),
+          text: '标题',
+          style: editor.defaultTextStyle,
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(0, 0, 0)),
+        }),
+      ),
+    );
+    const before = editor.geometry.worldBounds(store.get(title.id)!);
+    store.transact('anim', (tx) => {
+      const slide = store.get(board) as ArtboardNode;
+      tx.update(board, {
+        deck: {
+          ...slide.deck!,
+          animations: [
+            { id: 'a', target: title.id, effect: 'entrance.fade', start: 'onClick', duration: 500, delay: 0 },
+          ],
+        },
+      });
+    });
+    editor.setActiveArtboard(board);
+    editor.commands.run('slide.makeMaster', { boardName: '母版', name: '母版 1' });
+    const [master] = slideMasters(editor);
+    expect(master).toBeDefined();
+    const masterBoard = store.get(master!.parent!) as ArtboardNode;
+    expect(masterBoard.deck).toBeNull();
+    // 这一页只剩一个实例，框是页的大小；标题的副本在原来的位置
+    const kids = store.children(board);
+    expect(kids).toHaveLength(1);
+    const instance = kids[0] as GroupNode;
+    expect(instance.instanceOf).toBe(master!.id);
+    expect(instance.instanceBox).toEqual([1280, 720]);
+    const copy = descendants(store, instance.id).find((n) => n.source === title.id)!;
+    const after = editor.geometry.worldBounds(copy);
+    expect(after.x).toBeCloseTo(before.x, 6);
+    expect(after.y).toBeCloseTo(before.y, 6);
+    // 动画改成作用在副本上
+    expect((store.get(board) as ArtboardNode).deck!.animations![0]!.target).toBe(copy.id);
+    expect(masterOfSlide(editor, board)?.id).toBe(master!.id);
+    // 一步撤销
+    store.undo();
+    expect(store.children(board).map((n) => n.id)).toContain(title.id);
+    store.redo();
+
+    // 用母版新建一页；改母版里的标题颜色，两页都跟着变；在页上改字是覆盖，留着自己的
+    editor.commands.run('slide.addFromMaster', { masterId: master!.id });
+    const second = editor.activeArtboard!;
+    expect(slidesUsingMaster(editor, master!.id).map((s) => s.id)).toEqual([board, second.id]);
+    const copyIn = (slideId: string) => descendants(store, slideId).find((n) => n.source === title.id) as TextNode;
+    store.transact('edit page', (tx) => tx.update(copyIn(second.id).id, { text: '第二页的标题' }));
+    store.transact('master color', (tx) => tx.update(title.id, { fill: solid(rgba(1, 0, 0)) }));
+    expect(copyIn(board).fill?.color).toEqual(rgba(1, 0, 0));
+    expect(copyIn(second.id).fill?.color).toEqual(rgba(1, 0, 0));
+    expect(copyIn(second.id).text).toBe('第二页的标题');
+    expect(copyIn(board).text).toBe('标题');
+  });
+});
+
+describe('组件库', () => {
+  /** 库：一个按钮组件（底板链接颜色样式"主色"，一段文字） */
+  function library(color: [number, number, number], label: string) {
+    const lib = DocStore.create();
+    const root = lib.root.id;
+    lib.transact('lib', (tx) => {
+      tx.update(root, { colorStyles: [{ id: 'brand', name: '主色', color: rgba(...color) }] });
+      tx.create(createNode('group', { id: 'btn', parent: root, index: 'a0', seq: 1, name: '按钮', component: true }));
+      tx.create(
+        createNode('rect', {
+          id: 'btn.bg',
+          parent: 'btn',
+          index: 'a0',
+          seq: 1,
+          size: [120, 40],
+          cornerRadius: 8,
+          fill: { type: 'solid', color: rgba(...color), colorStyle: 'brand' },
+          stroke: null,
+        }),
+      );
+      tx.create(
+        createNode('text', {
+          id: 'btn.t',
+          parent: 'btn',
+          index: 'a1',
+          seq: 2,
+          transform: translation(20, 10),
+          text: label,
+          style: {
+            fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+            fontSize: 16,
+            fontWeight: 400,
+            lineHeight: 1.4,
+            letterSpacing: 0,
+          },
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(1, 1, 1)),
+        }),
+      );
+    });
+    return lib.toJSON();
+  }
+
+  it('导入：主组件放在组件库画板上、样式带过来、引用换成新的 id；再导入同一个库是更新：实例跟着变、覆盖留着、不重复', () => {
+    const { editor, store, board } = setup();
+    const first = importLibrary(editor, {
+      name: '设计规范',
+      boardName: '组件库',
+      document: library([0, 0, 1], '确定'),
+      assets: [],
+    });
+    expect(first).toEqual({ components: 1, styles: 1, updated: false });
+    const mainId = libraryId('设计规范', 'btn');
+    const main = store.get(mainId) as GroupNode;
+    expect(main.component).toBe(true);
+    expect(main.library).toBe('设计规范');
+    expect((store.get(main.parent!) as ArtboardNode).library).toBe('设计规范');
+    const style = colorStyles(store).find((s) => s.library === '设计规范')!;
+    expect(style.id).toBe(libraryId('设计规范', 'brand'));
+    const bg = store.get(libraryId('设计规范', 'btn.bg')) as RectNode;
+    expect(bg.fill).toEqual({ type: 'solid', color: rgba(0, 0, 1), colorStyle: style.id });
+    expect(libraryNames(editor)).toEqual(['设计规范']);
+
+    // 放一个实例，在实例上改字（覆盖）
+    editor.select([]);
+    editor.commands.run('component.place', { componentId: mainId, at: { x: 300, y: 300 } });
+    const instance = editor.selection[0]!;
+    store.transact('move into board', (tx) => tx.update(instance, { parent: board }));
+    const label = () => store.children(instance).find((n) => n.type === 'text') as TextNode;
+    store.transact('override', (tx) => tx.update(label().id, { text: '提交' }));
+
+    // 库更新了：主色换成红色，文字改了
+    const second = importLibrary(editor, {
+      name: '设计规范',
+      boardName: '组件库',
+      document: library([1, 0, 0], '好的'),
+      assets: [],
+    });
+    expect(second.updated).toBe(true);
+    expect(components(store).filter((c) => c.library === '设计规范')).toHaveLength(1);
+    expect(colorStyles(store).filter((s) => s.library === '设计规范')).toHaveLength(1);
+    expect(colorStyles(store).find((s) => s.id === style.id)!.color).toEqual(rgba(1, 0, 0));
+    const copyBg = store.children(instance).find((n) => n.type === 'rect') as RectNode;
+    expect(copyBg.fill?.type === 'solid' && copyBg.fill.color).toEqual(rgba(1, 0, 0));
+    // 实例上改过的字留着
+    expect(label().text).toBe('提交');
+    // 一步撤销回到更新前
+    store.undo();
+    expect(colorStyles(store).find((s) => s.id === style.id)!.color).toEqual(rgba(0, 0, 1));
   });
 });

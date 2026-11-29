@@ -262,6 +262,7 @@ const shadow = (y: number, blur: number, alpha: number): Effect => ({
 export const SETTINGS: TemplateDef = {
   id: 'settings',
   slides: false,
+  category: 'ui',
   ui: true,
   build(t) {
     const s = (key: string): string => t(`template.sample.${key}`);
@@ -385,6 +386,7 @@ export const SETTINGS: TemplateDef = {
 export const CARDS: TemplateDef = {
   id: 'cards',
   slides: false,
+  category: 'ui',
   ui: true,
   build(t) {
     const s = (key: string): string => t(`template.sample.${key}`);
@@ -486,6 +488,7 @@ export const CARDS: TemplateDef = {
 export const DASHBOARD: TemplateDef = {
   id: 'dashboard',
   slides: false,
+  category: 'ui',
   ui: true,
   build(t) {
     const s = (key: string): string => t(`template.sample.${key}`);
@@ -649,6 +652,7 @@ export const DASHBOARD: TemplateDef = {
 export const LANDING: TemplateDef = {
   id: 'landing',
   slides: false,
+  category: 'ui',
   ui: true,
   build(t) {
     const s = (key: string): string => t(`template.sample.${key}`);

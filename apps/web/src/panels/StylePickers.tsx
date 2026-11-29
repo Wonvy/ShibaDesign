@@ -1,7 +1,17 @@
 import { Palette, Plus, Unlink } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { colorStyles, findColorStyle, textStyles, toCssColor, type Color, type TextNode } from '@shiba/core';
+import {
+  colorStyles,
+  findColorStyle,
+  gradientStyles,
+  newStyleId,
+  textStyles,
+  toCssColor,
+  type Color,
+  type ColorStyleDef,
+  type TextNode,
+} from '@shiba/core';
 import type { ColorTarget, Editor } from '@shiba/editor';
 import { ColorField, IconButton } from '../ui/controls';
 import { Menu, MenuItem } from '../ui/Menu';
@@ -13,7 +23,13 @@ export function nextStyleName(existing: readonly { name: string }[], make: (n: n
 }
 
 /** 选颜色样式的下拉菜单：套用某个样式，或者用当前的颜色新建一个并链接上 */
-function ColorStyleMenu(props: { editor: Editor; target: ColorTarget; linked?: string; color: Color }): ReactNode {
+function ColorStyleMenu(props: {
+  editor: Editor;
+  target: ColorTarget;
+  linked?: string;
+  color: Color;
+  apply?: (style: ColorStyleDef) => void;
+}): ReactNode {
   const { t } = useTranslation();
   const { editor, target } = props;
   const styles = colorStyles(editor.store);
@@ -28,7 +44,8 @@ function ColorStyleMenu(props: { editor: Editor; target: ColorTarget; linked?: s
               checked={props.linked === style.id}
               onClick={() => {
                 close();
-                editor.commands.run('style.color.apply', { id: style.id, target });
+                if (props.apply) props.apply(style);
+                else editor.commands.run('style.color.apply', { id: style.id, target });
               }}
             >
               <span className="menu-swatch" style={{ background: toCssColor(style.color) }} />
@@ -42,11 +59,13 @@ function ColorStyleMenu(props: { editor: Editor; target: ColorTarget; linked?: s
             role="menuitem"
             onClick={() => {
               close();
-              editor.commands.run('style.color.add', {
-                name: nextStyleName(styles, (n) => t('style.colorName', { n })),
-                color: props.color,
-                link: target,
-              });
+              const name = nextStyleName(styles, (n) => t('style.colorName', { n }));
+              if (props.apply) {
+                // 自己处理套用的（一部分字的颜色）：先建样式，再套上
+                const id = newStyleId();
+                editor.commands.run('style.color.add', { id, name, color: props.color });
+                props.apply({ id, name, color: props.color });
+              } else editor.commands.run('style.color.add', { name, color: props.color, link: target });
             }}
           >
             <span className="menu-check">
@@ -75,6 +94,9 @@ export function ColorStyleField(props: {
   alpha?: boolean;
   onChange: (color: Color) => void;
   onCommit: () => void;
+  /** 自己处理套用、断开（一部分字的颜色链接样式时）；不给时按 target 套在选中对象的填充、描边上 */
+  apply?: (style: ColorStyleDef) => void;
+  detach?: () => void;
 }): ReactNode {
   const { t } = useTranslation();
   const { editor, target } = props;
@@ -86,8 +108,11 @@ export function ColorStyleField(props: {
           <span className="menu-swatch" style={{ background: toCssColor(style.color) }} />
           <span className="style-chip-name">{style.name}</span>
         </span>
-        <ColorStyleMenu editor={editor} target={target} linked={style.id} color={style.color} />
-        <IconButton title={t('style.detach')} onClick={() => editor.commands.run('style.color.detach', { target })}>
+        <ColorStyleMenu editor={editor} target={target} linked={style.id} color={style.color} apply={props.apply} />
+        <IconButton
+          title={t('style.detach')}
+          onClick={() => (props.detach ? props.detach() : editor.commands.run('style.color.detach', { target }))}
+        >
           <Unlink size={14} />
         </IconButton>
       </>
@@ -102,7 +127,7 @@ export function ColorStyleField(props: {
         onChange={props.onChange}
         onCommit={props.onCommit}
       />
-      <ColorStyleMenu editor={editor} target={target} color={props.value} />
+      <ColorStyleMenu editor={editor} target={target} color={props.value} apply={props.apply} />
     </>
   );
 }
@@ -138,6 +163,46 @@ export function TextStyleRow({ editor, node }: { editor: Editor; node: TextNode 
             editor.commands.run('style.text.add', {
               name: nextStyleName(styles, (n) => t('style.textName', { n })),
               link: true,
+            })
+          }
+        >
+          <Plus size={14} />
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
+/** 渐变填充上面的渐变样式：选一个套用（选"无"断开），或者用现在的渐变新建一个 */
+export function GradientStyleRow({ editor, linked }: { editor: Editor; linked?: string }): ReactNode {
+  const { t } = useTranslation();
+  const styles = gradientStyles(editor.store);
+  const value = styles.some((s) => s.id === linked) ? linked! : '';
+  return (
+    <div className="prop-row">
+      <span className="prop-label">{t('style.gradientStyle')}</span>
+      <div className="prop-controls">
+        <select
+          className="select"
+          aria-label={t('style.gradientStyle')}
+          value={value}
+          onChange={(e) => {
+            if (e.target.value) editor.commands.run('style.gradient.apply', { id: e.target.value });
+            else editor.commands.run('style.gradient.detach');
+          }}
+        >
+          <option value="">{t('style.none')}</option>
+          {styles.map((style) => (
+            <option key={style.id} value={style.id}>
+              {style.name}
+            </option>
+          ))}
+        </select>
+        <IconButton
+          title={t('style.newFromGradient')}
+          onClick={() =>
+            editor.commands.run('style.gradient.add', {
+              name: nextStyleName(styles, (n) => t('style.gradientName', { n })),
             })
           }
         >

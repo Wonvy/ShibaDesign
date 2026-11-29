@@ -265,3 +265,84 @@ describe('样式的校验', () => {
     expect(() => validateDocument(badText)).toThrow();
   });
 });
+
+describe('渐变样式、一部分字的颜色样式、文字样式的段落参数', () => {
+  const sunset = (end: number) => ({
+    type: 'gradient' as const,
+    kind: 'linear' as const,
+    start: { x: 0, y: 0.5 },
+    end: { x: end, y: 0.5 },
+    stops: [
+      { offset: 0, color: RED },
+      { offset: 1, color: BLUE },
+    ],
+  });
+
+  it('渐变样式：改样式时链接的填充跟着变；手动改了断开；删掉样式断开、渐变留着；文件校验', () => {
+    const { store } = setup();
+    store.transact('gradient style', (tx) => {
+      tx.update(store.root.id, { gradientStyles: [{ id: 'g', name: '日落', gradient: sunset(1) }] });
+      tx.update('r', { fill: { ...sunset(1), gradientStyle: 'g' } });
+    });
+    store.transact('edit', (tx) =>
+      tx.update(store.root.id, { gradientStyles: [{ id: 'g', name: '日落', gradient: sunset(0.5) }] }),
+    );
+    const fill = () => (store.get('r') as RectNode).fill;
+    expect(fill()).toEqual({ ...sunset(0.5), gradientStyle: 'g' });
+    store.transact('manual', (tx) => tx.update('r', { fill: { ...sunset(0.8), gradientStyle: 'g' } }));
+    expect(fill()).toEqual(sunset(0.8));
+    store.transact('relink', (tx) => tx.update('r', { fill: { ...sunset(0.5), gradientStyle: 'g' } }));
+    store.transact('remove', (tx) => tx.update(store.root.id, { gradientStyles: undefined }));
+    expect(fill()).toEqual(sunset(0.5));
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+    const data = store.toJSON() as unknown as { nodes: Record<string, Record<string, unknown>>; rootId: string };
+    data.nodes[data.rootId]!.gradientStyles = [{ id: 'x', name: 'y', gradient: { type: 'solid', color: RED } }];
+    expect(() => validateDocument(data)).toThrow();
+  });
+
+  it('一部分字的颜色链接颜色样式：样式改了跟着变，手动改了颜色断开', () => {
+    const { store } = setup();
+    store.transact('span', (tx) =>
+      tx.update('t', { spans: [{ start: 0, end: 2, style: { color: RED, colorStyle: 'brand' } }] }),
+    );
+    const span = () => (store.get('t') as TextNode).spans?.[0];
+    store.transact('brand', (tx) =>
+      tx.update(store.root.id, { colorStyles: [{ id: 'brand', name: '品牌色', color: rgba(0, 1, 0) }] }),
+    );
+    expect(span()?.style).toEqual({ color: rgba(0, 1, 0), colorStyle: 'brand' });
+    store.transact('manual', (tx) =>
+      tx.update('t', { spans: [{ start: 0, end: 2, style: { color: RED, colorStyle: 'brand' } }] }),
+    );
+    expect(span()?.style).toEqual({ color: RED });
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+
+  it('文字样式的段落参数：套用时改对齐和每段的段距；样式改了跟着变；只改段落不断开', () => {
+    const { store } = setup();
+    const heading: TextStyleDef = {
+      id: 'h',
+      name: '标题',
+      style: BODY,
+      paragraph: { align: 'center', spaceAfter: 12 },
+    };
+    store.transact('two paragraphs', (tx) => tx.update('t', { text: '第一段\n第二段' }));
+    store.transact('style', (tx) => tx.update(store.root.id, { textStyles: [heading] }));
+    store.transact('apply', (tx) => tx.update('t', applyTextStyle(store.get('t') as TextNode, heading)));
+    const text = () => store.get('t') as TextNode;
+    expect(text().align).toBe('center');
+    expect(text().paragraphs?.map((p) => p?.spaceAfter)).toEqual([12, 12]);
+    store.transact('edit style', (tx) =>
+      tx.update(store.root.id, { textStyles: [{ ...heading, paragraph: { align: 'right', spaceAfter: 4 } }] }),
+    );
+    expect(text().align).toBe('right');
+    expect(text().paragraphs?.map((p) => p?.spaceAfter)).toEqual([4, 4]);
+    expect(text().textStyle).toBe('h');
+    // 只改对齐：链接还在
+    store.transact('align', (tx) => tx.update('t', { align: 'left' }));
+    expect(text().textStyle).toBe('h');
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+    const data = store.toJSON() as unknown as { nodes: Record<string, Record<string, unknown>>; rootId: string };
+    data.nodes[data.rootId]!.textStyles = [{ ...heading, paragraph: { align: 'diagonal' } }];
+    expect(() => validateDocument(data)).toThrow();
+  });
+});

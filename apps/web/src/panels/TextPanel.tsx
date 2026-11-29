@@ -321,10 +321,13 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
               label={t('text.color')}
               value={style.color ?? rgba(0, 0, 0)}
               alpha
-              // 颜色样式管的是整段的颜色：在改一部分字时显示这几个字自己的颜色
-              linked={target ? undefined : first.fill?.colorStyle}
+              // 整个文本：链接的是整段的颜色；改一部分字时：这几个字自己的颜色也能链接样式
+              linked={target ? (mixed.has('colorStyle') ? undefined : style.colorStyle) : first.fill?.colorStyle}
               onChange={(color) => setChars({ color }, { mergeKey: 'text-color' })}
               onCommit={sealHistory}
+              apply={target ? (def) => setChars({ color: def.color, colorStyle: def.id }) : undefined}
+              // 空的 id 对不上任何样式，整理器顺手把链接去掉（区间的样式里 undefined 表示"不改这一项"）
+              detach={target ? () => setChars({ colorStyle: '' }) : undefined}
             />
             {mixed.has('color') && <span className="field-note">{t('text.mixed')}</span>}
           </div>
