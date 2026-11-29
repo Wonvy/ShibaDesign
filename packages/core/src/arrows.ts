@@ -9,6 +9,8 @@ import { arrowMetrics, type ArrowHead } from './stroke';
 
 export interface ArrowPlacement {
   head: ArrowHead;
+  /** 大小的倍数（Stroke.arrowScale） */
+  scale: number;
   /** 箭头的尖（路径的端点） */
   tip: Point;
   /** 朝外的方向（单位向量） */
@@ -78,10 +80,11 @@ function endDirection(a: Anchor, b: Anchor): Point {
 /** 箭头的位置和缩短过的线；描边上没有箭头、或者没有开放的子路径时返回 null */
 export function arrowGeometry(
   subpaths: readonly Subpath[],
-  stroke: Pick<Stroke, 'width' | 'arrowStart' | 'arrowEnd'>,
+  stroke: Pick<Stroke, 'width' | 'arrowStart' | 'arrowEnd' | 'arrowScale'>,
 ): { line: Subpath[]; arrows: ArrowPlacement[] } | null {
   if (!stroke.arrowStart && !stroke.arrowEnd) return null;
   const arrows: ArrowPlacement[] = [];
+  const scale = stroke.arrowScale ?? 1;
   let any = false;
   const line = subpaths.map((sub) => {
     const n = sub.anchors.length;
@@ -91,16 +94,28 @@ export function arrowGeometry(
     if (stroke.arrowEnd) {
       const a = anchors[n - 2]!;
       const b = anchors[n - 1]!;
-      arrows.push({ head: stroke.arrowEnd, tip: { x: b.x, y: b.y }, dir: endDirection(a, b), width: stroke.width });
-      const { trim } = arrowMetrics(stroke.arrowEnd, stroke.width);
+      arrows.push({
+        head: stroke.arrowEnd,
+        scale,
+        tip: { x: b.x, y: b.y },
+        dir: endDirection(a, b),
+        width: stroke.width,
+      });
+      const { trim } = arrowMetrics(stroke.arrowEnd, stroke.width, scale);
       if (trim > 0) [anchors[n - 2], anchors[n - 1]] = keepStart(a, b, paramFromEnd(a, b, trim));
     }
     if (stroke.arrowStart) {
       // 起点：把第一段倒过来当成"终点"处理
       const a = reverse(anchors[1]!);
       const b = reverse(anchors[0]!);
-      arrows.push({ head: stroke.arrowStart, tip: { x: b.x, y: b.y }, dir: endDirection(a, b), width: stroke.width });
-      const { trim } = arrowMetrics(stroke.arrowStart, stroke.width);
+      arrows.push({
+        head: stroke.arrowStart,
+        scale,
+        tip: { x: b.x, y: b.y },
+        dir: endDirection(a, b),
+        width: stroke.width,
+      });
+      const { trim } = arrowMetrics(stroke.arrowStart, stroke.width, scale);
       if (trim > 0) {
         const [na, nb] = keepStart(a, b, paramFromEnd(a, b, trim));
         anchors[1] = reverse(na);

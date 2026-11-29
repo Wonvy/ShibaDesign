@@ -233,7 +233,11 @@
       "constraint_bottom": "靠下",
       "constraint_topBottom": "上下",
       "miterLimit": "斜接限制",
-      "miterLimitShort": "限制"
+      "miterLimitShort": "限制",
+      "arrow_triangleOpen": "空心三角",
+      "arrow_circleOpen": "空心圆",
+      "arrow_diamond": "菱形",
+      "arrowSize": "箭头大小"
     },
     "blend": {
       "normal": "正常",
@@ -1476,7 +1480,7 @@
       "corner_radius": "圆角",
       "corner_style": "圆角样式",
       "corner_smoothing": "圆角平滑度",
-      "polygon_sides": "边数",
+      "polygon_sides": "改边数",
       "polygon_kind": "多边形 / 星形",
       "polygon_ratio": "内径",
       "boolean": "布尔运算",
@@ -1541,7 +1545,7 @@
       "layout_wrap": "自动布局换行",
       "prototype_link": "原型连线",
       "reset_image": "重置图片",
-      "star_ratio": "星形内径",
+      "star_ratio": "改星形内径",
       "swap_instance": "换主组件",
       "text_auto_space": "中英文自动间距",
       "text_sizing": "文本框宽度",
@@ -1580,7 +1584,8 @@
       "hide_matte": "隐藏蒙版",
       "show_matte": "显示蒙版",
       "section": "分节",
-      "remove_section": "去掉节"
+      "remove_section": "去掉节",
+      "pencil": "铅笔"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -1689,6 +1694,14 @@
         "cm": "厘米",
         "in": "英寸"
       }
+    },
+    "pencil": {
+      "title": "铅笔",
+      "smoothing": "平滑",
+      "hint": "越往右越平滑、锚点越少。画的时候按住 Alt 拉直线；选中一条开放的路径，按住 Shift 从它的一头开始画，就接着它画。"
+    },
+    "notice": {
+      "convertedToPath": "已转成路径：可以随意改锚点了，撤销一次就回到原来的形状"
     }
   }
 }

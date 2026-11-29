@@ -16,8 +16,8 @@ export function arrowPaths(ck: CanvasKit, node: SceneNode): { line: Path; heads:
   if (!geometry) return null;
   const line = buildPath(ck, geometry.line, node.fillRule);
   const builder = new ck.PathBuilder();
-  for (const { head, tip, dir, width } of geometry.arrows) {
-    const { length, half } = arrowMetrics(head, width);
+  for (const { head, tip, dir, width, scale } of geometry.arrows) {
+    const { length, half } = arrowMetrics(head, width, scale);
     const n = { x: -dir.y, y: dir.x };
     const at = (along: number, across: number): [number, number] => [
       tip.x + dir.x * along + n.x * across,
@@ -28,6 +28,12 @@ export function arrowPaths(ck: CanvasKit, node: SceneNode): { line: Path; heads:
       builder.lineTo(...at(-length, half));
       builder.lineTo(...at(-length, -half));
       builder.close();
+    } else if (head === 'diamond') {
+      builder.moveTo(...at(0, 0));
+      builder.lineTo(...at(-length / 2, half));
+      builder.lineTo(...at(-length, 0));
+      builder.lineTo(...at(-length / 2, -half));
+      builder.close();
     } else if (head === 'circle') {
       builder.addOval(ck.XYWHRect(tip.x - length, tip.y - length, length * 2, length * 2));
     } else if (head === 'square') {
@@ -37,12 +43,22 @@ export function arrowPaths(ck: CanvasKit, node: SceneNode): { line: Path; heads:
       builder.lineTo(...at(-length, length));
       builder.close();
     } else {
-      // 开口的箭头、横杠：画一条折线，再按线宽描成轮廓，和线本身一样粗
+      // 开口的箭头、横杠、空心的三角和圆：画出线条，再按线宽描成轮廓，和线本身一样粗。
+      // 空心的往里收半个线宽，外沿和实心的一样大
       const stroke = new ck.PathBuilder();
+      const inset = width / 2;
       if (head === 'arrow') {
         stroke.moveTo(...at(-length, half));
         stroke.lineTo(...at(0, 0));
         stroke.lineTo(...at(-length, -half));
+      } else if (head === 'triangleOpen') {
+        stroke.moveTo(...at(-inset, 0));
+        stroke.lineTo(...at(-length + inset / 2, half - inset));
+        stroke.lineTo(...at(-length + inset / 2, -half + inset));
+        stroke.close();
+      } else if (head === 'circleOpen') {
+        const r = Math.max(0.1, length - inset);
+        stroke.addOval(ck.XYWHRect(tip.x - r, tip.y - r, r * 2, r * 2));
       } else {
         stroke.moveTo(...at(0, half));
         stroke.lineTo(...at(0, -half));
@@ -52,7 +68,7 @@ export function arrowPaths(ck: CanvasKit, node: SceneNode): { line: Path; heads:
       const outline = open.makeStroked({
         width,
         cap: head === 'arrow' ? ck.StrokeCap.Round : ck.StrokeCap.Butt,
-        join: ck.StrokeJoin.Round,
+        join: head === 'triangleOpen' ? ck.StrokeJoin.Miter : ck.StrokeJoin.Round,
       });
       open.delete();
       if (outline) {

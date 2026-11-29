@@ -41,3 +41,4 @@ export type { TextToggle } from './text';
 export { dragRect } from './shape';
 export { matteBrushTarget } from './matte-brush';
 export { steppedFontSize } from './text';
+export { DEFAULT_PENCIL_TOLERANCE, MAX_PENCIL_TOLERANCE, MIN_PENCIL_TOLERANCE, pencilAnchors } from './pencil';

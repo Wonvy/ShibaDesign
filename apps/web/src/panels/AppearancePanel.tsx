@@ -26,6 +26,8 @@ import {
   type StrokeCap,
   type StrokeJoin,
   ARROW_HEADS,
+  MAX_ARROW_SCALE,
+  MIN_ARROW_SCALE,
   type ArrowHead,
   miterLimitOf,
 } from '@shiba/core';
@@ -618,6 +620,26 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
                 ))}
               </select>
             ))}
+          </div>
+        </div>
+      )}
+
+      {stroke && hasOpenPath && (stroke.arrowStart || stroke.arrowEnd) && (
+        <div className="prop-row">
+          <span className="prop-label">{t('prop.arrowSize')}</span>
+          <div className="prop-controls">
+            {/* 箭头大小：按跟着线宽的默认大小的百分比，单独调 */}
+            <NumberField
+              label=""
+              value={Math.round((stroke.arrowScale ?? 1) * 100)}
+              min={MIN_ARROW_SCALE * 100}
+              max={MAX_ARROW_SCALE * 100}
+              suffix="%"
+              onCommit={(v) => {
+                const scale = Math.round(v) / 100;
+                patchStroke({ arrowScale: Math.abs(scale - 1) < 1e-9 ? undefined : scale });
+              }}
+            />
           </div>
         </div>
       )}

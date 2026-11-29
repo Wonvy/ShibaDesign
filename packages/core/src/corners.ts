@@ -80,6 +80,72 @@ function anchor(p: Point, inHandle: Point = p, outHandle: Point = p): Anchor {
 }
 
 /**
+ * 平滑的圆角（Figma 公开的"连续圆角"做法，原文按 90° 的角写，这里推广到任意夹角）：
+ * 圆角在两条边上各多占 smoothing 倍的切线长度；中间真正的圆弧只扫过 φ·(1 - smoothing)（φ = π - θ 是整个转角），
+ * 两头各用一段三次曲线从边上过渡到圆弧，过渡段各转 φ·smoothing / 2。过渡段的控制点按原文的 a、b、c、d 算：
+ * c = R·tan(τ/2)·cos τ、d = c·tan τ（τ 是过渡段转过的角，d 正好是圆弧端点离边的距离），
+ * 3b + c 等于过渡段沿边方向的长度，a = 2b。所以 90° 的角和 Figma 画出来的一样，别的角度是同一个思路。
+ * p 是顶点，u、v 是两条边的方向（从顶点出发），tangent 是普通圆角的切线长度（R / tan(θ/2)），radius 是 R
+ */
+function smoothCorner(
+  p: Point,
+  u: Point,
+  v: Point,
+  sweep: number,
+  radius: number,
+  tangent: number,
+  smoothing: number,
+): Anchor[] {
+  const tau = (sweep * smoothing) / 2;
+  const arcSweep = sweep * (1 - smoothing);
+  // 边上的起点：离顶点 (1 + s)·tangent
+  const startIn = add(p, u, tangent * (1 + smoothing));
+  const startOut = add(p, v, tangent * (1 + smoothing));
+  // 圆心在角平分线上，离顶点 R / sin(θ/2)
+  const bisector = unit(add(u, v));
+  const theta = Math.PI - sweep;
+  const center = add(p, bisector, radius / Math.sin(theta / 2));
+  // 圆弧的两个端点：从原来的切点（离顶点 tangent）沿圆转过 τ
+  const tIn = add(p, u, tangent);
+  const tOut = add(p, v, tangent);
+  const rotateToward = (t: Point, toward: Point): Point => {
+    // 从 center → t 的方向朝 toward 那一侧转 τ
+    const r0 = unit(sub(t, center));
+    const side = unit(sub(toward, t));
+    const cos = Math.cos(tau);
+    const sin = Math.sin(tau);
+    // 沿圆的切线方向（朝顶点那边）
+    const tangentDir = unit(sub(side, { x: r0.x * dot(side, r0), y: r0.y * dot(side, r0) }));
+    return add(center, { x: r0.x * cos + tangentDir.x * sin, y: r0.y * cos + tangentDir.y * sin }, radius);
+  };
+  const e1 = rotateToward(tIn, p);
+  const e2 = rotateToward(tOut, p);
+  const c = radius * Math.tan(tau / 2) * Math.cos(tau);
+  // 过渡段沿边方向的长度：起点到圆弧端点在边方向上的投影
+  const alongIn = dot(sub(e1, startIn), { x: -u.x, y: -u.y });
+  const alongOut = dot(sub(e2, startOut), { x: -v.x, y: -v.y });
+  const bIn = Math.max(0, (alongIn - c) / 3);
+  const bOut = Math.max(0, (alongOut - c) / 3);
+  // 圆弧端点处的切线方向：沿圆往前（从 e1 到 e2）
+  const arcK = (4 / 3) * Math.tan(arcSweep / 4) * radius;
+  const tangentAt = (e: Point, sign: number): Point => {
+    const r0 = unit(sub(e, center));
+    return { x: -r0.y * sign, y: r0.x * sign };
+  };
+  // 定方向：e1 处的切线要大致朝 e2
+  let d1 = tangentAt(e1, 1);
+  if (dot(d1, sub(e2, e1)) < 0) d1 = { x: -d1.x, y: -d1.y };
+  let d2 = tangentAt(e2, 1);
+  if (dot(d2, sub(e2, e1)) < 0) d2 = { x: -d2.x, y: -d2.y };
+  return [
+    anchor(startIn, startIn, add(startIn, u, -2 * bIn)),
+    anchor(e1, add(startIn, u, -3 * bIn), add(e1, d1, arcK)),
+    anchor(e2, add(e2, d2, -arcK), add(startOut, v, -3 * bOut)),
+    anchor(startOut, add(startOut, v, -2 * bOut), startOut),
+  ];
+}
+
+/**
  * 把一条折线（每个顶点带一个半径）换成贝塞尔锚点。
  * 每个角先按半径算出要占用两条边上多长（切点到顶点的距离）；相邻两个角加起来超过边长时按比例缩小，
  * 半径太大时就这样自动收小。开放的折线两头不圆
@@ -148,13 +214,15 @@ export function roundPolygon(points: readonly Corner[], closed: boolean, options
       anchors.push(anchor(t1, t1, add(t1, d1, k)), anchor(t2, add(t2, d2, k), t2));
       return;
     }
-    // 圆角：圆弧扫过 π - θ，三次曲线的控制柄长度 (4/3)·tan(φ/4)·r；平滑度越大控制柄越往顶点靠。
-    // 平滑度把切点往外推，真正的圆弧部分是 used / (1 + smoothing)
+    // 圆角：圆弧扫过 π - θ，三次曲线的控制柄长度 (4/3)·tan(φ/4)·r
     const radius = (used / (1 + smoothing)) * Math.tan(half);
     const sweep = Math.PI - angle;
-    const k = (4 / 3) * Math.tan(sweep / 4) * radius;
-    const handle = k + smoothing * (used - k) * 0.6;
-    anchors.push(anchor(t1, t1, add(t1, u, -handle)), anchor(t2, add(t2, v, -handle), t2));
+    if (smoothing <= 0) {
+      const k = (4 / 3) * Math.tan(sweep / 4) * radius;
+      anchors.push(anchor(t1, t1, add(t1, u, -k)), anchor(t2, add(t2, v, -k), t2));
+      return;
+    }
+    anchors.push(...smoothCorner(p, u, v, sweep, radius, used / (1 + smoothing), smoothing));
   });
   return { closed, anchors };
 }
@@ -164,20 +232,58 @@ function isSharp(a: Anchor): boolean {
   return a.inX === a.x && a.inY === a.y && a.outX === a.x && a.outY === a.y;
 }
 
+/** 一段三次曲线：起点、两个控制点、终点 */
+interface Cubic {
+  p0: Point;
+  p1: Point;
+  p2: Point;
+  p3: Point;
+}
+
+/** 子路径里第 i 段（第 i 个锚点到下一个）的曲线 */
+function segmentOf(sub: Subpath, i: number): Cubic {
+  const n = sub.anchors.length;
+  const a = sub.anchors[i]!;
+  const b = sub.anchors[(i + 1) % n]!;
+  return { p0: { x: a.x, y: a.y }, p1: { x: a.outX, y: a.outY }, p2: { x: b.inX, y: b.inY }, p3: { x: b.x, y: b.y } };
+}
+
+/** 这一段是不是直线（两个控制点都和端点重合） */
+function isStraight(c: Cubic): boolean {
+  return c.p1.x === c.p0.x && c.p1.y === c.p0.y && c.p2.x === c.p3.x && c.p2.y === c.p3.y;
+}
+
 /**
- * 一个锚点能不能加圆角：自己是尖角，两边的线段都是直线（前一个点的出控制柄、后一个点的入控制柄也和它们的锚点重合）。
- * 开放路径的两头不行。第一步只处理两边都是直线的角
+ * 一个角两边的方向（从顶点出发、单位向量）：u 沿进来的那段往回，v 沿出去的那段往前。
+ * 曲线取顶点处的切线（控制柄的方向，控制柄和顶点重合时取下一个控制点，再不行取另一头）
+ */
+export function cornerTangents(sub: Subpath, index: number): { u: Point; v: Point } | null {
+  const n = sub.anchors.length;
+  if (n < 3 && sub.closed) return null;
+  if (n < 3 || (!sub.closed && (index === 0 || index === n - 1))) return null;
+  const into = segmentOf(sub, (index - 1 + n) % n);
+  const out = segmentOf(sub, index);
+  const v0 = into.p3;
+  const pick = (...candidates: Point[]): Point | null => {
+    for (const c of candidates) if (length(sub_(c, v0)) > 1e-9) return unit(sub_(c, v0));
+    return null;
+  };
+  const u = pick(into.p2, into.p1, into.p0);
+  const v = pick(out.p1, out.p2, out.p3);
+  return u && v ? { u, v } : null;
+}
+
+const sub_ = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
+
+/**
+ * 一个锚点能不能加圆角：开放路径的两头不行；两边的方向不能是一条直线（平滑的锚点）也不能折回去。
+ * 两边是直线、是曲线都可以（曲线的按弧长找切点，见 roundSubpaths）
  */
 export function canRoundAnchor(sub: Subpath, index: number): boolean {
-  const n = sub.anchors.length;
-  if (n < 3 && sub.closed) return false;
-  if (!sub.closed && (index === 0 || index === n - 1)) return false;
-  const a = sub.anchors[index]!;
-  const before = sub.anchors[(index - 1 + n) % n]!;
-  const after = sub.anchors[(index + 1) % n]!;
-  return (
-    isSharp(a) && before.outX === before.x && before.outY === before.y && after.inX === after.x && after.inY === after.y
-  );
+  const t = cornerTangents(sub, index);
+  if (!t) return false;
+  const angle = Math.acos(Math.max(-1, Math.min(1, dot(t.u, t.v))));
+  return angle > 0.01 && Math.PI - angle > 0.01;
 }
 
 /** 路径里有没有带圆角的锚点 */
@@ -186,13 +292,16 @@ export function hasRoundedAnchors(subpaths: readonly Subpath[]): boolean {
 }
 
 /**
- * 路径的锚点圆角：连续的一段"两边都是直线的尖角"按半径圆掉，别的锚点原样保留。
- * 做法是把整条子路径拆成直线的折线段和曲线段，折线段交给 roundPolygon
+ * 路径的锚点圆角。全是直线的子路径整个交给 roundPolygon（样式、平滑度都支持）。
+ * 有曲线的子路径：两边都是直线的角照旧交给 roundPolygon 单独圆（切点长度受两边线段长度的一半限制）；
+ * 一边或两边是曲线的角，在两边的曲线上按弧长量出切点（离顶点 r / tan(θ/2)，θ 是顶点处两条切线的夹角），
+ * 在切点把曲线拆开（de Casteljau），中间换成一段圆弧（倒角是直线），所以相邻锚点的控制柄也跟着变。
+ * 曲线上的角不支持反向圆角和平滑度（当成普通圆角）；切点离顶点不超过那一段弧长的一半
  */
 export function roundSubpaths(subpaths: readonly Subpath[], options: CornerOptions = {}): Subpath[] {
   return subpaths.map((s) => {
     if (!s.anchors.some((a) => (a.radius ?? 0) > 0)) return s;
-    // 全是直线的闭合路径：整个交给 roundPolygon（最常见：多边形、星形、拼合出来的折线）
+    // 全是直线的：整个交给 roundPolygon（最常见：多边形、星形、拼合出来的折线）
     const allStraight = s.anchors.every((_, i) => isSharp(s.anchors[i]!));
     if (allStraight) {
       return roundPolygon(
@@ -201,32 +310,178 @@ export function roundSubpaths(subpaths: readonly Subpath[], options: CornerOptio
         options,
       );
     }
-    // 有曲线的：每个能圆的锚点单独圆，切点长度受两边线段长度的一半限制
-    const out: Anchor[] = [];
-    const n = s.anchors.length;
-    s.anchors.forEach((a, i) => {
-      const radius = a.radius ?? 0;
-      if (radius <= 0 || !canRoundAnchor(s, i)) {
-        const { radius: _r, ...plain } = a;
-        out.push(plain);
-        return;
-      }
-      const before = s.anchors[(i - 1 + n) % n]!;
-      const after = s.anchors[(i + 1) % n]!;
-      const half = (p: Anchor): Point => ({ x: (p.x + a.x) / 2, y: (p.y + a.y) / 2 });
+    return roundMixed(s, options);
+  });
+}
+
+function cubicAt(c: Cubic, t: number): Point {
+  const u = 1 - t;
+  return {
+    x: u * u * u * c.p0.x + 3 * u * u * t * c.p1.x + 3 * u * t * t * c.p2.x + t * t * t * c.p3.x,
+    y: u * u * u * c.p0.y + 3 * u * u * t * c.p1.y + 3 * u * t * t * c.p2.y + t * t * t * c.p3.y,
+  };
+}
+
+/** 曲线在 t 处的方向（单位向量）；退化时用两头的连线 */
+function cubicDirection(c: Cubic, t: number): Point {
+  const u = 1 - t;
+  const d = {
+    x: 3 * u * u * (c.p1.x - c.p0.x) + 6 * u * t * (c.p2.x - c.p1.x) + 3 * t * t * (c.p3.x - c.p2.x),
+    y: 3 * u * u * (c.p1.y - c.p0.y) + 6 * u * t * (c.p2.y - c.p1.y) + 3 * t * t * (c.p3.y - c.p2.y),
+  };
+  return length(d) > 1e-9 ? unit(d) : unit(sub_(c.p3, c.p0));
+}
+
+/** 64 段折线近似的弧长表：第 k 个是从 t = 0 到 t = k/64 的长度 */
+const ARC_STEPS = 64;
+function arcTable(c: Cubic): number[] {
+  const out = [0];
+  let previous = c.p0;
+  for (let k = 1; k <= ARC_STEPS; k++) {
+    const p = cubicAt(c, k / ARC_STEPS);
+    out.push(out[k - 1]! + length(sub_(p, previous)));
+    previous = p;
+  }
+  return out;
+}
+
+/** 弧长表里从起点量 distance 的地方的参数 */
+function paramAt(table: readonly number[], distance: number): number {
+  const total = table[ARC_STEPS]!;
+  if (distance <= 0) return 0;
+  if (distance >= total) return 1;
+  let k = 1;
+  while (table[k]! < distance) k++;
+  const a = table[k - 1]!;
+  const b = table[k]!;
+  return (k - 1 + (b > a ? (distance - a) / (b - a) : 0)) / ARC_STEPS;
+}
+
+const lerp = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+
+/** 曲线在 [a, b] 这一截（0 ≤ a ≤ b ≤ 1）的控制点 */
+function subCubic(c: Cubic, a: number, b: number): Cubic {
+  const split = (q: Cubic, t: number): [Cubic, Cubic] => {
+    const q01 = lerp(q.p0, q.p1, t);
+    const q12 = lerp(q.p1, q.p2, t);
+    const q23 = lerp(q.p2, q.p3, t);
+    const r0 = lerp(q01, q12, t);
+    const r1 = lerp(q12, q23, t);
+    const m = lerp(r0, r1, t);
+    return [
+      { p0: q.p0, p1: q01, p2: r0, p3: m },
+      { p0: m, p1: r1, p2: q23, p3: q.p3 },
+    ];
+  };
+  let piece = b < 1 ? split(c, b)[0] : c;
+  if (a > 0 && b > 0) piece = split(piece, a / b)[1];
+  return piece;
+}
+
+/** 曲线上的角圆出来的样子：两个切点的参数（进来那段上、出去那段上）和中间那段圆弧的两个锚点 */
+interface CurvedCorner {
+  tIn: number;
+  tOut: number;
+  first: Anchor;
+  second: Anchor;
+}
+
+function roundMixed(s: Subpath, options: CornerOptions): Subpath {
+  const n = s.anchors.length;
+  const style = options.style ?? 'round';
+  const segments = s.closed ? n : n - 1;
+  const cubics = Array.from({ length: segments }, (_, i) => segmentOf(s, i));
+  const tables = cubics.map(arcTable);
+  const straightCorner = new Map<number, Anchor[]>();
+  const curved = new Map<number, CurvedCorner>();
+
+  s.anchors.forEach((a, i) => {
+    const radius = a.radius ?? 0;
+    if (radius <= 0 || !canRoundAnchor(s, i)) return;
+    const inSeg = (i - 1 + n) % n;
+    const outSeg = i;
+    const before = cubics[inSeg]!;
+    const after = cubics[outSeg]!;
+    if (isStraight(before) && isStraight(after)) {
+      // 两边都是直线：照旧交给 roundPolygon（样式、平滑度都支持）
+      const half = (p: Point): Point => ({ x: (p.x + a.x) / 2, y: (p.y + a.y) / 2 });
       const piece = roundPolygon(
         [
-          { ...half(before), radius: 0 },
+          { ...half(before.p0), radius: 0 },
           { x: a.x, y: a.y, radius },
-          { ...half(after), radius: 0 },
+          { ...half(after.p3), radius: 0 },
         ],
         false,
         options,
       );
-      out.push(...piece.anchors.slice(1, -1));
+      straightCorner.set(i, piece.anchors.slice(1, -1));
+      return;
+    }
+    const { u, v } = cornerTangents(s, i)!;
+    const angle = Math.acos(Math.max(-1, Math.min(1, dot(u, v))));
+    const half = angle / 2;
+    const want = style === 'chamfer' ? radius : radius / Math.tan(half);
+    // 切点离顶点不超过两边弧长的一半（相邻的角各占一半）
+    const lenIn = tables[inSeg]![ARC_STEPS]!;
+    const lenOut = tables[outSeg]![ARC_STEPS]!;
+    const used = Math.min(want, lenIn / 2, lenOut / 2);
+    if (!(used > 1e-6)) return;
+    const tIn = paramAt(tables[inSeg]!, lenIn - used);
+    const tOut = paramAt(tables[outSeg]!, used);
+    const q1 = cubicAt(before, tIn);
+    const q2 = cubicAt(after, tOut);
+    if (style === 'chamfer') {
+      curved.set(i, { tIn, tOut, first: anchor(q1), second: anchor(q2) });
+      return;
+    }
+    // 圆弧：两头沿曲线在切点处的方向，转过的角度 φ，控制柄 (4/3)·tan(φ/4)·R，R 按弦长和 φ 算
+    const d1 = cubicDirection(before, tIn);
+    const d2 = cubicDirection(after, tOut);
+    const turn = Math.acos(Math.max(-1, Math.min(1, dot(d1, d2))));
+    const chord = length(sub_(q2, q1));
+    const r = turn > 1e-6 ? chord / (2 * Math.sin(turn / 2)) : 0;
+    const k = (4 / 3) * Math.tan(turn / 4) * r;
+    curved.set(i, {
+      tIn,
+      tOut,
+      first: anchor(q1, q1, add(q1, d1, k)),
+      second: anchor(q2, add(q2, d2, -k), q2),
     });
-    return { closed: s.closed, anchors: out };
   });
+
+  // 每一段实际剩下的那一截：起点那头的角在曲线上时从它的切点开始，终点那头同理
+  const pieceOf = (seg: number): Cubic => {
+    const start = curved.get(seg)?.tOut ?? 0;
+    const end = curved.get((seg + 1) % n)?.tIn ?? 1;
+    return start === 0 && end === 1 ? cubics[seg]! : subCubic(cubics[seg]!, start, end);
+  };
+  const out: Anchor[] = [];
+  s.anchors.forEach((a, i) => {
+    const inSeg = s.closed || i > 0 ? (i - 1 + n) % n : -1;
+    const outSeg = s.closed || i < n - 1 ? i : -1;
+    const straight = straightCorner.get(i);
+    if (straight) {
+      out.push(...straight);
+      return;
+    }
+    const corner = curved.get(i);
+    if (corner) {
+      const into = inSeg >= 0 ? pieceOf(inSeg) : null;
+      const from = outSeg >= 0 ? pieceOf(outSeg) : null;
+      out.push({ ...corner.first, inX: into?.p2.x ?? corner.first.x, inY: into?.p2.y ?? corner.first.y });
+      out.push({ ...corner.second, outX: from?.p1.x ?? corner.second.x, outY: from?.p1.y ?? corner.second.y });
+      return;
+    }
+    const { radius: _r, ...plain } = a;
+    const into = inSeg >= 0 ? pieceOf(inSeg) : null;
+    const from = outSeg >= 0 ? pieceOf(outSeg) : null;
+    out.push({
+      ...plain,
+      ...(into ? { inX: into.p2.x, inY: into.p2.y } : {}),
+      ...(from ? { outX: from.p1.x, outY: from.p1.y } : {}),
+    });
+  });
+  return { closed: s.closed, anchors: out };
 }
 
 /** 矩形一个角最大能有多大的半径（再大就被收小了），给画布上的控件和属性面板用 */

@@ -67,6 +67,7 @@ import { DEFAULT_BINDINGS, Keymap } from './keymap';
 import { Overlay } from './overlay';
 import { Registry } from './registry';
 import type { DragHint, Tool } from './tools/tool';
+import { DEFAULT_PENCIL_TOLERANCE, MAX_PENCIL_TOLERANCE, MIN_PENCIL_TOLERANCE } from './tools/pencil';
 import { GuideController } from './guides';
 import { buildTargets, type Cubic, type PointTargets, type SnapFeedback, type SnapTargets } from './snap';
 import { DEFAULT_MATTE_BRUSH, DEFAULT_VIEW_OPTIONS, MATTE_BRUSH_SIZES } from './types';
@@ -149,6 +150,8 @@ export class Editor {
   layoutDrag: LayoutDragPreview | null = null;
   /** 界面层设置：双击辅助线时调用（弹出输入位置的对话框） */
   guideEditHandler: ((guide: { container: NodeId; id: string }) => void) | null = null;
+  /** 双击画布上的圆角控件：界面在这个点（画布的 CSS 像素）旁边弹出圆角的小面板 */
+  cornerEditHandler: ((point: { x: number; y: number }) => void) | null = null;
   private snapFeedbackValue: SnapFeedback | null = null;
   private measuringValue = false;
   private pointTargetCache: { key: string; targets: PointTargets } | null = null;
@@ -213,6 +216,8 @@ export class Editor {
       keyObject: null,
       pickedAnchors: 0,
       matteBrush: DEFAULT_MATTE_BRUSH,
+      pencilTolerance: DEFAULT_PENCIL_TOLERANCE,
+      notice: null,
     };
     this.store.subscribe(() => this.onDocumentChange());
   }
@@ -798,6 +803,22 @@ export class Editor {
     const next = { ...this.state.matteBrush, ...patch };
     next.size = Math.round(Math.min(MATTE_BRUSH_SIZES.max, Math.max(MATTE_BRUSH_SIZES.min, next.size)));
     this.setState({ matteBrush: next });
+  }
+
+  /** 在画布底部提示一句（id 由界面翻译成 notice.<id>），过一会儿自己消失 */
+  notice(id: string): void {
+    this.setState({ notice: { id, seq: (this.state.notice?.seq ?? 0) + 1 } });
+  }
+
+  /** 铅笔拟合允许偏离多远，屏幕像素（越大越平滑） */
+  get pencilTolerance(): number {
+    return this.state.pencilTolerance;
+  }
+
+  /** 改铅笔的平滑程度，夹在 MIN_PENCIL_TOLERANCE 和 MAX_PENCIL_TOLERANCE 之间 */
+  setPencilTolerance(value: number): void {
+    if (!Number.isFinite(value)) return;
+    this.setState({ pencilTolerance: Math.min(MAX_PENCIL_TOLERANCE, Math.max(MIN_PENCIL_TOLERANCE, value)) });
   }
 
   /** 吸附距离：屏幕上 5 像素换算成世界单位 */

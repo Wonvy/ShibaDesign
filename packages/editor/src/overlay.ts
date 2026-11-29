@@ -16,6 +16,7 @@ import {
 import type { Editor } from './editor';
 import { gradientHandlePoints, imageRect, stopPoint, type GradientPoint } from './fill-handles';
 import { drawCornerWidgets } from './corner-handles';
+import { drawPolygonHandles } from './polygon-handles';
 import { drawLayoutHandles } from './layout-handles';
 import { drawSpacingHandles } from './spacing-handles';
 import { drawMotionPaths } from './motion-handles';
@@ -481,6 +482,7 @@ export class Overlay {
         ctx.restore();
       }
       drawCornerWidgets(ctx, editor, null);
+      drawPolygonHandles(ctx, editor);
       drawLayoutHandles(ctx, editor, null);
       drawSpacingHandles(ctx, editor, false);
       // 按住 Alt 测距时不画尺寸标签，免得和距离的数字叠在一起

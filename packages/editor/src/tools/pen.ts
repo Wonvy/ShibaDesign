@@ -51,6 +51,28 @@ function editTarget(
 }
 
 /**
+ * 钢笔带加号、减号的指针（Illustrator 的做法）：停在选中路径的线段上是"加锚点"，停在锚点上是"删锚点"。
+ * 画成一个 24 × 24 的 SVG，热点在钢笔尖（左上角），浏览器不认自定义指针时退回系统的 copy、not-allowed
+ */
+function penCursor(sign: 'plus' | 'minus', fallback: string): string {
+  // 钢笔尖朝左上：笔身是斜着的菱形，尖端在 (2, 2)；右下角一个带白边的加号或减号
+  const mark =
+    sign === 'plus'
+      ? '<path d="M17 13v8M13 17h8" stroke="#fff" stroke-width="4"/><path d="M17 13v8M13 17h8" stroke="#000" stroke-width="1.6"/>'
+      : '<path d="M13 17h8" stroke="#fff" stroke-width="4"/><path d="M13 17h8" stroke="#000" stroke-width="1.6"/>';
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    '<path d="M2 2l9 3 4 6-4 4-6-4z" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/>' +
+    '<path d="M2 2l5.5 5.5" stroke="#000" stroke-width="1"/><circle cx="8" cy="8" r="1.2" fill="#000"/>' +
+    mark +
+    '</svg>';
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 2, ${fallback}`;
+}
+
+export const PEN_ADD_CURSOR = penCursor('plus', 'copy');
+export const PEN_REMOVE_CURSOR = penCursor('minus', 'not-allowed');
+
+/**
  * 钢笔工具：画出来的路径成为一个钢笔路径节点，放进第一个锚点所在的画板（画板外是页面）。
  * 闭合的路径默认有填充，开放的只有描边。怎么画见 path-drawing.ts
  */
@@ -59,7 +81,7 @@ export function createPenTool(): Tool {
     id: 'pen',
     hoverCursor(editor, e) {
       const target = editTarget(editor, e);
-      return target ? (target.action.kind === 'add' ? 'copy' : 'not-allowed') : null;
+      return target ? (target.action.kind === 'add' ? PEN_ADD_CURSOR : PEN_REMOVE_CURSOR) : null;
     },
     editExisting(editor, e) {
       const target = editTarget(editor, e);

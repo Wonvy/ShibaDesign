@@ -34,6 +34,13 @@ export interface EditorState {
   pickedAnchors: number;
   /** 修去背景蒙版的画笔的设置，见 tools/matte-brush.ts */
   matteBrush: MatteBrush;
+  /**
+   * 画布底部的一句提示（"已转成路径"这类，内核只给 id，界面翻译成 notice.<id>）；seq 每次加一，
+   * 同一句提示再出现时界面也知道要重新显示。没有时 null
+   */
+  notice: { id: string; seq: number } | null;
+  /** 铅笔拟合允许偏离多远，屏幕像素：越大越平滑、锚点越少 */
+  pencilTolerance: number;
 }
 
 /** 修蒙版的画笔：擦掉（去掉更多）还是补回，笔刷直径（屏幕像素） */

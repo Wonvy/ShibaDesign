@@ -130,6 +130,21 @@ describe('箭头', () => {
     expect(arrow.painted(10, 6)).toBe(false);
   });
 
+  it('空心三角里面是空的、线停在底边；菱形是实心的；箭头放大一倍时盖得更宽', () => {
+    const black = rgba(0, 0, 0);
+    // 终点在 (200, 100)，朝下；三角长 20、半宽 11，底边在 y = 80。位图只到 x = 199（外框右边以外的半边看不到）
+    const open = elbow({ color: black, width: 4, arrowEnd: 'triangleOpen' });
+    expect(open.painted(199, 88)).toBe(false);
+    expect(open.painted(196, 90)).toBe(true);
+    expect(open.painted(199, 70)).toBe(true);
+    const diamond = elbow({ color: black, width: 4, arrowEnd: 'diamond' });
+    expect(diamond.painted(199, 90)).toBe(true);
+    expect(diamond.painted(195, 98)).toBe(false);
+    // 离尖 30 像素、线左边 8 像素的地方：默认的箭头（长 20）够不着，放大一倍（长 40、那里半宽 16.5）盖得到
+    expect(elbow({ color: black, width: 4, arrowEnd: 'triangle' }).painted(192, 70)).toBe(false);
+    expect(elbow({ color: black, width: 4, arrowEnd: 'triangle', arrowScale: 2 }).painted(192, 70)).toBe(true);
+  });
+
   it('画出来的范围包括伸出外框的箭头', () => {
     const black = rgba(0, 0, 0);
     const plain = elbow({ color: black, width: 4 }).bounds;

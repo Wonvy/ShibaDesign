@@ -27,6 +27,8 @@ import {
 } from './paragraphs';
 import {
   ARROW_HEADS,
+  MAX_ARROW_SCALE,
+  MIN_ARROW_SCALE,
   MAX_DASH_SEGMENTS,
   MAX_MITER_LIMIT,
   MIN_MITER_LIMIT,
@@ -215,10 +217,16 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if ('stroke' in node && node.stroke !== null) {
     const stroke = node.stroke;
     if (!isObject(stroke) || !isColor(stroke.color) || !isFiniteNumber(stroke.width)) fail('stroke');
-    const { dash, dashOffset, cap, join, miterLimit, align, colorStyle, arrowStart, arrowEnd, gradient } =
+    const { dash, dashOffset, cap, join, miterLimit, align, colorStyle, arrowStart, arrowEnd, arrowScale, gradient } =
       stroke as Record<string, unknown>;
     const isArrow = (v: unknown): boolean => v === undefined || (ARROW_HEADS as readonly unknown[]).includes(v);
     if (!isArrow(arrowStart) || !isArrow(arrowEnd)) fail('stroke');
+    if (
+      arrowScale !== undefined &&
+      !(isFiniteNumber(arrowScale) && arrowScale >= MIN_ARROW_SCALE && arrowScale <= MAX_ARROW_SCALE)
+    ) {
+      fail('stroke');
+    }
     if (
       (dash !== undefined &&
         !(

@@ -78,6 +78,33 @@ describe('顶点圆角', () => {
     expectPoint(smooth.anchors[0]!, 0, 32);
   });
 
+  it('90° 的角平滑时和 Figma 公开的连续圆角画法一样', () => {
+    // Figma（figma-squircle）的公式：p = (1 + s)R，圆弧扫过 90°(1 - s)，过渡段的 a、b、c、d
+    const R = 20;
+    const s = 0.6;
+    const rad = (deg: number) => (deg * Math.PI) / 180;
+    const p = (1 + s) * R;
+    const arcMeasure = 90 * (1 - s);
+    const arcSection = Math.sin(rad(arcMeasure / 2)) * R * Math.SQRT2;
+    const alpha = (90 - arcMeasure) / 2;
+    const c = R * Math.tan(rad(alpha / 2)) * Math.cos(rad(45 * s));
+    const d = c * Math.tan(rad(45 * s));
+    const b = (p - arcSection - c - d) / 3;
+    const a = 2 * b;
+    // 左上角：沿左边往上走到 (0, p)，再过渡到上边的 (p, 0)。我们的锚点：边上的起点、圆弧两头、另一条边上的终点
+    const [start, e1, e2, end] = roundPolygon(square(R), true, { smoothing: s }).anchors as Anchor[];
+    expectPoint(start!, 0, p);
+    // 从 (0, p) 往上：第一个控制点 a，第二个 a + b，圆弧端点在 (d, p - (a + b + c))
+    expect(start!.outY).toBeCloseTo(p - a, 6);
+    expect(e1!.inY).toBeCloseTo(p - (a + b), 6);
+    expect(e1!.x).toBeCloseTo(d, 6);
+    expect(e1!.y).toBeCloseTo(p - (a + b + c), 6);
+    // 圆弧走过 (arcSection, -arcSection)
+    expect(e2!.x - e1!.x).toBeCloseTo(arcSection, 6);
+    expect(e2!.y - e1!.y).toBeCloseTo(-arcSection, 6);
+    expectPoint(end!, p, 0);
+  });
+
   it('矩形什么时候要按这里的算法生成', () => {
     const base = { cornerRadius: 8 };
     expect(rectNeedsCorners(base)).toBe(false);
@@ -89,7 +116,7 @@ describe('顶点圆角', () => {
     expect(rectCornerRadii({ cornerRadius: 3 })).toEqual([3, 3, 3, 3]);
   });
 
-  it('路径：只有两边都是直线的尖角能圆；带曲线的子路径里其他锚点原样保留', () => {
+  it('路径：尖角能圆，开放路径的两头不行；平滑的锚点不行', () => {
     const corner = (x: number, y: number, radius?: number): Anchor => ({
       x,
       y,
@@ -105,14 +132,50 @@ describe('顶点圆角', () => {
     const rounded = roundSubpaths([open])[0]!;
     expect(rounded.anchors).toHaveLength(4);
     expectPoint(rounded.anchors[1]!, 90, 0);
+    // 平滑的锚点（两根控制柄在一条线上、方向相反）不能圆
+    const smooth: Subpath = {
+      closed: false,
+      anchors: [corner(0, 0), { x: 50, y: 0, inX: 40, inY: 0, outX: 60, outY: 0, radius: 5 }, corner(100, 0)],
+    };
+    expect(canRoundAnchor(smooth, 1)).toBe(false);
+  });
 
+  it('一边是曲线的角：在曲线上按弧长找切点、拆开曲线，中间是一段圆弧，两头和原来的线、曲线相切', () => {
+    const corner = (x: number, y: number, radius?: number): Anchor => ({
+      x,
+      y,
+      inX: x,
+      inY: y,
+      outX: x,
+      outY: y,
+      radius,
+    });
+    // 中间的角：进来是直线（朝右），出去是一段往右下鼓的曲线，出去的方向是 45°
     const curvy: Subpath = {
       closed: false,
       anchors: [corner(0, 0), corner(100, 0, 10), { x: 100, y: 100, inX: 150, inY: 50, outX: 100, outY: 100 }],
     };
-    // 第二段是曲线：中间那个锚点的后一条边不是直线，不圆
-    expect(canRoundAnchor(curvy, 1)).toBe(false);
-    expect(roundSubpaths([curvy])[0]!.anchors).toHaveLength(3);
+    expect(canRoundAnchor(curvy, 1)).toBe(true);
+    const result = roundSubpaths([curvy])[0]!;
+    expect(result.anchors).toHaveLength(4);
+    // 夹角 135°：切点离顶点 10 / tan(67.5°) ≈ 4.14
+    const want = 10 / Math.tan((135 / 2) * (Math.PI / 180));
+    // 弧长按 64 段折线近似，误差不到 0.01
+    expect(result.anchors[1]!.x).toBeCloseTo(100 - want, 1);
+    expect(result.anchors[1]!.y).toBeCloseTo(0, 6);
+    // 第二个切点在原来的曲线上（离顶点约 4.14 的弧长），终点不动
+    const q2 = result.anchors[2]!;
+    expect(Math.hypot(q2.x - 100, q2.y)).toBeCloseTo(want, 0);
+    expectPoint(result.anchors[3]!, 100, 100);
+    // 圆弧在第一个切点处朝右（和直线相切），在第二个切点处和曲线的方向一致（大约 45°）
+    const a1 = result.anchors[1]!;
+    expect(a1.outY - a1.y).toBeCloseTo(0, 6);
+    expect(a1.outX).toBeGreaterThan(a1.x);
+    const dir = Math.atan2(q2.y - q2.inY, q2.x - q2.inX);
+    expect((dir * 180) / Math.PI).toBeGreaterThan(30);
+    expect((dir * 180) / Math.PI).toBeLessThan(60);
+    // 剩下那一截曲线接在第二个切点后面：出控制柄和终点的入控制柄都还在原来那段曲线附近
+    expect(q2.outX).toBeGreaterThan(q2.x);
   });
 
   it('文件校验：圆角的字段', () => {

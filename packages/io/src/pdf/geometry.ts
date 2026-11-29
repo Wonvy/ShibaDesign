@@ -313,34 +313,47 @@ export function asEllipse(subpaths: readonly Subpath[]): Box | null {
 }
 
 /**
- * 路径是不是一个没有旋转、四个角半径相同的圆角矩形。是的话返回它的范围和圆角半径。
+ * 路径是不是一个没有旋转的圆角矩形（四个角的半径可以不一样，有的角可以是直角）。是的话返回它的范围、
+ * 四个角的半径（左上、右上、右下、左下）和统一的半径（四个一样时，否则是左上的）。
  * 直角矩形不在这里处理（asRectangle 更严格，也能认出旋转过的）。
  */
-export function asRoundedRect(subpaths: readonly Subpath[]): { box: Box; radius: number } | null {
+export function asRoundedRect(
+  subpaths: readonly Subpath[],
+): { box: Box; radius: number; radii: [number, number, number, number] } | null {
   const found = singleClosed(subpaths);
   if (!found) return null;
   const { sub, box } = found;
   const width = box.x1 - box.x0;
   const height = box.y1 - box.y0;
   const tolerance = Math.max(0.01, Math.min(width, height) * 0.005);
+  const limit = Math.min(width, height) / 2 + tolerance;
 
-  // 圆角半径：贴着上边的锚点里最靠左的那个，离左上角有多远
-  let radius = Infinity;
-  for (const a of sub.anchors) {
-    if (Math.abs(a.y - box.y0) <= tolerance) radius = Math.min(radius, a.x - box.x0);
-  }
-  if (!(radius > tolerance) || radius > Math.min(width, height) / 2 + tolerance) return null;
-  radius = Math.min(radius, width / 2, height / 2);
+  // 每个角的半径：贴着上边（下边）的锚点里离这个角最近的那个，离角有多远；直角的角那个锚点就在角上
+  const onTop = sub.anchors.filter((a) => Math.abs(a.y - box.y0) <= tolerance).map((a) => a.x);
+  const onBottom = sub.anchors.filter((a) => Math.abs(a.y - box.y1) <= tolerance).map((a) => a.x);
+  if (onTop.length === 0 || onBottom.length === 0) return null;
+  const radii: [number, number, number, number] = [
+    Math.min(...onTop) - box.x0,
+    box.x1 - Math.max(...onTop),
+    box.x1 - Math.max(...onBottom),
+    Math.min(...onBottom) - box.x0,
+  ].map((r) => (r <= tolerance ? 0 : Math.min(r, width / 2, height / 2))) as [number, number, number, number];
+  if (radii.every((r) => r === 0) || radii.some((r) => r > limit)) return null;
 
   const cx = box.x0 + width / 2;
   const cy = box.y0 + height / 2;
   const points = sampleOutline(sub);
   for (const [x, y] of points) {
-    // 点到圆角矩形轮廓的有符号距离
+    // 点到圆角矩形轮廓的有符号距离，半径按点所在的那个角（象限）取
+    const right = x >= cx;
+    const bottom = y >= cy;
+    const radius = radii[bottom ? (right ? 2 : 3) : right ? 1 : 0];
     const qx = Math.abs(x - cx) - (width / 2 - radius);
     const qy = Math.abs(y - cy) - (height / 2 - radius);
     const distance = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius;
     if (Math.abs(distance) > tolerance) return null;
   }
-  return windsOnce(points, cx, cy) ? { box, radius } : null;
+  if (!windsOnce(points, cx, cy)) return null;
+  const uniform = radii.every((r) => Math.abs(r - radii[0]) <= tolerance);
+  return { box, radius: radii[0], radii: uniform ? [radii[0], radii[0], radii[0], radii[0]] : radii };
 }

@@ -27,6 +27,7 @@ export * from './snap';
 export { RULER_SIZE, rulerStep } from './guides';
 export type { GuideHit } from './guides';
 export * from './corner-handles';
+export * from './polygon-handles';
 export * from './prototype-handles';
 export * from './layout-handles';
 export * from './spacing-handles';

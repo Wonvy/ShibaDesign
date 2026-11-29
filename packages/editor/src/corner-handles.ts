@@ -2,6 +2,7 @@ import {
   CORNER_STYLES,
   applyToPoint,
   canRoundAnchor,
+  cornerTangents,
   hasBoxCorners,
   invert,
   isInstance,
@@ -109,8 +110,8 @@ function pathWidgets(node: PathNode): CornerWidget[] {
       if (!canRoundAnchor(sub, i)) return;
       const before = sub.anchors[(i - 1 + n) % n]!;
       const after = sub.anchors[(i + 1) % n]!;
-      const u = unit(before.x - a.x, before.y - a.y);
-      const v = unit(after.x - a.x, after.y - a.y);
+      // 两边的方向按顶点处的切线（曲线的角也一样）
+      const { u, v } = cornerTangents(sub, i)!;
       const angle = Math.acos(Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y)));
       if (angle < 0.01 || Math.PI - angle < 0.01) return;
       const half = angle / 2;
@@ -126,6 +127,43 @@ function pathWidgets(node: PathNode): CornerWidget[] {
     });
   });
   return out;
+}
+
+/**
+ * 直接选择工具里的圆角控件：只在选中的锚点上（能加圆角的那些）出，keys 是选中的锚点（"子路径:锚点"）。
+ * 路径锁着、在屏幕上太小、选中的锚点都不能圆时返回 null
+ */
+export function anchorCornerTarget(editor: Editor, node: PathNode, keys: ReadonlySet<string>): CornerTarget | null {
+  if (keys.size === 0 || node.locked || isInstance(node)) return null;
+  const world = worldTransform(editor.store, node.id);
+  const scale = Math.sqrt(Math.abs(world[0] * world[3] - world[1] * world[2])) * editor.camera.zoom;
+  const [w, h] = node.size;
+  if (Math.max(w, h) * scale < MIN_SCREEN_SIZE) return null;
+  const widgets = pathWidgets(node).filter((widget) => keys.has(widget.key));
+  return widgets.length > 0 ? { node, world, widgets } : null;
+}
+
+/** 屏幕上的这一点落在这个目标的哪个控件上 */
+export function hitTargetWidget(editor: Editor, target: CornerTarget, x: number, y: number): CornerWidget | null {
+  for (const widget of target.widgets) {
+    const p = widgetScreen(editor, target, widget);
+    if (Math.hypot(x - p.x, y - p.y) <= WIDGET_HIT) return widget;
+  }
+  return null;
+}
+
+/** 给几个锚点设同一个圆角半径（直接选择工具里拖控件：选中的几个一起变） */
+export function anchorsRadiusPatch(node: PathNode, keys: ReadonlySet<string>, radius: number): NodePatch {
+  return {
+    subpaths: node.subpaths.map((sub, s) => ({
+      closed: sub.closed,
+      anchors: sub.anchors.map((a, i) => {
+        if (!keys.has(`${s}:${i}`) || !canRoundAnchor(sub, i)) return a;
+        const { radius: _old, ...rest } = a;
+        return radius > 0 ? { ...rest, radius } : rest;
+      }),
+    })),
+  };
 }
 
 /** 控件在屏幕上的位置：圆角的圆心；半径是 0 时离角 WIDGET_OFFSET 像素 */
@@ -211,8 +249,8 @@ export function drawCornerWidgets(
   ctx: CanvasRenderingContext2D,
   editor: Editor,
   active: { id: string; key: string } | null,
+  targets: readonly CornerTarget[] = cornerTargets(editor),
 ): void {
-  const targets = cornerTargets(editor);
   if (targets.length === 0) return;
   ctx.save();
   ctx.lineWidth = 1.5;

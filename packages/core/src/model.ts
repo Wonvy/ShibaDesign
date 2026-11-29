@@ -265,6 +265,8 @@ export interface Stroke {
   /** 开放路径起点、终点的箭头。省略表示没有。见 stroke.ts */
   arrowStart?: ArrowHead;
   arrowEnd?: ArrowHead;
+  /** 箭头的大小，按跟着线宽的默认大小乘这个倍数（0.25～5）。省略是 1 */
+  arrowScale?: number;
   /**
    * 渐变描边：有它时描边按这个渐变上色（相对位置按节点的外框算，和填充的渐变一样），color 留着当退路
    * （CSS、代码这类写不了渐变描边的地方用它）。省略是纯色描边

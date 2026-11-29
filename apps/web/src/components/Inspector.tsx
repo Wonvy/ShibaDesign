@@ -8,6 +8,7 @@ import { findTab } from '../dock/layout';
 import { focusPanel, showPanel, useDockLayout } from '../dock/store';
 import { Section } from '../ui/controls';
 import { FramePresets } from './FramePresets';
+import { PencilOptions } from './PencilOptions';
 
 /** 右侧属性栏：按注册表依次渲染对当前选区有意义的面板 */
 export function Inspector(): ReactNode {
@@ -26,6 +27,15 @@ export function Inspector(): ReactNode {
     return (
       <aside className="inspector">
         <SlidePanel editor={editor} slide={slide} />
+      </aside>
+    );
+  }
+
+  // 铅笔：顶上是铅笔的选项（选中了一条开放路径时下面照常是它的属性，按住 Shift 可以接着画）
+  if (nodes.length === 0 && tool === 'pencil') {
+    return (
+      <aside className="inspector">
+        <PencilOptions editor={editor} />
       </aside>
     );
   }
@@ -52,6 +62,7 @@ export function Inspector(): ReactNode {
   const props = { editor, nodes };
   return (
     <aside className="inspector">
+      {tool === 'pencil' && <PencilOptions editor={editor} />}
       <div className="inspector-header">
         {nodes.length === 1
           ? displayName(nodes[0]!, t, editor.store)

@@ -11,8 +11,10 @@ import { persistViewOptions } from './storage/view';
 import { CommandPalette } from './menus/CommandPalette';
 import { ContextMenuHost } from './menus/ContextMenuHost';
 import { AnchorRadiusDialogHost } from './components/AnchorRadiusDialog';
+import { CornerPopover } from './components/CornerPopover';
 import { OffsetPathDialogHost } from './components/OffsetPathDialog';
 import { AboutDialog } from './menus/AboutDialog';
+import { usePencilTolerancePersistence } from './components/PencilOptions';
 import { installMenus } from './menus/install';
 import { useOverlay } from './menus/overlays';
 import { ShortcutSheet } from './menus/ShortcutSheet';
@@ -43,6 +45,7 @@ function Workspace(): ReactNode {
   useEffect(() => installClipboard(editor), [editor]);
   useEffect(() => installMenus(editor), [editor]);
   useEffect(() => persistViewOptions(editor), [editor]);
+  usePencilTolerancePersistence(editor);
   const overlay = useOverlay();
 
   // 演示的两个命令在界面层注册（要打开演示界面），快捷键 ⌘↵、⇧⌘↵ 在快捷键表里
@@ -70,6 +73,7 @@ function Workspace(): ReactNode {
       <ContextMenuHost />
       <OffsetPathDialogHost />
       <AnchorRadiusDialogHost />
+      <CornerPopover />
       <GuideDialog />
       {overlay === 'palette' && <CommandPalette />}
       {overlay === 'shortcuts' && <ShortcutSheet />}

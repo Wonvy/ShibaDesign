@@ -233,7 +233,11 @@
       "constraint_bottom": "Bottom",
       "constraint_topBottom": "Top & bottom",
       "miterLimit": "Miter limit",
-      "miterLimitShort": "Limit"
+      "miterLimitShort": "Limit",
+      "arrow_triangleOpen": "Open triangle",
+      "arrow_circleOpen": "Open circle",
+      "arrow_diamond": "Diamond",
+      "arrowSize": "Arrow size"
     },
     "blend": {
       "normal": "Normal",
@@ -1476,7 +1480,7 @@
       "corner_radius": "Corner radius",
       "corner_style": "Corner style",
       "corner_smoothing": "Corner smoothing",
-      "polygon_sides": "Sides",
+      "polygon_sides": "Change sides",
       "polygon_kind": "Polygon / star",
       "polygon_ratio": "Inner ratio",
       "boolean": "Boolean",
@@ -1541,7 +1545,7 @@
       "layout_wrap": "Auto layout wrap",
       "prototype_link": "Prototype link",
       "reset_image": "Reset image",
-      "star_ratio": "Star ratio",
+      "star_ratio": "Change star inner radius",
       "swap_instance": "Swap component",
       "text_auto_space": "CJK–Latin spacing",
       "text_sizing": "Text box width",
@@ -1580,7 +1584,8 @@
       "hide_matte": "Hide mask",
       "show_matte": "Show mask",
       "section": "Section",
-      "remove_section": "Remove section"
+      "remove_section": "Remove section",
+      "pencil": "Pencil"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -1689,6 +1694,14 @@
         "cm": "Centimeters",
         "in": "Inches"
       }
+    },
+    "pencil": {
+      "title": "Pencil",
+      "smoothing": "Smoothing",
+      "hint": "Further right is smoother with fewer anchors. Hold Alt while drawing for straight segments; select an open path and start at one of its ends with Shift held to continue it."
+    },
+    "notice": {
+      "convertedToPath": "Converted to a path so its anchors can be edited. Undo once to get the original shape back"
     }
   }
 }

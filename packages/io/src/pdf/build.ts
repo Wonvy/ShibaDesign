@@ -35,6 +35,7 @@ import {
   type TextNode,
   type TextSpan,
 } from '@shiba/core';
+import { recoverArrows } from './arrows';
 import { fontCategory, fontItalic, fontWeight, type FontChoices } from './fonts';
 import { appendTransformed } from './geometry';
 import {
@@ -455,6 +456,15 @@ export class PdfDocumentBuilder {
         previous.draft = { ...previous.draft, stroke: (draft as { stroke: Stroke }).stroke } as Draft;
         return;
       }
+      // 带箭头的线（导出时是一条缩短的线加一个填充的箭头）：认回成一条带箭头的线
+      const arrowed =
+        previous && !cut && !previous.cut && previous.softMask === (softMask ?? null)
+          ? recoverArrows(previous.draft, draft)
+          : null;
+      if (arrowed) {
+        previous!.draft = arrowed;
+        return;
+      }
       entries.push({ draft, cut, softMask: softMask ?? null });
     };
     // 连续的几行文字先攒起来，一起拼成段落
@@ -739,8 +749,18 @@ export class PdfDocumentBuilder {
         return createNode('ellipse', { ...common, seq: this.nextSeq('ellipse'), transform, size });
       const rounded = asRoundedRect(subpaths);
       if (rounded) {
-        const cornerRadius = round(rounded.radius);
-        return createNode('rect', { ...common, seq: this.nextSeq('rect'), transform, size, cornerRadius });
+        const radii = rounded.radii.map(round) as [number, number, number, number];
+        const cornerRadius = radii[0];
+        const uniform = radii.every((r) => r === cornerRadius);
+        return createNode('rect', {
+          ...common,
+          seq: this.nextSeq('rect'),
+          transform,
+          size,
+          cornerRadius,
+          // 四个角不一样（PDF 里只能写成路径）：还原成分别设的四个角
+          ...(uniform ? {} : { cornerRadii: radii }),
+        });
       }
     }
     for (const sub of subpaths) this.anchors += sub.anchors.length;

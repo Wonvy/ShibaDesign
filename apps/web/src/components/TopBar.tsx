@@ -1,5 +1,5 @@
 import { ImagePlus, Maximize, Minus, Play, Plus, Redo2, Undo2 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ViewMode } from '@shiba/editor';
 import { useEditor, useEditorState } from '../editor/context';
@@ -44,11 +44,19 @@ export function TopBar(props: { onPlay: () => void }): ReactNode {
 
       <div className="group" role="toolbar">
         {toolbarGroups.map((group) => (
-          <ToolGroup key={group.id} group={group} />
+          <Fragment key={group.id}>
+            <ToolGroup group={group} />
+            {/* 放图片紧跟在文本后面（插入内容的几样放在一起），不是放在抓手、缩放这些看图的工具后面 */}
+            {group.id === 'text' && (
+              <IconButton
+                title={withShortcut(t('image.place'), 'image.pick')}
+                onClick={() => void pickAndPlaceImages(editor)}
+              >
+                <ImagePlus size={16} />
+              </IconButton>
+            )}
+          </Fragment>
         ))}
-        <IconButton title={t('image.place')} onClick={() => void pickAndPlaceImages(editor)}>
-          <ImagePlus size={16} />
-        </IconButton>
       </div>
 
       <div className="group">

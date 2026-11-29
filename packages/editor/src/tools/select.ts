@@ -48,6 +48,7 @@ import {
 } from '../layout-handles';
 import { hitSpacingHandle, setHoveredSpacingHandle, spacingDeltas, type SelectionSpacing } from '../spacing-handles';
 import { drawPill, formatNumber } from '../overlay-guides';
+import { hitPolygonHandle, innerRatioAt, sidesFromDrag, type PolygonHandle } from '../polygon-handles';
 import { snapMove, snapPoint, snapSize, snapValue, type GuideLine, type SnapTargets, type SpacingMark } from '../snap';
 import type { PointerInfo } from '../types';
 import type { Editor, LayoutDragPreview } from '../editor';
@@ -226,6 +227,8 @@ type Drag =
       at: Point;
       radius: number;
     }
+  // 拖多边形、星形的边数或内径控件，见 polygon-handles.ts
+  | { kind: 'polygon'; handle: PolygonHandle; start: Point; sides: number; key: string }
   // 拖动作路径上的锚点或控制柄
   | {
       kind: 'motion';
@@ -460,6 +463,18 @@ export function createSelectTool(): Tool {
         drag = { kind: 'link', id: linked.id, from: linkHandle(editor)!.at, to: at, target: null, moved: false };
         return;
       }
+      // 多边形、星形的边数和内径控件
+      const polygon = hitPolygonHandle(editor, e.x, e.y);
+      if (polygon) {
+        drag = {
+          kind: 'polygon',
+          handle: polygon,
+          start: { x: e.x, y: e.y },
+          sides: polygon.node.sides,
+          key: editor.newMergeKey('polygon'),
+        };
+        return;
+      }
       // 圆角控件在形状里面，离控制柄远，先看它
       const corner = hitCornerWidget(editor, e.x, e.y);
       if (corner) {
@@ -566,6 +581,12 @@ export function createSelectTool(): Tool {
         setHoveredSpacingHandle(editor, row !== null);
         if (row) {
           editor.setCursor(row.axis === 'x' ? 'ew-resize' : 'ns-resize');
+          editor.setHover(null);
+          return;
+        }
+        const polygonHandle = hitPolygonHandle(editor, e.x, e.y);
+        if (polygonHandle) {
+          editor.setCursor(polygonHandle.kind === 'sides' ? 'ew-resize' : 'move');
           editor.setHover(null);
           return;
         }
@@ -816,6 +837,20 @@ export function createSelectTool(): Tool {
         return;
       }
 
+      if (drag.kind === 'polygon') {
+        const { handle, key } = drag;
+        const id = handle.node.id;
+        if (handle.kind === 'sides') {
+          const sides = sidesFromDrag(drag.sides, e.x - drag.start.x);
+          store.transact('polygon sides', (tx) => tx.update(id, { sides }), { mergeKey: key });
+        } else {
+          const innerRatio = innerRatioAt(handle.node, handle.world, e.world);
+          if (innerRatio !== null)
+            store.transact('star ratio', (tx) => tx.update(id, { innerRatio }), { mergeKey: key });
+        }
+        return;
+      }
+
       if (drag.kind === 'corner') {
         const local = toNodeLocal(drag.target, e.world);
         if (!local) return;
@@ -929,6 +964,11 @@ export function createSelectTool(): Tool {
     },
 
     onDoubleClick(e, editor) {
+      // 双击圆角控件：弹出圆角的小面板（半径、样式、平滑度）
+      if (editor.cornerEditHandler && hitCornerWidget(editor, e.x, e.y)) {
+        editor.cornerEditHandler({ x: e.x, y: e.y });
+        return;
+      }
       const picked = editor.pick(e.world);
       const hit = picked.node;
       // 在组（画框）里双击空白处：退回上一层，选中这个组

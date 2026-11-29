@@ -261,10 +261,12 @@ export class DocStore {
    * 开始一组修改：到 endGroup 之前的所有事务合并成一步撤销，中间的 sealHistory 不起作用。
    * 给"拖数字输入框的标签连续改数值"这类操作用：每一帧照常提交，最后只留一步
    */
-  beginGroup(): void {
+  beginGroup(): string {
     this.groupCounter += 1;
     this.groupKey = `group:${this.groupCounter}`;
     this.sealed = true;
+    // 返回这一组的合并键：还没结束时可以用 abandon 整组放弃
+    return this.groupKey;
   }
 
   endGroup(): void {

@@ -22,6 +22,7 @@ import {
   type GradientStop,
   type ImageFill,
   type SceneNode,
+  type Stroke,
   type TextNode,
 } from '@shiba/core';
 import { encodePng, importPdf, type PdfEnvironment } from '@shiba/io';
@@ -785,7 +786,7 @@ describe('导出 PDF：Photoshop 独有的混合模式', () => {
 describe('导出 PDF：箭头和多边形', () => {
   const corner = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
 
-  it('箭头写成两样：缩短的线描边，箭头按描边的颜色填充；多边形和星形是闭合的路径', async () => {
+  it('箭头写成两样：缩短的线描边，箭头按描边的颜色填充；读回来认回成带箭头的线；多边形和星形是闭合的路径', async () => {
     const env = setup();
     env.add(
       createNode('path', {
@@ -814,16 +815,88 @@ describe('导出 PDF：箭头和多边形', () => {
     const back = await reimport(bytes);
     const paths = back.items.filter((n) => n.type === 'path') as Extract<SceneNode, { type: 'path' }>[];
     const line = paths.find((p) => p.stroke && !p.fill)!;
-    const head = paths.find((p) => p.fill && 'color' in p.fill && p.fill.color.b === 1)!;
-    expect(line.stroke).toMatchObject({ color: rgba(0, 0, 1), width: 4 });
-    // 线缩回去了：右端不到 240
-    expect(line.transform[4] + line.size[0]).toBeLessThan(235);
-    // 箭头的尖在原来的端点 (240, 60)，底边宽 2 × 11
-    expect(head.transform[4] + head.size[0]).toBeCloseTo(240, 0);
-    expect(head.size[1]).toBeCloseTo(22, 0);
+    expect(line.stroke).toMatchObject({ color: rgba(0, 0, 1), width: 4, arrowEnd: 'triangle' });
+    expect(line.stroke!.arrowScale).toBeUndefined();
+    // 线伸回到了箭头的尖 (240, 60)；箭头对象没了
+    expect(line.transform[4]).toBeCloseTo(40, 1);
+    expect(line.transform[4] + line.size[0]).toBeCloseTo(240, 1);
+    expect(paths.filter((p) => p.fill && 'color' in p.fill && p.fill.color.b === 1)).toHaveLength(0);
     const star = paths.find((p) => p.fill && 'color' in p.fill && p.fill.color.r === 1)!;
     expect(star.subpaths[0]!.closed).toBe(true);
     expect(star.subpaths[0]!.anchors).toHaveLength(10);
+  });
+
+  it('起点圆点、终点方块、斜着的菱形和放大的三角都认得回来；开口的箭头照旧是两个对象', async () => {
+    const env = setup();
+    const line = (y: number, x1: number, y1: number, stroke: Partial<Stroke>) =>
+      env.add(
+        createNode('path', {
+          ...env.on(),
+          transform: [1, 0, 0, 1, 40, y],
+          size: [x1, Math.abs(y1)],
+          subpaths: [{ closed: false, anchors: [corner(0, 0), corner(x1, y1)] }],
+          fillRule: 'nonzero',
+          fill: null,
+          stroke: { color: rgba(0.2, 0.4, 0.6), width: 3, ...stroke },
+        }),
+      );
+    line(40, 200, 0, { arrowStart: 'circle', arrowEnd: 'square' });
+    line(120, 160, 60, { arrowEnd: 'diamond' });
+    line(210, 200, 0, { arrowEnd: 'triangle', arrowScale: 2 });
+    line(265, 200, 0, { arrowEnd: 'arrow' });
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+    const lines = (back.items.filter((n) => n.type === 'path') as Extract<SceneNode, { type: 'path' }>[])
+      .filter((p) => p.stroke && !p.fill)
+      .sort((a, b) => a.transform[5] - b.transform[5]);
+    expect(lines.map((p) => [p.stroke!.arrowStart, p.stroke!.arrowEnd, p.stroke!.arrowScale])).toEqual([
+      ['circle', 'square', undefined],
+      [undefined, 'diamond', undefined],
+      [undefined, 'triangle', 2],
+      [undefined, undefined, undefined],
+    ]);
+    // 斜线的终点伸回到 (200, 160)
+    const diagonal = lines[1]!;
+    const last = diagonal.subpaths[0]!.anchors.at(-1)!;
+    expect(last.x + diagonal.transform[4]).toBeCloseTo(200, 0);
+    expect(last.y + diagonal.transform[5]).toBeCloseTo(180, 0);
+  });
+});
+
+describe('导出 PDF：圆角矩形', () => {
+  it('四个角不一样的圆角矩形写成路径，读回来还是分别设了四个角的矩形；四个角一样的还是统一的半径', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 40, 40],
+        size: [160, 100],
+        cornerRadius: 0,
+        cornerRadii: [0, 12, 30, 6],
+        fill: solid(rgba(0.2, 0.6, 0.3)),
+        stroke: null,
+      }),
+    );
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 220, 40],
+        size: [120, 80],
+        cornerRadius: 16,
+        fill: solid(rgba(0.8, 0.2, 0.3)),
+        stroke: null,
+      }),
+    );
+    const { bytes } = await exportAndOpen(env);
+    const back = await reimport(bytes);
+    const rects = (back.items.filter((n) => n.type === 'rect') as Extract<SceneNode, { type: 'rect' }>[]).sort(
+      (a, b) => a.transform[4] - b.transform[4],
+    );
+    expect(rects).toHaveLength(2);
+    expect(rects[0]!.cornerRadii?.map((r) => Math.round(r))).toEqual([0, 12, 30, 6]);
+    expect(rects[0]!.size.map(Math.round)).toEqual([160, 100]);
+    expect(Math.round(rects[1]!.cornerRadius)).toBe(16);
+    expect(rects[1]!.cornerRadii).toBeUndefined();
   });
 });
 

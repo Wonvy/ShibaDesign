@@ -15,6 +15,7 @@ import {
   splitSegment,
   toggleSmooth,
 } from '../src/path-edit';
+import { anchorCornerTarget } from '../src';
 import { canvasKit, pointer, scene } from './helpers';
 
 let ck: CanvasKit;
@@ -84,6 +85,24 @@ describe('直接选择工具', () => {
     expect(node.type).toBe('path');
     expect(node.size).toEqual([150, 130]);
     expect(s.editor.geometry.worldBounds(node)).toEqual({ x: 100, y: 100, w: 150, h: 130 });
+    // 画布底部提示已转成路径；转换和挪锚点是一步撤销：撤一次就回到原来的矩形
+    expect(s.editor.getState().notice?.id).toBe('convertedToPath');
+    s.store.undo();
+    const back = s.store.get(s.rects[0]!)!;
+    expect(back.type).toBe('rect');
+    expect(back.size).toEqual([100, 100]);
+  });
+
+  it('矩形拖锚点拖到一半按 Esc：转换也撤回，还是原来的矩形', () => {
+    const s = scene(ck, [[100, 100, 100, 100]]);
+    s.editor.select([s.rects[0]!]);
+    s.editor.setTool('direct');
+    const tool = s.editor.tools.get('direct')!;
+    tool.onPointerDown!(pointer({ x: 200, y: 200 }), s.editor);
+    tool.onPointerMove!(pointer({ x: 250, y: 230 }), s.editor);
+    tool.onCancel!(s.editor);
+    expect(s.store.get(s.rects[0]!)!.type).toBe('rect');
+    expect(s.store.canRedo).toBe(false);
   });
 
   it('框选锚点后按 ⌫ 删掉；双击锚点变平滑', () => {
@@ -270,5 +289,30 @@ describe('锚点菜单', () => {
     ]);
     // 正在改的路径自己不算候选（两条路径都去掉就没有了）
     expect(s.editor.pointTargets([s.rects[0]!, drawn.id]).points).toEqual([]);
+  });
+
+  it('直接选择工具里只在选中的锚点上出圆角控件，拖它选中的几个一起变，一步撤销', () => {
+    const s = scene(ck, [[100, 100, 200, 200]]);
+    s.editor.select([s.rects[0]!]);
+    s.editor.commands.run('path.flatten');
+    s.editor.setTool('direct');
+    const direct = s.editor.tools.get('direct')!;
+    const path = () => s.store.get(s.rects[0]!) as PathNode;
+    // 没选锚点：没有控件
+    expect(anchorCornerTarget(s.editor, path(), new Set())).toBeNull();
+    // 单击右下角的锚点 (300, 300) 选中它
+    direct.onPointerDown!(pointer({ x: 300, y: 300 }), s.editor);
+    direct.onPointerUp!(pointer({ x: 300, y: 300 }, { down: false }), s.editor);
+    const target = anchorCornerTarget(s.editor, path(), new Set(['0:2']))!;
+    expect(target.widgets.map((w) => w.key)).toEqual(['0:2']);
+    // 控件在角里面，沿角平分线离角 14 像素：(290.1, 290.1)
+    const at = { x: 300 - 14 / Math.SQRT2, y: 300 - 14 / Math.SQRT2 };
+    direct.onPointerDown!(pointer(at), s.editor);
+    // 往里拖 20 像素（沿平分线）：半径加 20·sin(45°) ≈ 14
+    direct.onPointerMove!(pointer({ x: at.x - 20 / Math.SQRT2, y: at.y - 20 / Math.SQRT2 }), s.editor);
+    direct.onPointerUp!(pointer({ x: at.x - 20 / Math.SQRT2, y: at.y - 20 / Math.SQRT2 }, { down: false }), s.editor);
+    expect(path().subpaths[0]!.anchors.map((a) => a.radius)).toEqual([undefined, undefined, 14, undefined]);
+    s.store.undo();
+    expect(path().subpaths[0]!.anchors[2]!.radius).toBeUndefined();
   });
 });

@@ -33,6 +33,16 @@ import {
   toggleSmooth,
 } from '../path-edit';
 import { snapPoint, snapToPoints } from '../snap';
+import {
+  anchorCornerTarget,
+  anchorsRadiusPatch,
+  drawCornerWidgets,
+  hitTargetWidget,
+  radiusFromDrag,
+  toNodeLocal,
+  type CornerTarget,
+  type CornerWidget,
+} from '../corner-handles';
 import type { Tool } from './tool';
 
 /** 点中锚点、控制柄的范围，屏幕像素 */
@@ -44,7 +54,9 @@ type Drag =
   | { kind: 'pending'; x: number; y: number; start: Point }
   | { kind: 'anchors'; start: Point; original: readonly Subpath[]; key: string }
   | { kind: 'handle'; anchor: string; which: 'in' | 'out'; original: readonly Subpath[]; key: string }
-  | { kind: 'marquee'; start: Point; current: Point; base: ReadonlySet<string> };
+  | { kind: 'marquee'; start: Point; current: Point; base: ReadonlySet<string> }
+  // 拖选中锚点上的圆角控件：选中的几个能圆的锚点一起变
+  | { kind: 'radius'; target: CornerTarget; widget: CornerWidget; startLocal: Point; key: string };
 
 type HandleHit = { kind: 'anchor'; key: string } | { kind: 'handle'; key: string; which: 'in' | 'out' };
 
@@ -72,6 +84,13 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
   let drag: Drag | null = null;
 
   const node = (editor: Editor): SceneNode | undefined => (target ? editor.store.get(target) : undefined);
+
+  /** 选中的锚点上的圆角控件（只在钢笔路径上、选中了能圆的锚点时有） */
+  const cornerTarget = (editor: Editor): CornerTarget | null => {
+    const n = editor.getState().tool === 'direct' ? node(editor) : undefined;
+    if (n?.type !== 'path' || !editor.view.cornerHandles || !editor.selection.includes(n.id)) return null;
+    return anchorCornerTarget(editor, n, picked);
+  };
 
   /** 这个对象的锚点（本地坐标）：钢笔路径就是它的；别的形状按轮廓换算一份预览 */
   const anchorsOf = (editor: Editor, n: SceneNode): readonly Subpath[] => {
@@ -133,14 +152,28 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
   };
 
   /** 矩形、椭圆拖锚点前先拼合成路径（id 不变）；返回转好的路径 */
+  /** 这一次改锚点之前把矩形、椭圆转成了路径：转换和改锚点合成一步撤销（store 的一组），改完时结束这一组 */
+  let grouped: string | null = null;
+
   const ensurePath = (editor: Editor): PathNode | null => {
     const n = node(editor);
     if (!n) return null;
     if (n.type === 'path') return n;
     editor.select([n.id]);
+    grouped = editor.store.beginGroup();
     editor.commands.run('path.flatten');
     const converted = editor.store.get(n.id);
+    // 画布底部提示一下：矩形、椭圆已经变成了路径（不再有矩形的圆角、尺寸这些属性）
+    if (converted?.type === 'path') editor.notice('convertedToPath');
     return converted?.type === 'path' ? converted : null;
+  };
+
+  /** 结束"转成路径 + 改锚点"这一组 */
+  const endGroup = (editor: Editor): void => {
+    if (!grouped) return;
+    grouped = null;
+    editor.store.endGroup();
+    editor.store.sealHistory();
   };
 
   const write = (editor: Editor, subpaths: readonly Subpath[], key: string): void => {
@@ -187,6 +220,7 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
     const key = editor.newMergeKey('anchors');
     write(editor, result.subpaths, key);
     finish(editor, key);
+    endGroup(editor);
     editor.requestRender();
   };
 
@@ -336,6 +370,16 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
 
     onPointerDown(e, editor) {
       if (target && !editor.selection.includes(target)) adopt(editor);
+      // 选中的锚点上的圆角控件在形状里面，离锚点有一段距离，先看它
+      const corners = cornerTarget(editor);
+      const widget = corners ? hitTargetWidget(editor, corners, e.x, e.y) : null;
+      if (corners && widget) {
+        const local = toNodeLocal(corners, e.world);
+        if (local) {
+          drag = { kind: 'radius', target: corners, widget, startLocal: local, key: editor.newMergeKey('corner') };
+          return;
+        }
+      }
       const hit = hitAt(editor, e.x, e.y);
       if (hit?.kind === 'handle') {
         const path = ensurePath(editor);
@@ -431,6 +475,15 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
         write(editor, moveAnchors(drag.original, picked, dx, dy), drag.key);
         return;
       }
+      if (drag.kind === 'radius' && n?.type === 'path') {
+        const local = toNodeLocal(drag.target, e.world);
+        if (!local) return;
+        const radius = radiusFromDrag(drag.widget, drag.widget.radius, drag.startLocal, local);
+        editor.store.transact('corner radius', (tx) => tx.update(n.id, anchorsRadiusPatch(n, picked, radius)), {
+          mergeKey: drag.key,
+        });
+        return;
+      }
       if (drag.kind === 'handle' && n) {
         const local = toLocal(editor, n, e.world);
         if (!local) return;
@@ -461,6 +514,8 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
       drag = null;
       editor.setSnapFeedback(null);
       if (finished?.kind === 'anchors' || finished?.kind === 'handle') finish(editor, finished.key);
+      endGroup(editor);
+      if (finished?.kind === 'radius') editor.store.sealHistory();
       editor.requestRender();
     },
 
@@ -468,7 +523,15 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
       const cancelled = drag;
       drag = null;
       editor.setSnapFeedback(null);
-      if (cancelled?.kind === 'anchors' || cancelled?.kind === 'handle') editor.store.abandon(cancelled.key);
+      if (grouped) {
+        // 拖之前转成了路径：整组放弃，回到原来的矩形、椭圆（不留重做）
+        editor.store.abandon(grouped);
+        endGroup(editor);
+        return;
+      }
+      if (cancelled?.kind === 'anchors' || cancelled?.kind === 'handle' || cancelled?.kind === 'radius') {
+        editor.store.abandon(cancelled.key);
+      }
     },
 
     onDoubleClick(e, editor) {
@@ -580,6 +643,18 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
           ctx.strokeRect(p.x - ANCHOR_SIZE / 2 + 0.5, p.y - ANCHOR_SIZE / 2 + 0.5, ANCHOR_SIZE - 1, ANCHOR_SIZE - 1);
         }),
       );
+      // 选中的锚点上的圆角控件（只有钢笔路径有；矩形、椭圆拖锚点时才转成路径）
+      const corners = cornerTarget(editor);
+      if (corners) {
+        ctx.restore();
+        ctx.save();
+        const active = drag?.kind === 'radius' ? { id: corners.node.id, key: drag.widget.key } : null;
+        drawCornerWidgets(ctx, editor, active, [corners]);
+        ctx.restore();
+        ctx.save();
+        ctx.strokeStyle = editor.theme.accent;
+        ctx.lineWidth = 1;
+      }
       // 框选
       if (drag?.kind === 'marquee') {
         const a = editor.worldToScreen(drag.start.x, drag.start.y);

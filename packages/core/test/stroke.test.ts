@@ -96,4 +96,25 @@ describe('斜接限制', () => {
     expect(() => validateDocument(doc(101))).toThrow();
     expect(() => validateDocument(doc('10'))).toThrow();
   });
+
+  it('文件校验：箭头的样式要认得，箭头大小在 0.25～5 之间', () => {
+    const doc = (patch: Record<string, unknown>) => {
+      const page = createNode('page', { parent: null, index: 'a0', seq: 1 });
+      const path = createNode('path', {
+        parent: page.id,
+        index: 'a0',
+        seq: 1,
+        size: [10, 10],
+        subpaths: [],
+        fillRule: 'nonzero',
+        fill: null,
+        stroke: { color: rgba(0, 0, 0), width: 1, ...patch } as never,
+      });
+      return { version: 1, rootId: page.id, nodes: { [page.id]: page, [path.id]: path } };
+    };
+    expect(() => validateDocument(doc({ arrowEnd: 'diamond', arrowStart: 'circleOpen', arrowScale: 2 }))).not.toThrow();
+    expect(() => validateDocument(doc({ arrowEnd: 'spear' }))).toThrow();
+    expect(() => validateDocument(doc({ arrowScale: 6 }))).toThrow();
+    expect(() => validateDocument(doc({ arrowScale: 0.1 }))).toThrow();
+  });
 });

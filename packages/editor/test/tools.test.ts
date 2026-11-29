@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { rgba, solid, type Anchor, type PathNode, type PolygonNode, type RectNode } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
-import { fitCurve } from '../src';
+import { fitCurve, polygonHandles } from '../src';
 import { canvasKit, pointer, scene, type Scene } from './helpers';
 
 let ck: CanvasKit;
@@ -127,6 +127,60 @@ describe('多边形和星形', () => {
     expect(star).toMatchObject({ type: 'polygon', sides: 5 });
     expect(star.innerRatio).toBeCloseTo(0.382, 3);
   });
+
+  it('画的时候按 ↑ ↓ 加减角数，下次画还是它', () => {
+    const s = scene(ck);
+    s.editor.setTool('star');
+    const tool = s.editor.tool;
+    tool.onPointerDown!(pointer({ x: 300, y: 300 }, { mod: true }), s.editor);
+    tool.onPointerMove!(pointer({ x: 400, y: 400 }, { mod: true }), s.editor);
+    // 测试在 Node 里跑，没有 KeyboardEvent：工具只看 key
+    const key = (k: string) => ({ key: k }) as KeyboardEvent;
+    expect(tool.onKeyDown!(key('ArrowUp'), s.editor)).toBe(true);
+    expect(tool.onKeyDown!(key('ArrowUp'), s.editor)).toBe(true);
+    tool.onPointerUp!(pointer({ x: 400, y: 400 }, { mod: true, down: false }), s.editor);
+    expect(selected<PolygonNode>(s).sides).toBe(7);
+    // 一步撤销：撤掉整个星形
+    const count = s.store.children(s.board).length;
+    s.store.undo();
+    expect(s.store.children(s.board).length).toBe(count - 1);
+    s.editor.setTool('star');
+    drag(s, { x: 500, y: 300 }, { x: 600, y: 400 });
+    expect(selected<PolygonNode>(s).sides).toBe(7);
+    // 没在画的时候方向键不归它管
+    expect(s.editor.tools.get('star')!.onKeyDown!(key('ArrowUp'), s.editor)).toBe(false);
+  });
+
+  it('画布上的控件：左右拖边数，拖星形的内径；一次拖动一步撤销', () => {
+    const s = scene(ck);
+    s.editor.setTool('star');
+    drag(s, { x: 300, y: 300 }, { x: 500, y: 500 });
+    const id = s.editor.selection[0]!;
+    const handles = polygonHandles(s.editor);
+    expect(handles.map((h) => h.kind)).toEqual(['sides', 'inner']);
+    // 边数控件在顶上那个顶点 (400, 300) 上方 18 像素
+    const sides = handles[0]!;
+    expect(sides.at.x).toBeCloseTo(400);
+    expect(sides.at.y).toBeCloseTo(282);
+    const select = s.editor.tools.get('select')!;
+    select.onPointerDown!(pointer(sides.at), s.editor);
+    select.onPointerMove!(pointer({ x: sides.at.x + 33, y: sides.at.y }), s.editor);
+    select.onPointerUp!(pointer({ x: sides.at.x + 33, y: sides.at.y }, { down: false }), s.editor);
+    expect((s.store.get(id) as PolygonNode).sides).toBe(7);
+    // 内径：拖到离中心 (400, 400) 半个外接半径的地方
+    const inner = polygonHandles(s.editor).find((h) => h.kind === 'inner')!;
+    select.onPointerDown!(pointer(inner.at), s.editor);
+    select.onPointerMove!(pointer({ x: 400, y: 350 }), s.editor);
+    select.onPointerUp!(pointer({ x: 400, y: 350 }, { down: false }), s.editor);
+    expect((s.store.get(id) as PolygonNode).innerRatio).toBeCloseTo(0.5, 3);
+    s.store.undo();
+    expect((s.store.get(id) as PolygonNode).innerRatio).toBeCloseTo(0.382, 3);
+    expect((s.store.get(id) as PolygonNode).sides).toBe(7);
+    // 多边形只有边数控件
+    s.editor.setTool('polygon');
+    drag(s, { x: 600, y: 300 }, { x: 700, y: 400 });
+    expect(polygonHandles(s.editor).map((h) => h.kind)).toEqual(['sides']);
+  });
 });
 
 describe('工具锁定', () => {
@@ -223,6 +277,75 @@ describe('铅笔', () => {
     for (const p of arc.slice(1)) tool.onPointerMove!(pointer(p), s.editor);
     tool.onPointerUp!(pointer(arc[29]!, { down: false }), s.editor);
     expect(selected<PathNode>(s).subpaths[0]!.closed).toBe(false);
+  });
+
+  /** 画好的路径的锚点，换回世界坐标 */
+  const worldAnchors = (node: PathNode) =>
+    node.subpaths[0]!.anchors.map((a) => [a.x + node.transform[4], a.y + node.transform[5]].map((v) => Math.round(v)));
+
+  it('按住 Alt 拉直线：从按下 Alt 的地方到松手处是一条直线，两头是尖角', () => {
+    const s = scene(ck, []);
+    s.editor.setTool('pencil');
+    const tool = s.editor.tool;
+    tool.onPointerDown!(pointer({ x: 100, y: 100 }), s.editor);
+    for (let x = 110; x <= 200; x += 10) tool.onPointerMove!(pointer({ x, y: 100 + Math.sin(x / 20) * 3 }), s.editor);
+    // 按住 Alt 往下拉到 (200, 300)，中间晃一晃也只记两头
+    tool.onPointerMove!(pointer({ x: 250, y: 200 }, { alt: true }), s.editor);
+    tool.onPointerMove!(pointer({ x: 200, y: 300 }, { alt: true }), s.editor);
+    tool.onPointerUp!(pointer({ x: 200, y: 300 }, { alt: true, down: false }), s.editor);
+    const path = selected<PathNode>(s);
+    const anchors = path.subpaths[0]!.anchors;
+    const last = anchors[anchors.length - 1]!;
+    const before = anchors[anchors.length - 2]!;
+    expect(worldAnchors(path).at(-1)).toEqual([200, 300]);
+    // 最后一段是直线：终点没有控制柄，前一个锚点的出控制柄和它重合
+    expect([last.inX, last.inY]).toEqual([last.x, last.y]);
+    expect([before.outX, before.outY]).toEqual([before.x, before.y]);
+  });
+
+  it('选中一条开放的路径，按住 Shift 从它的一头开始画：接在这条路径上，一步撤销', () => {
+    const s = scene(ck, []);
+    s.editor.setTool('line');
+    const line = s.editor.tool;
+    line.onPointerDown!(pointer({ x: 100, y: 100 }), s.editor);
+    line.onPointerMove!(pointer({ x: 300, y: 100 }), s.editor);
+    line.onPointerUp!(pointer({ x: 300, y: 100 }, { down: false }), s.editor);
+    const id = s.editor.selection[0]!;
+    const before = s.store.get(id) as PathNode;
+    expect(before.subpaths[0]!.anchors).toHaveLength(2);
+    s.editor.setTool('pencil');
+    const tool = s.editor.tool;
+    // 从终点 (300, 100) 附近按住 Shift 开始画，往下画一段直线
+    tool.onPointerDown!(pointer({ x: 303, y: 102 }, { shift: true }), s.editor);
+    for (let y = 120; y <= 300; y += 20) tool.onPointerMove!(pointer({ x: 300, y }, { shift: true }), s.editor);
+    tool.onPointerUp!(pointer({ x: 300, y: 300 }, { down: false }), s.editor);
+    const after = s.store.get(id) as PathNode;
+    const points = worldAnchors(after);
+    expect(points[0]).toEqual([100, 100]);
+    expect(points[1]).toEqual([300, 100]);
+    expect(points.at(-1)).toEqual([300, 300]);
+    expect(s.store.get(id)).toBeDefined();
+    s.store.undo();
+    expect((s.store.get(id) as PathNode).subpaths[0]!.anchors).toHaveLength(2);
+  });
+
+  it('平滑程度：容差越大锚点越少；夹在上下限之间', () => {
+    const wave = Array.from({ length: 80 }, (_, i) => ({ x: 100 + i * 5, y: 300 + Math.sin(i / 4) * 30 }));
+    const draw = (s: ReturnType<typeof scene>): number => {
+      s.editor.setTool('pencil');
+      const tool = s.editor.tool;
+      tool.onPointerDown!(pointer(wave[0]!), s.editor);
+      for (const p of wave.slice(1)) tool.onPointerMove!(pointer(p), s.editor);
+      tool.onPointerUp!(pointer(wave.at(-1)!, { down: false }), s.editor);
+      return selected<PathNode>(s).subpaths[0]!.anchors.length;
+    };
+    const fine = scene(ck, []);
+    fine.editor.setPencilTolerance(0.5);
+    const rough = scene(ck, []);
+    rough.editor.setPencilTolerance(20);
+    expect(draw(rough)).toBeLessThan(draw(fine));
+    rough.editor.setPencilTolerance(1000);
+    expect(rough.editor.pencilTolerance).toBe(20);
   });
 });
 

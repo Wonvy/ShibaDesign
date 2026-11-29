@@ -1,4 +1,6 @@
 import {
+  MAX_SIDES,
+  MIN_SIDES,
   createNode,
   nextSeq,
   rectFromPoints,
@@ -71,6 +73,8 @@ const STAR_RATIO = 0.382;
 
 export function createShapeTool(kind: ShapeKind): Tool {
   let drag: Drag | null = null;
+  /** 多边形、星形：画的时候按上下方向键改过的边数（角数），下次画还是它（Illustrator 的习惯） */
+  let sides = kind === 'star' ? 5 : 3;
 
   const build = (editor: Editor, containerId: NodeId, rect: Rect): SceneNode => {
     const { store } = editor;
@@ -99,8 +103,8 @@ export function createShapeTool(kind: ShapeKind): Tool {
       stroke: null,
     };
     if (kind === 'rect') return createNode('rect', { ...common, cornerRadius: 0 });
-    if (kind === 'polygon') return createNode('polygon', { ...common, sides: 3, cornerRadius: 0 });
-    if (kind === 'star') return createNode('polygon', { ...common, sides: 5, innerRatio: STAR_RATIO, cornerRadius: 0 });
+    if (kind === 'polygon') return createNode('polygon', { ...common, sides, cornerRadius: 0 });
+    if (kind === 'star') return createNode('polygon', { ...common, sides, innerRatio: STAR_RATIO, cornerRadius: 0 });
     return createNode('ellipse', common);
   };
 
@@ -111,6 +115,18 @@ export function createShapeTool(kind: ShapeKind): Tool {
 
     onDeactivate() {
       drag = null;
+    },
+
+    // 画多边形、星形的时候按 ↑ ↓ 加减一条边（一个角），和这次画是同一步撤销
+    onKeyDown(event, editor) {
+      if ((kind !== 'polygon' && kind !== 'star') || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) {
+        return false;
+      }
+      if (!drag) return false;
+      sides = Math.max(MIN_SIDES, Math.min(MAX_SIDES, sides + (event.key === 'ArrowUp' ? 1 : -1)));
+      const id = drag.nodeId;
+      if (id) editor.store.transact('create', (tx) => tx.update(id, { sides }), { mergeKey: drag.key });
+      return true;
     },
 
     onCancel(editor) {

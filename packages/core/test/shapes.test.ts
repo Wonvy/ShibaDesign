@@ -22,7 +22,9 @@ const line = (x0: number, y0: number, x1: number, y1: number): Subpath => ({
 describe('箭头的几何', () => {
   it('终点的箭头：尖在端点、方向朝外；实心箭头下面的线缩回去，开口的箭头不缩', () => {
     const triangle = arrowGeometry([line(0, 0, 100, 0)], { width: 2, arrowEnd: 'triangle' })!;
-    expect(triangle.arrows).toEqual([{ head: 'triangle', tip: { x: 100, y: 0 }, dir: { x: 1, y: 0 }, width: 2 }]);
+    expect(triangle.arrows).toEqual([
+      { head: 'triangle', scale: 1, tip: { x: 100, y: 0 }, dir: { x: 1, y: 0 }, width: 2 },
+    ]);
     const { trim } = arrowMetrics('triangle', 2);
     expect(trim).toBeGreaterThan(0);
     const end = triangle.line[0]!.anchors[1]!;
@@ -73,6 +75,17 @@ describe('箭头的几何', () => {
   it('箭头大小随线宽变化', () => {
     expect(arrowMetrics('arrow', 4).length).toBeGreaterThan(arrowMetrics('arrow', 1).length);
     expect(arrowMetrics('circle', 4).half).toBeGreaterThan(arrowMetrics('circle', 1).half);
+  });
+
+  it('箭头大小可以单独调（倍数夹在 0.25～5）；空心的线停在箭头的底边上', () => {
+    expect(arrowMetrics('triangle', 2, 2).length).toBeCloseTo(arrowMetrics('triangle', 2).length * 2);
+    expect(arrowMetrics('circle', 2, 100).half).toBeCloseTo(arrowMetrics('circle', 2).half * 5);
+    expect(arrowMetrics('triangleOpen', 2).trim).toBeCloseTo(arrowMetrics('triangleOpen', 2).length);
+    expect(arrowMetrics('circleOpen', 2).trim).toBeCloseTo(arrowMetrics('circleOpen', 2).half);
+    const big = arrowGeometry([line(0, 0, 100, 0)], { width: 2, arrowEnd: 'triangleOpen', arrowScale: 2 })!;
+    expect(big.arrows[0]!.scale).toBe(2);
+    const end = big.line[0]!.anchors[1]!;
+    expect(end.x).toBeCloseTo(100 - arrowMetrics('triangleOpen', 2, 2).trim, 1);
   });
 });
 
