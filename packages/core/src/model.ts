@@ -53,7 +53,41 @@ export const BLEND_MODES = [
   'color',
   'luminosity',
 ] as const;
-export type BlendMode = (typeof BLEND_MODES)[number];
+export type StandardBlendMode = (typeof BLEND_MODES)[number];
+
+/**
+ * Photoshop 独有的 11 种混合模式（溶解、线性加深、深色、线性减淡、浅色、亮光、线性光、点光、实色混合、减去、划分）。
+ * 画布上用自定义的混合着色器做；PDF、SVG 里没有对应的写法，导出时连同下面的东西烤成图片。见渲染器的 blend.ts
+ */
+export const EXTRA_BLEND_MODES = [
+  'dissolve',
+  'linear-burn',
+  'darker-color',
+  'linear-dodge',
+  'lighter-color',
+  'vivid-light',
+  'linear-light',
+  'pin-light',
+  'hard-mix',
+  'subtract',
+  'divide',
+] as const;
+export type ExtraBlendMode = (typeof EXTRA_BLEND_MODES)[number];
+export type BlendMode = StandardBlendMode | ExtraBlendMode;
+
+export function isExtraBlendMode(mode: BlendMode): mode is ExtraBlendMode {
+  return (EXTRA_BLEND_MODES as readonly string[]).includes(mode);
+}
+
+/** 混合模式按 Photoshop 的分组排：正常、变暗、变亮、对比、反相、分量 */
+export const BLEND_MODE_GROUPS: readonly (readonly BlendMode[])[] = [
+  ['normal', 'dissolve'],
+  ['darken', 'multiply', 'color-burn', 'linear-burn', 'darker-color'],
+  ['lighten', 'screen', 'color-dodge', 'linear-dodge', 'lighter-color'],
+  ['overlay', 'soft-light', 'hard-light', 'vivid-light', 'linear-light', 'pin-light', 'hard-mix'],
+  ['difference', 'exclusion', 'subtract', 'divide'],
+  ['hue', 'saturation', 'color', 'luminosity'],
+];
 
 export interface SolidFill {
   type: 'solid';
@@ -81,6 +115,8 @@ export interface ImageFill {
   curves?: ImageCurves;
   /** 滤镜预设和它的强度，见 image-presets.ts。省略表示没有滤镜 */
   filter?: PresetFilter;
+  /** 导入的 3D 查找表（.cube 文件）当滤镜，在预设之后，见 lut.ts。省略表示没有 */
+  lut?: ImageLut;
   /** 在形状里把图片再放大多少倍，最小为 1。省略表示 1 */
   zoom?: number;
   /** 图片在形状里的水平位置，-1 到 1：0 居中，1 表示把图片推到最右。省略表示 0 */
@@ -130,6 +166,15 @@ export interface ImageCurves {
   red?: readonly CurvePoint[];
   green?: readonly CurvePoint[];
   blue?: readonly CurvePoint[];
+}
+
+/** 导入的 3D 查找表：资源库里的 .cube 文件、强度、显示用的名字 */
+export interface ImageLut {
+  assetId: string;
+  /** 强度，0 到 100 */
+  amount: number;
+  /** 导入时的文件名（不带扩展名），只用于显示 */
+  name?: string;
 }
 
 /** 滤镜预设：用哪一个、强度多少。预设的定义在 image-presets.ts，发布之后不再改，不认识的预设当作没有 */

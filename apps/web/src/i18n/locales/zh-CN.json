@@ -224,7 +224,26 @@
       "hue": "色相",
       "saturation": "饱和度",
       "color": "颜色",
-      "luminosity": "明度"
+      "luminosity": "明度",
+      "dissolve": "溶解",
+      "linear-burn": "线性加深",
+      "darker-color": "深色",
+      "linear-dodge": "线性减淡（添加）",
+      "lighter-color": "浅色",
+      "vivid-light": "亮光",
+      "linear-light": "线性光",
+      "pin-light": "点光",
+      "hard-mix": "实色混合",
+      "subtract": "减去",
+      "divide": "划分"
+    },
+    "blendGroup": {
+      "0": "正常",
+      "1": "变暗",
+      "2": "变亮",
+      "3": "对比",
+      "4": "反相",
+      "5": "分量"
     },
     "node": {
       "page": "页面",
@@ -424,6 +443,19 @@
       "filter": "滤镜",
       "filterNone": "原图",
       "filterAmount": "强度",
+      "lut": "查找表（LUT）",
+      "lutImport": "导入 .cube 文件…",
+      "lutImportHint": "调色软件导出的 3D 查找表，当滤镜用，在预设之后",
+      "lutRemove": "去掉查找表",
+      "lutFailed": "读不出这个查找表（{{name}}）：{{reason}}",
+      "lutReason": {
+        "tooLarge": "文件太大",
+        "noSize": "没有写 LUT_3D_SIZE",
+        "badSize": "格子数不在 2 到 65 之间",
+        "oneDimensional": "只认 3D 的查找表，这是 1D 的",
+        "badNumber": "有读不出来的数",
+        "count": "数据的行数和格子数对不上"
+      },
       "color": "调色",
       "curves": "曲线",
       "detail": "细节",
@@ -1430,7 +1462,8 @@
       "text_horizontal": "横排",
       "text_on_path": "沿路径排列",
       "release_text_path": "取消沿路径排列",
-      "text_path_offset": "路径起点"
+      "text_path_offset": "路径起点",
+      "image_lut": "查找表"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

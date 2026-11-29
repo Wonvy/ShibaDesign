@@ -1,9 +1,16 @@
-import { NO_ADJUSTMENTS, type ImageAdjustments, type ImageCurves, type ImageFill, type PresetFilter } from './model';
+import {
+  NO_ADJUSTMENTS,
+  type ImageAdjustments,
+  type ImageCurves,
+  type ImageFill,
+  type ImageLut,
+  type PresetFilter,
+} from './model';
 
 /**
  * 图片调整面板的几节，以及按节重置、复制粘贴一套调整。都是纯函数，面板和命令共用。
  *
- * - filter：滤镜预设和强度
+ * - filter：滤镜预设和强度，导入的查找表
  * - color：亮度、对比度、饱和度、色温、色调、色相
  * - curves：曲线
  * - detail：锐化、锐化半径、模糊
@@ -31,7 +38,7 @@ export function cleanAdjustments(adjust: ImageAdjustments): ImageAdjustments | u
 }
 
 /** 把 fill 上的一个可选字段设成 value；value 是 undefined 时去掉这个字段（不留 undefined 的键） */
-function withField<K extends 'adjust' | 'curves' | 'filter'>(
+function withField<K extends 'adjust' | 'curves' | 'filter' | 'lut'>(
   fill: ImageFill,
   key: K,
   value: ImageFill[K] | undefined,
@@ -45,7 +52,7 @@ export function imageSectionChanged(fill: ImageFill, section: ImageSection): boo
   const adjust = fill.adjust;
   switch (section) {
     case 'filter':
-      return fill.filter !== undefined;
+      return fill.filter !== undefined || fill.lut !== undefined;
     case 'curves':
       return fill.curves !== undefined;
     case 'color':
@@ -61,7 +68,7 @@ export function imageSectionChanged(fill: ImageFill, section: ImageSection): boo
 export function resetImageSection(fill: ImageFill, section: ImageSection): ImageFill {
   switch (section) {
     case 'filter':
-      return withField(fill, 'filter', undefined);
+      return withField(withField(fill, 'filter', undefined), 'lut', undefined);
     case 'curves':
       return withField(fill, 'curves', undefined);
     case 'color':
@@ -83,11 +90,12 @@ export function resetImageSection(fill: ImageFill, section: ImageSection): Image
   }
 }
 
-/** 一套调整：调色和细节、曲线、滤镜。不含图片本身和它在形状里的缩放、位置（复制调整、粘贴调整搬的就是这些） */
+/** 一套调整：调色和细节、曲线、滤镜和查找表。不含图片本身和它在形状里的缩放、位置（复制调整、粘贴调整搬的就是这些） */
 export interface ImageLook {
   adjust?: ImageAdjustments;
   curves?: ImageCurves;
   filter?: PresetFilter;
+  lut?: ImageLut;
 }
 
 export function imageLookOf(fill: ImageFill): ImageLook {
@@ -95,10 +103,15 @@ export function imageLookOf(fill: ImageFill): ImageLook {
   if (fill.adjust) look.adjust = fill.adjust;
   if (fill.curves) look.curves = fill.curves;
   if (fill.filter) look.filter = fill.filter;
+  if (fill.lut) look.lut = fill.lut;
   return look;
 }
 
 /** 把一套调整整个换到另一张图片上：来源没有的项（比如没调曲线）目标上的也去掉，图片、缩放和位置不动 */
 export function applyImageLook(fill: ImageFill, look: ImageLook): ImageFill {
-  return withField(withField(withField(fill, 'adjust', look.adjust), 'curves', look.curves), 'filter', look.filter);
+  return withField(
+    withField(withField(withField(fill, 'adjust', look.adjust), 'curves', look.curves), 'filter', look.filter),
+    'lut',
+    look.lut,
+  );
 }

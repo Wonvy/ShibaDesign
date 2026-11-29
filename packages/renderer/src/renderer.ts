@@ -1,5 +1,16 @@
-import type { Canvas, CanvasKit, GrDirectContext, Image, Paint, PathEffect, SkPicture, Surface } from 'canvaskit-wasm';
+import type {
+  Canvas,
+  CanvasKit,
+  GrDirectContext,
+  Image,
+  Paint,
+  PathEffect,
+  Shader,
+  SkPicture,
+  Surface,
+} from 'canvaskit-wasm';
 import {
+  isExtraBlendMode,
   miterLimitOf,
   DEFAULT_MITER_LIMIT,
   IDENTITY,
@@ -26,7 +37,7 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import { adjustmentMatrix } from './adjust';
-import { lookPlan, makeLookShader } from './image-look';
+import { lookPlan, makeLookShader, sharpenSource } from './image-look';
 import type { GeometryCache } from './geometry';
 import { drawGradient, makeGradientShader } from './gradient';
 import { makeImageShader, placeImage, type ImageCache } from './images';
@@ -41,6 +52,7 @@ import {
   type ShapeParts,
 } from './node-types';
 import { toSkBlendMode, toSkColor, toSkMatrix } from './skia';
+import { applyDissolve, extraBlender } from './blend';
 
 /** 屏幕坐标 = 世界坐标 × zoom + (x, y)，单位是 CSS 像素 */
 export interface Camera {
@@ -94,6 +106,9 @@ export class Renderer {
   private dpr = 1;
   private readonly paint: Paint;
   private readonly layerPaint: Paint;
+  /** 烤"连同下面的东西"的图时画到哪个节点为止（renderComposite），画完它以后 stopped 变成 true，后面的都不画 */
+  private stopAfter: NodeId | null = null;
+  private stopped = false;
   private drawn = 0;
   private cache: { version: number; roots: string; picture: SkPicture; count: number } | null = null;
   /** 只画某个节点的一部分效果（导出 PDF 时把投影、内阴影烤成图片用）；这个节点自己的不透明度和混合模式也不算 */
@@ -457,7 +472,7 @@ export class Renderer {
    * @param viewport 世界坐标下的可见区域；为 null 时不裁剪
    */
   private drawNode(canvas: Canvas, node: SceneNode, parentWorld: Matrix, viewport: Rect | null): void {
-    if (!node.visible) return;
+    if (!node.visible || this.stopped) return;
     const def = this.registry.get(node.type);
     if (!def) return;
     const world = multiply(parentWorld, node.transform);
@@ -495,6 +510,8 @@ export class Renderer {
       effects.length > 0 ? buildEffectFilter(ck, effects, isolated ?? 'all', knockoutBoost(node)) : null;
 
     const special = opacity < 1 || blendMode !== 'normal';
+    // Photoshop 独有的混合模式只能在合回层的时候用自定义的混合着色器做，所以总要单独一层（见 blend.ts）
+    const extra = isExtraBlendMode(blendMode);
     const { mask, contents } = maskParts(this.store, node);
     const masked = mask?.visible ? mask : null;
     // 按透明度或亮度遮的蒙版要在一个单独的层里做，免得把下面的东西也遮掉
@@ -502,10 +519,16 @@ export class Renderer {
     const layered =
       (special && (isContainer || def.draw !== undefined || paintCount(node) > 1)) ||
       maskLayer ||
-      effectFilter !== null;
+      effectFilter !== null ||
+      extra;
     if (layered) {
-      this.layerPaint.setAlphaf(opacity);
+      // 溶解的不透明度在层里按噪点算（applyDissolve），层本身完全不透明地合回去
+      this.layerPaint.setAlphaf(blendMode === 'dissolve' ? 1 : opacity);
       this.layerPaint.setBlendMode(toSkBlendMode(ck, blendMode));
+      if (extra && blendMode !== 'dissolve') {
+        const blender = extraBlender(ck, blendMode);
+        if (blender) this.layerPaint.setBlender(blender);
+      }
       // 投影、内阴影、图层模糊：层里画对象本身，合回去的时候经过滤镜
       this.layerPaint.setImageFilter(effectFilter?.filter ?? null);
       canvas.saveLayer(this.layerPaint);
@@ -539,9 +562,52 @@ export class Renderer {
     }
     if (def.strokeOver && !def.draw) drawShape(node, ctx, 'stroke');
 
+    if (blendMode === 'dissolve') applyDissolve(ck, canvas, this.geometry.drawnBounds(node), opacity);
     if (layered) canvas.restore();
     canvas.restore();
     effectFilter?.dispose();
+    // 烤"连同下面的东西"的图时，画完这个节点就停（见 renderComposite）
+    if (node.id === this.stopAfter) this.stopped = true;
+  }
+
+  /**
+   * 把一个节点画出来的范围里、连同它下面的东西一起画成 PNG（画到这个节点为止，上面的东西不画），返回图片和它在画布上的范围。
+   * Photoshop 独有的混合模式在 PDF、SVG 里没有写法，导出时用它把混合以后的样子烤成图片盖在原处
+   * @param scale 一个文档单位画成几个像素
+   */
+  renderComposite(id: NodeId, scale: number): { png: Uint8Array; box: Rect } | null {
+    const node = this.store.get(id);
+    if (!node) return null;
+    const drawn = this.geometry.drawnBounds(node);
+    const box = transformRect(worldTransform(this.store, id), {
+      x: drawn.x - 1,
+      y: drawn.y - 1,
+      w: drawn.w + 2,
+      h: drawn.h + 2,
+    });
+    const width = Math.max(1, Math.ceil(box.w * scale));
+    const height = Math.max(1, Math.ceil(box.h * scale));
+    if (width > MAX_EXPORT_SIZE || height > MAX_EXPORT_SIZE) return null;
+    const { ck } = this;
+    const surface = ck.MakeSurface(width, height);
+    if (!surface) return null;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.TRANSPARENT);
+    canvas.scale(scale, scale);
+    canvas.translate(-box.x, -box.y);
+    this.stopAfter = id;
+    this.stopped = false;
+    try {
+      for (const child of this.store.children(this.store.root.id)) this.drawNode(canvas, child, IDENTITY, null);
+    } finally {
+      this.stopAfter = null;
+      this.stopped = false;
+    }
+    const image = surface.makeImageSnapshot();
+    const bytes = image.encodeToBytes();
+    image.delete();
+    surface.delete();
+    return bytes ? { png: bytes.slice(), box } : null;
   }
 
   /** 背景模糊：按对象的轮廓裁剪（没有轮廓的编组、文字按范围），开一个带背景滤镜的空层，下面画好的东西就被模糊了 */
@@ -579,7 +645,21 @@ function drawImageFill(fill: ImageFill, image: Image, ctx: DrawContext): void {
   const shader = makeImageShader(ck, image, bounds, fill);
   // 有锐化、滤镜、曲线时用着色器包一层，调色也在里面做；否则调色走颜色矩阵
   const plan = lookPlan(fill);
-  const look = plan ? makeLookShader(ck, shader, plan, plan.radius) : null;
+  // 锐化的模糊图：半径是文档单位，换算成图片像素
+  let blurred: Shader | null = null;
+  if (plan && plan.sharpen > 0) {
+    const { sx, sy, tx, ty } = placeImage(image.width(), image.height(), bounds, fill);
+    blurred = sharpenSource(
+      ck,
+      image,
+      [sx, 0, tx, 0, sy, ty, 0, 0, 1],
+      plan.radius / Math.max(sx, 1e-6),
+      fill.fit === 'contain' ? 'decal' : 'clamp',
+    );
+  }
+  const cube = plan?.lut ? (ctx.images?.lut(plan.lut.assetId) ?? null) : null;
+  const look = plan ? makeLookShader(ck, shader, plan, blurred, cube) : null;
+  blurred?.delete();
   const matrix = look ? null : adjustmentMatrix(fill.adjust);
   const colorFilter = matrix ? ck.ColorFilter.MakeMatrix(matrix) : null;
   paint.setColor(ck.Color4f(1, 1, 1, ctx.opacity));

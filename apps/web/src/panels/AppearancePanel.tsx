@@ -2,7 +2,7 @@ import { ImagePlus, Minus, Plus, Replace } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  BLEND_MODES,
+  BLEND_MODE_GROUPS,
   IMAGE_FITS,
   STROKE_ALIGNS,
   DEFAULT_MITER_LIMIT,
@@ -670,10 +670,15 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
               seal();
             }}
           >
-            {BLEND_MODES.map((mode) => (
-              <option key={mode} value={mode}>
-                {t(`blend.${mode}`)}
-              </option>
+            {/* 按 Photoshop 的分组排；Photoshop 独有的几种导出 PDF、SVG 时连同下面的东西烤成图片 */}
+            {BLEND_MODE_GROUPS.map((group, i) => (
+              <optgroup key={i} label={t(`blendGroup.${i}`)}>
+                {group.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {t(`blend.${mode}`)}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </div>

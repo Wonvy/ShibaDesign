@@ -7,7 +7,14 @@ import { isLayoutGridList } from './layout-grid';
 import { CORNER_STYLES } from './corners';
 import { CURVE_CHANNELS, MAX_CURVE_POINTS } from './curves';
 import { MAX_GRADIENT_STOPS } from './gradient';
-import { DOCUMENT_VERSION, TEXT_ALIGNS, TEXT_SCRIPTS, type DocumentData } from './model';
+import {
+  BLEND_MODES,
+  DOCUMENT_VERSION,
+  EXTRA_BLEND_MODES,
+  TEXT_ALIGNS,
+  TEXT_SCRIPTS,
+  type DocumentData,
+} from './model';
 import {
   LIST_KINDS,
   MAX_BULLET_LENGTH,
@@ -184,7 +191,11 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
   if (!isNumberArray(node.transform, 6)) fail('transform');
   if (!isNumberArray(node.size, 2)) fail('size');
   if (!isFiniteNumber(node.opacity)) fail('opacity');
-  if (typeof node.blendMode !== 'string') fail('blendMode');
+  if (
+    typeof node.blendMode !== 'string' ||
+    !([...BLEND_MODES, ...EXTRA_BLEND_MODES] as readonly string[]).includes(node.blendMode)
+  )
+    fail('blendMode');
   if (typeof node.visible !== 'boolean' || typeof node.locked !== 'boolean') fail('visible/locked');
   if (node.source !== undefined && typeof node.source !== 'string') fail('source');
   if (node.overrides !== undefined && !isStringList(node.overrides, 100)) fail('overrides');
@@ -382,6 +393,11 @@ function isFill(value: unknown): boolean {
       const filter = value.filter;
       if (!isObject(filter) || typeof filter.preset !== 'string' || filter.preset.length > 64) return false;
       if (!isFiniteNumber(filter.amount)) return false;
+    }
+    if (value.lut !== undefined) {
+      const lut = value.lut;
+      if (!isObject(lut) || typeof lut.assetId !== 'string' || !isFiniteNumber(lut.amount)) return false;
+      if (lut.name !== undefined && (typeof lut.name !== 'string' || lut.name.length > 200)) return false;
     }
     return true;
   }

@@ -2,6 +2,7 @@ import type { CanvasKit, Image } from 'canvaskit-wasm';
 import { arrowPaths } from './arrows';
 import type { EffectPart } from './effects';
 import {
+  isExtraBlendMode,
   gradientDegenerate,
   angularWedges,
   miterLimitOf,
@@ -22,6 +23,7 @@ import {
   type ArtboardNode,
   type AssetStore,
   type BlendMode,
+  type StandardBlendMode,
   type Color,
   type DocStore,
   type GradientFill,
@@ -96,6 +98,11 @@ export interface PdfExportContext {
    * 都不含节点自己的不透明度和混合模式。不提供时效果不画
    */
   rasterizeEffects?(node: SceneNode, part: EffectPart): { png: Uint8Array; box: Rect } | null;
+  /**
+   * 节点画出来的范围里、连同它下面的东西一起画成图片（画到这个节点为止）。Photoshop 独有的混合模式没有写法，
+   * 用它把混合以后的样子烤成图片盖在原处。返回 PNG 和它在画布上（世界坐标）的范围；不提供时这些节点按正常模式写
+   */
+  rasterizeComposite?(node: SceneNode): { png: Uint8Array; box: Rect } | null;
 }
 
 export interface PdfExportOptions {
@@ -108,7 +115,8 @@ export interface PdfExportOptions {
 const MAX_PAGE_SIDE = 14_400;
 const MISSING_IMAGE_COLOR: Color = { r: 0.82, g: 0.83, b: 0.85, a: 1 };
 
-const BLEND_NAMES: Record<BlendMode, string> = {
+/** PDF 的混合模式名字。Photoshop 独有的几种 PDF 里没有，这些对象连同下面的东西烤成图片（见 drawNode） */
+const BLEND_NAMES: Record<StandardBlendMode, string> = {
   normal: 'Normal',
   multiply: 'Multiply',
   screen: 'Screen',
@@ -286,6 +294,18 @@ class PdfExporter {
     if (!def) return;
     const toPage = multiply(parentToPage, own);
     const isContainer = def.children === 'draw' || def.children === 'clip';
+    // Photoshop 独有的混合模式：连同下面的东西烤成图片，盖在原处（图片的范围是世界坐标，换回父节点的坐标）
+    if (isExtraBlendMode(node.blendMode)) {
+      const patch = this.c.rasterizeComposite?.(node);
+      const inverse = patch ? invert(worldTransform(this.c.store, node.id)) : null;
+      if (patch && inverse) {
+        content.save();
+        content.transform(multiply(own, inverse));
+        this.placePng(content, patch.png, patch.box);
+        content.restore();
+        return;
+      }
+    }
     const special = node.opacity < 1 || node.blendMode !== 'normal';
     const effects = activeEffects(node);
     // 图层模糊、背景模糊没法写成矢量：整个节点连同效果画成图片（背景模糊模糊不到下面的东西，只剩对象本身）
@@ -489,7 +509,7 @@ class PdfExporter {
         Type: pdfName('ExtGState'),
         ca,
         CA,
-        BM: pdfName(BLEND_NAMES[blend]),
+        BM: pdfName(BLEND_NAMES[isExtraBlendMode(blend) ? 'normal' : blend]),
         SMask: mask ? { Type: pdfName('Mask'), S: pdfName(mask.subtype), G: mask.ref } : undefined,
       });
     }
@@ -787,7 +807,8 @@ class PdfExporter {
       if (bytes) ref = writeJpeg(this.writer, bytes);
     }
     if (!ref) {
-      const baked = bakeImage(ck, fill, image, scale);
+      const cube = fill.lut ? this.c.images.lut(fill.lut.assetId) : null;
+      const baked = bakeImage(ck, fill, image, scale, cube);
       if (!baked) return null;
       const pixels = baked.image.readPixels(0, 0, {
         width,

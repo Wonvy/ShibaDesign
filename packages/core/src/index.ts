@@ -14,6 +14,8 @@ export * from './text-clipboard';
 export * from './autospace';
 export * from './cjk-punctuation';
 export * from './vertical';
+export * from './lut';
+export * from './image-size';
 export * from './paragraphs';
 export * from './stroke';
 export * from './gradient';

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import {
+  encodedImageSize,
   exportFileName,
   type ExportSetting,
   type SceneNode,
@@ -122,8 +123,11 @@ const VIDEO_TYPES: Record<VideoSettings['format'], { mime: string; extension: st
 };
 const ZIP_TYPES: PickerType[] = [{ description: 'ZIP', accept: { [ZIP_MIME]: ['.zip'] } }];
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/bmp';
-/** 图片长边超过这个值就在导入时缩小。解码后的图片整张放在内存和显存里，太大会拖垮整个画布 */
-const MAX_IMAGE_SIDE = 4096;
+/**
+ * 图片长边超过这个值才在导入时缩小。4096 以上的图片原样存着，编辑时用缩小的代理图（在 Worker 里解码），
+ * 导出时才解码原图（见渲染器的 ImageCache）；再大的原图解码一次就要上 GB 内存，缩到这么大
+ */
+const MAX_IMAGE_SIDE = 16384;
 const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
 /** 模板缩略图的最大边长，像素 */
 const TEMPLATE_THUMB = 480;
@@ -882,7 +886,8 @@ export async function importImageFile(editor: Editor, file: File): Promise<strin
 
   let bytes: Uint8Array = new Uint8Array(await file.arrayBuffer());
   let mime = file.type || 'image/png';
-  const size = editor.images.probe(bytes);
+  // 先看文件头就知道多大（PNG、JPEG、GIF、WebP），不用把大图整张解码一遍；别的格式解码试试
+  const size = encodedImageSize(bytes) ?? editor.images.probe(bytes);
   const tooBig = size !== null && Math.max(size.width, size.height) > MAX_IMAGE_SIDE;
   if (!size || tooBig) {
     const converted = await transcode(file, MAX_IMAGE_SIDE);

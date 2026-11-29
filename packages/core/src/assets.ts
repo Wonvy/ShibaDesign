@@ -74,10 +74,13 @@ export class AssetStore {
   }
 }
 
-/** 一个节点用到的资源 id：图片填充的图片，文字保真外观的字形库 */
+/** 一个节点用到的资源 id：图片填充的图片和它的查找表，文字保真外观的字形库 */
 export function assetIdsOf(node: SceneNode): string[] {
   const ids: string[] = [];
-  if ('fill' in node && node.fill?.type === 'image') ids.push(node.fill.assetId);
+  if ('fill' in node && node.fill?.type === 'image') {
+    ids.push(node.fill.assetId);
+    if (node.fill.lut) ids.push(node.fill.lut.assetId);
+  }
   if (node.type === 'text' && node.appearance) for (const run of node.appearance.runs) ids.push(run.library);
   return ids;
 }

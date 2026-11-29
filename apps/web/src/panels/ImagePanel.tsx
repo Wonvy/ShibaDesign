@@ -1,9 +1,12 @@
-import { ClipboardPaste, Copy, RotateCcw } from 'lucide-react';
+import { ClipboardPaste, Copy, RotateCcw, X } from 'lucide-react';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  LutError,
+  MAX_LUT_BYTES,
   NO_ADJUSTMENTS,
   cleanAdjustments,
+  parseCubeLut,
   imageSectionChanged,
   resetImageSection,
   type ImageAdjustments,
@@ -13,13 +16,18 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import { hasCopiedImageAdjustments } from '@shiba/editor';
+import { pickFiles } from '../files';
 import { IconButton, NumberField } from '../ui/controls';
+import { toast } from '../ui/toast';
 import { useEditorState } from '../editor/context';
 import { CurveEditor } from './CurveEditor';
 import { FilterPresets } from './FilterPresets';
 import type { PanelProps } from './registry';
 
 type FrameKey = 'zoom' | 'panX' | 'panY';
+
+/** 资源库里查找表文件的类型 */
+const LUT_MIME = 'application/x-cube-lut';
 type SliderKey = keyof ImageAdjustments;
 
 interface SliderSpec {
@@ -166,6 +174,39 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
     seal();
   };
 
+  /** 导入一个 .cube 文件当查找表：按不可信输入读，读不出来时提示原因 */
+  const importLut = async (): Promise<void> => {
+    const [file] = await pickFiles('.cube', false);
+    if (!file) return;
+    const name = file.name.replace(/\.cube$/i, '');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let size: number;
+    try {
+      if (bytes.byteLength > MAX_LUT_BYTES) throw new LutError('tooLarge');
+      size = parseCubeLut(new TextDecoder().decode(bytes)).size;
+    } catch (error) {
+      const reason = error instanceof LutError ? error.reason : 'badNumber';
+      toast(t('adjust.lutFailed', { name, reason: t(`adjust.lutReason.${reason}`) }), 'error');
+      return;
+    }
+    const meta = await editor.assets.add(bytes, { mime: LUT_MIME, width: size, height: size, name });
+    const amount = first.lut?.amount ?? 100;
+    update('image lut', (fill) => ({ ...fill, lut: { assetId: meta.id, amount, name } }));
+    seal();
+  };
+
+  const removeLut = (): void => {
+    update('image lut', ({ lut: _lut, ...rest }) => rest);
+    seal();
+  };
+
+  const setLutAmount = (amount: number, dragging: boolean): void =>
+    update(
+      'image lut',
+      (fill) => (fill.lut ? { ...fill, lut: { ...fill.lut, amount } } : fill),
+      dragging ? 'lut:amount' : undefined,
+    );
+
   const setFilterAmount = (amount: number, dragging: boolean): void =>
     update(
       'image filter',
@@ -246,6 +287,40 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
           />
         </div>
       )}
+      <div className="image-lut">
+        {first.lut ? (
+          <>
+            <div className="image-lut-row">
+              <span className="image-lut-name" title={t('adjust.lut')}>
+                {first.lut.name || t('adjust.lut')}
+              </span>
+              <IconButton title={t('adjust.lutRemove')} onClick={removeLut}>
+                <X size={14} />
+              </IconButton>
+            </div>
+            <div className="appearance">
+              <SliderRow
+                label={t('adjust.filterAmount')}
+                value={first.lut.amount}
+                min={0}
+                max={100}
+                fallback={100}
+                onChange={setLutAmount}
+                onCommit={seal}
+              />
+            </div>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="text-btn text-btn-small"
+            title={t('adjust.lutImportHint')}
+            onClick={() => void importLut()}
+          >
+            {t('adjust.lutImport')}
+          </button>
+        )}
+      </div>
 
       {title('color', 'adjust.color')}
       <div className="appearance">{COLOR.map((spec) => slider(spec))}</div>

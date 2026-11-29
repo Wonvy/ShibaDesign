@@ -10,15 +10,23 @@ const THUMB = 104;
 const CACHE_LIMIT = 24;
 
 /**
- * 缩略图缓存：图片资源按内容寻址，同一个 id 永远是同一张图，所以按 id 缓存就行。
- * 每张图片一组：原图和每个预设各一张（null 表示原图）
+ * 缩略图缓存：图片资源按内容寻址，同一个 id 永远是同一张图；缩略图还带着自己调的颜色、曲线、锐化和 LUT，
+ * 所以按图片和这几样一起缓存。每组是原图和每个预设各一张（null 表示原图，也就是只有自己调的）
  */
 const cache = new Map<string, Map<string | null, ImageData>>();
 
-function thumbnails(editor: Editor, assetId: string): Map<string | null, ImageData> | null {
-  const hit = cache.get(assetId);
+/** 缩略图里带上的自己的调整：除了模糊（缩略图太小，模糊看不出来）和画面里的缩放平移 */
+function ownLook(fill: ImageFill): Partial<ImageFill> {
+  const adjust = fill.adjust ? { ...fill.adjust, blur: 0 } : undefined;
+  return { adjust, curves: fill.curves, lut: fill.lut };
+}
+
+function thumbnails(editor: Editor, fill: ImageFill): Map<string | null, ImageData> | null {
+  const own = ownLook(fill);
+  const key = `${fill.assetId}|${JSON.stringify(own)}`;
+  const hit = cache.get(key);
   if (hit) return hit;
-  const base: ImageFill = { type: 'image', assetId, fit: 'cover' };
+  const base: ImageFill = { type: 'image', assetId: fill.assetId, fit: 'cover', ...own };
   const out = new Map<string | null, ImageData>();
   for (const preset of [null, ...IMAGE_PRESETS.map((p) => p.id)]) {
     const fill = preset ? { ...base, filter: { preset, amount: 100 } } : base;
@@ -28,7 +36,7 @@ function thumbnails(editor: Editor, assetId: string): Map<string | null, ImageDa
     out.set(preset, new ImageData(bitmap.data, bitmap.width, bitmap.height));
   }
   if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-  cache.set(assetId, out);
+  cache.set(key, out);
   return out;
 }
 
@@ -44,8 +52,8 @@ function Thumbnail(props: { image: ImageData | undefined }): ReactNode {
 }
 
 /**
- * 滤镜预设：每个预设一个缩略图（这张图套上预设、强度 100 的样子），第一个是原图。
- * 点一下选中，再点"原图"去掉滤镜
+ * 滤镜预设：每个预设一个缩略图（这张图带着自己调的颜色和曲线、再套上预设、强度 100 的样子），
+ * 第一个是不套预设的。点一下选中，再点"原图"去掉滤镜
  */
 export function FilterPresets(props: {
   editor: Editor;
@@ -56,9 +64,12 @@ export function FilterPresets(props: {
   const { editor, fill, onSelect } = props;
   // 图片解码好之后资源版本会变，缩略图跟着重画
   const resourceEpoch = useEditorState((s) => s.resourceEpoch);
+  const look = JSON.stringify(ownLook(fill));
   const thumbs = useMemo(
-    () => (resourceEpoch >= 0 ? thumbnails(editor, fill.assetId) : null),
-    [editor, fill.assetId, resourceEpoch],
+    () => (resourceEpoch >= 0 ? thumbnails(editor, fill) : null),
+    // 只在图片和自己的调整变了时重画（fill 本身每次都是新对象）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editor, fill.assetId, look, resourceEpoch],
   );
   const current = fill.filter?.preset ?? null;
 

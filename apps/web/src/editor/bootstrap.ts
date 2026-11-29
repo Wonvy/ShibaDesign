@@ -9,6 +9,7 @@ import { displayName } from '../names';
 import { loadOverrides } from '../shortcuts';
 import { enableDraftAutosave, loadDraft } from '../storage/draft';
 import { currentTheme, subscribeTheme } from '../theme';
+import { createImageDecoder } from '../workers/image-decoder';
 
 /** 加载渲染引擎、恢复上次的草稿，并创建编辑器 */
 export async function createApp(): Promise<Editor> {
@@ -18,6 +19,8 @@ export async function createApp(): Promise<Editor> {
   const store = DocStore.fromJSON(draft?.document ?? createStarterDocument());
   const editor = createEditor({ ck, store, assets, theme: currentTheme().canvas, defaultFonts: DEFAULT_FONTS });
   registerFonts(editor.fonts);
+  // 大图的代理图在 Worker 里解码，不卡界面
+  editor.images.decoder = createImageDecoder();
   // 用户在快捷键表里改过的快捷键
   editor.keymap.setOverrides(loadOverrides());
 

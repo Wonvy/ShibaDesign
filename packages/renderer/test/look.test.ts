@@ -157,6 +157,37 @@ describe('锐化', () => {
     expectNear(pixel(narrow, 5), [64, 64, 64], 1);
     expect(pixel(wide, 5)[0]!).toBeLessThan(60);
   });
+
+  it('半径比像素大很多时，边缘旁边的变化是平滑的（先按半径模糊再相减，不是稀疏地取样）', async () => {
+    // 64 像素宽的图，左半暗、右半亮，半径 6：暗的一侧离边缘越远，被压暗得越少，一个像素一个像素地变
+    const png = makePng(
+      [
+        [80, 80, 80],
+        [176, 176, 176],
+      ],
+      32,
+    );
+    const adjust = {
+      brightness: 0,
+      contrast: 0,
+      saturation: 0,
+      temperature: 0,
+      tint: 0,
+      hue: 0,
+      blur: 0,
+      sharpen: 100,
+      sharpenRadius: 6,
+    };
+    const sharp = await render(png, [64, 4], { adjust });
+    const dark = Array.from({ length: 14 }, (_, i) => pixel(sharp, 31 - i)[0]!);
+    // 从边缘往外一个像素一个像素地变亮：靠近边缘的十个像素每一步都比前一步亮，再往外不会变暗。
+    // 以前按 6 像素的间隔取样，是 51 51 51 51 51 51 75 75 75 75 75 75 80 80 这样一级一级的
+    for (let i = 1; i < 10; i++) expect(dark[i]!).toBeGreaterThan(dark[i - 1]!);
+    for (let i = 10; i < dark.length; i++) expect(dark[i]!).toBeGreaterThanOrEqual(dark[i - 1]!);
+    expect(dark[0]!).toBeLessThan(80 - 20);
+    // 离边缘很远的地方不变
+    expectNear(pixel(sharp, 2), [80, 80, 80], 2);
+  });
 });
 
 describe('滤镜预设', () => {
@@ -255,5 +286,48 @@ describe('文档校验', () => {
       { ...base, filter: { preset: 'mono', amount: null } },
     ];
     for (const fill of bad) expect(() => validateDocument(documentWith(fill))).toThrow(/badNode/);
+  });
+});
+
+describe('导入的查找表', () => {
+  /** 反相的 .cube（2 × 2 × 2） */
+  const INVERT = (() => {
+    const lines = ['LUT_3D_SIZE 2'];
+    for (let b = 0; b < 2; b++)
+      for (let g = 0; g < 2; g++) for (let r = 0; r < 2; r++) lines.push(`${1 - r} ${1 - g} ${1 - b}`);
+    return new TextEncoder().encode(lines.join('\n'));
+  })();
+
+  async function renderWithLut(color: [number, number, number], lut: Uint8Array, amount: number): Promise<Bitmap> {
+    const png = makePng([color]);
+    const store = DocStore.create();
+    const assets = new AssetStore();
+    const registry = registerBuiltinNodeTypes(new NodeTypeRegistry());
+    const geometry = new GeometryCache(ck, store, registry);
+    const images = new ImageCache(ck, assets);
+    const renderer = new Renderer(ck, {} as HTMLCanvasElement, store, registry, geometry, images);
+    const image = await assets.add(png, { mime: 'image/png', width: 1, height: 4 });
+    const table = await assets.add(lut, { mime: 'application/x-cube-lut', width: 2, height: 2 });
+    const node = store.transact('rect', (tx) =>
+      tx.create(
+        createNode('rect', {
+          parent: store.root.id,
+          index: 'a0',
+          seq: 1,
+          size: [1, 4],
+          fill: { type: 'image', assetId: image.id, fit: 'stretch', lut: { assetId: table.id, amount } },
+          stroke: null,
+          cornerRadius: 0,
+        }),
+      ),
+    );
+    return renderer.renderToBitmap(node.id, 1, 4)!;
+  }
+
+  it('按表换颜色：反相的表把颜色变成补色；强度 50 在原色和补色中间；读不出来的表当作没有', async () => {
+    const color: [number, number, number] = [200, 80, 40];
+    expectNear(pixel(await renderWithLut(color, INVERT, 100), 0), [55, 175, 215], 3);
+    expectNear(pixel(await renderWithLut(color, INVERT, 50), 0), [128, 128, 128], 3);
+    expectNear(pixel(await renderWithLut(color, new TextEncoder().encode('LUT_3D_SIZE 99'), 100), 0), color, 1);
   });
 });

@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   AssetStore,
   DocStore,
+  NO_ADJUSTMENTS,
   GLYPH_LIBRARY_MIME,
   createNode,
   decodeGlyphLibrary,
@@ -699,6 +700,85 @@ describe('导出 PDF', () => {
     const { ops } = await exportAndOpen(env);
     expect(asked).toBe(1);
     expect(ops.fnArray).toContain(pdfjs.OPS.paintImageXObject);
+  });
+});
+
+describe('导出 PDF：大图', () => {
+  it('编辑时用代理图，导出时（打开 useOriginals）放进去的是原图的分辨率', async () => {
+    const surface = ck.MakeSurface(5000, 10)!;
+    surface.getCanvas().clear(ck.Color4f(0.2, 0.4, 0.8, 1));
+    const snapshot = surface.makeImageSnapshot();
+    const png = snapshot.encodeToBytes()!.slice();
+    snapshot.delete();
+    surface.delete();
+    const exportWith = async (originals: boolean) => {
+      const env = setup();
+      const meta = await env.assets.add(png, { mime: 'image/png', width: 5000, height: 10 });
+      env.add(
+        createNode('rect', {
+          ...env.on(),
+          transform: [1, 0, 0, 1, 10, 10],
+          size: [380, 1],
+          cornerRadius: 0,
+          fill: { type: 'image', assetId: meta.id, fit: 'stretch', adjust: { ...NO_ADJUSTMENTS, brightness: 10 } },
+          stroke: null,
+        }),
+      );
+      env.images.useOriginals = originals;
+      const bytes = await exportPdf(env.context, [env.board.id], {});
+      env.images.useOriginals = false;
+      env.images.releaseOriginals();
+      // 读回来时导入器会把大图缩小，所以直接看文件里图片对象写的宽度
+      const text = new TextDecoder('latin1').decode(bytes);
+      const widths = [
+        ...text.matchAll(/\/Subtype\s*\/Image[^>]*?\/Width\s+(\d+)|\/Width\s+(\d+)[^>]*?\/Subtype\s*\/Image/g),
+      ].map((m) => Number(m[1] ?? m[2]));
+      return Math.max(0, ...widths);
+    };
+    expect(await exportWith(false)).toBe(4096);
+    expect(await exportWith(true)).toBe(5000);
+  });
+});
+
+describe('导出 PDF：Photoshop 独有的混合模式', () => {
+  it('PDF 里没有写法：连同下面的东西烤成图片盖在原处，读回来是一张图片', async () => {
+    const env = setup();
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 40, 40],
+        size: [100, 60],
+        cornerRadius: 0,
+        fill: solid(rgba(0.8, 0.6, 0.4)),
+        stroke: null,
+      }),
+    );
+    env.add(
+      createNode('rect', {
+        ...env.on(),
+        transform: [1, 0, 0, 1, 80, 60],
+        size: [100, 60],
+        cornerRadius: 0,
+        fill: solid(rgba(0.25, 0.5, 0.75)),
+        stroke: null,
+        blendMode: 'linear-burn',
+      }),
+    );
+    const renderer = new Renderer(ck, {} as HTMLCanvasElement, env.store, env.registry, env.geometry, env.images);
+    const bytes = await exportPdf(
+      { ...env.context, rasterizeComposite: (node) => renderer.renderComposite(node.id, 2) },
+      [env.board.id],
+      {},
+    );
+    const back = await reimport(bytes);
+    // 下面那块还是矢量的矩形，上面那块变成了一张图片（盖在原来的范围上）
+    const [below, patch] = back.items;
+    expect(below).toMatchObject({ type: 'rect' });
+    expect(patch!.type === 'rect' && patch!.fill?.type === 'image').toBe(true);
+    const box = back.items.length === 2 ? patch! : null;
+    expect(box?.transform[4]).toBeCloseTo(79, 0);
+    expect(box?.transform[5]).toBeCloseTo(59, 0);
+    renderer.dispose();
   });
 });
 

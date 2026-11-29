@@ -4,6 +4,7 @@ import { AssetStore, DocStore, createNode, type ImageFit, type SceneNode } from 
 import {
   GeometryCache,
   ImageCache,
+  PROXY_SIDE,
   NodeTypeRegistry,
   Renderer,
   loadCanvasKit,
@@ -358,5 +359,63 @@ describe('调整图片时被裁掉的部分', () => {
     expect(Math.abs(ra! - 77)).toBeLessThan(3);
     // 形状里面不画
     expect(at(20, 10)[3]).toBe(0);
+  });
+});
+
+describe('大图的代理图', () => {
+  /** 5000 × 20 的 PNG：左半红、右半蓝 */
+  function widePng(): Uint8Array {
+    const surface = ck.MakeSurface(5000, 20)!;
+    const canvas = surface.getCanvas();
+    const paint = new ck.Paint();
+    paint.setColor(ck.Color4f(1, 0, 0, 1));
+    canvas.drawRect(ck.XYWHRect(0, 0, 2500, 20), paint);
+    paint.setColor(ck.Color4f(0, 0, 1, 1));
+    canvas.drawRect(ck.XYWHRect(2500, 0, 2500, 20), paint);
+    const image = surface.makeImageSnapshot();
+    const bytes = image.encodeToBytes()!.slice();
+    image.delete();
+    paint.delete();
+    surface.delete();
+    return bytes;
+  }
+
+  it('长边超过 4096：编辑时用缩小的代理图（没有 Worker 时同步做），导出时用原图，用完放掉', async () => {
+    const assets = new AssetStore();
+    const images = new ImageCache(ck, assets);
+    const meta = await assets.add(widePng(), { mime: 'image/png', width: 5000, height: 20 });
+    const proxy = images.get(meta.id)!;
+    expect(proxy.width()).toBe(PROXY_SIDE);
+    expect(proxy.height()).toBe(16);
+    images.useOriginals = true;
+    expect(images.get(meta.id)!.width()).toBe(5000);
+    images.useOriginals = false;
+    images.releaseOriginals();
+    expect(images.get(meta.id)).toBe(proxy);
+    images.dispose();
+  });
+
+  it('有解码器时交给它：解好之前是 null，解好以后通知重画、拿到代理图', async () => {
+    const assets = new AssetStore();
+    const images = new ImageCache(ck, assets);
+    const meta = await assets.add(widePng(), { mime: 'image/png', width: 5000, height: 20 });
+    let release!: () => void;
+    const requested: number[] = [];
+    images.decoder = (_bytes, maxSide) => {
+      requested.push(maxSide);
+      return new Promise((resolve) => {
+        release = () => resolve({ width: 40, height: 1, pixels: new Uint8Array(40 * 4).fill(255) });
+      });
+    };
+    let changed = 0;
+    images.onChange(() => changed++);
+    expect(images.get(meta.id)).toBeNull();
+    expect(images.get(meta.id)).toBeNull();
+    expect(requested).toEqual([PROXY_SIDE]);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(changed).toBe(1);
+    expect(images.get(meta.id)!.width()).toBe(40);
+    images.dispose();
   });
 });

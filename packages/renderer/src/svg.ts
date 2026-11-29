@@ -1,6 +1,7 @@
 import type { Image } from 'canvaskit-wasm';
 import { arrowPaths } from './arrows';
 import {
+  isExtraBlendMode,
   gradientDegenerate,
   angularWedges,
   miterLimitOf,
@@ -387,6 +388,24 @@ class SvgExporter {
     if (!node.visible) return [];
     const def = this.context.registry.get(node.type);
     if (!def) return [];
+    // Photoshop 独有的混合模式：SVG 里没有写法，连同下面的东西烤成图片盖在原处（图片的范围是世界坐标，换回父节点的坐标）
+    if (isExtraBlendMode(node.blendMode)) {
+      const patch = this.context.rasterizeComposite?.(node);
+      const inverse = patch ? invert(worldTransform(this.context.store, node.id)) : null;
+      if (patch && inverse) {
+        return [
+          svgEl('image', {
+            transform: svgMatrix(multiply(own, inverse)),
+            x: patch.box.x,
+            y: patch.box.y,
+            width: patch.box.w,
+            height: patch.box.h,
+            preserveAspectRatio: 'none',
+            'xlink:href': dataUrl('image/png', patch.png),
+          }),
+        ];
+      }
+    }
     const content = this.self(node, def);
 
     if (def.children === 'clip') {
@@ -409,7 +428,10 @@ class SvgExporter {
     const attrs: Attrs = {
       transform: svgMatrix(own),
       opacity: node.opacity < 1 ? svgNumber(Math.max(0, node.opacity)) : null,
-      style: options.blend && node.blendMode !== 'normal' ? `mix-blend-mode:${node.blendMode}` : null,
+      style:
+        options.blend && node.blendMode !== 'normal' && !isExtraBlendMode(node.blendMode)
+          ? `mix-blend-mode:${node.blendMode}`
+          : null,
       filter: this.effectFilter(node),
     };
     return wrap(content, attrs);
@@ -862,7 +884,8 @@ class SvgExporter {
       if (bytes && usable) data = { href: dataUrl(mime!, bytes), width: image.width(), height: image.height(), pad: 0 };
     }
     if (!data) {
-      const baked = bakeImage(this.context.ck, fill, image, scale);
+      const cube = fill.lut ? this.context.images.lut(fill.lut.assetId) : null;
+      const baked = bakeImage(this.context.ck, fill, image, scale, cube);
       const png = baked?.image.encodeToBytes();
       if (baked && png)
         data = { href: dataUrl('image/png', png.slice()), width: baked.width, height: baked.height, pad: baked.pad };

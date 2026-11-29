@@ -1415,6 +1415,32 @@ button {
   flex: 1;
 }
 
+/* 导入的查找表：名字和去掉按钮一行，下面是强度 */
+.image-lut {
+  margin: 6px 0 2px;
+}
+
+.image-lut-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.image-lut-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-lut-row .icon-btn {
+  width: 22px;
+  height: 22px;
+}
+
 .image-subtitle:first-child {
   margin-top: 0;
 }

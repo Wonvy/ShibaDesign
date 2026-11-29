@@ -1,7 +1,8 @@
 import type { CanvasKit, Image } from 'canvaskit-wasm';
 import type { ImageFill } from '@shiba/core';
 import { adjustmentMatrix } from './adjust';
-import { lookPlan, makeLookShader, type LookPlan } from './image-look';
+import { lookPlan, makeLookShader, sharpenSource, type LookPlan } from './image-look';
+import type { LutTexture } from './images';
 
 /**
  * 把图片填充的调色、锐化、滤镜、曲线和模糊"烤"进像素，导出 PDF、SVG（以及网页、视频，它们用 SVG 图层）时用：
@@ -41,8 +42,15 @@ export function bakePlan(
 
 /**
  * @param scale 图片的一个像素在本地坐标里有多大，用来把模糊半径换算成像素
+ * @param cube 查找表（ImageCache.lut），填充里有查找表时要给
  */
-export function bakeImage(ck: CanvasKit, fill: ImageFill, image: Image, scale: number): BakedImage | null {
+export function bakeImage(
+  ck: CanvasKit,
+  fill: ImageFill,
+  image: Image,
+  scale: number,
+  cube: LutTexture | null = null,
+): BakedImage | null {
   const { matrix, look, sigma, pad, key } = bakePlan(fill, image, scale);
   const width = image.width() + pad * 2;
   const height = image.height() + pad * 2;
@@ -69,7 +77,18 @@ export function bakeImage(ck: CanvasKit, fill: ImageFill, image: Image, scale: n
     1,
   ]);
   // 锐化、滤镜、曲线和画布上用同一个着色器，取样间隔从文档单位换算成图片像素；调色也在它里面做
-  const lookShader = look ? makeLookShader(ck, shader, look, look.radius / Math.max(scale, 1e-6)) : null;
+  const blurred =
+    look && look.sharpen > 0
+      ? sharpenSource(
+          ck,
+          image,
+          [1, 0, pad, 0, 1, pad, 0, 0, 1],
+          look.radius / Math.max(scale, 1e-6),
+          fill.fit === 'contain' ? 'decal' : 'clamp',
+        )
+      : null;
+  const lookShader = look ? makeLookShader(ck, shader, look, blurred, cube) : null;
+  blurred?.delete();
   const colorFilter = matrix && !lookShader ? ck.ColorFilter.MakeMatrix(matrix) : null;
   const blur = sigma > 0 ? ck.ImageFilter.MakeBlur(sigma, sigma, tile, null) : null;
   paint.setShader(lookShader ?? shader);

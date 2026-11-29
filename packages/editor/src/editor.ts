@@ -1,5 +1,6 @@
 import type { CanvasKit } from 'canvaskit-wasm';
 import {
+  encodedImageSize,
   AssetStore,
   DocStore,
   ancestors,
@@ -191,6 +192,8 @@ export class Editor {
     this.store.addNormalizer(autoLayoutNormalizer(this));
     this.images = new ImageCache(this.ck, this.assets);
     this.assets.subscribe(() => this.onAssetsChange());
+    // 大图的代理图在 Worker 里解好了：重画
+    this.images.onChange(() => this.onResourcesReady());
     this.commands = new CommandRegistry(this);
     this.state = {
       tool: 'select',
@@ -1213,7 +1216,8 @@ export class Editor {
    * 内容相同的图片只存一份，重复导入会得到同一个资源。
    */
   async importImage(bytes: Uint8Array, info: { mime: string; name?: string }): Promise<AssetMeta | null> {
-    const size = this.images.probe(bytes);
+    // 先看文件头（大图不用整张解码一遍）；认不出的格式解码试试
+    const size = encodedImageSize(bytes) ?? this.images.probe(bytes);
     if (!size) return null;
     return this.assets.add(bytes, { ...info, ...size });
   }
@@ -1239,8 +1243,25 @@ export class Editor {
     await this.fontsReady(id);
     const node = this.store.get(id);
     if (!node || !this.renderer) return null;
+    const renderer = this.renderer;
     // 画板按自己的大小导出；别的对象按画出来的范围，描边不会被切掉一半
-    return this.renderer.renderToPng(id, scale, node.type === 'artboard' ? 0 : this.geometry.drawnBounds(node));
+    return this.withOriginals(() =>
+      renderer.renderToPng(id, scale, node.type === 'artboard' ? 0 : this.geometry.drawnBounds(node)),
+    );
+  }
+
+  /**
+   * 导出时用大图的原图（编辑时用的是缩小的代理图，见 ImageCache），导完放掉原图。
+   * 期间画布上重画的话也会用原图，只是慢一点
+   */
+  private async withOriginals<T>(fn: () => T | Promise<T>): Promise<T> {
+    this.images.useOriginals = true;
+    try {
+      return await fn();
+    } finally {
+      this.images.useOriginals = false;
+      this.images.releaseOriginals();
+    }
   }
 
   /**
@@ -1263,13 +1284,13 @@ export class Editor {
       import('@shiba/renderer/pdf'),
       ...roots.map((id) => this.fontsReady(id)),
     ]);
-    return exportPdf(this.exportContext(), roots, options);
+    return this.withOriginals(() => exportPdf(this.exportContext(), roots, options));
   }
 
   /** 把一个画板导出成 SVG 文件的内容。见渲染器的 svg.ts */
   async exportSvg(artboard: NodeId, options: SvgExportOptions): Promise<string> {
     const [{ exportSvg }] = await Promise.all([import('@shiba/renderer/svg'), this.fontsReady(artboard)]);
-    return exportSvg(this.exportContext(), artboard, options);
+    return this.withOriginals(() => exportSvg(this.exportContext(), artboard, options));
   }
 
   /**
@@ -1281,7 +1302,7 @@ export class Editor {
       import('@shiba/renderer/svg'),
       ...ids.map((id) => this.fontsReady(id)),
     ]);
-    return exportSvgNodes(this.exportContext(), ids, options);
+    return this.withOriginals(() => exportSvgNodes(this.exportContext(), ids, options));
   }
 
   /**
@@ -1292,7 +1313,7 @@ export class Editor {
       import('@shiba/renderer/svg'),
       ...nodes.map((id) => this.fontsReady(id)),
     ]);
-    return SvgLayers.create(this.exportContext(), nodes);
+    return this.withOriginals(() => SvgLayers.create(this.exportContext(), nodes));
   }
 
   /**
@@ -1344,6 +1365,8 @@ export class Editor {
       rasterize: (node) => this.rasterize(node.id, 2),
       // 效果（PDF 里没有模糊）也画成两倍图
       rasterizeEffects: (node, part) => this.rasterizeEffects(node.id, part, 2),
+      // Photoshop 独有的混合模式：连同下面的东西烤成两倍图
+      rasterizeComposite: (node) => this.renderer?.renderComposite(node.id, 2) ?? null,
     };
   }
 
@@ -1377,7 +1400,8 @@ export class Editor {
   imagePreview(fill: ImageFill, width: number, height: number): Bitmap | null {
     const image = this.images.get(fill.assetId);
     if (!image) return null;
-    const data = renderImagePreview(this.ck, image, fill, width, height);
+    const cube = fill.lut ? this.images.lut(fill.lut.assetId) : null;
+    const data = renderImagePreview(this.ck, image, fill, width, height, cube);
     return data ? { width, height, data } : null;
   }
 
@@ -1396,7 +1420,8 @@ export class Editor {
     const scale = Math.min(1, HISTOGRAM_SIDE / Math.max(image.width(), image.height()));
     const width = Math.max(1, Math.round(image.width() * scale));
     const height = Math.max(1, Math.round(image.height() * scale));
-    const pixels = renderImagePreview(this.ck, image, input, width, height);
+    const cube = fill.lut ? this.images.lut(fill.lut.assetId) : null;
+    const pixels = renderImagePreview(this.ck, image, input, width, height, cube);
     if (!pixels) return null;
     const histogram = imageHistogram(pixels);
     // 只留最近的几份：拖滑块时每一帧参数都不一样

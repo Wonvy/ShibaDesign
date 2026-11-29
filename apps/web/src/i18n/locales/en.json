@@ -224,7 +224,26 @@
       "hue": "Hue",
       "saturation": "Saturation",
       "color": "Color",
-      "luminosity": "Luminosity"
+      "luminosity": "Luminosity",
+      "dissolve": "Dissolve",
+      "linear-burn": "Linear burn",
+      "darker-color": "Darker color",
+      "linear-dodge": "Linear dodge (add)",
+      "lighter-color": "Lighter color",
+      "vivid-light": "Vivid light",
+      "linear-light": "Linear light",
+      "pin-light": "Pin light",
+      "hard-mix": "Hard mix",
+      "subtract": "Subtract",
+      "divide": "Divide"
+    },
+    "blendGroup": {
+      "0": "Normal",
+      "1": "Darken",
+      "2": "Lighten",
+      "3": "Contrast",
+      "4": "Inversion",
+      "5": "Component"
     },
     "node": {
       "page": "Page",
@@ -424,6 +443,19 @@
       "filter": "Filter",
       "filterNone": "Original",
       "filterAmount": "Strength",
+      "lut": "Lookup table (LUT)",
+      "lutImport": "Import .cube file…",
+      "lutImportHint": "A 3D lookup table exported from a grading app, used as a filter after the preset",
+      "lutRemove": "Remove lookup table",
+      "lutFailed": "Couldn’t read this lookup table ({{name}}): {{reason}}",
+      "lutReason": {
+        "tooLarge": "the file is too large",
+        "noSize": "LUT_3D_SIZE is missing",
+        "badSize": "the grid size is not between 2 and 65",
+        "oneDimensional": "only 3D lookup tables are supported, this one is 1D",
+        "badNumber": "some numbers can’t be read",
+        "count": "the number of data rows doesn’t match the grid size"
+      },
       "color": "Color",
       "curves": "Curves",
       "detail": "Detail",
@@ -1430,7 +1462,8 @@
       "text_horizontal": "Horizontal text",
       "text_on_path": "Type on path",
       "release_text_path": "Release from path",
-      "text_path_offset": "Path start"
+      "text_path_offset": "Path start",
+      "image_lut": "Lookup table"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

@@ -47,8 +47,14 @@ export function composeColor(color: Color): string {
   return `Color(0x${c(color.a)}${c(color.r)}${c(color.g)}${c(color.b)})`;
 }
 
-/** 两边都认识的混合模式：CSS 的名字 → SwiftUI 的 .xxx、Compose 的 BlendMode.Xxx */
-const BLEND_NAMES: Record<Exclude<BlendMode, 'normal'>, [swift: string, compose: string]> = {
+/**
+ * 两边都认识的混合模式：CSS 的名字 → SwiftUI 的 .xxx、Compose 的 BlendMode.Xxx。
+ * Photoshop 独有的几种里，线性加深、线性减淡在 SwiftUI 里有（plusDarker、plusLighter），Compose 里线性减淡是 Plus；
+ * 别的两边都没有，不写
+ */
+const BLEND_NAMES: Partial<Record<Exclude<BlendMode, 'normal'>, [swift: string | null, compose: string | null]>> = {
+  'linear-burn': ['plusDarker', null],
+  'linear-dodge': ['plusLighter', 'Plus'],
   multiply: ['multiply', 'Multiply'],
   screen: ['screen', 'Screen'],
   overlay: ['overlay', 'Overlay'],
@@ -246,7 +252,8 @@ export function swiftUICode(node: SceneNode, context: CssContext): string[] {
   if (Math.abs(degrees) > 0.01) mod(`.rotationEffect(.degrees(${round(degrees)}))`);
   if (isMirrored(node.transform)) mod('.scaleEffect(x: -1, y: 1)');
   if (node.opacity < 1) mod(`.opacity(${round(node.opacity)})`);
-  if (node.blendMode !== 'normal') mod(`.blendMode(.${BLEND_NAMES[node.blendMode][0]})`);
+  const swiftBlend = node.blendMode !== 'normal' ? BLEND_NAMES[node.blendMode]?.[0] : null;
+  if (swiftBlend) mod(`.blendMode(.${swiftBlend})`);
   return lines;
 }
 
@@ -304,9 +311,10 @@ export function composeCode(node: SceneNode, context: CssContext): string[] {
   if (Math.abs(degrees) > 0.01) add(`.rotate(${round(degrees)}f)`);
   if (isMirrored(node.transform)) add('.scale(scaleX = -1f, scaleY = 1f)');
   if (node.opacity < 1) add(`.alpha(${round(node.opacity)}f)`);
-  if (node.blendMode !== 'normal') {
+  const composeBlend = node.blendMode !== 'normal' ? BLEND_NAMES[node.blendMode]?.[1] : null;
+  if (composeBlend) {
     add(`.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }`);
-    notes.push(`// 混合模式：在 drawWithContent 里用 BlendMode.${BLEND_NAMES[node.blendMode][1]} 画`);
+    notes.push(`// 混合模式：在 drawWithContent 里用 BlendMode.${composeBlend} 画`);
   }
   if (node.type !== 'text') add(`.size(${round(w)}.dp, ${round(h)}.dp)`);
   else add(`.width(${round(w)}.dp)`);
