@@ -157,6 +157,16 @@ const OBJECTS: Record<string, string | Uint8Array> = {
     '/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Group << /S /Transparency /CS /DeviceRGB >>',
     '1 g 100 50 m 100 77.6 77.6 100 50 100 c 22.4 100 0 77.6 0 50 c 0 22.4 22.4 0 50 0 c 77.6 0 100 22.4 100 50 c h f',
   ),
+  // 同一个圆，背景色是白的、转换函数把亮度反过来（1 - x）：圆外面背景白、反过来是 0（隐藏），圆里面白、反过来也是 0
+  invertSoft:
+    '<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G {circleMask} /BC [1 1 1] ' +
+    '/TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >> >> >>',
+  // 只有白色背景（不转换）：没画东西的地方也是白的，全部显示
+  whiteSoft: '<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G {blackDot} /BC [1 1 1] >> >>',
+  blackDot: stream(
+    '/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Group << /S /Transparency /CS /DeviceRGB >>',
+    '0 g 20 20 10 10 re f',
+  ),
   // 透明度蒙版：左半边不透明
   alphaSoft: '<< /Type /ExtGState /SMask << /Type /Mask /S /Alpha /G {halfMask} >> >>',
   halfMask: stream(
@@ -200,7 +210,7 @@ const OBJECTS: Record<string, string | Uint8Array> = {
 const RESOURCES =
   '/Font << /F1 {helvetica} /HB {helveticaBold} /TR {times} /T3 {type3} /Song {song} /SongV {songV} >> ' +
   '/XObject << /Im {image} /Wide {wide} /Mask {mask} /Pair {pair} /Single {single} >> ' +
-  '/ExtGState << /Half {half} /Multiply {multiply} /Soft {soft} /Alpha {alphaSoft} >> /Shading << /Sh {shading} /Radial {whiteBlack} >> /Pattern << /Glow {glow} >> ' +
+  '/ExtGState << /Half {half} /Multiply {multiply} /Soft {soft} /Alpha {alphaSoft} /Invert {invertSoft} /White {whiteSoft} >> /Shading << /Sh {shading} /Radial {whiteBlack} >> /Pattern << /Glow {glow} >> ' +
   '/Properties << /Layer {layer} >>';
 
 // ───────────── 页面和画板 ─────────────
@@ -392,6 +402,29 @@ describe('PDF 导入：形状', () => {
     expect(children.map((n) => n.type)).toEqual(['rect', 'rect', 'ellipse']);
     expect(children[2]).toMatchObject({ fill: { color: { r: 1, g: 1, b: 1 } } });
     expect(result.report.issues.softMasks).toBe(0);
+  });
+
+  it('软蒙版的背景色、转换函数烤进蒙版：反过来的亮度把白圆变黑、白底变黑；只有白底时垫一块白的', async () => {
+    const inverted = await convert('q /Invert gs 1 0 0 rg 0 0 200 100 re f Q');
+    const [group] = inverted.on();
+    expect(group).toMatchObject({ type: 'group', mask: 'luminance' });
+    const kids = inverted.childrenOf(group!.id);
+    // 蒙版组：内容、蒙版（一个组：垫底的矩形 + 圆），蒙版里背景白反过来是黑（不垫），圆白反过来是黑
+    const mask = kids[kids.length - 1]!;
+    const maskShapes = mask.type === 'group' ? inverted.childrenOf(mask.id) : [mask];
+    const colors = maskShapes.map((n) => (n as { fill?: { color?: { r: number } } }).fill?.color?.r);
+    expect(colors.every((r) => r !== undefined && r < 0.01)).toBe(true);
+    expect(inverted.report.issues.softMasks).toBe(0);
+
+    const white = await convert('q /White gs 1 0 0 rg 0 0 200 100 re f Q');
+    const [whiteGroup] = white.on();
+    const whiteKids = white.childrenOf(whiteGroup!.id);
+    // 蒙版：垫底的白色铺满蒙版组的范围（200 × 100），上面是黑点。垫底的矩形后面紧跟着按同样范围裁的黑点，
+    // 正好认成一个白底的画框（看起来一样）
+    const holder = whiteKids[whiteKids.length - 1]!;
+    expect(holder).toMatchObject({ size: [200, 100], fill: { color: { r: 1, g: 1, b: 1 } } });
+    const [dot] = white.childrenOf(holder.id);
+    expect(dot).toMatchObject({ fill: { color: { r: 0, g: 0, b: 0 } } });
   });
 
   it('透明度蒙版还原成按透明度遮的蒙版组', async () => {
@@ -1242,13 +1275,105 @@ describe('PDF 导入：画了格子线的表格', () => {
     expect(hasLiveAppearance(name)).toBe(true);
   });
 
-  it('缺一段格子线（合并单元格）、字压在格子线上时不认，照旧是线和字', async () => {
-    // 去掉中间那条竖线的上半段：第一行是合并的
+  it('合并单元格：中间竖线的上半段不在，第一行是一个合并的格子，里面的标题宽度是整行', async () => {
+    const merged =
+      '0.5 w 20 90 m 180 90 l 20 60 m 180 60 l 20 30 m 180 30 l 20 30 m 20 90 l 100 30 m 100 60 l 180 30 m 180 90 l S ';
+    const result = await convert(
+      merged +
+        'BT /F1 10 Tf 1 0 0 1 25 70 Tm (Report) Tj ' +
+        '1 0 0 1 25 40 Tm (Alpha) Tj 1 0 0 1 105 40 Tm (42) Tj ET',
+    );
+    const [table] = result.on();
+    expect(table?.type).toBe('group');
+    const rows = result.childrenOf(table!.id).filter((n) => n.type === 'group');
+    const texts = rows.map((row) => result.childrenOf(row.id) as TextNode[]);
+    expect(texts.map((row) => row.map((t) => t.text))).toEqual([['Report'], ['Alpha', '42']]);
+    // 合并的格子从 20 到 180：左右各留 5，宽 150
+    expect(texts[0]![0]!.size[0]).toBeCloseTo(150, 0);
+    expect(texts[1]![0]!.size[0]).toBeCloseTo(70, 0);
+  });
+
+  it('合并的格子里两段字并排、字压在格子线上、合出来不是矩形时不认，照旧是线和字', async () => {
+    // 去掉中间那条竖线的上半段，可是第一行还是并排的两段字：不像合并单元格
     const merged =
       '0.5 w 20 90 m 180 90 l 20 60 m 180 60 l 20 30 m 180 30 l 20 30 m 20 90 l 100 30 m 100 60 l 180 30 m 180 90 l S ';
     const first = await convert(merged + cells);
     expect(first.on().some((n) => n.type === 'group')).toBe(false);
     const overflow = await convert(grid + 'BT /F1 10 Tf 1 0 0 1 60 70 Tm (Across the line) Tj ET');
     expect(overflow.on().some((n) => n.type === 'group')).toBe(false);
+  });
+});
+
+describe('PDF 导入：哪些字体是真的嵌进去的', () => {
+  it('带子集前缀的、不是标准字体名的算；没有前缀的标准字体名不算（pdf.js 给的是替代文件）', async () => {
+    const { reallyEmbedded } = await import('../src/pdf/fonts');
+    expect(reallyEmbedded('ABCDEF+Helvetica')).toBe(true);
+    expect(reallyEmbedded('SourceSerif4-Regular')).toBe(true);
+    expect(reallyEmbedded('MyCompanySans,Bold')).toBe(true);
+    for (const name of [
+      'Helvetica',
+      'Helvetica-Bold',
+      'Times-Roman',
+      'Arial,Bold',
+      'ArialMT',
+      'TimesNewRomanPS-BoldMT',
+      'CourierNew',
+      'Symbol',
+      'ZapfDingbats',
+      'Arial-BoldItalicMT',
+    ]) {
+      expect(reallyEmbedded(name), name).toBe(false);
+    }
+  });
+});
+
+describe('PDF 导入：只靠对齐的表格', () => {
+  const row = (y: number, cells: string[]) =>
+    cells.map((text, i) => `1 0 0 1 ${20 + i * 60} ${y} Tm (${text}) Tj`).join(' ');
+
+  it('三行、每行三段字、左边对在同样的位置：认成表格，每行一个编组，每格宽到下一列', async () => {
+    const content =
+      'BT /F1 10 Tf ' +
+      [row(90, ['Item', 'Qty', 'Price']), row(75, ['Apple', '3', '1.20']), row(60, ['Pear', '12', '0.80'])].join(' ') +
+      ' ET';
+    const result = await convert(content);
+    const [table] = result.on();
+    expect(table?.type).toBe('group');
+    const rows = result.childrenOf(table!.id);
+    expect(rows).toHaveLength(3);
+    const texts = rows.map((r) => result.childrenOf(r.id) as TextNode[]);
+    expect(texts.map((r) => r.map((t) => t.text))).toEqual([
+      ['Item', 'Qty', 'Price'],
+      ['Apple', '3', '1.20'],
+      ['Pear', '12', '0.80'],
+    ]);
+    // 第一列从 20 到下一列开始前半个字号（80 - 5）：宽 55
+    expect(Math.abs(texts[1]![0]!.size[0] - 55)).toBeLessThan(2);
+  });
+
+  it('两栏的正文（每段差不多占满一栏）、只有两行、对不齐的不认', async () => {
+    const long = 'This is a long line of body text';
+    const columns = await convert(
+      'BT /F1 10 Tf ' +
+        [90, 78, 66, 54].map((y) => `1 0 0 1 20 ${y} Tm (${long}) Tj 1 0 0 1 200 ${y} Tm (${long}) Tj`).join(' ') +
+        ' ET',
+    );
+    expect(
+      columns.on().some((n) => n.type === 'group'),
+      'columns',
+    ).toBe(false);
+    const two = await convert('BT /F1 10 Tf ' + [row(90, ['A', 'B']), row(75, ['C', 'D'])].join(' ') + ' ET');
+    expect(
+      two.on().some((n) => n.type === 'group'),
+      'two',
+    ).toBe(false);
+    const ragged = await convert(
+      'BT /F1 10 Tf 1 0 0 1 20 90 Tm (A) Tj 1 0 0 1 80 90 Tm (B) Tj 1 0 0 1 20 75 Tm (C) Tj 1 0 0 1 95 75 Tm (D) Tj ' +
+        '1 0 0 1 20 60 Tm (E) Tj 1 0 0 1 110 60 Tm (F) Tj ET',
+    );
+    expect(
+      ragged.on().some((n) => n.type === 'group'),
+      'ragged',
+    ).toBe(false);
   });
 });

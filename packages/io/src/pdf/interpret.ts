@@ -13,6 +13,8 @@ import {
   type Matrix,
 } from '@shiba/core';
 import { rasterizeMesh } from './mesh';
+import { backdropColor, bakeMaskTransfer } from './mask-transfer';
+import { reallyEmbedded } from './fonts';
 import { asAxisRect, boxContains, controlBounds, intersectBoxes, scaleOf, transformPath } from './geometry';
 import {
   CLOSE,
@@ -164,6 +166,10 @@ interface GroupFrame {
   mask: PdfSoftMask['subtype'] | null;
   opacity: number;
   blendMode: BlendMode;
+  /** 软蒙版的背景色（BC）、转换函数（TR，pdf.js 给的 256 项的表）和组的范围（页面坐标），见 mask-transfer.ts */
+  backdrop?: Color | null;
+  transfer?: ArrayLike<number> | null;
+  box?: Box;
 }
 
 interface Glyph {
@@ -1118,11 +1124,40 @@ class Interpreter {
   }): void {
     this.save();
     const s = this.state;
-    const subtype = (group.smask as { subtype?: unknown } | null | undefined)?.subtype;
+    const smask = group.smask as { subtype?: unknown; backdrop?: unknown; transferMap?: unknown } | null | undefined;
+    const subtype = smask?.subtype;
+    // 组的范围换到页面坐标（软蒙版垫底的矩形铺满它）；没写时是整页
+    let box: Box = this.pageBox();
+    if (group.bbox && group.bbox.length >= 4) {
+      const m = group.matrix ? multiply(s.ctm, toMatrix(group.matrix)) : s.ctm;
+      const [x0, y0, x1, y1] = [group.bbox[0]!, group.bbox[1]!, group.bbox[2]!, group.bbox[3]!];
+      const corners = [
+        [x0, y0],
+        [x1, y0],
+        [x0, y1],
+        [x1, y1],
+      ].map(([x, y]) => [m[0] * x! + m[2] * y! + m[4], m[1] * x! + m[3] * y! + m[5]]);
+      const xs = corners.map((c) => c[0]!);
+      const ys = corners.map((c) => c[1]!);
+      if ([...xs, ...ys].every(Number.isFinite)) {
+        box = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+      }
+    }
     this.groups.push({
-      mask: group.smask ? (subtype === 'Alpha' ? 'alpha' : 'luminosity') : null,
+      mask: smask ? (subtype === 'Alpha' ? 'alpha' : 'luminosity') : null,
       opacity: s.fillAlpha,
       blendMode: s.blendMode,
+      ...(smask
+        ? {
+            backdrop: backdropColor(smask.backdrop),
+            // pdf.js 给的是 256 项的表（Uint8Array；可能来自别的运行环境，不用 instanceof 认）
+            transfer:
+              ArrayBuffer.isView(smask.transferMap) || Array.isArray(smask.transferMap)
+                ? (smask.transferMap as unknown as ArrayLike<number>)
+                : null,
+            box,
+          }
+        : {}),
     });
     this.containers.push([]);
     if (group.bbox) {
@@ -1144,8 +1179,15 @@ class Interpreter {
     const items = this.containers.pop()!;
     this.restore();
     if (frame.mask) {
-      // 软蒙版的内容不画出来，留给接下来设置蒙版的那一步
-      this.lastMask = { subtype: frame.mask, items };
+      // 软蒙版的内容不画出来，留给接下来设置蒙版的那一步。背景色、转换函数烤进里面的东西
+      const baked = bakeMaskTransfer(
+        frame.mask,
+        items,
+        frame.backdrop ?? null,
+        frame.transfer ?? null,
+        frame.box ?? this.pageBox(),
+      );
+      this.lastMask = { subtype: frame.mask, items: baked };
       return;
     }
     if (items.length === 0 || frame.opacity <= 0) return;
@@ -1187,9 +1229,9 @@ class Interpreter {
   private textFont(font: PdfFont): PdfTextFont {
     return {
       name: font.name,
-      // 只认真的嵌在 PDF 里的字体：名字带子集前缀（"ABCDEF+"）的。没嵌入的标准字体（Helvetica 这类）解析库也会给一个
+      // 只认真的嵌在 PDF 里的字体（见 reallyEmbedded）：没嵌入的标准字体（Helvetica 这类）解析库也会给一个
       // 它自带的替代字体文件，那不是原来的字体，改字时还是按类别换成我们的替代字体
-      ...(font.data && !font.type3 && /^[A-Z]{6}\+/.test(font.name) ? { embedded: font.id } : {}),
+      ...(font.data && !font.type3 && reallyEmbedded(font.name) ? { embedded: font.id } : {}),
       bold: font.bold,
       italic: font.italic,
       serif: font.serif,

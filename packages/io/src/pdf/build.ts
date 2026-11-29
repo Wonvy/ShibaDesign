@@ -39,6 +39,7 @@ import {
 } from '@shiba/core';
 import { recoverArrows } from './arrows';
 import { fontCategory, fontItalic, fontWeight, type FontChoices, type FontPair } from './fonts';
+import { addSpaceGlyphs } from '../font/blank-glyph';
 import { addUnicodeMappings } from '../font/cmap';
 import { appendTransformed } from './geometry';
 import {
@@ -460,6 +461,12 @@ export class PdfDocumentBuilder {
           if (added.size > 0) fontBytes = addUnicodeMappings(library.fontData, added);
         } catch {
           // 字符映射表读不懂：照样能按字形画，只是改字之后用不上
+        }
+        try {
+          // 子集里常常没有空格（PDF 里不画空格）：补一个空白字形，改字时打的空格还是这个字体的
+          fontBytes = addSpaceGlyphs(fontBytes);
+        } catch {
+          // 读不懂：空格照旧落到别的字体
         }
         const meta = await this.assets.add(fontBytes, { mime: fontMime, width: 0, height: 0 });
         fonts.set(library.key, meta.id);

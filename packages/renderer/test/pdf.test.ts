@@ -1599,6 +1599,13 @@ describe('打开 PDF：改字之后还用原来的字体', () => {
     expect(layout.width).toBeCloseTo(width, 0);
     // 字体菜单里不列它
     expect(view.fonts.familyNames()).not.toContain(node.style.fontFamily.latin);
+    // 子集里没有空格：补了一个空白字形，改字时打的空格还是这个字体的（四分之一个字宽）
+    const fontBytes = view.assets.get(node.style.fontFamily.latin.slice(6))!;
+    expect(readCmap(fontBytes).has(0x20)).toBe(true);
+    const spaced: TextNode = { ...edited, text: 'Hello Fidelity' };
+    const spacedLayout = view.layouts.get(spaced);
+    // 只多了一个空格的宽度：字号 20 的四分之一个字是 5（替代字体的空格不一样宽）
+    expect(spacedLayout.width - layout.width).toBeCloseTo(5, 0);
   });
 });
 

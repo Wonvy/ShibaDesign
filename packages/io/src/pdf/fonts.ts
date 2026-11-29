@@ -71,3 +71,21 @@ export function fontItalic(font: PdfTextFont): boolean {
   if (/^(?:cmti|cmsl|cmbxti|cmbxsl|sfti|sfsl|lmroman\d*-italic)/i.test(raw)) return true;
   return font.italic;
 }
+
+/**
+ * PDF 里的标准字体名（Helvetica、Times、Courier、Arial、Times New Roman、Courier New、Symbol、ZapfDingbats 和它们的
+ * 粗斜体写法，和 pdf.js 的标准字体表一致）。这些字体 PDF 里常常不嵌入，pdf.js 会给一个它自带的替代字体文件
+ */
+const STANDARD_FONT =
+  /^(Times(-Roman|-Bold|-Italic|-BoldItalic|NewRoman(PS)?(MT)?([-,]?(Bold|Italic|BoldItalic)(MT)?)?)?|Helvetica(LTStd)?([-,]?(Bold|Oblique|BoldOblique|Italic|BoldItalic))?|Courier(NewPS|New)?(MT)?([-,]?(Bold|Oblique|BoldOblique|Italic|BoldItalic)(MT)?)?|Symbol([-,]?(Bold|Italic|BoldItalic))?|ZapfDingbats|Arial(MT|Narrow|Black|UnicodeMS|-Black)?([-,]?(Bold|Italic|BoldItalic)(MT)?)*)$/i;
+
+/**
+ * 这个字体是不是真的嵌在 PDF 里：名字带子集前缀（"ABCDEF+"）的一定是；没有前缀的，名字不是标准字体名就算是
+ * （有的软件把整个字体原样嵌进去，不加前缀）。标准字体名又没有前缀的多半没嵌入，pdf.js 给的是它自带的替代文件，
+ * 不是原来的字体（真的整个嵌了 Helvetica 的少见，当成没嵌入只是改字时换成替代字体）
+ */
+export function reallyEmbedded(name: string): boolean {
+  if (/^[A-Z]{6}\+/.test(name)) return true;
+  const plain = name.replace(/[\s_]/g, '');
+  return plain.length > 0 && !STANDARD_FONT.test(plain);
+}
