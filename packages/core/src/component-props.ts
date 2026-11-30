@@ -172,6 +172,11 @@ export const NUMBER_TARGET_FIELD: Readonly<Record<NumberTarget, string>> = {
   gap: 'layout',
   padding: 'layout',
   fontSize: 'style',
+  opacity: 'opacity',
+  width: 'size',
+  height: 'size',
+  lineHeight: 'style',
+  letterSpacing: 'style',
 };
 
 /**

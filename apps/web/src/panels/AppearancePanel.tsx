@@ -682,6 +682,7 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
               seal();
             }}
           />
+          <NumberVarPicker editor={editor} nodes={nodes} target="opacity" />
         </div>
       </div>
 

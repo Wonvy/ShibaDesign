@@ -1,6 +1,9 @@
 import {
   composeCode,
   cssText,
+  cssVariableDefinitions,
+  cssVariableNames,
+  cssVariablesUsed,
   nodeCss,
   swiftUICode,
   topLevelOnly,
@@ -17,7 +20,22 @@ function contextOf(editor: Editor, node: SceneNode): CssContext {
   const bounds = editor.geometry.localBounds(node);
   const parent = node.parent ? editor.store.get(node.parent) : undefined;
   const parentLayout = parent?.type === 'frame' && parent.layout ? parent.layout.direction : null;
-  return { width: bounds.w, height: bounds.h, parentLayout };
+  const root = editor.store.root;
+  const variables = cssVariableNames(root.type === 'page' ? root : undefined);
+  return { width: bounds.w, height: bounds.h, parentLayout, variables };
+}
+
+/** 一段 CSS 里用到的变量的定义（:root 和每个模式）；没用到变量时是空字符串 */
+export function variableDefinitionsFor(editor: Editor, css: string): string {
+  const root = editor.store.root;
+  const page = root.type === 'page' ? root : undefined;
+  return cssVariableDefinitions(page, cssVariableNames(page), cssVariablesUsed(css));
+}
+
+/** 后面接上用到的变量的定义，没用到变量时原样返回 */
+function withVariables(editor: Editor, css: string): string {
+  const definitions = variableDefinitionsFor(editor, css);
+  return definitions ? `${css}\n\n${definitions}` : css;
 }
 
 /** 一个对象的 CSS：在自动布局里时带上 flex 的写法 */
@@ -49,14 +67,18 @@ export function selectionCode(editor: Editor, language: CodeLanguage): string {
     .join('\n\n');
 }
 
-/** 选中的对象写成一段 CSS：一个对象就是一串属性；几个对象时每个前面一行注释写它的名字 */
+/**
+ * 选中的对象写成一段 CSS：一个对象就是一串属性；几个对象时每个前面一行注释写它的名字。
+ * 用到了颜色样式、数字变量的，最后接上这些变量的定义
+ */
 export function selectionCss(editor: Editor): string {
   const t = i18n.t.bind(i18n);
   const nodes = topLevelOnly(editor.store, editor.selection)
     .map((id) => editor.store.get(id))
     .filter((n): n is SceneNode => !!n);
-  if (nodes.length === 1) return cssText(cssOf(editor, nodes[0]!));
-  return nodes
-    .map((node) => `/* ${displayName(node, t, editor.store)} */\n${cssText(cssOf(editor, node))}`)
-    .join('\n\n');
+  if (nodes.length === 1) return withVariables(editor, cssText(cssOf(editor, nodes[0]!)));
+  return withVariables(
+    editor,
+    nodes.map((node) => `/* ${displayName(node, t, editor.store)} */\n${cssText(cssOf(editor, node))}`).join('\n\n'),
+  );
 }

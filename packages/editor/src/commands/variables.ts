@@ -1,6 +1,7 @@
 import {
   activeModeOf,
   addModePatch,
+  aliasKey,
   createId,
   readNumberTarget,
   removeModePatch,
@@ -161,3 +162,52 @@ export const bindNumberVariable: Command<{ target: NumberTarget; variableId: str
 export function currentMode(editor: Editor): string | null {
   return activeModeOf(pageOf(editor) ?? undefined);
 }
+
+/**
+ * 选中的画板单独用某个变量模式（modeId 为 null 时跟着文档的当前模式）：画板里链接颜色样式、绑定数字变量的对象
+ * 按这个模式取值（整理器做，见 core 的 variables.ts）
+ */
+export const setBoardVariableMode: Command<{ modeId: string | null }> = {
+  id: 'variables.setBoardMode',
+  enabled: (editor, args) =>
+    editor.selectedNodes().some((n) => n.type === 'artboard') &&
+    (args?.modeId === null || variableModes(pageOf(editor) ?? undefined).some((m) => m.id === args?.modeId)),
+  run(editor, { modeId }) {
+    editor.updateSelection('board variable mode', (node) =>
+      node.type === 'artboard' ? { variableMode: modeId ?? undefined } : null,
+    );
+    editor.store.sealHistory();
+  },
+};
+
+/**
+ * 颜色样式在当前模式下引用另一个颜色样式（targetId 为 null 时不再引用，颜色留着）。不能引用自己
+ */
+export const setColorAlias: Command<{ id: string; targetId: string | null }> = {
+  id: 'style.color.alias',
+  enabled: (editor, args) => {
+    const styles = pageOf(editor)?.colorStyles ?? [];
+    return (
+      !!args &&
+      args.id !== args.targetId &&
+      styles.some((s) => s.id === args.id) &&
+      (args.targetId === null || styles.some((s) => s.id === args.targetId))
+    );
+  },
+  run(editor, { id, targetId }) {
+    const page = pageOf(editor);
+    if (!page?.colorStyles || id === targetId) return;
+    const key = aliasKey(page, activeModeOf(page));
+    const colorStyles = page.colorStyles.map((style) => {
+      if (style.id !== id) return style;
+      const aliases = { ...style.aliases };
+      if (targetId) aliases[key] = targetId;
+      else delete aliases[key];
+      const next = { ...style };
+      if (Object.keys(aliases).length > 0) next.aliases = aliases;
+      else delete next.aliases;
+      return next;
+    });
+    updatePage(editor, 'color alias', { colorStyles });
+  },
+};

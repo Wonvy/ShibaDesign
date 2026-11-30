@@ -14,6 +14,7 @@ import { PolygonPanel } from './PolygonPanel';
 import { PrototypePanel } from './PrototypePanel';
 import { TextPanel } from './TextPanel';
 import { TransformPanel } from './TransformPanel';
+import { VariableModePanel, showVariableModePanel } from './VariableModePanel';
 import { registerPanel } from './registry';
 
 /** 注册内置的属性面板。顺序由 order 决定 */
@@ -80,6 +81,13 @@ export function registerBuiltinPanels(): void {
     component: TextPanel,
   });
   registerPanel({ id: 'appearance', titleKey: 'panel.appearance', order: 50, component: AppearancePanel });
+  registerPanel({
+    id: 'variableMode',
+    titleKey: 'panel.variableMode',
+    order: 56,
+    when: showVariableModePanel,
+    component: VariableModePanel,
+  });
   registerPanel({
     id: 'layoutGrids',
     titleKey: 'panel.layoutGrids',

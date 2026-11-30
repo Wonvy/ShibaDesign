@@ -430,6 +430,7 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
             onCommit={(v) => setChars({ letterSpacing: v })}
             onCommitBy={(next) => editor.commands.run('text.style', { map: { key: 'letterSpacing', next } })}
           />
+          <NumberVarPicker editor={editor} nodes={nodes} target="letterSpacing" />
         </div>
       </div>
 
@@ -454,6 +455,7 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
             max={MAX_LINE_HEIGHT}
             onCommit={(v) => editor.commands.run('text.paragraph', { patch: { lineHeight: v } })}
           />
+          <NumberVarPicker editor={editor} nodes={nodes} target="lineHeight" />
         </div>
       </div>
 

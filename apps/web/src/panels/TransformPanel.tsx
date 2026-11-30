@@ -7,6 +7,7 @@ import { IconButton, NumberField } from '../ui/controls';
 import { ConstraintFields, constrainable } from './ConstraintFields';
 import { ItemLayoutFields, inAutoLayout } from './LayoutFields';
 import { CornerFields, roundable } from './CornerFields';
+import { NumberVarPicker, canBindNumber } from './NumberVarPicker';
 import { useEditorState } from '../editor/context';
 import type { PanelProps } from './registry';
 
@@ -119,6 +120,16 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
           />
         )}
       </div>
+      {(canBindNumber(editor, nodes, 'width') || canBindNumber(editor, nodes, 'height')) && (
+        // 宽、高绑数字变量（文档里有数字变量时才有这一行）
+        <div className="prop-row">
+          <span className="prop-label">{t('variables.size')}</span>
+          <div className="prop-controls">
+            <NumberVarPicker editor={editor} nodes={nodes} target="width" label={t('prop.width')} />
+            <NumberVarPicker editor={editor} nodes={nodes} target="height" label={t('prop.height')} />
+          </div>
+        </div>
+      )}
       {tool === 'scale' && (
         // 用缩放工具时：输入比例等比缩放（中心是选区中心，或者 Alt 单击定下的点），每次按现在的大小算
         <div className="field-grid">

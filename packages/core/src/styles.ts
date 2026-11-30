@@ -14,6 +14,7 @@ import type { LayoutGrid } from './layout-grid';
 import { paragraphStyles, setParagraphStyle, type ParagraphOverride } from './paragraphs';
 import type { DocStore, Patch, Transaction } from './store';
 import { normalizeSpans, setBaseStyle } from './text-spans';
+import { modeLookup, styleColorIn } from './variables';
 
 /**
  * 颜色样式和文字样式：起了名字、可以反复用的颜色和文字格式。
@@ -51,6 +52,11 @@ export interface ColorStyleDef {
    * 见 variables.ts。没有模式时省略
    */
   values?: Readonly<Record<string, Color>>;
+  /**
+   * 颜色别名：在某个模式下这个颜色就是另一个颜色样式的颜色（模式 id → 样式 id；文档没有模式时键是空字符串）。
+   * 被引用的改了跟着改，color、values 里存的是引用出来的颜色；在这个模式下直接改颜色就断开引用。见 variables.ts。省略表示没有
+   */
+  aliases?: Readonly<Record<string, string>>;
 }
 
 export interface TextStyleDef {
@@ -443,11 +449,34 @@ function relink(
   return Object.keys(patch).length > 0 ? (patch as NodePatch) : null;
 }
 
+/**
+ * 按给的颜色改链接颜色样式的地方（填充、描边、阴影、一部分字的颜色），别的样式不管：画板单独用某个模式时，
+ * 里面的对象按那个模式取颜色（见 variables.ts）。lookup 返回 undefined 的样式不改。不用改时返回 null
+ */
+export function colorStylePatch(node: SceneNode, lookup: (styleId: string) => Color | undefined): NodePatch | null {
+  return relink(node, lookup, () => undefined, false);
+}
+
 /** 把 patch 写进节点；值为 undefined 的字段直接去掉，不留一个空键 */
 function write(tx: Transaction, node: SceneNode, patch: NodePatch): void {
   const next = { ...node, ...patch } as Record<string, unknown>;
   for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
   tx.replace(next as unknown as SceneNode);
+}
+
+/** 两组按模式记的颜色一样吗 */
+function sameModeColors(
+  a: Readonly<Record<string, Color>> | undefined,
+  b: Readonly<Record<string, Color>> | undefined,
+): boolean {
+  if (a === b) return true;
+  const keys = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]);
+  for (const key of keys) {
+    const x = a?.[key];
+    const y = b?.[key];
+    if (!x || !y || !sameColor(x, y)) return false;
+  }
+  return true;
 }
 
 /** 两份样式列表之间，哪些样式的值变了（null 表示删掉了） */
@@ -476,7 +505,12 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
 
   // 改了、删了样式：所有链接它的对象跟着改
   if (before && after) {
-    const colorChanges = changedStyles(before.colorStyles, after.colorStyles, (a, b) => sameColor(a.color, b.color));
+    // 别的模式下的值变了也算：单独用别的模式的画板里的对象要跟着变
+    const colorChanges = changedStyles(
+      before.colorStyles,
+      after.colorStyles,
+      (a, b) => sameColor(a.color, b.color) && sameModeColors(a.values, b.values),
+    );
     const textChanges = changedStyles(
       before.textStyles,
       after.textStyles,
@@ -496,10 +530,14 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
       gradientChanges.size > 0 ||
       gridChanges.size > 0
     ) {
-      const colors: Lookup<Color> = (id) => {
-        const change = colorChanges.get(id);
-        return change === undefined ? undefined : (change?.color ?? null);
-      };
+      const modeOf = modeLookup(tx, after);
+      /** 这个对象所在的模式下颜色样式的颜色（画板单独设了模式时是那个模式的） */
+      const colorsFor =
+        (node: SceneNode): Lookup<Color> =>
+        (id) => {
+          const change = colorChanges.get(id);
+          return change === undefined ? undefined : change ? styleColorIn(change, modeOf(node)) : null;
+        };
       const texts: Lookup<TextStyleValue> = (id) => {
         const change = textChanges.get(id);
         return change === undefined ? undefined : change && { style: change.style, paragraph: change.paragraph };
@@ -518,14 +556,15 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
       };
       for (const node of [...store.all()]) {
         if (!hasStyleLinks(node)) continue;
-        const patch = relink(node, colors, texts, false, effectSets, gradients, gridSets);
+        const patch = relink(node, colorsFor(node), texts, false, effectSets, gradients, gridSets);
         if (patch) write(tx, node, patch);
       }
     }
   }
 
   // 用户改过的节点：值和链接的样式对不上（手动改了颜色、字号），或者样式不存在，断开链接
-  let colorMap: Map<string, Color> | null = null;
+  let colorMap: Map<string, ColorStyleDef> | null = null;
+  let modeOf: ((node: SceneNode) => string | null) | null = null;
   let textMap: Map<string, TextStyle> | null = null;
   let effectMap: Map<string, readonly Effect[]> | null = null;
   let gradientMap: Map<string, GradientFill> | null = null;
@@ -535,7 +574,9 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
     const node = tx.get(patch.id);
     if (!node || !hasStyleLinks(node)) continue;
     const page = tx.get(rootId);
-    colorMap ??= new Map(((page?.type === 'page' && page.colorStyles) || []).map((s) => [s.id, s.color]));
+    colorMap ??= new Map(((page?.type === 'page' && page.colorStyles) || []).map((s) => [s.id, s]));
+    modeOf ??= modeLookup(tx, page);
+    const mode = modeOf(node);
     textMap ??= new Map(((page?.type === 'page' && page.textStyles) || []).map((s) => [s.id, s.style]));
     gradientMap ??= new Map(((page?.type === 'page' && page.gradientStyles) || []).map((s) => [s.id, s.gradient]));
     effectMap ??= new Map(((page?.type === 'page' && page.effectStyles) || []).map((s) => [s.id, s.effects]));
@@ -547,7 +588,10 @@ export function syncStyles(tx: Transaction, store: DocStore, userPatches: readon
     const grids = gridMap;
     const fix = relink(
       node,
-      (id) => colors.get(id) ?? null,
+      (id) => {
+        const style = colors.get(id);
+        return style ? styleColorIn(style, mode) : null;
+      },
       (id) => {
         const style = texts.get(id);
         return style ? { style } : null;

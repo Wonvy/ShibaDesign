@@ -72,7 +72,8 @@
       "export": "Export",
       "prototype": "Prototype",
       "history": "History",
-      "timeline": "Timeline"
+      "timeline": "Timeline",
+      "variableMode": "Variable mode"
     },
     "slide": {
       "addBlank": "New blank slide",
@@ -914,7 +915,12 @@
         "strokeWidth": "Stroke width",
         "gap": "Gap",
         "padding": "Padding",
-        "fontSize": "Font size"
+        "fontSize": "Font size",
+        "opacity": "Opacity",
+        "width": "Width",
+        "height": "Height",
+        "lineHeight": "Line height",
+        "letterSpacing": "Letter spacing"
       }
     },
     "style": {
@@ -983,7 +989,11 @@
       "gridColumns_one": "1 column",
       "gridRows": "{{count}} rows",
       "gridRows_one": "1 row",
-      "gridSquare": "{{size}} grid"
+      "gridSquare": "{{size}} grid",
+      "alias": "Reference another color",
+      "aliasInMode": "Reference in {{mode}}",
+      "aliasNone": "No reference",
+      "aliasHint": "References this color style: follows it when it changes; editing this style’s color directly drops the reference"
     },
     "template": {
       "title": "New",
@@ -1556,7 +1566,8 @@
       "lang_swiftui": "SwiftUI",
       "lang_compose": "Compose",
       "copyCode": "Copy",
-      "css": "CSS"
+      "css": "CSS",
+      "variables": "Variables used (:root is the first mode; other modes are under data-mode)"
     },
     "export": {
       "none": "Nothing has export settings yet. Add some in the Export section of the properties panel.",
@@ -1902,7 +1913,9 @@
       "add_fonts": "Add fonts",
       "remove_font": "Remove font",
       "replace_font": "Replace font",
-      "expose_nested_instance": "Show nested instance properties"
+      "expose_nested_instance": "Show nested instance properties",
+      "board_variable_mode": "Artboard variable mode",
+      "color_alias": "Reference color style"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -2069,14 +2082,18 @@
       "addNumber": "New number variable",
       "numberName": "Number {{n}}",
       "numberNameLabel": "Number variable name",
-      "noNumbers": "No number variables yet. Once you add one, the small menus next to corner radius, stroke width, auto layout gap and padding, and font size can bind to it",
+      "noNumbers": "No number variables yet. Once you add one, the small menus next to corner radius, stroke width, opacity, width and height, auto layout gap and padding, font size, line height and letter spacing can bind to it",
       "removeNumber": "Remove number variable “{{name}}”",
       "otherModes": "Values in the other modes; switch to a mode to change its value",
       "bind": "Bind a number variable",
       "bindHint": "Bind to a number variable: this follows the variable when it or the mode changes; editing it by hand unbinds it",
       "boundTo": "Bound to number variable “{{name}}”; editing by hand unbinds it",
       "unbound": "—",
-      "modeColor": "{{mode}}: {{color}} (click to switch to this mode)"
+      "modeColor": "{{mode}}: {{color}} (click to switch to this mode)",
+      "size": "Size variables",
+      "boardMode": "This artboard uses",
+      "boardModeHint": "Which mode linked color styles and bound number variables take their values from. Pin artboards to different modes to see light and dark side by side",
+      "followDocument": "Document mode ({{name}})"
     },
     "sound": {
       "section": "Sound",

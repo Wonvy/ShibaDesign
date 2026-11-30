@@ -12,7 +12,7 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
-import { CODE_LANGUAGES, codeLinesOf, selectionCode, type CodeLanguage } from '../inspect';
+import { CODE_LANGUAGES, codeLinesOf, selectionCode, variableDefinitionsFor, type CodeLanguage } from '../inspect';
 import { displayName } from '../names';
 import { toast } from '../ui/toast';
 
@@ -147,6 +147,8 @@ export function InspectPanel(): ReactNode {
   const degrees = round((rotationOf(world) * 180) / Math.PI);
   const colors = colorsOf(editor.store, node);
   const code = codeLinesOf(editor, node, language);
+  // 用到了颜色样式、数字变量的：下面列出这些变量的定义（每个模式一段）
+  const definitions = language === 'css' ? variableDefinitionsFor(editor, code.join('\n')) : '';
   const size = { w: round(local.w), h: round(local.h) };
   const position = { x: round(bounds.x - origin.x), y: round(bounds.y - origin.y) };
 
@@ -217,6 +219,12 @@ export function InspectPanel(): ReactNode {
           );
         })}
       </pre>
+      {definitions && (
+        <>
+          <p className="panel-hint">{t('inspect.variables')}</p>
+          <pre className="inspect-code">{definitions}</pre>
+        </>
+      )}
     </div>
   );
 }

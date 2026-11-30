@@ -332,6 +332,9 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.guides !== undefined && !isGuideList(node.guides)) fail('guides');
       if (node.layoutGrids !== undefined && !isLayoutGridList(node.layoutGrids)) fail('layoutGrids');
       if (node.gridStyle !== undefined && typeof node.gridStyle !== 'string') fail('layoutGrids');
+      if (node.variableMode !== undefined && (typeof node.variableMode !== 'string' || node.variableMode.length > 64)) {
+        fail('variableMode');
+      }
       break;
     case 'group':
       if (node.mask !== undefined && typeof node.mask !== 'string') fail('mask');
@@ -365,7 +368,11 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
         node.colorStyles !== undefined &&
         !isStyleList(
           node.colorStyles,
-          (s) => isColor(s.color) && isRole(s.role) && (s.values === undefined || isValueRecord(s.values, isColor)),
+          (s) =>
+            isColor(s.color) &&
+            isRole(s.role) &&
+            (s.values === undefined || isValueRecord(s.values, isColor)) &&
+            (s.aliases === undefined || isValueRecord(s.aliases, (v) => typeof v === 'string' && v.length <= 64)),
         )
       ) {
         fail('colorStyles');

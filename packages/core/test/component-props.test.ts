@@ -197,7 +197,7 @@ describe('组件属性', () => {
     bad((d) => (d.nodes!['B.icon']!.propRefs = { visible: 3 }));
     bad((d) => (d.nodes!['B']!.componentProps = [{ id: 'x', name: 'n', type: 'color' }]));
     bad((d) => (d.nodes![instance]!.propValues = { pShow: [1] }));
-    bad((d) => (d.nodes!['B.icon']!.propRefs = { numbers: { width: 'x' } }));
+    bad((d) => (d.nodes!['B.icon']!.propRefs = { numbers: { rotation: 'x' } }));
     bad((d) => (d.nodes!['B']!.componentProps = [{ id: 'x', name: 'n', type: 'boolean', default: 3 }]));
     bad((d) => (d.nodes![instance]!.exposed = 'yes'));
     bad((d) => (d.nodes!['B']!.variant = { 类型: 2 }));

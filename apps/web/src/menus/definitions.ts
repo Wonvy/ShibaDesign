@@ -3,6 +3,9 @@ import {
   DEFAULT_TRANSITION,
   TEXT_ROLES,
   TRANSITION_EFFECTS,
+  activeModeOf,
+  aliasKey,
+  colorStyles,
   components,
   findColorStyle,
   findTextStyle,
@@ -15,6 +18,7 @@ import {
   slideSections,
   slides,
   textStyles,
+  variableModes,
   type LayoutTexts,
   type NodeId,
   type SceneNode,
@@ -754,12 +758,48 @@ export function registerBuiltinMenus(): void {
       ];
     });
 
+  // 颜色样式引用别的颜色样式（有模式时只管当前模式）：被引用的变了，它跟着变；改它自己的颜色就断开
+  const aliasMenu = (ctx: MenuContext, id: string): MenuItemDef => {
+    const root = ctx.editor.store.root;
+    const page = root.type === 'page' ? root : undefined;
+    const mode = variableModes(page).find((m) => m.id === activeModeOf(page));
+    const current = (c: MenuContext): string | undefined => {
+      const at = c.editor.store.root;
+      if (at.type !== 'page') return undefined;
+      return findColorStyle(c.editor.store, id)?.aliases?.[aliasKey(at, activeModeOf(at))];
+    };
+    return {
+      id: `styleAlias:${id}`,
+      labelKey: mode ? 'style.aliasInMode' : 'style.alias',
+      labelArgs: mode ? { mode: mode.name } : undefined,
+      submenu: (c) => [
+        {
+          id: `alias:${id}:none`,
+          labelKey: 'style.aliasNone',
+          checked: (cc) => current(cc) === undefined,
+          run: (cc) => cc.editor.commands.run('style.color.alias', { id, targetId: null }),
+        },
+        'separator',
+        ...colorStyles(c.editor.store)
+          .filter((s) => s.id !== id)
+          .map((s): MenuItemDef => ({
+            id: `alias:${id}:${s.id}`,
+            labelKey: '',
+            label: s.name,
+            checked: (cc) => current(cc) === s.id,
+            run: (cc) => cc.editor.commands.run('style.color.alias', { id, targetId: s.id }),
+          })),
+      ],
+    };
+  };
+
   registerMenu('asset.colorStyle', (ctx) => {
     const id = ctx.subject ?? '';
     return [
       cmd('style.color.apply', { id, target: 'fill' }, { labelKey: 'menu.applyToFill' }),
       cmd('style.color.apply', { id, target: 'stroke' }, { labelKey: 'menu.applyToStroke' }),
       'separator',
+      aliasMenu(ctx, id),
       roleMenu('color', id),
       renameAsset(id),
       cmd('select.byStyle', id, { labelKey: 'menu.selectUsers' }),

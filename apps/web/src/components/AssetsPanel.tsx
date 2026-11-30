@@ -3,6 +3,8 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
+  activeModeOf,
+  aliasKey,
   colorStyles,
   componentSetOf,
   components,
@@ -158,6 +160,13 @@ export function AssetsPanel(): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, version]);
   const colors = colorStyles(store);
+  // 当前模式下引用了别的样式的，名字后面写"→ 被引用的"
+  const aliasOf = (style: ColorStyleDef): string | undefined => {
+    const root = store.root;
+    if (root.type !== 'page' || !style.aliases) return undefined;
+    const target = style.aliases[aliasKey(root, activeModeOf(root))];
+    return colors.find((s) => s.id === target)?.name;
+  };
   const texts = textStyles(store);
   const fx = effectStyles(store);
   const gradients = gradientStyles(store);
@@ -298,8 +307,15 @@ export function AssetsPanel(): ReactNode {
               />
               <span className="asset-meta">
                 {style.role && <span className="style-role">{t(`style.colorRole.${style.role}`)}</span>}
-                {toHex(style.color).slice(1).toUpperCase()}
-                {style.color.a < 1 && ` ${Math.round(style.color.a * 100)}%`}
+                {/* 引用了别的样式时写被引用的名字（颜色就是它的），不写色值 */}
+                {aliasOf(style) ? (
+                  <span title={t('style.aliasHint')}>→ {aliasOf(style)}</span>
+                ) : (
+                  <>
+                    {toHex(style.color).slice(1).toUpperCase()}
+                    {style.color.a < 1 && ` ${Math.round(style.color.a * 100)}%`}
+                  </>
+                )}
               </span>
               <button
                 type="button"

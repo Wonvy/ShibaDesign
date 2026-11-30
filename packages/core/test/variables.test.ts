@@ -224,6 +224,6 @@ describe('变量和模式', () => {
     bad((d) => (d.nodes[d.rootId]!.variableModes = [{ id: 1 }]));
     bad((d) => (d.nodes[d.rootId]!.numberVariables = [{ id: 'x', name: 'x', value: 'big' }]));
     bad((d) => (d.nodes[d.rootId]!.colorStyles = [{ id: 'x', name: 'x', color: WHITE, values: { a: 'red' } }]));
-    bad((d) => (d.nodes[rect.id]!.numberVars = { opacity: 'r' }));
+    bad((d) => (d.nodes[rect.id]!.numberVars = { rotation: 'r' }));
   });
 });

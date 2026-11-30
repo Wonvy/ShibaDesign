@@ -3,6 +3,16 @@ import { useTranslation } from 'react-i18next';
 import { readNumberTarget, type NumberTarget, type SceneNode } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 
+/** 文档里有数字变量、选中的对象里有这一项时，才有可绑的（没有时界面上不放这一行） */
+export function canBindNumber(editor: Editor, nodes: readonly SceneNode[], target: NumberTarget): boolean {
+  const root = editor.store.root;
+  return (
+    root.type === 'page' &&
+    (root.numberVariables?.length ?? 0) > 0 &&
+    nodes.some((n) => readNumberTarget(n, target) !== null)
+  );
+}
+
 /**
  * 数值框旁边的小下拉框：把这一项绑到一个数字变量上（见 core 的 variables.ts）。文档里没有数字变量时不显示。
  * 几个对象绑的不一样时显示空着
@@ -11,8 +21,10 @@ export function NumberVarPicker(props: {
   editor: Editor;
   nodes: readonly SceneNode[];
   target: NumberTarget;
+  /** 一行里放了几个时区分开（比如宽、高） */
+  label?: string;
 }): ReactNode {
-  const { editor, nodes, target } = props;
+  const { editor, nodes, target, label } = props;
   const { t } = useTranslation();
   const root = editor.store.root;
   const variables = root.type === 'page' ? (root.numberVariables ?? []) : [];
@@ -24,8 +36,8 @@ export function NumberVarPicker(props: {
   return (
     <select
       className={`select var-select${bound ? ' is-bound' : ''}`}
-      aria-label={t('variables.bind')}
-      title={name ? t('variables.boundTo', { name }) : t('variables.bindHint')}
+      aria-label={label ? `${label} · ${t('variables.bind')}` : t('variables.bind')}
+      title={(label ? `${label}：` : '') + (name ? t('variables.boundTo', { name }) : t('variables.bindHint'))}
       value={bound}
       onChange={(e) => editor.commands.run('variables.bind', { target, variableId: e.target.value || null })}
     >

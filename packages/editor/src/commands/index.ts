@@ -56,6 +56,8 @@ import {
   renameVariableMode,
   setVariableMode,
   updateNumberVariable,
+  setBoardVariableMode,
+  setColorAlias,
 } from './variables';
 import { importLibraryCommand } from './library';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
@@ -241,6 +243,8 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(updateNumberVariable)
     .register(removeNumberVariable)
     .register(bindNumberVariable)
+    .register(setBoardVariableMode)
+    .register(setColorAlias)
     .register(makeMaster)
     .register(addSlideFromMaster)
     .register(importLibraryCommand)

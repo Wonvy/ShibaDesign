@@ -505,6 +505,11 @@ export interface ArtboardNode extends BaseNode {
   layoutGrids?: readonly LayoutGrid[];
   /** 链接的网格样式（PageNode.gridStyles 里的 id）：layoutGrids 跟着样式变，手动改了断开。省略表示没链接 */
   gridStyle?: string;
+  /**
+   * 这张画板单独用的变量模式（PageNode.variableModes 里的 id）：画板里链接颜色样式、绑定数字变量的对象按这个模式取值，
+   * 切换文档的模式时它不跟着变。省略表示跟着文档的当前模式。见 variables.ts
+   */
+  variableMode?: string;
 }
 
 export interface RectNode extends BaseNode, ShapeStyle {

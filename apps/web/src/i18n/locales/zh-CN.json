@@ -72,7 +72,8 @@
       "export": "导出",
       "prototype": "原型",
       "history": "历史",
-      "timeline": "时间轴"
+      "timeline": "时间轴",
+      "variableMode": "变量模式"
     },
     "slide": {
       "addBlank": "新建空白的一页",
@@ -911,7 +912,12 @@
         "strokeWidth": "描边粗细",
         "gap": "间距",
         "padding": "内边距",
-        "fontSize": "字号"
+        "fontSize": "字号",
+        "opacity": "不透明度",
+        "width": "宽",
+        "height": "高",
+        "lineHeight": "行高",
+        "letterSpacing": "字间距"
       }
     },
     "style": {
@@ -977,7 +983,11 @@
       "redefineGrid": "用选中画板（画框）的网格更新样式",
       "gridColumns": "{{count}} 列",
       "gridRows": "{{count}} 行",
-      "gridSquare": "{{size}} 方格"
+      "gridSquare": "{{size}} 方格",
+      "alias": "引用别的颜色",
+      "aliasInMode": "在{{mode}}下引用",
+      "aliasNone": "不引用",
+      "aliasHint": "引用了这个颜色样式：它变了这里跟着变；直接改这个样式的颜色就不再引用"
     },
     "template": {
       "title": "新建",
@@ -1549,7 +1559,8 @@
       "lang_swiftui": "SwiftUI",
       "lang_compose": "Compose",
       "copyCode": "复制",
-      "css": "CSS"
+      "css": "CSS",
+      "variables": "用到的变量（:root 是第一个模式，别的模式写在 data-mode 里）"
     },
     "export": {
       "none": "没有设置了导出的对象。先在属性面板的“导出”一节里加导出设置。",
@@ -1893,7 +1904,9 @@
       "add_fonts": "添加字体",
       "remove_font": "去掉字体",
       "replace_font": "替换字体",
-      "expose_nested_instance": "列出嵌套实例的属性"
+      "expose_nested_instance": "列出嵌套实例的属性",
+      "board_variable_mode": "画板的变量模式",
+      "color_alias": "引用颜色样式"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -2059,14 +2072,18 @@
       "addNumber": "新建数字变量",
       "numberName": "数字 {{n}}",
       "numberNameLabel": "数字变量的名字",
-      "noNumbers": "还没有数字变量。新建以后，圆角、描边粗细、自动布局的间距和内边距、字号旁边的小下拉框可以绑到它上",
+      "noNumbers": "还没有数字变量。新建以后，圆角、描边粗细、不透明度、宽高、自动布局的间距和内边距、字号、行高、字间距旁边的小下拉框可以绑到它上",
       "removeNumber": "删除数字变量「{{name}}」",
       "otherModes": "别的模式下的值；切到那个模式再改",
       "bind": "绑定数字变量",
       "bindHint": "绑到一个数字变量：变量改了、换了模式时这一项跟着变；手动改了就断开",
       "boundTo": "绑到了数字变量「{{name}}」；手动改了就断开",
       "unbound": "—",
-      "modeColor": "{{mode}}：{{color}}（点一下切到这个模式）"
+      "modeColor": "{{mode}}：{{color}}（点一下切到这个模式）",
+      "size": "宽高绑变量",
+      "boardMode": "这个画板用",
+      "boardModeHint": "链接颜色样式、绑定数字变量的对象按哪个模式取值。固定用某一个模式时，亮色、暗色可以两个画板并排放着看",
+      "followDocument": "跟着文档（现在是{{name}}）"
     },
     "sound": {
       "section": "声音",

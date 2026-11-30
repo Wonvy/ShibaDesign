@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   createNode,
   cssText,
+  cssVariableDefinitions,
+  cssVariableNames,
+  cssVariablesUsed,
   exportFileName,
   isExportList,
   jpegQuality,
@@ -271,3 +274,74 @@ describe('翻转过的对象的角度', () => {
     });
   });
 });
+
+describe('CSS 变量', () => {
+  const page = createNode('page', {
+    parent: null,
+    index: 'a0',
+    seq: 0,
+    colorStyles: [
+      {
+        id: 'bg',
+        name: 'Surface / Base',
+        color: rgba(1, 1, 1),
+        values: { light: rgba(1, 1, 1), dark: rgba(0, 0, 0) },
+        aliases: { dark: 'ink' },
+      },
+      { id: 'ink', name: 'Ink', color: rgba(0, 0, 0), values: { light: rgba(0, 0, 0), dark: rgba(0, 0, 0) } },
+      { id: 'dup', name: 'ink', color: rgba(1, 0, 0) },
+    ],
+    numberVariables: [{ id: 'r', name: '圆角', value: 8, values: { light: 8, dark: 12 } }],
+    variableModes: [
+      { id: 'light', name: 'Light' },
+      { id: 'dark', name: 'Dark' },
+    ],
+    activeMode: 'light',
+  });
+
+  it('名字变成变量名，重名的加 -2；链接的颜色、绑的长度写成 var()，不透明度照写数字', () => {
+    const names = cssVariableNames(page);
+    expect([...names.colors.values()]).toEqual(['--surface-base', '--ink', '--ink-2']);
+    expect(names.numbers.get('r')).toBe('--圆角');
+    const rect = createNode('rect', {
+      ...base,
+      size: [100, 40],
+      cornerRadius: 8,
+      fill: { type: 'solid', color: rgba(1, 1, 1), colorStyle: 'bg' },
+      stroke: { ...solidStroke(), colorStyle: 'ink' },
+      opacity: 0.5,
+      numberVars: { cornerRadius: 'r', opacity: 'r' },
+    }) as RectNode;
+    const css = cssText(nodeCss(rect, { width: 100, height: 40, variables: names }));
+    expect(css).toContain('background: var(--surface-base);');
+    expect(css).toContain('border: 2px solid var(--ink);');
+    expect(css).toContain('border-radius: var(--圆角);');
+    expect(css).toContain('opacity: 0.5;');
+    // 没给变量名时照旧
+    expect(cssText(nodeCss(rect, { width: 100, height: 40 }))).toContain('background: #ffffff;');
+  });
+
+  it('定义：:root 是第一个模式，别的模式只写不一样的；引用写成 var()，被引用的也定义', () => {
+    const names = cssVariableNames(page);
+    const text = cssVariableDefinitions(page, names, cssVariablesUsed('a: var(--surface-base); b: var(--圆角, 8px);'));
+    expect(text).toBe(
+      [
+        ':root {',
+        '  --surface-base: #ffffff;',
+        '  --ink: #000000;',
+        '  --圆角: 8px;',
+        '}',
+        '',
+        '[data-mode="Dark"] {',
+        '  --surface-base: var(--ink);',
+        '  --圆角: 12px;',
+        '}',
+      ].join('\n'),
+    );
+    expect(cssVariableDefinitions(page, names, [])).toBe('');
+  });
+});
+
+function solidStroke() {
+  return { color: rgba(0, 0, 0), width: 2, align: 'inside' as const, cap: 'butt' as const, join: 'miter' as const };
+}
