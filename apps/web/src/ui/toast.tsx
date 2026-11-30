@@ -9,6 +9,10 @@ interface Toast {
   action?: { label: string; run(): void };
   /** 有的话提示最后多一个关掉的"×"，这是它给读屏软件念的名字 */
   closeLabel?: string;
+  /** 第二个按钮（比如"跳过这个版本"），点了以后提示关掉 */
+  secondary?: { label: string; run(): void };
+  /** 消息下面小一号的几行（比如发布说明），按纯文字显示、保留换行 */
+  detail?: string;
 }
 
 let toasts: Toast[] = [];
@@ -68,9 +72,31 @@ export function busyToast(
   message: string,
   action?: { label: string; run(): void },
   closeLabel?: string,
+  extra: { secondary?: { label: string; run(): void }; detail?: string } = {},
 ): { update(message: string): void; close(): void } {
   const id = nextId++;
-  toasts = [...toasts, { id, message, kind: 'info', action, closeLabel }];
+  const secondary = extra.secondary
+    ? {
+        label: extra.secondary.label,
+        run: () => {
+          toasts = toasts.filter((t) => t.id !== id);
+          emit();
+          extra.secondary!.run();
+        },
+      }
+    : undefined;
+  toasts = [
+    ...toasts,
+    {
+      id,
+      message,
+      kind: 'info',
+      action,
+      closeLabel,
+      ...(secondary ? { secondary } : {}),
+      ...(extra.detail ? { detail: extra.detail } : {}),
+    },
+  ];
   emit();
   return {
     update(next) {
@@ -96,10 +122,22 @@ export function Toasts(): ReactNode {
     <div className="toasts" role="status" aria-live="polite">
       {items.map((t) => (
         <div key={t.id} className={`toast toast-${t.kind}`}>
-          {t.message}
+          {t.detail ? (
+            <span className="toast-text">
+              {t.message}
+              <span className="toast-detail">{t.detail}</span>
+            </span>
+          ) : (
+            t.message
+          )}
           {t.action && (
             <button type="button" className="toast-action" onClick={t.action.run}>
               {t.action.label}
+            </button>
+          )}
+          {t.secondary && (
+            <button type="button" className="toast-action" onClick={t.secondary.run}>
+              {t.secondary.label}
             </button>
           )}
           {t.closeLabel && (

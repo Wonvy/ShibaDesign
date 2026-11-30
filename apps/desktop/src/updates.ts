@@ -6,8 +6,10 @@ import type { DesktopUpdateState, DesktopUpdateStatus } from '../../web/src/desk
 import {
   CHECK_INTERVAL,
   FIRST_CHECK_DELAY,
+  isVersion,
   manualDownloadUrl,
   parseUpdateSettings,
+  releaseNotesText,
   updateMode,
   windowsUninstaller,
   type UpdateMode,
@@ -22,6 +24,10 @@ import {
  *
  * 打开应用 15 秒后查一次，之后每 6 个小时查一次；用户可以在"关于"里关掉自动检查，帮助菜单里随时手动查。
  * 查的时候只连 GitHub，不带任何关于用户的信息。
+ *
+ * #214 补上的：用户可以跳过某个版本（自动检查查到它时不提示、不下载，手动检查照样说）；"关于"里可以打开
+ * "也接收测试版"（allowPrerelease）；提示里带着发布说明的头几行；下载到一半出错时自动的也说一声。
+ * 下载不再交给 electron-updater 自己开始（autoDownload），查到以后先看是不是跳过的版本，再由这里开始下
  */
 
 const SETTINGS_FILE = 'settings.json';
@@ -58,6 +64,8 @@ export class Updates {
   private manual = false;
   private timers: NodeJS.Timeout[] = [];
   private readonly testFeed: string | null;
+  /** 正在下载（出错时按"下载到一半"报） */
+  private downloading = false;
 
   constructor(private readonly host: UpdateHost) {
     const env = process.env;
@@ -88,8 +96,9 @@ export class Updates {
 
   private setup(): void {
     autoUpdater.logger = logger;
-    autoUpdater.allowPrerelease = false;
-    autoUpdater.autoDownload = this.mode === 'install';
+    autoUpdater.allowPrerelease = this.settings.prerelease;
+    // 查到以后先看是不是跳过的版本，再自己开始下载（见 update-available）
+    autoUpdater.autoDownload = false;
     // 测试时下载的是假的安装程序，退出时不能真的去装
     autoUpdater.autoInstallOnAppQuit = this.mode === 'install' && !this.testFeed;
     if (this.testFeed) {
@@ -113,11 +122,28 @@ export class Updates {
     });
     autoUpdater.on('update-available', (info: UpdateInfo) => {
       this.latest = info;
+      // 跳过的版本：自动检查时当作没有新版本（不提示、不下载）
+      if (!this.manual && info.version === this.settings.skipVersion) {
+        this.host.send({ manual: false, state: 'none', version: app.getVersion() });
+        return;
+      }
       const mode = this.mode === 'install' ? 'install' : 'download';
-      const status: DesktopUpdateStatus = { manual: this.manual, state: 'available', version: info.version, mode };
+      const notes = releaseNotesText(info.releaseNotes);
+      const status: DesktopUpdateStatus = {
+        manual: this.manual,
+        state: 'available',
+        version: info.version,
+        mode,
+        ...(notes ? { notes } : {}),
+      };
       if (mode === 'download') {
         this.pending = status;
         this.manual = false;
+      } else {
+        this.downloading = true;
+        autoUpdater.downloadUpdate().catch(() => {
+          // 错误由 'error' 事件报
+        });
       }
       this.host.send(status);
     });
@@ -131,13 +157,17 @@ export class Updates {
       });
     });
     autoUpdater.on('update-downloaded', (info: UpdateInfo) => {
-      this.pending = { manual: false, state: 'ready', version: info.version };
+      this.downloading = false;
+      const notes = releaseNotesText(info.releaseNotes);
+      this.pending = { manual: false, state: 'ready', version: info.version, ...(notes ? { notes } : {}) };
       this.host.send({ ...this.pending, manual: this.manual });
       this.manual = false;
     });
     autoUpdater.on('error', () => {
-      // 没联网、GitHub 暂时连不上：自动检查时不打扰，手动点的才提示
-      this.host.send({ manual: this.manual, state: 'error' });
+      // 没联网、GitHub 暂时连不上：自动检查时不打扰，手动点的才提示；下载到一半出的错都说一声
+      const during = this.downloading ? ({ during: 'download' } as const) : {};
+      this.downloading = false;
+      this.host.send({ manual: this.manual, state: 'error', ...during });
       this.manual = false;
     });
   }
@@ -176,15 +206,45 @@ export class Updates {
   }
 
   state(): DesktopUpdateState {
-    return { autoCheck: this.settings.autoCheck, supported: this.mode !== 'off', pending: this.pending };
+    return {
+      autoCheck: this.settings.autoCheck,
+      supported: this.mode !== 'off',
+      pending: this.pending,
+      prerelease: this.settings.prerelease,
+    };
   }
 
-  setAutoCheck(on: boolean): void {
-    this.settings = { ...this.settings, autoCheck: on };
+  private saveSettings(): void {
     try {
       writeFileSync(this.settingsFile, JSON.stringify(this.settings));
     } catch (error) {
       console.warn('[shiba] 设置没存上', error);
+    }
+  }
+
+  setAutoCheck(on: boolean): void {
+    this.settings = { ...this.settings, autoCheck: on };
+    this.saveSettings();
+  }
+
+  /** 也接收测试版：下一次检查起生效 */
+  setPrerelease(on: boolean): void {
+    this.settings = { ...this.settings, prerelease: on };
+    if (this.mode !== 'off') autoUpdater.allowPrerelease = on;
+    this.saveSettings();
+  }
+
+  /**
+   * 跳过这个版本：记下来，以后自动检查查到它时不提示、不下载。已经下载好了的，这次退出时也不装
+   * （下次启动查到它是跳过的，不再下载）
+   */
+  skip(version: string): void {
+    if (!isVersion(version)) return;
+    this.settings = { ...this.settings, skipVersion: version };
+    this.saveSettings();
+    if (this.pending && 'version' in this.pending && this.pending.version === version) {
+      if (this.pending.state === 'ready' && this.mode === 'install') autoUpdater.autoInstallOnAppQuit = false;
+      this.pending = null;
     }
   }
 

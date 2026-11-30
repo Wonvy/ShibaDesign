@@ -44,6 +44,8 @@ const bridge: DesktopBridge = {
   onUpdateStatus: listen<DesktopUpdateStatus>(CHANNELS.updateStatus),
   openUpdateDownload: () => ipcRenderer.send(CHANNELS.openUpdateDownload),
   installUpdate: () => ipcRenderer.send(CHANNELS.installUpdate),
+  skipUpdate: (version) => ipcRenderer.send(CHANNELS.skipUpdate, version),
+  setPrereleaseUpdates: (on) => ipcRenderer.send(CHANNELS.setPrereleaseUpdates, on),
 };
 
 // 只给主窗口的界面：演讲者视图这类弹出的空白窗口（about:blank）不需要

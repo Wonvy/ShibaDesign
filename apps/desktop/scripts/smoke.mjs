@@ -164,6 +164,29 @@ async function run() {
     (await page(`navigator.serviceWorker.getRegistrations().then((r) => r.length, () => 0)`)) === 0,
   );
   check('本地草稿用的 OPFS 能用', await page(`navigator.storage.getDirectory().then(() => true, () => false)`));
+  // 内容安全策略：不许 eval；渲染引擎（WebAssembly）照样起来（下面"画布出来了"）。
+  // 试 eval 时浏览器报的那一条违反策略的错是我们自己引起的，不算界面的报错
+  const errorsBefore = consoleErrors.length;
+  check(
+    '内容安全策略挡住了 eval',
+    await page(`(() => { try { (0, eval)('1'); return false; } catch { return true; } })()`),
+  );
+  // Worker（blob: 的，继承页面的策略）里照样能编译 WebAssembly：去背景的模型在 Worker 里跑
+  check(
+    '内容安全策略下 Worker 能编译 WebAssembly',
+    await page(`new Promise((resolve) => {
+      const code = 'WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0])).then(() => postMessage(true), () => postMessage(false))';
+      const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      worker.onmessage = (event) => { resolve(event.data); worker.terminate(); };
+      worker.onerror = () => resolve(false);
+      setTimeout(() => resolve(false), 5000);
+    })`),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  consoleErrors
+    .splice(errorsBefore)
+    .filter((message) => !/unsafe-eval|Content Security Policy/i.test(message))
+    .forEach((m) => consoleErrors.push(m));
   // 本机字体：主进程给了权限，不用问就能读（字体菜单里列出系统装的字体）
   const localFonts = await page(`navigator.permissions.query({ name: 'local-fonts' }).then(
     (p) => p.state === 'granted' ? window.queryLocalFonts().then((list) => ({ state: p.state, count: list.length }), (e) => ({ state: p.state, error: String(e) })) : { state: p.state },

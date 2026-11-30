@@ -95,12 +95,16 @@ export type DesktopMenuCommand = 'about';
 export type DesktopUpdateStatus = { manual: boolean } & (
   | { state: 'checking' }
   | { state: 'none'; version: string }
-  /** 有新版本。mode 是 install 的话已经在后台下载了；download 的话要用户点"下载"去浏览器里下 */
-  | { state: 'available'; version: string; mode: 'install' | 'download' }
+  /**
+   * 有新版本。mode 是 install 的话已经在后台下载了；download 的话要用户点"下载"去浏览器里下。
+   * notes 是发布说明的头几行（纯文字，主进程从 Release 的说明里取，去掉了标签），没有时省略
+   */
+  | { state: 'available'; version: string; mode: 'install' | 'download'; notes?: string }
   | { state: 'downloading'; version: string; percent: number }
   /** 下载好了，重启就装上（不重启的话下次退出时装） */
-  | { state: 'ready'; version: string }
-  | { state: 'error' }
+  | { state: 'ready'; version: string; notes?: string }
+  /** 出错了。during 是 download 时是下载到一半出的错（自动的也要说一声），省略是查的时候（没联网这类，自动的不打扰） */
+  | { state: 'error'; during?: 'download' }
   /** 这一份不检查更新（开发版） */
   | { state: 'unsupported' }
 );
@@ -112,6 +116,8 @@ export interface DesktopUpdateState {
   supported: boolean;
   /** 最近一次值得提示的状态（有新版本、下载好了），界面刷新以后补上提示；没有时是 null */
   pending: DesktopUpdateStatus | null;
+  /** 也接收测试版（预发布的 Release） */
+  prerelease: boolean;
 }
 
 /** 关窗口：save 是用户选了"保存"，存好了再关；discard 是不用存（没有修改，或者选了"不保存"），把草稿写完就关 */
@@ -145,6 +151,10 @@ export interface DesktopBridge {
   openUpdateDownload(): void;
   /** 重启并装上下载好的新版本：和关窗口一样，有没保存的修改时先问 */
   installUpdate(): void;
+  /** 跳过这个版本：自动检查再查到它时不提示、不下载（手动检查照样说），有更新的版本时照常提示 */
+  skipUpdate(version: string): void;
+  /** 也接收测试版的更新 */
+  setPrereleaseUpdates(on: boolean): void;
 }
 
 /** 两边通信用的频道名 */
@@ -166,6 +176,8 @@ export const DESKTOP_CHANNELS = {
   updateStatus: 'desktop:update-status',
   openUpdateDownload: 'desktop:open-update-download',
   installUpdate: 'desktop:install-update',
+  skipUpdate: 'desktop:skip-update',
+  setPrereleaseUpdates: 'desktop:set-prerelease-updates',
 } as const;
 
 /**

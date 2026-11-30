@@ -36,6 +36,7 @@ export function AboutDialog(): ReactNode {
   const desktop = bridge !== null;
   /** 桌面版的自动检查更新开着没有；还没问到、不是桌面版、这一份不检查更新时是 null */
   const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
+  const [prerelease, setPrerelease] = useState(false);
   const close = (): void => openOverlay(null);
   const [persist, setPersist] = useState<PersistState | null>(null);
   const [usage, setUsage] = useState<number | null>(null);
@@ -44,7 +45,11 @@ export function AboutDialog(): ReactNode {
     let alive = true;
     void persistState().then((value) => alive && setPersist(value));
     void storageUsage().then((value) => alive && setUsage(value));
-    void bridge?.getUpdateState().then((state) => alive && setAutoCheck(state.supported ? state.autoCheck : null));
+    void bridge?.getUpdateState().then((state) => {
+      if (!alive) return;
+      setAutoCheck(state.supported ? state.autoCheck : null);
+      setPrerelease(state.prerelease);
+    });
     return () => {
       alive = false;
     };
@@ -57,6 +62,10 @@ export function AboutDialog(): ReactNode {
   const toggleAutoCheck = (on: boolean): void => {
     bridge?.setAutoCheckUpdates(on);
     setAutoCheck(on);
+  };
+  const togglePrerelease = (on: boolean): void => {
+    bridge?.setPrereleaseUpdates(on);
+    setPrerelease(on);
   };
   return (
     <div
@@ -122,6 +131,14 @@ export function AboutDialog(): ReactNode {
                     {t('desktop.updateCheckNow')}
                   </button>
                 </span>
+                <label className="check-row" title={t('desktop.updatePrereleaseHint')}>
+                  <input
+                    type="checkbox"
+                    checked={prerelease}
+                    onChange={(event) => togglePrerelease(event.currentTarget.checked)}
+                  />
+                  {t('desktop.updatePrerelease')}
+                </label>
                 {bridge.platform === 'darwin' && <span className="dialog-hint">{t('desktop.updateManual')}</span>}
               </dd>
             </>

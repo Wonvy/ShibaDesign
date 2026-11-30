@@ -291,7 +291,7 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(CHANNELS.getUpdateState, (event): DesktopUpdateState => {
-    const off: DesktopUpdateState = { autoCheck: false, supported: false, pending: null };
+    const off: DesktopUpdateState = { autoCheck: false, supported: false, pending: null, prerelease: false };
     return fromApp(event) && updates ? updates.state() : off;
   });
   ipcMain.on(CHANNELS.setAutoCheckUpdates, (event, on: unknown) => {
@@ -302,6 +302,12 @@ function registerIpc(): void {
   });
   ipcMain.on(CHANNELS.openUpdateDownload, (event) => {
     if (fromApp(event)) updates?.openDownload();
+  });
+  ipcMain.on(CHANNELS.skipUpdate, (event, version: unknown) => {
+    if (fromApp(event) && typeof version === 'string') updates?.skip(version);
+  });
+  ipcMain.on(CHANNELS.setPrereleaseUpdates, (event, on: unknown) => {
+    if (fromApp(event) && typeof on === 'boolean') updates?.setPrerelease(on);
   });
   ipcMain.on(CHANNELS.installUpdate, (event) => {
     if (!fromApp(event) || !mainWindow || !updates?.readyToInstall || closeStep !== 'idle') return;

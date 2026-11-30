@@ -7,6 +7,8 @@ import type { DesktopBridge, DesktopUpdateStatus } from './bridge';
  * - 装不了的（macOS）：提示有新版本，带"下载"按钮，在浏览器里下载安装包
  * - 用户自己点了"检查更新"的，"已经是最新""没连上"也说一声；自动检查时这些不打扰
  * 同一个版本的"有新版本"只提示一次（应用开着时每 6 个小时查一次）。
+ * #214：提示下面带着发布说明的头几行；"有新版本""下载好了"多一个"跳过这个版本"；后台下载的进度自动检查时也显示
+ * （下好了就换成"重启"那一条）；下载到一半出错时自动的也说一声。
  *
  * 显示提示的函数从外面传进来（ui/toast 里的那两个），单测里换成假的。
  */
@@ -20,11 +22,16 @@ interface Notice {
 
 export interface NoticeUi {
   toast(message: string, kind?: 'info' | 'error' | 'warning'): void;
-  busy(message: string, action?: { label: string; run(): void }, closeLabel?: string): Notice;
+  busy(
+    message: string,
+    action?: { label: string; run(): void },
+    closeLabel?: string,
+    extra?: { secondary?: { label: string; run(): void }; detail?: string },
+  ): Notice;
 }
 
 export function createUpdateNotices(
-  bridge: Pick<DesktopBridge, 'openUpdateDownload' | 'installUpdate'>,
+  bridge: Pick<DesktopBridge, 'openUpdateDownload' | 'installUpdate' | 'skipUpdate'>,
   t: Translate,
   ui: NoticeUi,
 ): (status: DesktopUpdateStatus) => void {
@@ -38,6 +45,14 @@ export function createUpdateNotices(
     current?.close();
     current = next;
   };
+  /** "跳过这个版本"：记下来，提示关掉 */
+  const skip = (version: string) => ({
+    label: t('desktop.updateSkip'),
+    run: () => {
+      bridge.skipUpdate(version);
+      current = null;
+    },
+  });
 
   return (status) => {
     switch (status.state) {
@@ -54,12 +69,17 @@ export function createUpdateNotices(
         return;
       case 'error':
         replace(null);
-        if (status.manual) ui.toast(t('desktop.updateFailed'), 'error');
+        if (status.during === 'download') ui.toast(t('desktop.updateDownloadFailed'), 'error');
+        else if (status.manual) ui.toast(t('desktop.updateFailed'), 'error');
         return;
       case 'available':
         if (status.mode === 'install') {
-          // 在后台下载：手动点的才显示进度，自动的等下载好了再说
-          if (status.manual) replace(ui.busy(t('desktop.updateDownloading', { version: status.version })));
+          // 在后台下载：显示进度（自动检查的也显示，下好了换成"重启"那一条）
+          replace(
+            ui.busy(t('desktop.updateDownloading', { version: status.version }), undefined, undefined, {
+              ...(status.notes ? { detail: status.notes } : {}),
+            }),
+          );
           return;
         }
         if (announced.has(status.version) && !status.manual) return;
@@ -75,13 +95,12 @@ export function createUpdateNotices(
               },
             },
             t('app.dismiss'),
+            { secondary: skip(status.version), ...(status.notes ? { detail: status.notes } : {}) },
           ),
         );
         return;
       case 'downloading':
-        if (status.manual && current) {
-          current.update(t('desktop.updateDownloadingPercent', { version: status.version, percent: status.percent }));
-        }
+        current?.update(t('desktop.updateDownloadingPercent', { version: status.version, percent: status.percent }));
         return;
       case 'ready':
         if (readyShown === status.version && !status.manual) return;
@@ -97,6 +116,7 @@ export function createUpdateNotices(
               },
             },
             t('app.dismiss'),
+            { secondary: skip(status.version), ...(status.notes ? { detail: status.notes } : {}) },
           ),
         );
         return;

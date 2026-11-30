@@ -2319,7 +2319,11 @@
       "updates": "更新",
       "updateAuto": "自动检查",
       "updateCheckNow": "现在检查",
-      "updateManual": "macOS 版查到新版本时带你去下载（还没有正式签名，不能自己替换自己）"
+      "updateManual": "macOS 版查到新版本时带你去下载（还没有正式签名，不能自己替换自己）",
+      "updateSkip": "跳过这个版本",
+      "updatePrerelease": "也接收测试版",
+      "updatePrereleaseHint": "测试版先一步有新功能，也可能有没改好的问题；关掉以后等下一个正式版",
+      "updateDownloadFailed": "新版本没下载下来，过一会儿会再试"
     },
     "fonts": {
       "search": "搜索字体",

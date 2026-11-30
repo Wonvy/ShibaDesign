@@ -2352,7 +2352,11 @@
       "updates": "Updates",
       "updateAuto": "Check automatically",
       "updateCheckNow": "Check now",
-      "updateManual": "On macOS, new versions open in your browser to download (the app isn’t signed yet, so it can’t replace itself)"
+      "updateManual": "On macOS, new versions open in your browser to download (the app isn’t signed yet, so it can’t replace itself)",
+      "updateSkip": "Skip this version",
+      "updatePrerelease": "Include beta versions",
+      "updatePrereleaseHint": "Beta versions get new features first and may have rough edges; turn this off to wait for the next stable release",
+      "updateDownloadFailed": "The new version couldn't be downloaded; it'll try again later"
     },
     "fonts": {
       "search": "Search fonts",

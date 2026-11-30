@@ -58,6 +58,29 @@ export const RESPONSE_HEADERS: Readonly<Record<string, string>> = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+/**
+ * 界面页面的内容安全策略（#214，只加在 HTML 上；Worker 的脚本、图片这些不带）：
+ * - 脚本只能是自己的文件，WebAssembly 可以编译（渲染引擎、去背景的模型），不许 eval、内联脚本、别处的脚本
+ * - 样式允许内联（界面里不少地方直接写 style）
+ * - 图片、字体、声音视频、fetch 可以是自己的文件、data: 和 blob:（用户的图片、本机字体、录音都是 blob）
+ * - Worker 可以是自己的文件和 blob:；不许 iframe、插件、改 <base>、提交表单
+ * 弹出的空白窗口（演讲者视图、拖出去的面板）是 about:blank，继承主窗口的策略
+ */
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self' data: blob:",
+  "worker-src 'self' blob:",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+
 /** 是不是我们自己的界面的网址（app://shiba/…，或者开发时的开发服务器） */
 export function isAppUrl(url: string, devOrigin: string | null = null): boolean {
   try {

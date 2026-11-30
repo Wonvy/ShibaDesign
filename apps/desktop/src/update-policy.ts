@@ -91,13 +91,67 @@ export function manualDownloadUrl(
 export interface UpdateSettings {
   /** 打开应用时、开着的时候每隔几个小时自动检查 */
   autoCheck: boolean;
+  /** 也接收测试版（GitHub 上标成预发布的 Release） */
+  prerelease: boolean;
+  /** 用户说跳过的版本：自动检查查到它时不提示、不下载；省略是没有 */
+  skipVersion?: string;
 }
 
-export const DEFAULT_UPDATE_SETTINGS: UpdateSettings = { autoCheck: true };
+export const DEFAULT_UPDATE_SETTINGS: UpdateSettings = { autoCheck: true, prerelease: false };
+
+/** 像版本号的字（1.2.3、1.2.3-beta.1） */
+export function isVersion(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 64 && /^\d+\.\d+\.\d+([-+][\w.-]+)?$/.test(value);
+}
 
 /** 存在用户数据目录的设置，按不可信输入读：读不懂的用默认值 */
 export function parseUpdateSettings(data: unknown): UpdateSettings {
   if (!data || typeof data !== 'object') return { ...DEFAULT_UPDATE_SETTINGS };
-  const { autoCheck } = data as Record<string, unknown>;
-  return { autoCheck: typeof autoCheck === 'boolean' ? autoCheck : DEFAULT_UPDATE_SETTINGS.autoCheck };
+  const { autoCheck, prerelease, skipVersion } = data as Record<string, unknown>;
+  return {
+    autoCheck: typeof autoCheck === 'boolean' ? autoCheck : DEFAULT_UPDATE_SETTINGS.autoCheck,
+    prerelease: typeof prerelease === 'boolean' ? prerelease : DEFAULT_UPDATE_SETTINGS.prerelease,
+    ...(isVersion(skipVersion) ? { skipVersion } : {}),
+  };
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/**
+ * 发布说明（electron-updater 给的 releaseNotes：GitHub 上是 HTML，也可能是几个版本的列表）→ 提示里显示的几行纯文字：
+ * 去掉标签、换回实体、去掉空行和 Markdown 的标题符号，取头 3 行，最多 240 个字。没有说明时 null。
+ * 内容来自网上，只当纯文字显示（界面不当 HTML 解析）
+ */
+export function releaseNotesText(notes: unknown): string | null {
+  let raw = '';
+  if (typeof notes === 'string') raw = notes;
+  else if (Array.isArray(notes)) {
+    const first = notes[0] as { note?: unknown } | undefined;
+    raw = typeof first?.note === 'string' ? first.note : '';
+  }
+  if (!raw) return null;
+  const text = raw
+    .slice(0, 100_000)
+    .replace(/<\s*(br|\/p|\/li|\/h\d|\/div)\s*\/?>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(#\d+|#x[0-9a-f]+|\w+);/gi, (whole, body: string) => {
+      if (body[0] === '#') {
+        const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+      }
+      return ENTITIES[body.toLowerCase()] ?? whole;
+    });
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\s*(#+|[-*•])\s*/, '')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter((line) => line.length > 0)
+    .slice(0, 3);
+  if (lines.length === 0) return null;
+  const joined = lines.join('\n');
+  return joined.length > 240 ? `${joined.slice(0, 239)}…` : joined;
 }

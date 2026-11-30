@@ -2,7 +2,15 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { protocol } from 'electron';
-import { APP_SCHEME, contentType, fileTokenOf, FILE_ROUTE, resolveAsset, RESPONSE_HEADERS } from './assets';
+import {
+  APP_SCHEME,
+  CONTENT_SECURITY_POLICY,
+  contentType,
+  fileTokenOf,
+  FILE_ROUTE,
+  resolveAsset,
+  RESPONSE_HEADERS,
+} from './assets';
 import type { FileTokens } from './file-tokens';
 
 /**
@@ -56,6 +64,10 @@ export function serveApp(root: string, tokens: FileTokens, devOrigin: string | n
         'Content-Type': wantsFile ? 'application/octet-stream' : contentType(file),
         'Content-Length': String(info.size),
       };
+      // 界面的页面带上内容安全策略（见 assets.ts）
+      if (!wantsFile && headers['Content-Type']!.startsWith('text/html')) {
+        headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY;
+      }
       if (wantsFile) {
         // 用户的文件每次都重新读，不让任何一层缓存住
         headers['Cache-Control'] = 'no-store';

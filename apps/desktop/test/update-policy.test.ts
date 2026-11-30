@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   manualDownloadUrl,
   parseUpdateSettings,
+  releaseNotesText,
   updateMode,
   windowsUninstaller,
   type UpdateEnvironment,
@@ -96,10 +97,31 @@ describe('手动下载的地址', () => {
 });
 
 describe('更新的设置', () => {
-  it('默认自动检查，读不懂的用默认值', () => {
-    expect(parseUpdateSettings(null)).toEqual({ autoCheck: true });
-    expect(parseUpdateSettings('x')).toEqual({ autoCheck: true });
-    expect(parseUpdateSettings({ autoCheck: 'no' })).toEqual({ autoCheck: true });
-    expect(parseUpdateSettings({ autoCheck: false })).toEqual({ autoCheck: false });
+  it('默认自动检查、不收测试版，读不懂的用默认值；跳过的版本要像版本号', () => {
+    expect(parseUpdateSettings(null)).toEqual({ autoCheck: true, prerelease: false });
+    expect(parseUpdateSettings('x')).toEqual({ autoCheck: true, prerelease: false });
+    expect(parseUpdateSettings({ autoCheck: 'no' })).toEqual({ autoCheck: true, prerelease: false });
+    expect(parseUpdateSettings({ autoCheck: false })).toEqual({ autoCheck: false, prerelease: false });
+    expect(parseUpdateSettings({ prerelease: true, skipVersion: '0.4.0' })).toEqual({
+      autoCheck: true,
+      prerelease: true,
+      skipVersion: '0.4.0',
+    });
+    expect(parseUpdateSettings({ skipVersion: '../../x' })).toEqual({ autoCheck: true, prerelease: false });
+  });
+});
+
+describe('发布说明', () => {
+  it('HTML 去掉标签、换回实体、去掉标题和列表的符号，取头 3 行；版本列表取第一个；没有时是 null', () => {
+    expect(
+      releaseNotesText(
+        '<h2>What&#39;s new</h2><ul><li>Variables &amp; modes</li><li>Charts in PPTX</li><li>PSD text</li></ul>',
+      ),
+    ).toBe("What's new\nVariables & modes\nCharts in PPTX");
+    expect(releaseNotesText('## 新功能\n- 图表\n\n- SmartArt')).toBe('新功能\n图表\nSmartArt');
+    expect(releaseNotesText([{ version: '0.4.0', note: '<p>一行</p>' }])).toBe('一行');
+    expect(releaseNotesText(null)).toBeNull();
+    expect(releaseNotesText('<p></p>')).toBeNull();
+    expect(releaseNotesText('x'.repeat(500))!.length).toBe(240);
   });
 });

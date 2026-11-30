@@ -163,11 +163,16 @@ describe('更新的提示', () => {
   /** 假的提示条：记下显示过什么、哪些还开着 */
   function fakeUi() {
     const toasts: { message: string; kind: string }[] = [];
-    const open: { message: string; action?: { label: string; run(): void } }[] = [];
+    const open: {
+      message: string;
+      action?: { label: string; run(): void };
+      secondary?: { label: string; run(): void };
+      detail?: string;
+    }[] = [];
     const ui: NoticeUi = {
       toast: (message, kind = 'info') => void toasts.push({ message, kind }),
-      busy: (message, action) => {
-        const notice = { message, ...(action ? { action } : {}) };
+      busy: (message, action, _close, extra = {}) => {
+        const notice = { message, ...(action ? { action } : {}), ...extra };
         open.push(notice);
         return {
           update: (next) => void (notice.message = next),
@@ -183,6 +188,7 @@ describe('更新的提示', () => {
   const bridge = {
     openUpdateDownload: () => void calls.push('download'),
     installUpdate: () => void calls.push('install'),
+    skipUpdate: (version: string) => void calls.push(`skip ${version}`),
   };
 
   it('自动检查时：已经是最新、没连上都不打扰', () => {
@@ -241,16 +247,32 @@ describe('更新的提示', () => {
     expect(open).toEqual([]);
   });
 
-  it('自动检查时在后台下载，不显示进度，下好了才提示一次', () => {
+  it('自动检查时在后台下载也显示进度，下好了换成"重启"那一条，同一个版本只提示一次', () => {
     const { ui, open } = fakeUi();
     const show = createUpdateNotices(bridge, t, ui);
-    show({ manual: false, state: 'available', version: '0.4.0', mode: 'install' });
+    show({ manual: false, state: 'available', version: '0.4.0', mode: 'install', notes: '新功能：变量' });
+    expect(open).toEqual([{ message: 'desktop.updateDownloading{"version":"0.4.0"}', detail: '新功能：变量' }]);
     show({ manual: false, state: 'downloading', version: '0.4.0', percent: 10 });
-    expect(open).toEqual([]);
+    expect(open[0]!.message).toBe('desktop.updateDownloadingPercent{"version":"0.4.0","percent":10}');
     show({ manual: false, state: 'ready', version: '0.4.0' });
     expect(open).toHaveLength(1);
     open[0]!.action!.run();
     show({ manual: false, state: 'ready', version: '0.4.0' });
     expect(open).toEqual([]);
+  });
+
+  it('跳过这个版本：有新版本、下载好了的提示上都有，点了记下来；发布说明显示在下面；下载到一半出错时自动的也说', () => {
+    const { ui, open, toasts } = fakeUi();
+    calls.length = 0;
+    const show = createUpdateNotices(bridge, t, ui);
+    show({ manual: false, state: 'available', version: '0.5.0', mode: 'download', notes: '修了几个问题' });
+    expect(open[0]!.detail).toBe('修了几个问题');
+    expect(open[0]!.secondary!.label).toBe('desktop.updateSkip');
+    open[0]!.secondary!.run();
+    expect(calls).toEqual(['skip 0.5.0']);
+    show({ manual: false, state: 'ready', version: '0.6.0' });
+    expect(open.at(-1)!.secondary!.label).toBe('desktop.updateSkip');
+    show({ manual: false, state: 'error', during: 'download' });
+    expect(toasts.at(-1)).toEqual({ message: 'desktop.updateDownloadFailed', kind: 'error' });
   });
 });

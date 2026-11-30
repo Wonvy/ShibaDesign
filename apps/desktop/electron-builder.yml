@@ -56,6 +56,11 @@ fileAssociations:
     rank: Owner
     icon: document
 
+# Chromium 自带几十种语言的文字（系统对话框、右键菜单这些用），只留常用的几种（#214）：安装包小一些。
+# 不在里面的系统语言，Chromium 会退回英文（navigator.language 变成 en-US）：我们的界面本来就只有中文和英文，
+# 影响的只是系统对话框的语言和日期数字的写法，所以留下用得多的这些，别的用英文
+electronLanguages: [en, zh-CN, zh-TW, ja, ko, de, fr, es, pt, it, ru]
+
 # 关掉 Electron 里用不到、又能被人拿来借我们的名义跑别的代码的几个开关
 electronFuses:
   runAsNode: false
@@ -113,7 +118,8 @@ win:
       arch: [x64]
 
 # Windows 安装程序：一步一步的（欢迎、安装位置、安装、完成），左边一条蓝色的竖图、右上角一个小图标（build/ 里的两张 bmp）。
-# 界面的文字跟着系统语言：中文系统上是中文，别的是英文（multiLanguageInstaller，不弹选语言的框）
+# 界面的文字跟着系统语言：简体中文、繁体中文系统上是中文，别的是英文（multiLanguageInstaller，不弹选语言的框）。
+# PDF、PPTX、PSD、SVG 登记成"打开方式"里的一项（不改默认程序），见 build/installer.nsh
 nsis:
   oneClick: false
   perMachine: false
@@ -127,7 +133,7 @@ nsis:
   installerHeader: build/installerHeader.bmp
   include: build/installer.nsh
   multiLanguageInstaller: true
-  installerLanguages: [en_US, zh_CN]
+  installerLanguages: [en_US, zh_CN, zh_TW]
   displayLanguageSelector: false
   shortcutName: ShibaDesign
   uninstallDisplayName: ShibaDesign
@@ -143,6 +149,12 @@ linux:
       arch: [x64, arm64]
   category: Graphics
   executableName: shibadesign
+  # 桌面入口写上能打开的格式：文件管理器的"打开方式"里有我们（#214）。只是登记，已经设好的默认程序不变
+  mimeTypes:
+    - application/pdf
+    - application/vnd.openxmlformats-officedocument.presentationml.presentation
+    - image/vnd.adobe.photoshop
+    - image/svg+xml
   # 桌面入口的文件名和窗口报给桌面环境的名字（package.json 的 desktopName）对上，任务栏里才认得出是同一个程序
   syncDesktopName: true
   synopsis: Vector graphics, presentations, animation and photo editing
