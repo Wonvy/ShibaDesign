@@ -446,8 +446,8 @@ function typeTool(
 }
 
 /** 矢量蒙版：一条闭合的子路径（文档坐标的点，按画布宽高换成比例） */
-function vectorMaskBlock(points: [number, number][], width: number, height: number): Uint8Array {
-  const w = new Writer().u32(3).u32(0);
+function vectorMaskBlock(points: [number, number][], width: number, height: number, flags = 0): Uint8Array {
+  const w = new Writer().u32(3).u32(flags);
   const fixed = (v: number) => w.u32(Math.round(v * 16777216) >>> 0);
   w.u16(6).bytes(new Uint8Array(24));
   w.u16(0).u16(points.length).bytes(new Uint8Array(22));
@@ -610,5 +610,156 @@ describe('打开 PSD：文字、形状、剪贴蒙版、图层样式（#198）',
     expect(copy.transform).toEqual(base.transform);
     expect(copy.id).not.toBe(base.id);
     expect(report.issues.clipping).toBe(0);
+  });
+});
+
+describe('打开 PSD：渐变叠加、反相的矢量蒙版（#198 的补充）', () => {
+  const W = 40;
+  const H = 30;
+  const solid = (l: number, t: number, r: number, b: number, rgbValue: [number, number, number]) =>
+    [0, 1, 2].map((id) => ({ id, plane: fill((r - l) * (b - t), rgbValue[id]!) }));
+  const empty = { top: 0, left: 0, bottom: 0, right: 0, channels: [] };
+  const square: [number, number][] = [
+    [10, 10],
+    [20, 10],
+    [20, 20],
+    [10, 20],
+  ];
+  /** 黑到白的线性渐变叠加，从左到右，透明度 50%、缩放 50% */
+  const gradientFx: Dv = [
+    'Objc',
+    'GrFl',
+    {
+      enab: ['bool', true],
+      'Md  ': ['enum', 'BlnM', 'Nrml'],
+      Opct: ['UntF', '#Prc', 50],
+      Grad: [
+        'Objc',
+        'Grdn',
+        {
+          'Nm  ': ['TEXT', 'BW'],
+          GrdF: ['enum', 'GrdF', 'CstS'],
+          Intr: ['doub', 4096],
+          Clrs: [
+            'VlLs',
+            [
+              ['Objc', 'Clrt', { 'Clr ': rgb(0, 0, 0), Lctn: ['long', 0], Mdpn: ['long', 50] }],
+              ['Objc', 'Clrt', { 'Clr ': rgb(255, 255, 255), Lctn: ['long', 4096], Mdpn: ['long', 50] }],
+            ],
+          ],
+          Trns: [
+            'VlLs',
+            [
+              ['Objc', 'TrnS', { Opct: ['UntF', '#Prc', 100], Lctn: ['long', 0], Mdpn: ['long', 50] }],
+              ['Objc', 'TrnS', { Opct: ['UntF', '#Prc', 100], Lctn: ['long', 4096], Mdpn: ['long', 50] }],
+            ],
+          ],
+        },
+      ],
+      Angl: ['UntF', '#Ang', 0],
+      Type: ['enum', 'GrdT', 'Lnr '],
+      'Scl ': ['UntF', '#Prc', 50],
+    },
+  ];
+  const styleBlock = (items: Record<string, Dv>) =>
+    descriptorBlock('null', { masterFXSwitch: ['bool', true], ...items }, [0]);
+  const shapeLayer = (name: string, style: Record<string, Dv>, flags = 0) => ({
+    name,
+    ...empty,
+    blocks: [
+      ['SoCo', descriptorBlock('null', { 'Clr ': rgb(0, 128, 255) })],
+      ['vmsk', vectorMaskBlock(square, W, H, flags)],
+      ['lfx2', styleBlock(style)],
+    ] as [string, Uint8Array][],
+  });
+
+  async function open() {
+    const engine = engineData([
+      '<< /EngineDict << /Editor << /Text ',
+      engineString('Hi\r'),
+      ' >> /StyleRun << /RunArray [ << /StyleSheet << /StyleSheetData << /Font 0 /FontSize 20.0 >> >> >> ] /RunLengthArray [ 3 ] >> >>',
+      ' /ResourceDict << /FontSet [ << /Name ',
+      engineString('ArialMT'),
+      ' >> ] >> >>',
+    ]);
+    const bytes = psd(
+      W,
+      H,
+      [
+        shapeLayer('Gradient', { GrFl: gradientFx }),
+        // 颜色叠加在渐变叠加上面：两个都有时是颜色
+        shapeLayer('Both', {
+          GrFl: gradientFx,
+          SoFi: ['Objc', 'SoFi', { enab: ['bool', true], 'Clr ': rgb(255, 0, 0) }],
+        }),
+        // 反相的矢量蒙版（标志 1）：形状图层、像素图层
+        { ...shapeLayer('Inverted', {}, 1), blocks: shapeLayer('Inverted', {}, 1).blocks.slice(0, 2) },
+        {
+          name: 'Photo',
+          top: 0,
+          left: 0,
+          bottom: H,
+          right: W,
+          channels: solid(0, 0, W, H, [0, 200, 0]),
+          blocks: [['vmsk', vectorMaskBlock(square, W, H, 1)]],
+        },
+        {
+          name: 'Title',
+          top: 0,
+          left: 0,
+          bottom: 20,
+          right: 30,
+          channels: solid(0, 0, 30, 20, [0, 0, 0]),
+          blocks: [
+            ['TySh', typeTool([1, 0, 0, 1, 5, 15], 'Hi\r', engine, [0, -15, 20, 5])],
+            ['lfx2', styleBlock({ GrFl: gradientFx })],
+          ],
+        },
+      ],
+      [fill(W * H, 0), fill(W * H, 0), fill(W * H, 0)],
+    );
+    return importPsd(bytes, { keepMissingFonts: true });
+  }
+
+  it('渐变叠加：形状换成渐变填充（透明度乘进色标、缩放按中心缩短），文字变成渐变文字；和颜色叠加一起时颜色赢', async () => {
+    const { document, report } = await open();
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const gradient = nodes.find((n): n is PathNode => n.type === 'path' && n.name === 'Gradient')!;
+    expect(gradient.fill).toMatchObject({ type: 'gradient', kind: 'linear' });
+    const g = gradient.fill as Extract<PathNode['fill'], { type: 'gradient' }>;
+    expect(g.stops.map((stop) => [stop.offset, stop.color.r, stop.color.a])).toEqual([
+      [0, 0, 0.5],
+      [1, 1, 0.5],
+    ]);
+    // 从左到右、缩放 50%：从 0.25 到 0.75
+    expect(g.start.x).toBeCloseTo(0.25, 5);
+    expect(g.end.x).toBeCloseTo(0.75, 5);
+    expect(g.start.y).toBeCloseTo(0.5, 5);
+    const both = nodes.find((n): n is PathNode => n.type === 'path' && n.name === 'Both')!;
+    expect(both.fill).toMatchObject({ type: 'solid', color: { r: 1, g: 0, b: 0 } });
+    const text = nodes.find((n): n is TextNode => n.type === 'text')!;
+    expect(text.fillGradient).toMatchObject({ type: 'gradient', kind: 'linear' });
+    // 渐变叠加认得了，不再记一笔
+    expect(report.issues.styles).toBe(0);
+  });
+
+  it('反相的矢量蒙版：整张画布减去路径（奇偶规则），形状图层和像素图层都是', async () => {
+    const { document } = await open();
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const inverted = nodes.find((n): n is PathNode => n.type === 'path' && n.name === 'Inverted')!;
+    expect(inverted.fillRule).toBe('evenodd');
+    expect(inverted.subpaths).toHaveLength(2);
+    expect([inverted.transform[4], inverted.transform[5], inverted.size[0], inverted.size[1]]).toEqual([0, 0, W, H]);
+    const photo = nodes.find((n): n is GroupNode => n.type === 'group' && n.name === 'Photo')!;
+    expect(photo.mask).toBe('shape');
+    const shape = nodes.find((n): n is PathNode => n.type === 'path' && n.parent === photo.id)!;
+    expect(shape.fillRule).toBe('evenodd');
+    expect(shape.subpaths).toHaveLength(2);
+    expect(shape.subpaths[1]!.anchors.map((a) => [a.x, a.y])).toEqual([
+      [10, 10],
+      [20, 10],
+      [20, 20],
+      [10, 20],
+    ]);
   });
 });

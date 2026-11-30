@@ -240,11 +240,30 @@ export interface LayerStyle {
   stroke: Stroke | null;
   /** 颜色叠加（形状、文字图层换掉填充色） */
   overlay: Color | null;
-  /** 认不了的（渐变叠加、图案叠加、斜面浮雕、光泽……） */
+  /** 渐变叠加（形状图层换掉填充，文字图层变成渐变文字）；颜色叠加在它上面，两个都有时颜色叠加赢 */
+  gradientOverlay: GradientFill | null;
+  /** 认不了的（图案叠加、斜面浮雕、光泽……） */
   unsupported: number;
 }
 
-/** 图层样式（lfx2、lmfx）：投影、内阴影、外发光、描边、颜色叠加；总开关关了、读不了时 null */
+/** 渐变按 Photoshop 的缩放（Scl，百分数）绕中心缩短或拉长；透明度（Opct）乘进色标 */
+function scaledGradient(g: GradientFill, scale: number, opacity: number): GradientFill {
+  const k = Math.max(0.1, Math.min(1.5, scale));
+  const stops = g.stops.map((s) => ({ ...s, color: { ...s.color, a: s.color.a * opacity } }));
+  const { start, end } = g;
+  if (g.kind === 'radial') {
+    return { ...g, stops, end: { x: start.x + (end.x - start.x) * k, y: start.y + (end.y - start.y) * k } };
+  }
+  const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  return {
+    ...g,
+    stops,
+    start: { x: mid.x + (start.x - mid.x) * k, y: mid.y + (start.y - mid.y) * k },
+    end: { x: mid.x + (end.x - mid.x) * k, y: mid.y + (end.y - mid.y) * k },
+  };
+}
+
+/** 图层样式（lfx2、lmfx）：投影、内阴影、外发光、描边、颜色叠加、渐变叠加；总开关关了、读不了时 null */
 export function layerStyleOf(blocks: ReadonlyMap<string, Uint8Array>): LayerStyle | null {
   const bytes = blocks.get('lfx2') ?? blocks.get('lmfx');
   if (!bytes || bytes.length < 8) return null;
@@ -262,7 +281,7 @@ export function layerStyleOf(blocks: ReadonlyMap<string, Uint8Array>): LayerStyl
     const many = Array.isArray(d[multi]) ? (d[multi] as DescriptorValue[]).map(obj) : [obj(d[single])];
     return many.filter((x): x is DescriptorObject => !!x && x.enab !== false);
   };
-  const out: LayerStyle = { effects: [], stroke: null, overlay: null, unsupported: 0 };
+  const out: LayerStyle = { effects: [], stroke: null, overlay: null, gradientOverlay: null, unsupported: 0 };
   const shadow = (e: DescriptorObject, type: 'dropShadow' | 'innerShadow') => {
     const c = color(colorOf(e['Clr ']), num(e.Opct, 75) / 100);
     if (!c) return;
@@ -312,7 +331,16 @@ export function layerStyleOf(blocks: ReadonlyMap<string, Uint8Array>): LayerStyl
   }
   const fill = list('SoFi', 'solidFillMulti')[0];
   if (fill) out.overlay = color(colorOf(fill['Clr ']), num(fill.Opct, 100) / 100);
-  for (const key of ['GrFl', 'patternFill', 'ebbl', 'ChFX', 'IrGl', 'gradientFillMulti']) {
+  // 渐变叠加：只用第一个（好几个叠在一起的，多出来的记一笔）
+  const gradients = list('GrFl', 'gradientFillMulti');
+  if (gradients[0]) {
+    const g = gradientOf(gradients[0]);
+    if (g)
+      out.gradientOverlay = scaledGradient(g, num(gradients[0]['Scl '], 100) / 100, num(gradients[0].Opct, 100) / 100);
+    else out.unsupported++;
+  }
+  out.unsupported += Math.max(0, gradients.length - 1);
+  for (const key of ['patternFill', 'ebbl', 'ChFX', 'IrGl']) {
     const e = d[key];
     const items = Array.isArray(e) ? e.map(obj) : [obj(e)];
     out.unsupported += items.filter((x) => x && x.enab !== false).length;

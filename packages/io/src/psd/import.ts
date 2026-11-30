@@ -339,8 +339,8 @@ export async function importPsd(bytes: Uint8Array, options: PsdImportOptions = {
   });
 
   /**
-   * 图层样式用到节点上：投影、内阴影、外发光是效果；描边、颜色叠加只能用在形状和文字上（文字没有描边），
-   * 用不上的记一笔
+   * 图层样式用到节点上：投影、内阴影、外发光是效果；描边、颜色叠加、渐变叠加只能用在形状和文字上（文字没有描边，
+   * 渐变叠加在文字上是渐变文字），用不上的记一笔。颜色叠加在渐变叠加上面：两个都有时颜色叠加赢
    */
   const styled = (node: SceneNode, style: LayerStyle | null): SceneNode => {
     if (!style) return node;
@@ -348,6 +348,11 @@ export async function importPsd(bytes: Uint8Array, options: PsdImportOptions = {
     let out = node;
     if (style.effects.length > 0) out = { ...out, effects: style.effects.slice(0, 16) } as SceneNode;
     const vector = out.type === 'path' || (out.type === 'rect' && out.fill?.type !== 'image');
+    if (style.gradientOverlay && !style.overlay) {
+      if (vector) out = { ...out, fill: style.gradientOverlay } as SceneNode;
+      else if (out.type === 'text') out = { ...out, fillGradient: style.gradientOverlay } as SceneNode;
+      else issues.styles++;
+    }
     if (style.overlay) {
       if (vector) out = { ...out, fill: { type: 'solid', color: style.overlay } } as SceneNode;
       else if (out.type === 'text') out = { ...out, fill: { type: 'solid', color: style.overlay } } as SceneNode;
@@ -371,11 +376,25 @@ export async function importPsd(bytes: Uint8Array, options: PsdImportOptions = {
     }
   };
 
+  /**
+   * 矢量蒙版的形状：反相的（遮住路径里面、留下外面）加一个整张画布的矩形，按奇偶规则填，路径里面就成了洞
+   */
+  const maskShape = (vector: NonNullable<ReturnType<typeof vectorOf>>) => {
+    if (!vector.invert) return { subpaths: vector.subpaths, fillRule: 'nonzero' as const };
+    const corner = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
+    const canvas = {
+      closed: true,
+      anchors: [corner(0, 0), corner(width, 0), corner(width, height), corner(0, height)],
+    };
+    return { subpaths: [canvas, ...vector.subpaths], fillRule: 'evenodd' as const };
+  };
+
   const pathNode = (
     subpaths: Parameters<typeof shiftSubpaths>[0],
     fill: Fill | null,
     stroke: Stroke | null,
     layer: LayerRecord | null,
+    fillRule: 'nonzero' | 'evenodd' = 'nonzero',
   ): SceneNode => {
     const b = subpathBounds(subpaths);
     return createNode('path', {
@@ -386,7 +405,7 @@ export async function importPsd(bytes: Uint8Array, options: PsdImportOptions = {
       transform: translation(b.x, b.y),
       size: [Math.max(1, b.w), Math.max(1, b.h)],
       subpaths: shiftSubpaths(subpaths, -b.x, -b.y),
-      fillRule: 'nonzero',
+      fillRule,
       fill,
       stroke,
     });
@@ -401,9 +420,10 @@ export async function importPsd(bytes: Uint8Array, options: PsdImportOptions = {
     const shapeStroke = shapeStrokeOf(layer.blocks.get('vstk'));
     const paint = shapeStroke && !shapeStroke.fill ? null : fill;
     const stroke = shapeStroke?.stroke ?? null;
-    if (vector && !vector.invert) {
+    if (vector) {
       count++;
-      return pathNode(vector.subpaths, paint, stroke, layer);
+      const { subpaths, fillRule } = maskShape(vector);
+      return pathNode(subpaths, paint, stroke, layer, fillRule);
     }
     const mask = layer.mask;
     const plane = layer.data.get(-2) ?? layer.data.get(-3);
@@ -553,7 +573,7 @@ export async function importPsd(bytes: Uint8Array, options: PsdImportOptions = {
       if (!node) continue;
       // 像素图层的矢量蒙版：按形状遮的蒙版组（图片在下，蒙版的路径在上），名字、不透明度这些放在组上
       const vector = vectorOf(layer);
-      if (vector && !vector.invert) {
+      if (vector) {
         const masked = createNode('group', {
           parent: '',
           index: '',
@@ -563,7 +583,8 @@ export async function importPsd(bytes: Uint8Array, options: PsdImportOptions = {
         });
         const image = { ...node, opacity: 1, blendMode: 'normal', visible: true } as SceneNode & { name?: string };
         delete image.name;
-        const shape = pathNode(vector.subpaths, { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } }, null, null);
+        const { subpaths, fillRule } = maskShape(vector);
+        const shape = pathNode(subpaths, { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } }, null, null, fillRule);
         nodes[image.id] = { ...image, parent: masked.id, index: 'a0' } as SceneNode;
         nodes[shape.id] = { ...shape, parent: masked.id, index: 'a1' } as SceneNode;
         node = masked;
