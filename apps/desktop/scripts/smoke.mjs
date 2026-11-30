@@ -85,6 +85,26 @@ await new Promise((resolve) => updateServer.listen(0, '127.0.0.1', resolve));
 process.env.SHIBA_UPDATE_FEED = `http://127.0.0.1:${updateServer.address().port}/`;
 if (installMode) process.env.SHIBA_UPDATE_MODE = 'install';
 
+/**
+ * 主进程打出来的警告和没接住的错误：没通过时一起报出来。发布流程的日志要登录才能看，
+ * 写进注解里不用登录也看得到（比如主窗口没建出来，原因多半在这里）
+ */
+const mainLog = [];
+const describe = (value) => (value instanceof Error ? (value.stack ?? value.message) : String(value));
+const originalWarn = console.warn;
+console.warn = (...args) => {
+  mainLog.push(args.map(describe).join(' '));
+  originalWarn(...args);
+};
+process.on('uncaughtException', (error) => {
+  mainLog.push(`uncaughtException: ${describe(error)}`);
+  console.error(error);
+});
+process.on('unhandledRejection', (error) => {
+  mainLog.push(`unhandledRejection: ${describe(error)}`);
+  console.error(error);
+});
+
 const failures = [];
 function check(name, ok, detail = '') {
   console.log(`${ok ? '✓' : '✗'} ${name}${detail ? `  (${detail})` : ''}`);
@@ -111,7 +131,10 @@ async function until(what, test, timeout = 30000) {
 
 async function run() {
   await app.whenReady();
-  const window = await until('主窗口', () => BrowserWindow.getAllWindows()[0]);
+  const window = await until('主窗口', () => BrowserWindow.getAllWindows()[0]).catch((error) => {
+    // 拿不到单实例锁的话主进程直接退出，不建窗口
+    throw new Error(`${error.message}（单实例锁：${app.hasSingleInstanceLock()}）`);
+  });
   const contents = window.webContents;
   const page = (code) => contents.executeJavaScript(code, true);
   const consoleErrors = [];
@@ -334,9 +357,11 @@ function finish(error) {
     failures.push(text);
   }
   console.log(failures.length === 0 ? '\n全部通过' : `\n${failures.length} 项没通过：${failures.join('；')}`);
-  // 在发布流程里，把没通过的几项标到这次运行上（GitHub Actions 的注解）
+  if (failures.length > 0 && mainLog.length > 0) console.log(`主进程的警告和错误：\n${mainLog.join('\n')}`);
+  // 在发布流程里，把没通过的几项（和主进程最后几条警告）标到这次运行上（GitHub Actions 的注解）
   if (failures.length > 0 && process.env.GITHUB_ACTIONS) {
-    console.log(`::error title=smoke (${process.platform})::${failures.join('；').replace(/\r?\n/g, ' ')}`);
+    const notes = mainLog.length > 0 ? `；主进程：${mainLog.slice(-5).join(' / ')}` : '';
+    console.log(`::error title=smoke (${process.platform})::${(failures.join('；') + notes).replace(/\r?\n/g, ' ')}`);
   }
   updateServer.close();
   try {

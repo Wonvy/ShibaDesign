@@ -524,7 +524,12 @@ function main(): void {
     tokens = FileTokens.fromJSON(readJson(TOKENS_FILE));
     serveApp(webRoot, tokens, devOrigin);
     guardPermissions();
-    updates = new Updates({ send: sendUpdateStatus, openExternal: (url) => void shell.openExternal(url) });
+    try {
+      updates = new Updates({ send: sendUpdateStatus, openExternal: (url) => void shell.openExternal(url) });
+    } catch (error) {
+      // 自动更新起不来不能耽误开窗口：这次就不查了（"关于"里的开关跟着不可用）
+      console.warn('[shiba] 自动更新没开起来', error);
+    }
     applyMenu(strings, menuActions, dev);
     mainWindow = createWindow();
     app.on('activate', () => {
