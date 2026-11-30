@@ -500,6 +500,8 @@ async function loadPptx(editor: Editor, file: File): Promise<boolean> {
 // ───────────── SVG ─────────────
 
 const SVG_OPTIONS = { fonts: PDF_FONTS, families: BUNDLED_FAMILIES };
+/** 打开 SVG 的选项：<switch> 按界面的语言挑子元素 */
+const svgOptions = (name: string) => ({ ...SVG_OPTIONS, name, language: i18n.language });
 
 /** 文件名去掉 .svg / .svgz */
 function svgBaseName(name: string): string {
@@ -533,7 +535,7 @@ async function loadSvg(editor: Editor, file: File): Promise<boolean> {
   try {
     const name = svgBaseName(file.name);
     const { importSvg } = await import('./importers');
-    const result = await importSvg(new Uint8Array(await file.arrayBuffer()), { ...SVG_OPTIONS, name });
+    const result = await importSvg(new Uint8Array(await file.arrayBuffer()), svgOptions(name));
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
@@ -560,7 +562,7 @@ export async function insertSvg(
 ): Promise<boolean> {
   try {
     const { importSvg } = await import('./importers');
-    const result = await importSvg(source, { ...SVG_OPTIONS, name });
+    const result = await importSvg(source, svgOptions(name));
     const fragment = documentFragment(result.document, result.assets, result.board, name);
     if (!fragment) throw new SvgImportError('empty');
     await pasteFragment(editor, fragment, at ? { kind: 'at', point: at } : { kind: 'auto' });

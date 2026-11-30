@@ -1,6 +1,7 @@
 import { MAX_EFFECTS, type Color, type Effect, type ShadowEffect } from '@shiba/core';
 import type { XmlElement } from '../xml';
 import { parseCssColor } from './color';
+import { colorMatrixOf, composeColorMatrix, type ColorMatrix } from './color-matrix';
 import { localName, parseDeclarations } from './css';
 
 /**
@@ -40,6 +41,11 @@ export interface FilterResult {
   effects: Effect[];
   /** 滤镜里的运算都认出来了 */
   complete: boolean;
+  /**
+   * 对原图调色的 feColorMatrix（变灰、去饱和、换色相，#200），几个合成一个；linear 是在线性 RGB 里算
+   * （color-interpolation-filters 默认是 linearRGB）。调用方把它直接算进颜色。没有时省略
+   */
+  colorMatrix?: { matrix: ColorMatrix; linear: boolean };
 }
 
 function num(value: string | undefined, fallback = 0): number {
@@ -82,6 +88,12 @@ export function readFilter(filter: XmlElement): FilterResult {
   const shadows: ShadowDraft[] = [];
   let layerBlur = 0;
   let backgroundBlur = 0;
+  let colorMatrix: { matrix: ColorMatrix; linear: boolean } | undefined;
+  /** 在线性 RGB 还是 sRGB 里算：运算自己写了按它的，否则按滤镜的，默认线性 */
+  const linearRgb = (step: XmlElement): boolean => {
+    const value = attr(step, 'color-interpolation-filters') ?? attr(filter, 'color-interpolation-filters');
+    return value?.trim() !== 'sRGB';
+  };
 
   const input = (name: string | undefined): Image => {
     if (name === undefined || name === '') return previous;
@@ -115,9 +127,17 @@ export function readFilter(filter: XmlElement): FilterResult {
         if (source.kind === 'alpha' || source.kind === 'graphic') {
           // 取透明度（Figma 的 hardAlpha：最后一行 0 0 0 127 0）
           const tint = type === 'matrix' ? tintMatrix(values) : null;
+          const matrix = source.kind === 'graphic' ? colorMatrixOf(type, values) : null;
           if (tint && source.kind === 'alpha' && tint.a > 1 - 1e-6) result = { kind: 'alpha' };
           else if (type === 'matrix' && values.length === 20 && values[18]! > 1) result = { kind: 'alpha' };
-          else complete = false;
+          else if (matrix) {
+            // 对原图调色：记下来，几个接着的合成一个
+            const linear = linearRgb(step);
+            colorMatrix = colorMatrix
+              ? { matrix: composeColorMatrix(colorMatrix.matrix, matrix), linear }
+              : { matrix, linear };
+            result = { kind: 'graphic' };
+          } else complete = false;
         } else if (source.kind === 'shadow') {
           const tint = type === 'matrix' ? tintMatrix(values) : null;
           if (tint) {
@@ -288,8 +308,8 @@ export function readFilter(filter: XmlElement): FilterResult {
   }
   if (layerBlur > 0) effects.push({ type: 'layerBlur', radius: round(layerBlur * 2) });
   if (backgroundBlur > 0) effects.push({ type: 'backgroundBlur', radius: round(backgroundBlur * 2) });
-  if (effects.length === 0) complete = false;
-  return { effects: effects.slice(0, MAX_EFFECTS), complete };
+  if (effects.length === 0 && !colorMatrix) complete = false;
+  return { effects: effects.slice(0, MAX_EFFECTS), complete, ...(colorMatrix ? { colorMatrix } : {}) };
 }
 
 const round = (v: number): number => Math.round(v * 100) / 100 || 0;

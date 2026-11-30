@@ -346,3 +346,45 @@ describe('导出 SVG 再打开', () => {
     expect(text.transform[4]).toBeCloseTo(20, 0);
   });
 });
+
+describe('打开 SVG 的补充画出来对不对（#200）', () => {
+  it('图案的格子、重复的渐变、变灰的滤镜、中间的标记：在该在的地方画出该有的颜色', async () => {
+    const result = await importSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+        <defs>
+          <pattern id="check" width="20" height="20" patternUnits="userSpaceOnUse">
+            <rect width="10" height="10" fill="#f00"/><rect x="10" y="10" width="10" height="10" fill="#f00"/>
+          </pattern>
+          <linearGradient id="rep" x2="0.5" spreadMethod="repeat"><stop offset="0" stop-color="#000"/><stop offset="0.5" stop-color="#000"/><stop offset="0.5" stop-color="#fff"/><stop offset="1" stop-color="#fff"/></linearGradient>
+          <filter id="gray" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>
+          <marker id="dot" markerWidth="6" markerHeight="6" refX="3" refY="3" markerUnits="userSpaceOnUse"><circle cx="3" cy="3" r="3" fill="#00f"/></marker>
+        </defs>
+        <rect width="200" height="100" fill="#fff"/>
+        <circle cx="40" cy="40" r="35" fill="url(#check)"/>
+        <rect x="100" y="0" width="80" height="20" fill="url(#rep)"/>
+        <rect x="100" y="30" width="20" height="20" fill="#f00" filter="url(#gray)"/>
+        <polyline points="130,80 160,80 190,80" fill="none" stroke="#000" marker-mid="url(#dot)"/>
+      </svg>`,
+    );
+    const store = DocStore.fromJSON(result.document);
+    const assets = new AssetStore();
+    const env = setup(store, assets);
+    const png = env.renderer.renderToPng(result.board, 1)!;
+    const { data, width } = pixels(png);
+    const at = (x: number, y: number): number[] => Array.from(data.slice((y * width + x) * 4, (y * width + x) * 4 + 3));
+    // 棋盘格：(25, 25) 在红格里，(35, 25) 在空格里（露出白底），圆外面 (2, 2) 是白的
+    expect(at(25, 25)).toEqual([255, 0, 0]);
+    expect(at(35, 25)).toEqual([255, 255, 255]);
+    expect(at(2, 2)).toEqual([255, 255, 255]);
+    // 重复的渐变：每 40 像素一遍，前一半黑、后一半白
+    expect(at(110, 10)).toEqual([0, 0, 0]);
+    expect(at(130, 10)).toEqual([255, 255, 255]);
+    expect(at(150, 10)).toEqual([0, 0, 0]);
+    expect(at(170, 10)).toEqual([255, 255, 255]);
+    // 变灰：红的按 0.213 变成灰
+    expect(at(110, 40)).toEqual([54, 54, 54]);
+    // 中间的标记：(160, 80) 是蓝色的点，两头没有
+    expect(at(160, 80)).toEqual([0, 0, 255]);
+    expect(at(131, 77)).toEqual([255, 255, 255]);
+  });
+});

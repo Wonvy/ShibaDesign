@@ -2083,10 +2083,11 @@
       "insertFailed": "没能放进「{{name}}」：{{reason}}",
       "issue": {
         "filters": "{{count}} 个滤镜认不全（只留下了认得出的阴影和模糊）",
-        "patterns": "{{count}} 处图案填充去掉了",
+        "patterns": "{{count}} 处图案填充换成了后备的颜色（格子太多，或者用在描边、文字上）",
         "images": "{{count}} 张图片链接到外部文件或者读不出来，没有放进来",
-        "text": "{{count}} 处文字做了近似（沿路径排的、竖排的、只有描边的）",
-        "elements": "{{count}} 个不支持的元素跳过了（foreignObject、视频这些）"
+        "text": "{{count}} 处文字做了近似（找不到路径的沿路径文字、只有描边的）",
+        "elements": "{{count}} 个不支持的元素跳过了（foreignObject、视频这些）",
+        "animations": "{{count}} 个 SMIL 动画跳过了（画的是动画开始前的样子）"
       }
     },
     "psd": {

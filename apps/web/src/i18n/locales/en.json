@@ -2102,14 +2102,16 @@
       "issue": {
         "filters_one": "{{count}} filter was only partly recognised (only the shadows and blurs it could read were kept)",
         "filters": "{{count}} filters were only partly recognised (only the shadows and blurs they could read were kept)",
-        "patterns_one": "{{count}} pattern fill was removed",
-        "patterns": "{{count}} pattern fills were removed",
+        "patterns_one": "1 pattern fill was replaced with its fallback color (too many tiles, or used on a stroke or text)",
+        "patterns": "{{count}} pattern fills were replaced with their fallback color (too many tiles, or used on a stroke or text)",
         "images_one": "{{count}} image links to an external file or couldn't be read, so it was left out",
         "images": "{{count}} images link to external files or couldn't be read, so they were left out",
-        "text_one": "{{count}} piece of text was approximated (text on a path, vertical, or outline-only)",
-        "text": "{{count}} pieces of text were approximated (text on a path, vertical, or outline-only)",
+        "text_one": "1 piece of text was approximated (text on a missing path, outline-only text)",
+        "text": "{{count}} pieces of text were approximated (text on a missing path, outline-only text)",
         "elements_one": "{{count}} unsupported element was skipped (foreignObject, video and the like)",
-        "elements": "{{count}} unsupported elements were skipped (foreignObject, video and the like)"
+        "elements": "{{count}} unsupported elements were skipped (foreignObject, video and the like)",
+        "animations_one": "1 SMIL animation was skipped (showing how things look before it starts)",
+        "animations": "{{count}} SMIL animations were skipped (showing how things look before they start)"
       }
     },
     "psd": {

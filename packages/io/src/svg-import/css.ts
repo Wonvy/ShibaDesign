@@ -4,18 +4,53 @@ import type { XmlElement } from '../xml';
  * SVG 里的 CSS：<style> 里的规则和 style 属性里的声明。
  *
  * 设计软件导出的 SVG 用到的选择器很简单：Illustrator 写 .cls-1{fill:#fff}，别的写元素名、#id，偶尔有后代选择器。
- * 这里认元素名、*、.类、#id、[属性]、[属性=值]，以及后代（空格）和子（>）两种组合；
- * 伪类、相邻兄弟这些认不了的选择器整条不用（宁可少套一条样式，也不套错）。@media、@font-face 这类 @ 规则跳过。
+ * 这里认元素名、*、.类、#id、[属性]、[属性=值]，以及后代（空格）和子（>）两种组合；结构伪类 :first-child、:last-child、
+ * :only-child、:nth-child(an+b / odd / even)、:first-of-type、:last-of-type、:root（#200）。
+ * :hover 这类动态伪类、相邻兄弟这些认不了的选择器整条不用（宁可少套一条样式，也不套错）。
+ * @media 里的规则在条件成立时用（打印、语音、深色模式当不成立，宽高按 SVG 的大小比），@supports 里的照用，@font-face 这类跳过。
  * 优先级照 CSS 的算法：id 个数、类和属性个数、元素名个数，一样时后写的赢；!important 当普通声明
  */
 
 export type Declarations = Record<string, string>;
+
+/** 结构伪类：看元素在兄弟里排第几 */
+type Pseudo =
+  { kind: 'nth'; a: number; b: number; ofType: boolean; fromEnd: boolean } | { kind: 'only' } | { kind: 'root' };
 
 interface Compound {
   tag: string | null;
   id: string | null;
   classes: string[];
   attrs: { name: string; value: string | null }[];
+  pseudos: Pseudo[];
+}
+
+/** an+b 的写法：odd、even、3、2n+1、-n+3 */
+function parseNth(text: string): { a: number; b: number } | null {
+  const t = text.replace(/\s+/g, '').toLowerCase();
+  if (t === 'odd') return { a: 2, b: 1 };
+  if (t === 'even') return { a: 2, b: 0 };
+  const m = /^([+-]?\d*)n([+-]\d+)?$/.exec(t);
+  if (m) {
+    const a = m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : Number(m[1]);
+    return { a, b: m[2] ? Number(m[2]) : 0 };
+  }
+  return /^[+-]?\d+$/.test(t) ? { a: 0, b: Number(t) } : null;
+}
+
+function parsePseudo(text: string): Pseudo | null {
+  const name = text.toLowerCase();
+  if (name === 'first-child') return { kind: 'nth', a: 0, b: 1, ofType: false, fromEnd: false };
+  if (name === 'last-child') return { kind: 'nth', a: 0, b: 1, ofType: false, fromEnd: true };
+  if (name === 'first-of-type') return { kind: 'nth', a: 0, b: 1, ofType: true, fromEnd: false };
+  if (name === 'last-of-type') return { kind: 'nth', a: 0, b: 1, ofType: true, fromEnd: true };
+  if (name === 'only-child') return { kind: 'only' };
+  if (name === 'root') return { kind: 'root' };
+  const call = /^(nth-child|nth-last-child|nth-of-type|nth-last-of-type)\(([^)]*)\)$/.exec(name);
+  if (!call) return null;
+  const nth = parseNth(call[2]!);
+  if (!nth) return null;
+  return { kind: 'nth', ...nth, ofType: call[1]!.includes('of-type'), fromEnd: call[1]!.includes('last') };
 }
 
 interface Selector {
@@ -61,7 +96,7 @@ export function localName(name: string): string {
 }
 
 function parseCompound(text: string): Compound | null {
-  const compound: Compound = { tag: null, id: null, classes: [], attrs: [] };
+  const compound: Compound = { tag: null, id: null, classes: [], attrs: [], pseudos: [] };
   let rest = text;
   const tag = /^(\*|[A-Za-z_][\w-]*(?:\|[\w-]+)?)/.exec(rest);
   if (tag) {
@@ -87,7 +122,15 @@ function parseCompound(text: string): Compound | null {
       rest = rest.slice(attr[0].length);
       continue;
     }
-    // 伪类、伪元素、别的写法：认不了
+    const pseudo = /^:([\w-]+(?:\([^)]*\))?)/.exec(rest);
+    if (pseudo) {
+      const parsed = parsePseudo(pseudo[1]!);
+      // :hover 这类动态伪类、伪元素、认不了的写法：整条不用
+      if (!parsed) return null;
+      compound.pseudos.push(parsed);
+      rest = rest.slice(pseudo[0].length);
+      continue;
+    }
     return null;
   }
   return compound;
@@ -115,7 +158,7 @@ function parseSelector(text: string): Selector | null {
     const compound = parseCompound(token);
     if (!compound) return null;
     if (compound.id) ids++;
-    classes += compound.classes.length + compound.attrs.length;
+    classes += compound.classes.length + compound.attrs.length + compound.pseudos.length;
     if (compound.tag) tags++;
     parts.push({ compound, combinator });
     combinator = ' ';
@@ -123,8 +166,50 @@ function parseSelector(text: string): Selector | null {
   return { parts, specificity: ids * 1_000_000 + classes * 1000 + tags };
 }
 
+/** @media 的条件按这个视口算 */
+export interface MediaContext {
+  width: number;
+  height: number;
+}
+
+/**
+ * @media 的条件成不成立：媒体类型 print、speech 不成立，screen、all 成立；prefers-color-scheme: dark 不成立（按浅色）；
+ * min/max-width、height 按 SVG 的大小比；别的条件当成立。逗号分开的几个有一个成立就算；带 not 的反过来
+ */
+export function mediaMatches(query: string, context?: MediaContext): boolean {
+  const one = (text: string): boolean => {
+    let q = text.trim().toLowerCase();
+    if (!q) return true;
+    let negate = false;
+    if (q.startsWith('not ')) {
+      negate = true;
+      q = q.slice(4);
+    }
+    q = q.replace(/^only\s+/, '');
+    let ok = true;
+    for (const part of q.split(/\s+and\s+/)) {
+      const p = part.trim();
+      if (p === 'print' || p === 'speech') ok = false;
+      const feature = /^\(\s*([\w-]+)\s*(?::\s*([^)]+))?\)$/.exec(p);
+      if (!feature) continue;
+      const [, name, raw] = feature;
+      const value = raw?.trim() ?? '';
+      if (name === 'prefers-color-scheme' && value === 'dark') ok = false;
+      const size = parseFloat(value);
+      if (context && Number.isFinite(size)) {
+        if (name === 'min-width' && context.width < size) ok = false;
+        if (name === 'max-width' && context.width > size) ok = false;
+        if (name === 'min-height' && context.height < size) ok = false;
+        if (name === 'max-height' && context.height > size) ok = false;
+      }
+    }
+    return negate ? !ok : ok;
+  };
+  return query.split(',').some(one);
+}
+
 /** 解析一段样式表。order 是这段之前已经有多少条规则（几个 <style> 接着排先后） */
-export function parseStyleSheet(source: string, order = 0): CssRule[] {
+export function parseStyleSheet(source: string, order = 0, context?: MediaContext): CssRule[] {
   const text = stripComments(source);
   const rules: CssRule[] = [];
   let at = 0;
@@ -144,7 +229,18 @@ export function parseStyleSheet(source: string, order = 0): CssRule[] {
     at = close;
     // 前面可能还跟着一条没有块的 @ 规则（@import url(...); @charset "utf-8";）
     const head = prelude.slice(prelude.lastIndexOf(';') + 1).trim();
-    if (!head || head.startsWith('@')) continue;
+    if (!head) continue;
+    if (head.startsWith('@')) {
+      // @media 里的规则条件成立时照用，@supports 里的照用（认不了的属性套上去也就是不起作用），别的 @ 规则跳过
+      const media = /^@media\b/i.test(head) && mediaMatches(head.replace(/^@media/i, ''), context);
+      if (media || /^@supports\b/i.test(head)) {
+        for (const rule of parseStyleSheet(body, order + rules.length, context)) {
+          if (rules.length >= MAX_RULES) break;
+          rules.push(rule);
+        }
+      }
+      continue;
+    }
     const declarations = parseDeclarations(body);
     if (Object.keys(declarations).length === 0) continue;
     for (const part of head.split(',')) {
@@ -159,7 +255,23 @@ function classesOf(element: XmlElement): string[] {
   return (element.attrs.class ?? '').split(/\s+/).filter(Boolean);
 }
 
-function matchCompound(compound: Compound, element: XmlElement): boolean {
+/** 结构伪类：在父元素的子元素里排第几（从 1 数），按类型数时只数同名的 */
+function matchPseudo(pseudo: Pseudo, element: XmlElement, parent: XmlElement | undefined): boolean {
+  if (pseudo.kind === 'root') return !parent;
+  if (!parent) return false;
+  const siblings = parent.children;
+  if (pseudo.kind === 'only') return siblings.length === 1;
+  const pool = pseudo.ofType ? siblings.filter((c) => localName(c.name) === localName(element.name)) : siblings;
+  const at = pool.indexOf(element);
+  if (at < 0) return false;
+  const position = pseudo.fromEnd ? pool.length - at : at + 1;
+  if (pseudo.a === 0) return position === pseudo.b;
+  const n = (position - pseudo.b) / pseudo.a;
+  return Number.isInteger(n) && n >= 0;
+}
+
+function matchCompound(compound: Compound, element: XmlElement, parent?: XmlElement): boolean {
+  for (const pseudo of compound.pseudos) if (!matchPseudo(pseudo, element, parent)) return false;
   if (compound.tag && localName(element.name).toLowerCase() !== compound.tag) return false;
   if (compound.id && element.attrs.id !== compound.id) return false;
   if (compound.classes.length > 0) {
@@ -177,7 +289,7 @@ function matchCompound(compound: Compound, element: XmlElement): boolean {
 export function matchSelector(selector: Selector, element: XmlElement, ancestors: readonly XmlElement[]): boolean {
   const { parts } = selector;
   let index = parts.length - 1;
-  if (!matchCompound(parts[index]!.compound, element)) return false;
+  if (!matchCompound(parts[index]!.compound, element, ancestors[0])) return false;
   let level = 0;
   // 从右往左：后代可以隔好几层，子只能是紧挨着的父元素
   while (index > 0) {
@@ -185,12 +297,15 @@ export function matchSelector(selector: Selector, element: XmlElement, ancestors
     const target = parts[index - 1]!.compound;
     if (combinator === '>') {
       const parent = ancestors[level];
-      if (!parent || !matchCompound(target, parent)) return false;
+      if (!parent || !matchCompound(target, parent, ancestors[level + 1])) return false;
       level++;
     } else {
       let found = false;
       while (level < ancestors.length) {
-        if (matchCompound(target, ancestors[level++]!)) {
+        const candidate = ancestors[level]!;
+        const above = ancestors[level + 1];
+        level++;
+        if (matchCompound(target, candidate, above)) {
           found = true;
           break;
         }

@@ -6,6 +6,8 @@ import {
   IDENTITY,
   MAX_DASH_SEGMENTS,
   applyToPoint,
+  arrowMetrics,
+  createId,
   createNode,
   encodedImageSize,
   invert,
@@ -36,6 +38,7 @@ import {
   type SceneNode,
   type SolidFill,
   type Stroke,
+  type Subpath,
   type TextNode,
 } from '@shiba/core';
 import { recoverArrows } from '../pdf/arrows';
@@ -57,7 +60,10 @@ import { parseCssColor } from './color';
 import { localName, matchSelector, parseDeclarations, parseStyleSheet, type CssRule, type Declarations } from './css';
 import { SvgImportError } from './errors';
 import { MAX_SVG_BYTES } from './sniff';
+import { applyColorMatrix, type ColorMatrix } from './color-matrix';
 import { readFilter } from './filters';
+import { markerVertices } from './markers';
+import { parseSpreadMethod, spreadGradient, type SpreadMethod } from './spread';
 import {
   ellipseData,
   parseAspectRatio,
@@ -102,14 +108,16 @@ import {
 export interface SvgImportIssues {
   /** 认不出来的滤镜（已去掉，或者只保留了认得的那部分） */
   filters: number;
-  /** 图案填充（已去掉填充） */
+  /** 图案填充：太多格、描边和文字上的（已去掉，或者换成后备的颜色） */
   patterns: number;
   /** 链接到外部文件、读不出来的图片（已跳过） */
   images: number;
-  /** 近似处理的文字：沿路径排的、竖排的、只有描边的 */
+  /** 近似处理的文字：找不到路径的沿路径文字、只有描边的 */
   text: number;
   /** 不支持的元素：foreignObject、视频这些（已跳过） */
   elements: number;
+  /** SMIL 动画（<animate> 这些，已跳过，画的是动画开始前的样子） */
+  animations: number;
 }
 
 export interface SvgImportReport {
@@ -135,7 +143,15 @@ export interface SvgImportOptions {
   families?: readonly string[];
   /** 画板的名字（SVG 里没有 <title> 时用，一般是文件名） */
   name?: string;
+  /** 用户的语言（<switch> 按 systemLanguage 挑子元素时用），比如 zh-CN。省略是 en */
+  language?: string;
 }
+
+/** 图案最多铺多少格、一共最多生成多少个对象（太多时换成后备的颜色） */
+const MAX_PATTERN_TILES = 400;
+const MAX_PATTERN_OBJECTS = 4000;
+/** SMIL 动画的元素 */
+const ANIMATION_TAGS = new Set(['animate', 'animateTransform', 'animateMotion', 'animateColor', 'set']);
 
 /** 最多生成多少个节点：<use> 一层层引用可以把很小的文件撑得很大 */
 const MAX_NODES = 200_000;
@@ -218,7 +234,7 @@ export async function importSvg(input: string | Uint8Array, options: SvgImportOp
   const sans = options.fonts?.sans ?? DEFAULT_PAIR;
   const shared: Shared = {
     assets: new AssetStore(),
-    issues: { filters: 0, patterns: 0, images: 0, text: 0, elements: 0 },
+    issues: { filters: 0, patterns: 0, images: 0, text: 0, elements: 0, animations: 0 },
     options,
     fonts: { sans, serif: options.fonts?.serif ?? sans, mono: options.fonts?.mono ?? sans },
     families: new Map((options.families ?? []).map((f) => [f.toLowerCase(), f])),
@@ -369,11 +385,18 @@ class SvgReader {
     private readonly depth: number,
   ) {
     let order = 0;
+    // @media 的宽高条件按 SVG 的大小比
+    const box = parseViewBox(root.attrs.viewBox);
+    const media = {
+      width: parseLength(root.attrs.width, NaN) ?? box?.[2] ?? 300,
+      height: parseLength(root.attrs.height, NaN) ?? box?.[3] ?? 150,
+    };
     const visit = (element: XmlElement): void => {
       const id = element.attrs.id;
       if (id && !this.byId.has(id)) this.byId.set(id, element);
+      if (ANIMATION_TAGS.has(localName(element.name))) this.shared.issues.animations++;
       if (localName(element.name) === 'style') {
-        const rules = parseStyleSheet(element.text, order);
+        const rules = parseStyleSheet(element.text, order, media);
         order += rules.length;
         this.rules.push(...rules);
       }
@@ -565,8 +588,8 @@ class SvgReader {
         drafts = this.group(this.children(element, ctx));
         break;
       case 'switch': {
-        // 第一个能画的子元素（不管 systemLanguage 这些条件）
-        const first = element.children.find((c) => RENDERED.has(localName(c.name)));
+        // 第一个条件成立的、能画的子元素（systemLanguage 按用户的语言，requiredExtensions 一律不成立）
+        const first = element.children.find((c) => RENDERED.has(localName(c.name)) && this.conditionsPass(c));
         drafts = first ? this.group(this.element(first, ctx)) : [];
         break;
       }
@@ -592,6 +615,19 @@ class SvgReader {
     return this.decorate(element, declared, ctx, drafts, bbox);
   }
 
+  /**
+   * <switch> 的条件（#200）：requiredExtensions 写了就不成立（我们不认任何扩展）；systemLanguage 里有一个和用户的语言
+   * 主语言相同（zh-CN 和 zh、zh-TW 都算）就成立；requiredFeatures 在 SVG 2 里一律成立
+   */
+  private conditionsPass(element: XmlElement): boolean {
+    if ((element.attrs.requiredExtensions ?? '').trim() !== '') return false;
+    const languages = element.attrs.systemLanguage;
+    if (languages === undefined) return true;
+    const primary = (tag: string): string => tag.trim().toLowerCase().split('-')[0]!;
+    const wanted = primary(this.shared.options.language ?? 'en');
+    return languages.split(',').some((tag) => tag.trim() !== '' && primary(tag) === wanted);
+  }
+
   private group(children: Draft[]): Draft[] {
     if (children.length === 0) return [];
     this.count();
@@ -611,9 +647,11 @@ class SvgReader {
     if (filterId) {
       const filter = this.byId.get(filterId);
       if (filter && localName(filter.name) === 'filter') {
-        const { effects, complete } = readFilter(filter);
+        const { effects, complete, colorMatrix } = readFilter(filter);
         if (!complete) this.issues.filters++;
         if (effects.length > 0) inner.node = { ...inner.node, effects } as SceneNode;
+        // 调色（feColorMatrix）：颜色都是常数，直接按矩阵算好写进去；图片调不了，记一笔
+        if (colorMatrix && !this.bakeColors(inner, colorMatrix.matrix, colorMatrix.linear)) this.issues.filters++;
       }
     }
 
@@ -657,6 +695,58 @@ class SvgReader {
       } as SceneNode;
     }
     return [outer];
+  }
+
+  /**
+   * 把一个调色矩阵算进这一组里所有的颜色：纯色和渐变的填充、描边、文字（连同单独设了颜色的字、渐变字）。
+   * 里面有图片时返回 false（图片的像素调不了，原样留着）
+   */
+  private bakeColors(draft: Draft, matrix: ColorMatrix, linear: boolean): boolean {
+    const color = (c: Color): Color => applyColorMatrix(matrix, c, linear);
+    const gradient = (g: GradientFill): GradientFill => ({
+      ...g,
+      stops: g.stops.map((s) => ({ ...s, color: color(s.color) })),
+    });
+    const fill = (f: Fill | null): Fill | null => {
+      if (!f) return f;
+      if (f.type === 'solid') return { ...f, color: color(f.color) };
+      if (f.type === 'gradient') return gradient(f);
+      return f;
+    };
+    let ok = true;
+    const visit = (d: Draft): void => {
+      const node = d.node as SceneNode & { fill?: Fill | null; stroke?: Stroke | null };
+      let next: SceneNode = node;
+      if ('fill' in node && node.fill) {
+        if (node.fill.type === 'image') ok = false;
+        next = { ...next, fill: fill(node.fill) } as SceneNode;
+      }
+      if ('stroke' in node && node.stroke) {
+        const s = node.stroke;
+        next = {
+          ...next,
+          stroke: { ...s, color: color(s.color), ...(s.gradient ? { gradient: gradient(s.gradient) } : {}) },
+        } as SceneNode;
+      }
+      if (next.type === 'text') {
+        const text = next;
+        next = {
+          ...text,
+          ...(text.fillGradient ? { fillGradient: gradient(text.fillGradient) } : {}),
+          ...(text.spans
+            ? {
+                spans: text.spans.map((span) =>
+                  span.style.color ? { ...span, style: { ...span.style, color: color(span.style.color) } } : span,
+                ),
+              }
+            : {}),
+        };
+      }
+      d.node = next;
+      for (const child of d.children ?? []) visit(child);
+    };
+    visit(draft);
+    return ok;
   }
 
   private maskGroup(mode: MaskMode, content: Draft[], mask: Draft): Draft {
@@ -869,9 +959,18 @@ class SvgReader {
       fillRule: style.fillRule,
     });
     if (!node || !('fill' in node)) return [];
+    /** 图案填充：铺成一格格的、按形状裁剪的编组（形状自己只留描边） */
+    let patterned: Draft | null = null;
     if (fillRef) {
-      const fill = this.urlFill(fillRef, style.fillOpacity, style, bbox, ctx, node);
-      node = { ...node, fill } as SceneNode;
+      const server = this.byId.get(fillRef.id);
+      if (server && localName(server.name) === 'pattern' && bbox) {
+        patterned = this.pattern(server, ctx, bbox, style.fillOpacity, node);
+        if (patterned) node = { ...node, fill: null } as SceneNode;
+      }
+      if (!patterned) {
+        const fill = this.urlFill(fillRef, style.fillOpacity, style, bbox, ctx, node);
+        node = { ...node, fill } as SceneNode;
+      }
     }
     if (stroke?.ref && 'stroke' in node && node.stroke) {
       const gradient = this.urlFill(stroke.ref, style.strokeOpacity, style, bbox, ctx, node);
@@ -881,20 +980,228 @@ class SvgReader {
         node = { ...node, stroke: { ...node.stroke, color: gradient.color } } as SceneNode;
       } else node = { ...node, stroke: null } as SceneNode;
     }
-    if ('fill' in node && !node.fill && 'stroke' in node && !node.stroke) return [];
-    // 标记（marker-start、marker-end）变成线两头的箭头
+    const empty = 'fill' in node && !node.fill && 'stroke' in node && !node.stroke;
+    if (empty && !patterned) return [];
+    // 标记（marker-start、marker-end）变成线两头的箭头；箭头的大小按标记画出来的大小
+    let arrows = false;
     if (node.type === 'path' && node.stroke && (style.markerStart || style.markerEnd)) {
       const sub = node.subpaths;
       if (sub.length === 1 && !sub[0]!.closed && (tag === 'path' || tag === 'line' || tag === 'polyline')) {
         const start = style.markerStart ? this.arrowHead(style.markerStart) : null;
         const end = style.markerEnd ? this.arrowHead(style.markerEnd) : null;
+        const sized = style.markerEnd ?? style.markerStart;
+        const scale =
+          sized && (start || end) ? this.arrowScale(sized, start ?? end!, node.stroke.width, ctx.ctm, style) : 1;
         node = {
           ...node,
-          stroke: { ...node.stroke, ...(start ? { arrowStart: start } : {}), ...(end ? { arrowEnd: end } : {}) },
+          stroke: {
+            ...node.stroke,
+            ...(start ? { arrowStart: start } : {}),
+            ...(end ? { arrowEnd: end } : {}),
+            ...(Math.abs(scale - 1) > 0.05 ? { arrowScale: scale } : {}),
+          },
         };
+        arrows = true;
       }
     }
-    return [{ node }];
+    const out: Draft[] = [];
+    if (patterned) out.push(patterned);
+    if (!empty) out.push({ node });
+    // 别的标记（中间的 marker-mid，闭合的路径、多边形上的标记）：照标记里画的东西放到每个顶点上
+    out.push(...this.markers(geometry, style, ctx, arrows));
+    return out;
+  }
+
+  /**
+   * 箭头的大小（Stroke.arrowScale）：标记里那个形状画出来有多长，和我们按线宽的默认长度（arrowMetrics）比。
+   * 标记的大小按 markerUnits（默认是线宽的倍数）、markerWidth、viewBox 算；算不出来时是 1
+   */
+  private arrowScale(id: string, head: ArrowHead, width: number, ctm: Matrix, style: Style): number {
+    const marker = this.byId.get(id);
+    if (!marker) return 1;
+    const scale = Math.sqrt(Math.abs(linear(ctm).det));
+    const unit = marker.attrs.markerUnits === 'userSpaceOnUse' ? scale : style.strokeWidth * scale;
+    const mw = parseLength(marker.attrs.markerWidth ?? '3', 3) ?? 3;
+    const viewBox = parseViewBox(marker.attrs.viewBox);
+    // 形状在标记内容里有多长（没有 viewBox 时就是标记的宽）
+    let extent = mw;
+    if (viewBox) {
+      const shape = marker.children.find((c) => SHAPES.has(localName(c.name)));
+      const geometry = shape
+        ? this.geometry(shape, localName(shape.name), {
+            ctm: IDENTITY,
+            style,
+            viewport: { w: viewBox[2], h: viewBox[3] },
+            uses: [],
+          })
+        : null;
+      const bounds = geometry ? controlBounds(geometryData(geometry)) : null;
+      const w = bounds ? bounds.x1 - bounds.x0 : viewBox[2];
+      extent = (w * mw) / viewBox[2];
+    }
+    const target = extent * unit;
+    const base = arrowMetrics(head, width).length;
+    if (!(target > 0) || !(base > 0)) return 1;
+    return Math.round(Math.min(5, Math.max(0.25, target / base)) * 100) / 100;
+  }
+
+  /**
+   * 标记（#200）：marker-mid，和没能变成箭头的 marker-start、marker-end（闭合的路径、多边形、矩形上的）。
+   * 标记里画的东西照原样放到每个顶点上：按 orient 转（auto 是路径的方向，auto-start-reverse 起点反过来，数是固定的角度），
+   * 按 markerUnits 缩放（默认是线宽的倍数），viewBox 放进 markerWidth × markerHeight，refX、refY 对准顶点。
+   * 标记里的东西继承标记自己的样式，不继承用标记的那个形状的。超出标记范围的不裁
+   */
+  private markers(geometry: Geometry, style: Style, ctx: Ctx, arrows: boolean): Draft[] {
+    if (!style.markerMid && (arrows || (!style.markerStart && !style.markerEnd))) return [];
+    const vertices = markerVertices(geometryData(geometry));
+    const out: Draft[] = [];
+    for (const vertex of vertices) {
+      const id =
+        vertex.kind === 'start'
+          ? arrows
+            ? null
+            : style.markerStart
+          : vertex.kind === 'end'
+            ? arrows
+              ? null
+              : style.markerEnd
+            : style.markerMid;
+      if (!id) continue;
+      const marker = this.byId.get(id);
+      if (!marker || localName(marker.name) !== 'marker') continue;
+      const orient = (marker.attrs.orient ?? '0').trim();
+      let angle = 0;
+      if (orient === 'auto') angle = vertex.angle;
+      else if (orient === 'auto-start-reverse') angle = vertex.kind === 'start' ? vertex.angle + 180 : vertex.angle;
+      else angle = parseFloat(orient) || 0;
+      const units = marker.attrs.markerUnits === 'userSpaceOnUse' ? 1 : style.strokeWidth;
+      const mw = parseLength(marker.attrs.markerWidth ?? '3', 3) ?? 3;
+      const mh = parseLength(marker.attrs.markerHeight ?? '3', 3) ?? 3;
+      const viewBox = parseViewBox(marker.attrs.viewBox);
+      const fit = viewBoxTransform(viewBox, mw, mh, parseAspectRatio(marker.attrs.preserveAspectRatio));
+      const refX = parseLength(marker.attrs.refX ?? '0', viewBox ? viewBox[2] : mw) ?? 0;
+      const refY = parseLength(marker.attrs.refY ?? '0', viewBox ? viewBox[3] : mh) ?? 0;
+      const [rx, ry] = applyToPoint(fit, refX, refY);
+      const radians = (angle * Math.PI) / 180;
+      let m = multiply(ctx.ctm, translation(vertex.x, vertex.y));
+      m = multiply(m, [Math.cos(radians), Math.sin(radians), -Math.sin(radians), Math.cos(radians), 0, 0]);
+      m = multiply(m, [units, 0, 0, units, 0, 0]);
+      m = multiply(m, translation(-rx, -ry));
+      m = multiply(m, fit);
+      const markerStyle = computeStyle(DEFAULT_STYLE, this.declared(marker), ctx.viewport);
+      out.push(
+        ...this.children(marker, {
+          ...ctx,
+          ctm: m,
+          style: markerStyle,
+          viewport: viewBox ? { w: viewBox[2], h: viewBox[3] } : { w: mw, h: mh },
+        }),
+      );
+    }
+    return out;
+  }
+
+  /**
+   * 图案填充（#200）：图案里画的东西一格格铺满形状的范围，放进一个按形状裁剪的蒙版组（格子在图案的坐标里排，
+   * patternTransform 转过、斜过的也一样）。patternUnits、patternContentUnits、viewBox、x、y 和 href 继承照 SVG 的规则；
+   * 格子里的东西伸出格子时每格单独裁（overflow: visible 时不裁）。图案里的东西继承图案自己的样式。
+   * 格子太多（MAX_PATTERN_TILES）、对象太多时返回 null，调用方换成后备的颜色
+   */
+  private pattern(server: XmlElement, ctx: Ctx, bbox: Box, opacity: number, shape: SceneNode): Draft | null {
+    const chain: XmlElement[] = [];
+    for (let el: XmlElement | undefined = server; el && chain.length < 8 && !chain.includes(el);) {
+      chain.push(el);
+      const href: string | undefined = el.attrs.href ?? el.attrs['xlink:href'];
+      const next: XmlElement | undefined = href?.startsWith('#') ? this.byId.get(href.slice(1)) : undefined;
+      el = next && localName(next.name) === 'pattern' ? next : undefined;
+    }
+    const attr = (name: string): string | undefined => chain.find((el) => el.attrs[name] !== undefined)?.attrs[name];
+    const owner = chain.find((el) => el.children.some((c) => RENDERED.has(localName(c.name))));
+    if (!owner) return null;
+    const bw = bbox.x1 - bbox.x0;
+    const bh = bbox.y1 - bbox.y0;
+    const { w: vw, h: vh } = ctx.viewport;
+    const userUnits = attr('patternUnits') === 'userSpaceOnUse';
+    const fraction = (raw: string | undefined): number => {
+      const t = (raw ?? '0').trim();
+      const n = t.endsWith('%') ? Number(t.slice(0, -1)) / 100 : Number(t);
+      return Number.isFinite(n) ? n : 0;
+    };
+    const x = userUnits ? (parseLength(attr('x'), vw) ?? 0) : bbox.x0 + fraction(attr('x')) * bw;
+    const y = userUnits ? (parseLength(attr('y'), vh) ?? 0) : bbox.y0 + fraction(attr('y')) * bh;
+    const w = userUnits ? (parseLength(attr('width'), vw) ?? 0) : fraction(attr('width')) * bw;
+    const h = userUnits ? (parseLength(attr('height'), vh) ?? 0) : fraction(attr('height')) * bh;
+    if (!(w > 1e-6 && h > 1e-6) || !finite(x, y, w, h)) return null;
+    const transform = parseTransform(attr('patternTransform')) ?? IDENTITY;
+    const viewBox = parseViewBox(attr('viewBox'));
+    const inner: Matrix = viewBox
+      ? viewBoxTransform(viewBox, w, h, parseAspectRatio(attr('preserveAspectRatio')))
+      : attr('patternContentUnits') === 'objectBoundingBox'
+        ? [bw, 0, 0, bh, 0, 0]
+        : IDENTITY;
+    const back = invert(transform);
+    if (!back) return null;
+    const corners = [
+      [bbox.x0, bbox.y0],
+      [bbox.x1, bbox.y0],
+      [bbox.x1, bbox.y1],
+      [bbox.x0, bbox.y1],
+    ].map(([px, py]) => applyToPoint(back, px!, py!));
+    const us = corners.map((c) => c[0]);
+    const vs = corners.map((c) => c[1]);
+    const i0 = Math.floor((Math.min(...us) - x) / w);
+    const i1 = Math.ceil((Math.max(...us) - x) / w);
+    const j0 = Math.floor((Math.min(...vs) - y) / h);
+    const j1 = Math.ceil((Math.max(...vs) - y) / h);
+    const tiles = (i1 - i0) * (j1 - j0);
+    let elements = 0;
+    const countElements = (el: XmlElement): void => {
+      for (const c of el.children) {
+        elements++;
+        countElements(c);
+      }
+    };
+    countElements(owner);
+    if (tiles <= 0 || tiles > MAX_PATTERN_TILES || tiles * Math.max(1, elements) > MAX_PATTERN_OBJECTS) return null;
+    const style = computeStyle(DEFAULT_STYLE, this.declared(owner), ctx.viewport);
+    const viewport = viewBox ? { w: viewBox[2], h: viewBox[3] } : ctx.viewport;
+    const clip = (this.declared(server).overflow ?? attr('overflow') ?? 'hidden').trim() !== 'visible';
+    const black = solid({ r: 0, g: 0, b: 0, a: 1 });
+    const content: Draft[] = [];
+    for (let j = j0; j < j1; j++) {
+      for (let i = i0; i < i1; i++) {
+        const tile = multiply(multiply(ctx.ctm, transform), translation(x + i * w, y + j * h));
+        let drafts = this.children(owner, { ...ctx, ctm: multiply(tile, inner), style, viewport });
+        if (drafts.length === 0) continue;
+        if (clip) {
+          // 伸出格子的才裁：格子在画板上的范围和格子里画出来的范围比
+          const cell = this.boundsOf(drafts);
+          const box = transformBox({ x0: 0, y0: 0, x1: w, y1: h }, tile);
+          const over =
+            !cell ||
+            cell.x0 < box.x0 - 0.5 ||
+            cell.y0 < box.y0 - 0.5 ||
+            cell.x1 > box.x1 + 0.5 ||
+            cell.y1 > box.y1 + 0.5;
+          const rect = over
+            ? this.shapeNode({ kind: 'rect', x: 0, y: 0, w, h, rx: 0, ry: 0 }, tile, {
+                fill: black,
+                stroke: null,
+                fillRule: 'nonzero',
+              })
+            : null;
+          if (rect) drafts = [this.maskGroup('shape', drafts, { node: rect })];
+        }
+        content.push(...drafts);
+      }
+    }
+    if (content.length === 0) return null;
+    this.count();
+    const mask = { ...shape, id: createId(), lineageId: createId(), fill: black, stroke: null } as SceneNode;
+    const group = this.maskGroup('shape', content, { node: mask });
+    // 填充的不透明度（fill-opacity）落在整个铺好的编组上
+    if (opacity < 1) group.node = { ...group.node, opacity: round(opacity) } as SceneNode;
+    return group;
   }
 
   /**
@@ -1096,31 +1403,56 @@ class SvgReader {
       return parseLength(raw, ref) ?? 0;
     };
     if (kind === 'linear') {
-      return {
-        kind: 'linear',
-        stops: normalizeStops(stops),
-        x0: coord('x1', '0%', vw),
-        y0: coord('y1', '0%', vh),
-        x1: coord('x2', '100%', vw),
-        y1: coord('y2', '0%', vh),
-        r0: 0,
-        r1: 0,
-        matrix,
-      };
+      return this.spread(
+        {
+          kind: 'linear',
+          stops: normalizeStops(stops),
+          x0: coord('x1', '0%', vw),
+          y0: coord('y1', '0%', vh),
+          x1: coord('x2', '100%', vw),
+          y1: coord('y2', '0%', vh),
+          r0: 0,
+          r1: 0,
+          matrix,
+        },
+        parseSpreadMethod(attr('spreadMethod', false)),
+        bbox,
+        ctx,
+      );
     }
     const cx = coord('cx', '50%', vw);
     const cy = coord('cy', '50%', vh);
-    return {
-      kind: 'radial',
-      stops: normalizeStops(stops),
-      x0: attr('fx') !== undefined ? coord('fx', '50%', vw) : cx,
-      y0: attr('fy') !== undefined ? coord('fy', '50%', vh) : cy,
-      r0: coord('fr', '0%', diagonal),
-      x1: cx,
-      y1: cy,
-      r1: coord('r', '50%', diagonal),
-      matrix,
-    };
+    return this.spread(
+      {
+        kind: 'radial',
+        stops: normalizeStops(stops),
+        x0: attr('fx') !== undefined ? coord('fx', '50%', vw) : cx,
+        y0: attr('fy') !== undefined ? coord('fy', '50%', vh) : cy,
+        r0: coord('fr', '0%', diagonal),
+        x1: cx,
+        y1: cy,
+        r1: coord('r', '50%', diagonal),
+        matrix,
+      },
+      parseSpreadMethod(attr('spreadMethod', false)),
+      bbox,
+      ctx,
+    );
+  }
+
+  /** 重复、反射的渐变展开成一条更长的（按形状的包围盒在画板上的四个角算要铺多远，见 spread.ts） */
+  private spread(gradient: PdfGradient, method: SpreadMethod, bbox: Box | null, ctx: Ctx): PdfGradient {
+    if (method === 'pad' || !bbox) return gradient;
+    const corners = [
+      [bbox.x0, bbox.y0],
+      [bbox.x1, bbox.y0],
+      [bbox.x1, bbox.y1],
+      [bbox.x0, bbox.y1],
+    ].map(([x, y]) => {
+      const [px, py] = applyToPoint(ctx.ctm, x!, y!);
+      return { x: px, y: py };
+    });
+    return spreadGradient(gradient, method, corners);
   }
 
   /** 描边：宽度跟着变换缩放（non-scaling-stroke 除外），虚线一样；渐变描边的引用另外返回 */
@@ -1278,6 +1610,13 @@ class SvgReader {
    * （宽度留足），对齐点正好在原来的位置上
    */
   private text(element: XmlElement, ctx: Ctx): Draft[] {
+    // 沿路径排的字（<textPath>）：变成沿路径排列的文本
+    const textPath = element.children.find((c) => localName(c.name) === 'textPath');
+    if (textPath) {
+      const onPath = this.pathText(element, textPath, ctx);
+      if (onPath) return onPath;
+      this.issues.text++;
+    }
     interface Piece {
       text: string;
       style: Style;
@@ -1315,7 +1654,6 @@ class SvgReader {
         const declared = this.declared(item);
         if (declared.display?.trim() === 'none') continue;
         const childStyle = computeStyle(style, declared, ctx.viewport);
-        if (tag === 'textPath') this.issues.text++;
         start(item, childStyle);
         walk(item, childStyle);
       }
@@ -1329,7 +1667,6 @@ class SvgReader {
     });
     chunks[0]!.x! += first(element, 'dx', vw, own.fontSize) ?? 0;
     walk(element, own);
-    if (own.vertical) this.issues.text++;
 
     // 空白：没有要求保留时，换行、制表都当空格，连着的空格只留一个，整段开头结尾的去掉
     const pieces = chunks.flatMap((c) => c.pieces);
@@ -1388,6 +1725,29 @@ class SvgReader {
     }
     const filled = lines.filter((l) => l.pieces.some((p) => p.text));
     if (filled.length === 0) return [];
+    // 竖排（writing-mode: vertical-rl、tb 这些）：每段写了 x 的是新的一列，变成一个竖排的文本
+    if (own.vertical) {
+      const columns: Line[] = [];
+      for (const chunk of chunks) {
+        const visible = chunk.pieces.filter((p) => p.text);
+        if (visible.length === 0) continue;
+        const current = columns[columns.length - 1];
+        if (current && (chunk.x === null || Math.abs(chunk.x - current.x) < 0.5)) current.pieces.push(...visible);
+        else
+          columns.push({
+            x: chunk.x ?? current?.x ?? 0,
+            y: chunk.y ?? current?.y ?? 0,
+            anchor: visible[0]!.style.textAnchor,
+            pieces: visible,
+          });
+      }
+      for (const column of columns) {
+        const head = column.pieces[0];
+        if (head && !head.style.preserveSpace) head.text = head.text.replace(/^ +/, '');
+      }
+      const node = columns.length > 0 ? this.textNode(columns, ctx, { vertical: true }) : null;
+      return node ? [{ node }] : [];
+    }
 
     // 左边对齐、行距一样、字号差不多的几行拼成一个文本
     const blocks: Line[][] = [];
@@ -1414,9 +1774,88 @@ class SvgReader {
     return out;
   }
 
+  /**
+   * <textPath>（#200）：引用的路径（href 指的形状，或者 SVG 2 的 path 属性）换到画板坐标里，成为沿路径排列的文本。
+   * startOffset（长度或者路径长度的百分比）是起点；居中、右对齐的往前挪估计的字宽的一半、一整个；side="right" 是翻到另一侧
+   * （从终点往回读）。<textPath> 外面的字不要。找不到路径时返回 null，调用方按普通文字处理
+   */
+  private pathText(element: XmlElement, textPath: XmlElement, ctx: Ctx): Draft[] | null {
+    let data: PathData | null = null;
+    let ctm = ctx.ctm;
+    if (textPath.attrs.path) data = parsePathData(textPath.attrs.path);
+    else {
+      const href = textPath.attrs.href ?? textPath.attrs['xlink:href'];
+      const target = href?.startsWith('#') ? this.byId.get(href.slice(1)) : undefined;
+      const tag = target ? localName(target.name) : '';
+      if (target && SHAPES.has(tag)) {
+        // 被引用的路径在文字的用户坐标里，自己的 transform 照样算
+        ctm = multiply(ctx.ctm, parseTransform(target.attrs.transform) ?? IDENTITY);
+        const geometry = this.geometry(target, tag, { ...ctx, ctm });
+        data = geometry ? geometryData(geometry) : null;
+      }
+    }
+    if (!data || data.length === 0) return null;
+    const subpaths = toSubpaths(transformPath(data, ctm)).slice(0, 1);
+    if (subpaths.length === 0 || subpaths[0]!.anchors.length < 2) return null;
+    // 路径上的字：<textPath> 里面的文字和 <tspan>，空白照普通文字的规则收
+    const pieces: { text: string; style: Style }[] = [];
+    const declared = this.declared(textPath);
+    const pathStyle = computeStyle(ctx.style, declared, ctx.viewport);
+    const walk = (el: XmlElement, style: Style): void => {
+      for (const item of el.content) {
+        if (typeof item === 'string') {
+          pieces.push({ text: item, style });
+          continue;
+        }
+        const tag = localName(item.name);
+        if (tag !== 'tspan' && tag !== 'a') continue;
+        const childDeclared = this.declared(item);
+        if (childDeclared.display?.trim() === 'none') continue;
+        walk(item, computeStyle(style, childDeclared, ctx.viewport));
+      }
+    };
+    walk(textPath, pathStyle);
+    let previousSpace = true;
+    for (const piece of pieces) {
+      let text = piece.text.replace(/[\n\r\t]/g, ' ');
+      if (!piece.style.preserveSpace) {
+        text = text.replace(/ {2,}/g, ' ');
+        if (previousSpace) text = text.replace(/^ /, '');
+        if (text) previousSpace = text.endsWith(' ');
+      }
+      piece.text = text;
+    }
+    const tail = [...pieces].reverse().find((p) => p.text);
+    if (tail && !tail.style.preserveSpace) tail.text = tail.text.replace(/ +$/, '');
+    if (!pieces.some((p) => p.text.trim())) return [];
+    const scale = Math.sqrt(Math.abs(linear(ctx.ctm).det));
+    const length = subpathLength(subpaths[0]!);
+    const rawOffset = (textPath.attrs.startOffset ?? '0').trim();
+    let offset = rawOffset.endsWith('%')
+      ? (Number(rawOffset.slice(0, -1)) / 100) * length
+      : (parseLength(rawOffset, length) ?? 0) * scale;
+    if (!Number.isFinite(offset)) offset = 0;
+    const anchor = pathStyle.textAnchor;
+    if (anchor !== 'start') {
+      const size = pathStyle.fontSize * scale;
+      const width = estimateWidth(pieces.map((p) => p.text).join('')) * size;
+      offset -= anchor === 'middle' ? width / 2 : width;
+    }
+    const flip = textPath.attrs.side?.trim() === 'right';
+    const node = this.textNode([{ x: 0, y: 0, anchor: 'start', pieces }], ctx, {
+      onPath: {
+        subpaths,
+        ...(Math.abs(offset) > 1e-3 ? { offset: round(offset) } : {}),
+        ...(flip ? { flip: true } : {}),
+      },
+    });
+    return node ? [{ node }] : [];
+  }
+
   private textNode(
     lines: { x: number; y: number; anchor: Style['textAnchor']; pieces: { text: string; style: Style }[] }[],
     ctx: Ctx,
+    mode: { vertical?: boolean; onPath?: TextNode['onPath'] } = {},
   ): SceneNode | null {
     const { det } = linear(ctx.ctm);
     const scale = Math.sqrt(Math.abs(det));
@@ -1441,20 +1880,19 @@ class SvgReader {
     const text = lines.map((l) => l.pieces.map((p) => p.text).join('')).join('\n');
     if (!text.trim()) return null;
     const count = lines.length;
-    const spacing = count > 1 ? (lines[count - 1]!.y - lines[0]!.y) / (count - 1) : 0;
+    // 竖排时行距是列和列的距离（x 方向，往左排）
+    const spacing =
+      count > 1
+        ? mode.vertical
+          ? Math.abs(lines[count - 1]!.x - lines[0]!.x) / (count - 1)
+          : (lines[count - 1]!.y - lines[0]!.y) / (count - 1)
+        : 0;
     const lineHeight = count > 1 ? Math.min(4, Math.max(0.8, round(spacing / base.fontSize))) : 1.2;
     const baseline = size * ((lineHeight - (ASCENT + DESCENT)) / 2 + ASCENT);
     const anchor = lines[0]!.anchor;
     // 估计宽度：中日韩的字一个字宽，别的大约半个多
-    const estimate = Math.max(
-      ...lines.map((l) =>
-        [...l.pieces.map((p) => p.text).join('')].reduce(
-          (sum, ch) => sum + (/[⺀-鿿가-힯豈-﫿＀-￯]/.test(ch) ? 1 : 0.62),
-          0,
-        ),
-      ),
-    );
-    const fixed = anchor !== 'start';
+    const estimate = Math.max(...lines.map((l) => estimateWidth(l.pieces.map((p) => p.text).join(''))));
+    const fixed = anchor !== 'start' && !mode.vertical && !mode.onPath;
     const width = round(Math.max(size, fixed ? estimate * size * 1.4 + size * 2 : estimate * size));
     const height = round(lineHeight * size * count);
     // 基线起点（或者居中、右对齐的那个点）在画板上的位置，和文字的方向
@@ -1465,7 +1903,7 @@ class SvgReader {
     const vx = -uy;
     const vy = ux;
     const ax = anchor === 'middle' ? width / 2 : anchor === 'end' ? width : 0;
-    const transform: Matrix = [
+    let transform: Matrix = [
       round(ux),
       round(uy),
       round(vx),
@@ -1473,6 +1911,21 @@ class SvgReader {
       round(px - ux * ax - vx * baseline),
       round(py - uy * ax - vy * baseline),
     ];
+    if (mode.vertical) {
+      // 竖排：本地坐标的原点在文本框的右上角，第一列的中线在 x 上；字从 y 往下排（居中、靠下的往上挪估计的长度）
+      const along = estimate * size;
+      const shift = anchor === 'middle' ? along / 2 : anchor === 'end' ? along : 0;
+      const half = (lineHeight * size) / 2;
+      transform = [
+        round(ux),
+        round(uy),
+        round(vx),
+        round(vy),
+        round(px + ux * half - vx * shift),
+        round(py + uy * half - vy * shift),
+      ];
+    }
+    if (mode.onPath) transform = IDENTITY;
     if (!finite(...transform, width, height)) return null;
     const fill = colorOf(base);
     const plain: TextNode = createNode('text', {
@@ -1492,9 +1945,12 @@ class SvgReader {
         ...(base.underline ? { underline: true } : {}),
         ...(base.strikethrough ? { strikethrough: true } : {}),
       },
-      align: anchor === 'middle' ? 'center' : anchor === 'end' ? 'right' : 'left',
+      align:
+        mode.vertical || mode.onPath ? 'left' : anchor === 'middle' ? 'center' : anchor === 'end' ? 'right' : 'left',
       sizing: fixed ? 'fixed' : 'auto',
       fill: fill ? solid(fill) : null,
+      ...(mode.vertical ? { vertical: true } : {}),
+      ...(mode.onPath ? { onPath: mode.onPath } : {}),
     });
     this.count();
     // 每个字的样式（换行符跟着前一个字），和默认不同的变成字符级样式
@@ -1804,6 +2260,51 @@ function geometryData(geometry: Geometry): PathData {
 }
 
 /** 每个没闭合的子路径补上闭合 */
+/** 估计一段字有多少个字宽：中日韩的字一个字宽，别的大约半个多（没有字体度量时用） */
+function estimateWidth(text: string): number {
+  return [...text].reduce((sum, ch) => sum + (/[⺀-鿿가-힯豈-﫿＀-￯]/.test(ch) ? 1 : 0.62), 0);
+}
+
+/** 一条子路径的长度（曲线按 16 段折线近似） */
+function subpathLength(sub: Subpath): number {
+  const anchors = sub.anchors;
+  const n = anchors.length;
+  let total = 0;
+  const segments = sub.closed ? n : n - 1;
+  for (let i = 0; i < segments; i++) {
+    const a = anchors[i]!;
+    const b = anchors[(i + 1) % n]!;
+    let px = a.x;
+    let py = a.y;
+    for (let k = 1; k <= 16; k++) {
+      const t = k / 16;
+      const u = 1 - t;
+      const x = u * u * u * a.x + 3 * u * u * t * a.outX + 3 * u * t * t * b.inX + t * t * t * b.x;
+      const y = u * u * u * a.y + 3 * u * u * t * a.outY + 3 * u * t * t * b.inY + t * t * t * b.y;
+      total += Math.hypot(x - px, y - py);
+      px = x;
+      py = y;
+    }
+  }
+  return total;
+}
+
+/** 本地坐标里的包围盒经过变换以后在画板上的包围盒 */
+function transformBox(box: Box, m: Matrix): Box {
+  const pts = [
+    [box.x0, box.y0],
+    [box.x1, box.y0],
+    [box.x1, box.y1],
+    [box.x0, box.y1],
+  ].map(([x, y]) => applyToPoint(m, x!, y!));
+  return {
+    x0: Math.min(...pts.map((p) => p[0])),
+    y0: Math.min(...pts.map((p) => p[1])),
+    x1: Math.max(...pts.map((p) => p[0])),
+    y1: Math.max(...pts.map((p) => p[1])),
+  };
+}
+
 function closeSubpaths(data: PathData): PathData {
   const out: PathData = [];
   let open = false;

@@ -264,14 +264,14 @@ describe('打开 SVG', () => {
     expect(masks.filter(Boolean)).toEqual(['shape', 'alpha', 'luminance']);
   });
 
-  it('渐变：按包围盒和按用户坐标两种、gradientTransform、href 继承色标、径向的椭圆；图案去掉并记一笔', async () => {
+  it('渐变：按包围盒和按用户坐标两种、gradientTransform、href 继承色标、径向的椭圆；图案铺成按形状裁剪的格子', async () => {
     const { nodes, result } = await load(`
       <defs>
         <linearGradient id="base"><stop offset="0" stop-color="#f00"/><stop offset="100%" stop-color="#00f" stop-opacity=".5"/></linearGradient>
         <linearGradient id="v" href="#base" x1="0" y1="0" x2="0" y2="1"/>
         <linearGradient id="u" xlink:href="#base" gradientUnits="userSpaceOnUse" x1="10" y1="0" x2="110" y2="0"/>
         <radialGradient id="r" href="#base" gradientTransform="translate(0.5 0.5) scale(1 0.5) translate(-0.5 -0.5)"/>
-        <pattern id="pat" width="4" height="4"><rect width="2" height="2"/></pattern>
+        <pattern id="pat" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>
       </defs>
       <rect width="100" height="50" fill="url(#v)"/>
       <rect x="10" width="100" height="50" fill="url(#u)"/>
@@ -282,8 +282,18 @@ describe('打开 SVG', () => {
     expect(fills[0]?.type === 'gradient' && fills[0].stops[1]!.color.a).toBe(0.5);
     expect(fills[1]).toMatchObject({ type: 'gradient', start: { x: 0, y: 0 }, end: { x: 1, y: 0 } });
     expect(fills[2]).toMatchObject({ type: 'gradient', kind: 'radial', start: { x: 0.5, y: 0.5 }, aspect: 0.5 });
-    expect(fills[3]).toMatchObject({ type: 'solid', color: { r: 0, g: 1, b: 0 } });
-    expect(result.report.issues.patterns).toBe(1);
+    // 图案：10 × 10 的形状里 4 × 4 的格子，铺 3 × 3 = 9 格，放进按形状裁剪的编组（形状是矩形时认成裁剪的画框）
+    const frames = nodes.filter((n) => n.type === 'frame' && n.clip);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]!.size).toEqual([10, 10]);
+    const tiles = nodes.filter((n) => n.type === 'rect' && n.size[0] === 2);
+    expect(tiles).toHaveLength(9);
+    expect(tiles.map((n) => [n.transform[4], n.transform[5]]).slice(0, 3)).toEqual([
+      [0, 0],
+      [4, 0],
+      [8, 0],
+    ]);
+    expect(result.report.issues.patterns).toBe(0);
   });
 
   it('文字：一段段拼成几行，左对齐的几行合成一个文本，粗细和颜色不同的字是字符级样式；居中的用固定宽度', async () => {
