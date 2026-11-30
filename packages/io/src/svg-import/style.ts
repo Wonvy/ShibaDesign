@@ -43,6 +43,8 @@ export interface Style {
   /** 空白原样保留（xml:space="preserve"、white-space: pre） */
   preserveSpace: boolean;
   vertical: boolean;
+  /** 竖排的几列从左往右排（vertical-lr）。我们的竖排文本只有从右往左，这种每列单独一个文本 */
+  leftToRight: boolean;
   markerStart: string | null;
   markerMid: string | null;
   markerEnd: string | null;
@@ -75,6 +77,7 @@ export const DEFAULT_STYLE: Style = {
   strikethrough: false,
   preserveSpace: false,
   vertical: false,
+  leftToRight: false,
   markerStart: null,
   markerMid: null,
   markerEnd: null,
@@ -284,7 +287,10 @@ export function computeStyle(parent: Style, raw: Declarations, viewport: { w: nu
   const whiteSpace = value('white-space');
   if (whiteSpace) style.preserveSpace = /^(pre|pre-wrap|break-spaces)$/.test(whiteSpace.trim());
   const writing = value('writing-mode');
-  if (writing) style.vertical = /^(tb|tb-rl|vertical-rl|vertical-lr)$/.test(writing.trim());
+  if (writing) {
+    style.vertical = /^(tb|tb-rl|vertical-rl|vertical-lr)$/.test(writing.trim());
+    style.leftToRight = writing.trim() === 'vertical-lr';
+  }
 
   const marker = value('marker');
   if (marker) style.markerStart = style.markerMid = style.markerEnd = urlId(marker);

@@ -4,9 +4,10 @@ import type { XmlElement } from '../xml';
  * SVG 里的 CSS：<style> 里的规则和 style 属性里的声明。
  *
  * 设计软件导出的 SVG 用到的选择器很简单：Illustrator 写 .cls-1{fill:#fff}，别的写元素名、#id，偶尔有后代选择器。
- * 这里认元素名、*、.类、#id、[属性]、[属性=值]，以及后代（空格）和子（>）两种组合；结构伪类 :first-child、:last-child、
+ * 这里认元素名、*、.类、#id、[属性]、[属性=值]（还有 ~= ^= $= *= |= 几种比法），以及后代（空格）、子（>）、
+ * 紧挨着的弟弟（+）、后面的弟弟（~）四种组合；结构伪类 :first-child、:last-child、
  * :only-child、:nth-child(an+b / odd / even)、:first-of-type、:last-of-type、:root（#200）。
- * :hover 这类动态伪类、相邻兄弟这些认不了的选择器整条不用（宁可少套一条样式，也不套错）。
+ * :hover 这类动态伪类、认不了的选择器整条不用（宁可少套一条样式，也不套错）。
  * @media 里的规则在条件成立时用（打印、语音、深色模式当不成立，宽高按 SVG 的大小比），@supports 里的照用，@font-face 这类跳过。
  * 优先级照 CSS 的算法：id 个数、类和属性个数、元素名个数，一样时后写的赢；!important 当普通声明
  */
@@ -17,13 +18,18 @@ export type Declarations = Record<string, string>;
 type Pseudo =
   { kind: 'nth'; a: number; b: number; ofType: boolean; fromEnd: boolean } | { kind: 'only' } | { kind: 'root' };
 
+/** 属性选择器的比法：有这个属性、等于、按空格分开的某一个、开头、结尾、包含、等于或者以"值-"开头 */
+type AttrOp = '' | '=' | '~=' | '^=' | '$=' | '*=' | '|=';
+
 interface Compound {
   tag: string | null;
   id: string | null;
   classes: string[];
-  attrs: { name: string; value: string | null }[];
+  attrs: { name: string; op: AttrOp; value: string }[];
   pseudos: Pseudo[];
 }
+
+type Combinator = ' ' | '>' | '+' | '~';
 
 /** an+b 的写法：odd、even、3、2n+1、-n+3 */
 function parseNth(text: string): { a: number; b: number } | null {
@@ -55,7 +61,7 @@ function parsePseudo(text: string): Pseudo | null {
 
 interface Selector {
   /** 从左到右的各级，combinator 是它和前一级的关系 */
-  parts: { compound: Compound; combinator: ' ' | '>' }[];
+  parts: { compound: Compound; combinator: Combinator }[];
   specificity: number;
 }
 
@@ -116,9 +122,13 @@ function parseCompound(text: string): Compound | null {
       rest = rest.slice(cls[0].length);
       continue;
     }
-    const attr = /^\[\s*([\w:-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]+))\s*)?\]/.exec(rest);
+    const attr = /^\[\s*([\w:-]+)\s*(?:([~^$*|]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]+))\s*)?\]/.exec(rest);
     if (attr) {
-      compound.attrs.push({ name: attr[1]!, value: attr[2] ?? attr[3] ?? attr[4] ?? null });
+      compound.attrs.push({
+        name: attr[1]!,
+        op: (attr[2] ?? '') as AttrOp,
+        value: attr[3] ?? attr[4] ?? attr[5] ?? '',
+      });
       rest = rest.slice(attr[0].length);
       continue;
     }
@@ -136,33 +146,74 @@ function parseCompound(text: string): Compound | null {
   return compound;
 }
 
+/** 一条选择器最多几级：不可信的输入，级数多了匹配时回溯得慢 */
+const MAX_PARTS = 16;
+
+/**
+ * 按组合符拆开："g > .a + rect" → ["g", ">", ".a", "+", "rect"]。括号、方括号、引号里的不拆
+ *（:nth-child(2n + 1)、[title="a b"] 里有空格和加号）
+ */
+function tokenize(text: string): string[] | null {
+  const tokens: string[] = [];
+  let current = '';
+  let depth = 0;
+  let quote = '';
+  const push = (): void => {
+    if (current) tokens.push(current);
+    current = '';
+  };
+  for (const char of text.trim()) {
+    if (quote) {
+      current += char;
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === '(' || char === '[') {
+      depth++;
+      current += char;
+    } else if (char === ')' || char === ']') {
+      depth--;
+      if (depth < 0) return null;
+      current += char;
+    } else if (depth === 0 && /\s/.test(char)) {
+      push();
+    } else if (depth === 0 && (char === '>' || char === '+' || char === '~')) {
+      push();
+      tokens.push(char);
+    } else {
+      current += char;
+    }
+  }
+  if (depth !== 0 || quote) return null;
+  push();
+  return tokens;
+}
+
 function parseSelector(text: string): Selector | null {
-  const tokens = text
-    .trim()
-    .replace(/\s*>\s*/g, ' > ')
-    .split(/\s+/)
-    .filter(Boolean);
-  if (tokens.length === 0) return null;
+  const tokens = tokenize(text);
+  if (!tokens || tokens.length === 0) return null;
   const parts: Selector['parts'] = [];
-  let combinator: ' ' | '>' = ' ';
+  let combinator: Combinator | null = null;
   let ids = 0;
   let classes = 0;
   let tags = 0;
   for (const token of tokens) {
-    if (token === '>') {
-      if (parts.length === 0) return null;
-      combinator = '>';
+    if (token === '>' || token === '+' || token === '~') {
+      // 开头就是组合符、两个组合符挨着：写错了
+      if (parts.length === 0 || combinator) return null;
+      combinator = token;
       continue;
     }
-    if (token === '+' || token === '~') return null;
     const compound = parseCompound(token);
     if (!compound) return null;
     if (compound.id) ids++;
     classes += compound.classes.length + compound.attrs.length + compound.pseudos.length;
     if (compound.tag) tags++;
-    parts.push({ compound, combinator });
-    combinator = ' ';
+    parts.push({ compound, combinator: combinator ?? ' ' });
+    combinator = null;
   }
+  if (combinator || parts.length > MAX_PARTS) return null;
   return { parts, specificity: ids * 1_000_000 + classes * 1000 + tags };
 }
 
@@ -280,39 +331,79 @@ function matchCompound(compound: Compound, element: XmlElement, parent?: XmlElem
   }
   for (const attr of compound.attrs) {
     const value = element.attrs[attr.name];
-    if (value === undefined || (attr.value !== null && value !== attr.value)) return false;
+    if (value === undefined || !matchAttr(attr.op, value, attr.value)) return false;
   }
   return true;
+}
+
+function matchAttr(op: AttrOp, value: string, expected: string): boolean {
+  switch (op) {
+    case '':
+      return true;
+    case '=':
+      return value === expected;
+    case '~=':
+      return expected !== '' && value.split(/\s+/).includes(expected);
+    case '^=':
+      return expected !== '' && value.startsWith(expected);
+    case '$=':
+      return expected !== '' && value.endsWith(expected);
+    case '*=':
+      return expected !== '' && value.includes(expected);
+    case '|=':
+      return value === expected || value.startsWith(`${expected}-`);
+  }
 }
 
 /** 选择器匹配不匹配这个元素。ancestors 是从父元素往上一直到根 */
 export function matchSelector(selector: Selector, element: XmlElement, ancestors: readonly XmlElement[]): boolean {
   const { parts } = selector;
-  let index = parts.length - 1;
-  if (!matchCompound(parts[index]!.compound, element, ancestors[0])) return false;
-  let level = 0;
-  // 从右往左：后代可以隔好几层，子只能是紧挨着的父元素
-  while (index > 0) {
-    const combinator = parts[index]!.combinator;
-    const target = parts[index - 1]!.compound;
-    if (combinator === '>') {
-      const parent = ancestors[level];
-      if (!parent || !matchCompound(target, parent, ancestors[level + 1])) return false;
-      level++;
-    } else {
-      let found = false;
-      while (level < ancestors.length) {
-        const candidate = ancestors[level]!;
-        const above = ancestors[level + 1];
-        level++;
-        if (matchCompound(target, candidate, above)) {
-          found = true;
-          break;
-        }
-      }
-      if (!found) return false;
-    }
-    index--;
+  const last = parts.length - 1;
+  return matchCompound(parts[last]!.compound, element, ancestors[0]) && matchFrom(parts, last, element, ancestors, 0);
+}
+
+/**
+ * 从右往左：parts[index] 已经配上了 element（它的父元素是 ancestors[level]），接着配左边那一级。
+ * 后代、后面的弟弟可以有好几个候选，一个配不下去换下一个（回溯）
+ */
+function matchFrom(
+  parts: Selector['parts'],
+  index: number,
+  element: XmlElement,
+  ancestors: readonly XmlElement[],
+  level: number,
+): boolean {
+  if (index === 0) return true;
+  const { combinator } = parts[index]!;
+  const target = parts[index - 1]!.compound;
+  const parent = ancestors[level];
+  if (combinator === '>') {
+    return (
+      !!parent &&
+      matchCompound(target, parent, ancestors[level + 1]) &&
+      matchFrom(parts, index - 1, parent, ancestors, level + 1)
+    );
   }
-  return true;
+  if (combinator === ' ') {
+    for (let l = level; l < ancestors.length; l++) {
+      const candidate = ancestors[l]!;
+      if (
+        matchCompound(target, candidate, ancestors[l + 1]) &&
+        matchFrom(parts, index - 1, candidate, ancestors, l + 1)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  // 兄弟：在同一个父元素的子元素里往前找
+  if (!parent) return false;
+  const siblings = parent.children;
+  const at = siblings.indexOf(element);
+  for (let i = at - 1; i >= 0; i--) {
+    const sibling = siblings[i]!;
+    if (matchCompound(target, sibling, parent) && matchFrom(parts, index - 1, sibling, ancestors, level)) return true;
+    if (combinator === '+') return false;
+  }
+  return false;
 }

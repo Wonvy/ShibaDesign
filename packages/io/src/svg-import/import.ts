@@ -835,6 +835,28 @@ class SvgReader {
 
   // ───────────── 嵌套的 <svg>、<use> ─────────────
 
+  /**
+   * 伸出 (0, 0)–(w, h) 这个范围（在 m 的坐标里）的才裁：放进一个按这个矩形遮的蒙版组。
+   * 图案的格子、标记的视口都是这样（overflow 默认是 hidden）；没伸出去的原样返回，省一层编组
+   */
+  private clipOverflow(drafts: Draft[], w: number, h: number, m: Matrix): Draft[] {
+    const drawn = this.boundsOf(drafts);
+    const box = transformBox({ x0: 0, y0: 0, x1: w, y1: h }, m);
+    const over =
+      !drawn ||
+      drawn.x0 < box.x0 - 0.5 ||
+      drawn.y0 < box.y0 - 0.5 ||
+      drawn.x1 > box.x1 + 0.5 ||
+      drawn.y1 > box.y1 + 0.5;
+    if (!over) return drafts;
+    const rect = this.shapeNode({ kind: 'rect', x: 0, y: 0, w, h, rx: 0, ry: 0 }, m, {
+      fill: solid({ r: 0, g: 0, b: 0, a: 1 }),
+      stroke: null,
+      fillRule: 'nonzero',
+    });
+    return rect ? [this.maskGroup('shape', drafts, { node: rect })] : drafts;
+  }
+
   /** 嵌套的 <svg>：自己的视口和 viewBox，默认裁掉视口外面的东西 */
   private nestedSvg(element: XmlElement, ctx: Ctx, size: { w: number; h: number } | null): Draft[] {
     const x = parseLength(element.attrs.x, ctx.viewport.w) ?? 0;
@@ -1098,16 +1120,20 @@ class SvgReader {
       m = multiply(m, [Math.cos(radians), Math.sin(radians), -Math.sin(radians), Math.cos(radians), 0, 0]);
       m = multiply(m, [units, 0, 0, units, 0, 0]);
       m = multiply(m, translation(-rx, -ry));
+      // 标记的视口：markerWidth × markerHeight，在缩放、对准顶点以后、套 viewBox 之前的坐标里
+      const port = m;
       m = multiply(m, fit);
       const markerStyle = computeStyle(DEFAULT_STYLE, this.declared(marker), ctx.viewport);
-      out.push(
-        ...this.children(marker, {
-          ...ctx,
-          ctm: m,
-          style: markerStyle,
-          viewport: viewBox ? { w: viewBox[2], h: viewBox[3] } : { w: mw, h: mh },
-        }),
-      );
+      const drafts = this.children(marker, {
+        ...ctx,
+        ctm: m,
+        style: markerStyle,
+        viewport: viewBox ? { w: viewBox[2], h: viewBox[3] } : { w: mw, h: mh },
+      });
+      if (drafts.length === 0) continue;
+      // 伸出视口的部分默认裁掉（overflow: hidden），写了 visible、auto 的不裁
+      const overflow = (this.declared(marker).overflow ?? marker.attrs.overflow ?? 'hidden').trim();
+      out.push(...(overflow === 'visible' || overflow === 'auto' ? drafts : this.clipOverflow(drafts, mw, mh, port)));
     }
     return out;
   }
@@ -1182,28 +1208,9 @@ class SvgReader {
     for (let j = j0; j < j1; j++) {
       for (let i = i0; i < i1; i++) {
         const tile = multiply(multiply(ctx.ctm, transform), translation(x + i * w, y + j * h));
-        let drafts = this.children(owner, { ...ctx, ctm: multiply(tile, inner), style, viewport });
+        const drafts = this.children(owner, { ...ctx, ctm: multiply(tile, inner), style, viewport });
         if (drafts.length === 0) continue;
-        if (clip) {
-          // 伸出格子的才裁：格子在画板上的范围和格子里画出来的范围比
-          const cell = this.boundsOf(drafts);
-          const box = transformBox({ x0: 0, y0: 0, x1: w, y1: h }, tile);
-          const over =
-            !cell ||
-            cell.x0 < box.x0 - 0.5 ||
-            cell.y0 < box.y0 - 0.5 ||
-            cell.x1 > box.x1 + 0.5 ||
-            cell.y1 > box.y1 + 0.5;
-          const rect = over
-            ? this.shapeNode({ kind: 'rect', x: 0, y: 0, w, h, rx: 0, ry: 0 }, tile, {
-                fill: black,
-                stroke: null,
-                fillRule: 'nonzero',
-              })
-            : null;
-          if (rect) drafts = [this.maskGroup('shape', drafts, { node: rect })];
-        }
-        content.push(...drafts);
+        content.push(...(clip ? this.clipOverflow(drafts, w, h, tile) : drafts));
       }
     }
     if (content.length === 0) return null;
@@ -1739,15 +1746,22 @@ class SvgReader {
     // 竖排（writing-mode: vertical-rl、tb 这些）：每段写了 x 的是新的一列，变成一个竖排的文本
     if (own.vertical) {
       const columns: Line[] = [];
+      // 没有字的段（<text> 自己、空的 tspan）写的位置也算数：<text y="20"><tspan x="…">…</tspan> 的第一列从 20 开始
+      let lastX: number | null = null;
+      let lastY: number | null = null;
       for (const chunk of chunks) {
         const visible = chunk.pieces.filter((p) => p.text);
-        if (visible.length === 0) continue;
+        if (visible.length === 0) {
+          lastX = chunk.x ?? lastX;
+          lastY = chunk.y ?? lastY;
+          continue;
+        }
         const current = columns[columns.length - 1];
         if (current && (chunk.x === null || Math.abs(chunk.x - current.x) < 0.5)) current.pieces.push(...visible);
         else
           columns.push({
-            x: chunk.x ?? current?.x ?? 0,
-            y: chunk.y ?? current?.y ?? 0,
+            x: chunk.x ?? current?.x ?? lastX ?? 0,
+            y: chunk.y ?? current?.y ?? lastY ?? 0,
             anchor: visible[0]!.style.textAnchor,
             pieces: visible,
           });
@@ -1755,6 +1769,13 @@ class SvgReader {
       for (const column of columns) {
         const head = column.pieces[0];
         if (head && !head.style.preserveSpace) head.text = head.text.replace(/^ +/, '');
+      }
+      // vertical-lr 的几列从左往右排，我们的竖排文本只会从右往左：每列单独一个竖排文本，位置都对
+      if (own.leftToRight && columns.length > 1) {
+        return columns.flatMap((column) => {
+          const node = this.textNode([column], ctx, { vertical: true });
+          return node ? [{ node }] : [];
+        });
       }
       const node = columns.length > 0 ? this.textNode(columns, ctx, { vertical: true }) : null;
       return node ? [{ node }] : [];

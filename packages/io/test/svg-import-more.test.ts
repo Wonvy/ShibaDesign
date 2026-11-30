@@ -66,6 +66,21 @@ describe('打开 SVG 的补充（#200）', () => {
     expect(one!.transform[5]).toBe(10);
     expect(two!.text).toBe('一列\n二列');
     expect(two!.style.lineHeight).toBe(1.5);
+    expect(two!.transform[5]).toBe(10);
+  });
+
+  it('竖排从左往右（vertical-lr）的几列：每列单独一个竖排文本，第二列在第一列右边', async () => {
+    const { nodes } = await load(`
+      <text x="30" y="10" font-size="20" style="writing-mode: vertical-lr"><tspan x="30">一列</tspan><tspan x="60" y="10">二列</tspan></text>
+      <text x="100" y="10" font-size="20" writing-mode="vertical-lr">单列</text>`);
+    const [first, second, single] = texts(nodes);
+    expect([first!.text, second!.text, single!.text]).toEqual(['一列', '二列', '单列']);
+    expect([first, second, single].every((n) => n!.vertical)).toBe(true);
+    // 每列的中线在自己的 x 上：右上角是 x + 半个行宽（12）；第一列没写 y 时从 <text> 的 y 开始（以前是 0）
+    expect([first!.transform[5], second!.transform[5]]).toEqual([10, 10]);
+    expect(first!.transform[4]).toBeCloseTo(42, 5);
+    expect(second!.transform[4]).toBeCloseTo(72, 5);
+    expect(single!.transform[4]).toBeCloseTo(112, 5);
   });
 
   it('图案：非矩形的形状是按形状裁剪的蒙版组；patternTransform 转过的照样铺满；格子太多时换成后备的颜色', async () => {
@@ -186,6 +201,33 @@ describe('打开 SVG 的补充（#200）', () => {
     ]);
   });
 
+  it('标记里伸出视口的部分裁掉（裁剪内容的画框），overflow="visible" 的、没伸出去的不裁', async () => {
+    const { nodes } = await load(`
+      <defs>
+        <marker id="big" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r="4" fill="#f00"/>
+        </marker>
+        <marker id="free" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse" overflow="visible">
+          <circle cx="2" cy="2" r="4" fill="#0f0"/>
+        </marker>
+        <marker id="fits" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r="2" fill="#00f"/>
+        </marker>
+      </defs>
+      <polyline points="10,10 50,10 90,10" fill="none" stroke="#000" marker-mid="url(#big)"/>
+      <polyline points="10,40 50,40 90,40" fill="none" stroke="#000" marker-mid="url(#free)"/>
+      <polyline points="10,70 50,70 90,70" fill="none" stroke="#000" marker-mid="url(#fits)"/>`);
+    // 裁剪的范围是标记的视口：4 × 4，中心对准顶点 (50, 10)（按视口遮的蒙版组认成了裁剪内容的画框）
+    const frames = nodes.filter((n) => n.type === 'frame');
+    expect(frames).toHaveLength(1);
+    expect(frames[0]!.size).toEqual([4, 4]);
+    expect([frames[0]!.transform[4], frames[0]!.transform[5]]).toEqual([48, 8]);
+    const circles = nodes.filter((n) => n.type === 'ellipse');
+    expect(circles).toHaveLength(3);
+    expect(circles[0]!.parent).toBe(frames[0]!.id);
+    expect(circles.slice(1).every((c) => c.parent !== frames[0]!.id)).toBe(true);
+  });
+
   it('CSS：:first-child、:nth-child、:last-child 认得，:hover 这类整条不用；@media 按 SVG 的大小，打印、深色模式不算', async () => {
     const { nodes } = await load(`
       <style>
@@ -209,6 +251,39 @@ describe('打开 SVG 的补充（#200）', () => {
     expect(mediaMatches('(prefers-color-scheme: dark)')).toBe(false);
     expect(mediaMatches('not print')).toBe(true);
     expect(parseStyleSheet('a:hover{fill:red} b:nth-child(2n+1){fill:red}')).toHaveLength(1);
+  });
+
+  it('CSS：兄弟组合（+、~）、属性的几种比法、后代选择器配不下去时换一个祖先再试', async () => {
+    const { nodes } = await load(`
+      <style>
+        .a + rect { fill: #f00 }
+        .a ~ .b { stroke: #00f }
+        rect[data-k~="two"] { opacity: 0.5 }
+        rect[id^="pre"] { stroke-width: 4 }
+        g.outer > g rect.deep { fill: #0f0 }
+      </style>
+      <g class="outer">
+        <rect class="a" width="10" height="10"/>
+        <rect x="20" width="10" height="10"/>
+        <rect x="40" class="b" width="10" height="10" data-k="one two"/>
+        <rect x="60" id="prefix" class="b" width="10" height="10"/>
+        <g><g class="x"><rect class="deep" x="80" width="10" height="10"/></g></g>
+      </g>`);
+    const rects = nodes.filter((n) => n.type === 'rect') as (SceneNode & {
+      fill: { color: { r: number; g: number; b: number } } | null;
+      stroke: { width: number; color: { b: number } } | null;
+    })[];
+    // .a + rect：只有紧挨着的第二个
+    expect(rects.map((r) => r.fill?.color.r ?? null)).toEqual([0, 1, 0, 0, 0]);
+    // .a ~ .b：后面所有的 .b
+    expect(rects.map((r) => (r.stroke ? r.stroke.color.b : null))).toEqual([null, null, 1, 1, null]);
+    expect(rects.map((r) => r.opacity)).toEqual([1, 1, 0.5, 1, 1]);
+    expect(rects[3]!.stroke!.width).toBe(4);
+    // g.outer > g rect.deep：最近的 g（.x）的父元素不是 .outer，要换外面那个 g 再试（以前不回溯，配不上）
+    expect(rects[4]!.fill!.color.g).toBe(1);
+    // 括号里的加号和空格不当成组合符；组合符写在开头、结尾、两个挨着的整条不用
+    expect(parseStyleSheet('rect:nth-child(2n + 1){fill:red}')).toHaveLength(1);
+    expect(parseStyleSheet('+ rect{fill:red} rect >{fill:red} a > + b{fill:red}')).toHaveLength(0);
   });
 
   it('<switch> 按用户的语言挑子元素，requiredExtensions 不成立；SMIL 动画记一笔', async () => {
