@@ -70,6 +70,25 @@ describe('自动布局的计算', () => {
     expect(r.size[0]).toBe(80);
   });
 
+  it('交叉轴包住内容时填满的拉齐（CSS 的 stretch）：厚度按标了 hugs 的算，上次拉出来的不算，最小高度也拉到', () => {
+    const row = layout({ padding: [0, 0, 0, 0], gap: 0, sizing: { h: 'fixed', v: 'hug' } });
+    const cell = (id: string, h: number, hugs = true): LayoutItem => ({ ...item(id, 80, h, { v: 'fill' }), hugs });
+    const tall = computeLayout([160, 30], row, [cell('a', 30), cell('b', 50)]);
+    expect(tall.size).toEqual([160, 50]);
+    expect(tall.boxes.get('a')!.h).toBe(50);
+    // b 是上次拉到 50 的、现在没标 hugs：不算厚度，跟着 a 缩回 30
+    const shrink = computeLayout([160, 50], row, [cell('a', 30), cell('b', 50, false)]);
+    expect(shrink.size[1]).toBe(30);
+    expect(shrink.boxes.get('b')!.h).toBe(30);
+    // 最小高度 40：两格都拉到 40
+    const min = computeLayout([160, 30], row, [cell('a', 30), cell('b', 20)], undefined, { minH: 40 });
+    expect(min.size[1]).toBe(40);
+    expect(min.boxes.get('b')!.h).toBe(40);
+    // 都没标 hugs：按现在的大小算（以前的样子）
+    const plain = computeLayout([160, 30], row, [cell('a', 30, false), cell('b', 50, false)]);
+    expect(plain.size[1]).toBe(50);
+  });
+
   it('宽度变了的子对象重新量高度（文字折行），包住内容的画框跟着变高', () => {
     const measure = (_: LayoutItem, width: number) => Math.ceil(400 / width) * 10;
     const r = computeLayout(

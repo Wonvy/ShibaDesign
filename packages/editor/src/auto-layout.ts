@@ -119,8 +119,22 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
   if (!isLayoutFrame(frame)) return false;
   // 拖动中：拖的东西跟着鼠标走，不参与排列
   const drag = editor.layoutDrag;
-  const children = layoutOrder(store, frameId).filter((child) => !drag?.moving.has(child.id));
   const textWidth = (node: TextNode): number => editor.textLayouts.get(node).width;
+  // 交叉轴包住内容、子对象在交叉轴上填满（拉齐）又自己包住内容的：先按它自己的内容排一遍，量出它本来多大，
+  // 这一排的厚度按它算（表格一行里的格子：哪一格的字多了这一行就高，少了又能缩回去），见 core 的 computeLayout
+  const horizontal = frame.layout.direction === 'horizontal';
+  const crossHug = (horizontal ? frame.layout.sizing.v : frame.layout.sizing.h) === 'hug';
+  const hugs = new Set<NodeId>();
+  if (crossHug) {
+    for (const child of layoutOrder(store, frameId)) {
+      const sizing = child.layoutSizing ?? DEFAULT_ITEM_SIZING;
+      if ((horizontal ? sizing.v : sizing.h) !== 'fill' || !isLayoutFrame(child)) continue;
+      if ((horizontal ? child.layout.sizing.v : child.layout.sizing.h) !== 'hug') continue;
+      layoutFrame(editor, tx, child.id);
+      hugs.add(child.id);
+    }
+  }
+  const children = layoutOrder(store, frameId).filter((child) => !drag?.moving.has(child.id));
   const items: LayoutItem[] = children.map((child) => {
     const box = boxOf(editor, child);
     return {
@@ -129,6 +143,7 @@ export function layoutFrame(editor: Editor, tx: Transaction, frameId: NodeId): b
       height: box.h,
       sizing: child.layoutSizing ?? DEFAULT_ITEM_SIZING,
       limits: child.layoutLimits,
+      ...(hugs.has(child.id) ? { hugs: true } : {}),
       ...(frame.layout.baseline ? baselineOf(editor, child) : {}),
     };
   });

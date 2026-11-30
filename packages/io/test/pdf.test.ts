@@ -1393,28 +1393,74 @@ describe('PDF 导入：画了格子线的表格', () => {
     'BT /F1 10 Tf 1 0 0 1 25 70 Tm (Name) Tj 1 0 0 1 105 70 Tm (Value) Tj ' +
     '1 0 0 1 25 40 Tm (Alpha) Tj 1 0 0 1 105 40 Tm (42) Tj ET';
 
-  it('格子线和格子里的字放进一个编组，每一行一个编组；格子里的字宽度固定成格子的宽度', async () => {
+  /** 节点在画板上的位置：一层层加上外面画框的位移（这里的画框都没有转角度、缩放） */
+  const placeOf = (result: Converted, node: SceneNode): [number, number] => {
+    let x = 0;
+    let y = 0;
+    for (let n: SceneNode | undefined = node; n && n.type !== 'artboard'; n = result.document.nodes[n.parent!]) {
+      x += n.transform[4];
+      y += n.transform[5];
+    }
+    return [x, y];
+  };
+  /** 表格 → 每一行 → 每一格 → 格子里的东西 */
+  const tableOf = (result: Converted, table: SceneNode) =>
+    result.childrenOf(table.id).map((row) => ({
+      row,
+      cells: result.childrenOf(row.id).map((cell) => ({ cell, kids: result.childrenOf(cell.id) })),
+    }));
+
+  it('换成自动布局：表格竖排、每行横排、每格一个画框；格子线是格子的描边，字填满格子、位置不变（#189）', async () => {
     const result = await convert(grid + cells);
     const [table] = result.on();
-    expect(table?.type).toBe('group');
-    const children = result.childrenOf(table!.id);
-    // 先是格子线，再是两行
-    expect(children.map((n) => n.type)).toEqual(['path', 'group', 'group']);
-    const rows = children.slice(1).map((row) => result.childrenOf(row.id) as TextNode[]);
-    expect(rows.map((row) => row.map((t) => t.text))).toEqual([
+    expect(table).toMatchObject({
+      type: 'frame',
+      size: [160, 60],
+      layout: { direction: 'vertical', gap: 0, sizing: { h: 'fixed', v: 'hug' } },
+    });
+    expect(position(table!)).toEqual([20, 10]);
+    const rows = tableOf(result, table!);
+    expect(rows).toHaveLength(2);
+    for (const [i, { row, cells: rowCells }] of rows.entries()) {
+      expect(row).toMatchObject({
+        type: 'frame',
+        size: [160, 30],
+        layout: { direction: 'horizontal', sizing: { h: 'fixed', v: 'hug' } },
+        layoutLimits: { minH: 30 },
+      });
+      expect(position(row)).toEqual([0, i * 30]);
+      expect(rowCells.map(({ cell }) => [position(cell)[0], cell.size[0], cell.size[1]])).toEqual([
+        [0, 80, 30],
+        [80, 80, 30],
+      ]);
+      for (const { cell } of rowCells) {
+        expect(cell).toMatchObject({
+          type: 'frame',
+          stroke: { color: { r: 0, g: 0, b: 0, a: 1 }, width: 0.5 },
+          fill: null,
+          layoutSizing: { h: 'fixed', v: 'fill' },
+          layout: { direction: 'vertical', sizing: { h: 'fixed', v: 'hug' } },
+        });
+      }
+    }
+    expect(rows.map((r) => r.cells.map((c) => (c.kids[0] as TextNode).text))).toEqual([
       ['Name', 'Value'],
       ['Alpha', '42'],
     ]);
-    // 第一格从 20 到 100，字从 25 开始：左右各留 5，宽 70
-    const name = rows[0]![0]!;
-    expect(name.sizing).toBe('fixed');
+    // 第一格从 20 到 100，字从 25 开始：左右各留 5，宽 70，填满格子；在画板上还是原来的位置
+    const name = rows[0]!.cells[0]!.kids[0] as TextNode;
+    expect(name).toMatchObject({ sizing: 'fixed', layoutSizing: { h: 'fill', v: 'fixed' } });
     expect(name.size[0]).toBeCloseTo(70, 0);
-    expect(position(name)[0]).toBeCloseTo(25, 0);
-    // 保真外观还认得（指纹跟着更新了）
+    expect(placeOf(result, name)[0]).toBeCloseTo(25, 0);
+    const cell = rows[0]!.cells[0]!.cell as Extract<SceneNode, { type: 'frame' }>;
+    expect(cell.layout!.padding[1]).toBe(cell.layout!.padding[3]);
+    expect(cell.layout!.padding[0] + name.size[1] + cell.layout!.padding[2]).toBeCloseTo(30, 1);
+    // 保真外观还认得（指纹跟着更新了）；原来的格子线不在了
     expect(hasLiveAppearance(name)).toBe(true);
+    expect(Object.values(result.document.nodes).some((n) => n.type === 'path')).toBe(false);
   });
 
-  it('合并单元格：中间竖线的上半段不在，第一行是一个合并的格子，里面的标题宽度是整行', async () => {
+  it('合并单元格（只跨列）：第一行一个格子宽 160，里面的标题宽度是整行；跨行的合并照旧是线和字的编组', async () => {
     const merged =
       '0.5 w 20 90 m 180 90 l 20 60 m 180 60 l 20 30 m 180 30 l 20 30 m 20 90 l 100 30 m 100 60 l 180 30 m 180 90 l S ';
     const result = await convert(
@@ -1423,13 +1469,40 @@ describe('PDF 导入：画了格子线的表格', () => {
         '1 0 0 1 25 40 Tm (Alpha) Tj 1 0 0 1 105 40 Tm (42) Tj ET',
     );
     const [table] = result.on();
-    expect(table?.type).toBe('group');
-    const rows = result.childrenOf(table!.id).filter((n) => n.type === 'group');
-    const texts = rows.map((row) => result.childrenOf(row.id) as TextNode[]);
+    expect(table?.type).toBe('frame');
+    const rows = tableOf(result, table!);
+    expect(rows.map((r) => r.cells.map((c) => c.cell.size[0]))).toEqual([[160], [80, 80]]);
+    const texts = rows.map((r) => r.cells.flatMap((c) => c.kids as TextNode[]));
     expect(texts.map((row) => row.map((t) => t.text))).toEqual([['Report'], ['Alpha', '42']]);
     // 合并的格子从 20 到 180：左右各留 5，宽 150
     expect(texts[0]![0]!.size[0]).toBeCloseTo(150, 0);
     expect(texts[1]![0]!.size[0]).toBeCloseTo(70, 0);
+    // 左边一列上下两格合成一格（中间横线的左半段不在）：排不进一行一行的自动布局，照旧是编组
+    const tall =
+      '0.5 w 20 90 m 180 90 l 100 60 m 180 60 l 20 30 m 180 30 l 20 30 m 20 90 l 100 30 m 100 90 l 180 30 m 180 90 l S ';
+    const spanning = await convert(
+      tall + 'BT /F1 10 Tf 1 0 0 1 25 55 Tm (Group) Tj 1 0 0 1 105 70 Tm (A) Tj 1 0 0 1 105 40 Tm (B) Tj ET',
+    );
+    const [group] = spanning.on();
+    expect(group?.type).toBe('group');
+    expect(spanning.childrenOf(group!.id).map((n) => n.type)).toEqual(['path', 'group', 'group']);
+  });
+
+  it('正好铺在格子上的底色矩形收进格子：表头一行有底色，那两格的填充就是它，不再是单独的矩形', async () => {
+    const header = '0.9 0.9 0.95 rg 20 60 160 30 re f 0 g ';
+    const result = await convert(header + grid + cells);
+    const [table] = result.on();
+    expect(table?.type).toBe('frame');
+    const rows = tableOf(result, table!);
+    const fills = rows.map((r) => r.cells.map((c) => ('fill' in c.cell ? c.cell.fill : null)));
+    // 颜色经过解析库是 0–255 的整数（0.9 → 230）
+    const shade = { type: 'solid', color: { r: 230 / 255, g: 230 / 255, b: 242 / 255, a: 1 } };
+    expect(fills[0]).toEqual([shade, shade]);
+    expect(fills[1]).toEqual([null, null]);
+    expect(Object.values(result.document.nodes).filter((n) => n.type === 'rect')).toHaveLength(0);
+    // 只盖住半格的不收，照旧是一个矩形
+    const partial = await convert('0.9 0.9 0.95 rg 20 60 40 30 re f 0 g ' + grid + cells);
+    expect(Object.values(partial.document.nodes).filter((n) => n.type === 'rect')).toHaveLength(1);
   });
 
   it('合并的格子里两段字并排、字压在格子线上、合出来不是矩形时不认，照旧是线和字', async () => {
@@ -1437,9 +1510,9 @@ describe('PDF 导入：画了格子线的表格', () => {
     const merged =
       '0.5 w 20 90 m 180 90 l 20 60 m 180 60 l 20 30 m 180 30 l 20 30 m 20 90 l 100 30 m 100 60 l 180 30 m 180 90 l S ';
     const first = await convert(merged + cells);
-    expect(first.on().some((n) => n.type === 'group')).toBe(false);
+    expect(first.on().some((n) => n.type === 'group' || n.type === 'frame')).toBe(false);
     const overflow = await convert(grid + 'BT /F1 10 Tf 1 0 0 1 60 70 Tm (Across the line) Tj ET');
-    expect(overflow.on().some((n) => n.type === 'group')).toBe(false);
+    expect(overflow.on().some((n) => n.type === 'group' || n.type === 'frame')).toBe(false);
   });
 });
 

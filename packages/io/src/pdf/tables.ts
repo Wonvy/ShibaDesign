@@ -1,5 +1,18 @@
 import { asAxisRect } from './geometry';
-import { CLOSE, CUBIC, LINE, MOVE, QUAD, type Box, type PdfGroupItem, type PdfItem, type PdfTextItem } from './ir';
+import type { Color } from '@shiba/core';
+import {
+  CLOSE,
+  CUBIC,
+  LINE,
+  MOVE,
+  QUAD,
+  type Box,
+  type PdfGroupItem,
+  type PdfItem,
+  type PdfTableCell,
+  type PdfTableGrid,
+  type PdfTextItem,
+} from './ir';
 
 /**
  * 认出画了格子线的表格（Word、Excel、网页打印出来的表格大多是这样）：横线、竖线围成一个完整的格子，
@@ -7,6 +20,8 @@ import { CLOSE, CUBIC, LINE, MOVE, QUAD, type Box, type PdfGroupItem, type PdfIt
  * 格子里的字宽度固定成格子的宽度，改字时在格子里折行（见 build.ts 的 groupNode）。
  *
  * 外框要完整；里面的格子线缺一段的地方是合并单元格（缺的那一段两边的格子合成一格，合出来要是矩形）。
+ * 没有跨行的合并格子时还记下网格（PdfGroupItem.grid）：生成节点时换成自动布局的行和格子，格子线变成格子的描边，
+ * 正好铺在几个格子上的底色矩形收进那几格（tableGrid），改字时这一行跟着变高、下面的行往下挪。
  * 有字压在格子线上、格子线和别的图形画在同一条路径里的不认，照旧是一条条线和一段段字。
  * 没有格子线、只靠对齐排出来的表格见 detectAlignedTables。
  */
@@ -231,6 +246,7 @@ export function detectTables(items: readonly PdfItem[]): PdfItem[] {
     // 线所在的对象里不能有不属于这个格子的线（同一条路径里还画了别的）
     if ([...lineItems].some((index) => used.has(index))) continue;
     const bounds: Box = { x0: xs[0]!, y0: ys[0]!, x1: xs[xs.length - 1]!, y1: ys[ys.length - 1]! };
+    const grid = tableGrid(items, xs, ys, cellBoxes, [...hs, ...vs], used);
 
     // 格子里的字：每一行字落在某一格里，压线的不认这个表格。合并的格子算在它最上面那一行
     const rows: { items: { index: number; column: number }[]; cells: Box[] }[] = [];
@@ -273,7 +289,7 @@ export function detectTables(items: readonly PdfItem[]): PdfItem[] {
     });
     if (!ok || textIndices.length === 0) continue;
 
-    for (const index of [...lineItems, ...textIndices]) used.add(index);
+    for (const index of [...lineItems, ...textIndices, ...(grid?.fills ?? [])]) used.add(index);
     const group: PdfGroupItem = {
       kind: 'group',
       opacity: 1,
@@ -296,11 +312,12 @@ export function detectTables(items: readonly PdfItem[]): PdfItem[] {
           })),
       ],
       table: true,
+      ...(grid ? { grid: grid.grid } : {}),
     };
     tables.push({
-      at: Math.min(...lineItems, ...textIndices),
+      at: Math.min(...lineItems, ...textIndices, ...(grid?.fills ?? [])),
       group,
-      members: new Set([...lineItems, ...textIndices]),
+      members: new Set([...lineItems, ...textIndices, ...(grid?.fills ?? [])]),
     });
   }
   if (tables.length === 0) return detectAlignedTables(items);
@@ -312,6 +329,76 @@ export function detectTables(items: readonly PdfItem[]): PdfItem[] {
     if (!used.has(index)) out.push(item);
   });
   return detectAlignedTables(out);
+}
+
+/** 格子线的样式：描边的线是描边的颜色和粗细，填充的细长矩形是填充色和短边 */
+function lineStyle(item: PdfItem): { color: Color; width: number } | null {
+  if (item.kind !== 'path') return null;
+  if (item.stroke) return { color: item.stroke.color, width: item.stroke.width };
+  const rect = asAxisRect(item.data);
+  if (!rect || !item.fill) return null;
+  return { color: item.fill, width: Math.min(rect.x1 - rect.x0, rect.y1 - rect.y0) };
+}
+
+/**
+ * 网格（见 PdfTableGrid）：有跨行的合并格子时 null（排不进一行一行的自动布局，照旧是格子线加字）。
+ * 格子线的样式取总长最长的那种。正好铺在几格上（四边对得上格子线）的填充矩形当这几格的底色，返回它们在 items 里的位置
+ */
+function tableGrid(
+  items: readonly PdfItem[],
+  xs: readonly number[],
+  ys: readonly number[],
+  cellBoxes: readonly { row: number; column: number; box: Box }[],
+  segments: readonly Segment[],
+  used: ReadonlySet<number>,
+): { grid: PdfTableGrid; fills: number[] } | null {
+  const near = (values: readonly number[], v: number): number => values.findIndex((x) => Math.abs(x - v) <= TOLERANCE);
+  const cells: PdfTableCell[] = [];
+  for (const { row, column, box } of cellBoxes) {
+    const rows = near(ys, box.y1) - row;
+    const columns = near(xs, box.x1) - column;
+    if (rows !== 1 || columns < 1) return null;
+    cells.push({ row, column, rows, columns, box });
+  }
+  // 格子线的样式：按长度投票
+  const votes = new Map<string, { style: { color: Color; width: number }; length: number }>();
+  for (const s of segments) {
+    const style = lineStyle(items[s.item]!);
+    if (!style) continue;
+    const c = style.color;
+    const key = `${c.r},${c.g},${c.b},${c.a}|${Math.round(style.width * 100)}`;
+    const vote = votes.get(key) ?? { style, length: 0 };
+    vote.length += s.to - s.from;
+    votes.set(key, vote);
+  }
+  const line = [...votes.values()].sort((a, b) => b.length - a.length)[0]?.style;
+  if (!line) return null;
+  // 底色：填充的矩形，四边落在格子线上，盖住的是整格
+  const fills: number[] = [];
+  items.forEach((item, index) => {
+    if (item.kind !== 'path' || used.has(index) || !item.fill || item.stroke || item.gradient || item.softMask) return;
+    if (item.blendMode !== 'normal' || (item.clip && !item.clip.exact)) return;
+    const rect = asAxisRect(item.data);
+    if (!rect || Math.min(rect.x1 - rect.x0, rect.y1 - rect.y0) <= THIN) return;
+    const c0 = near(xs, rect.x0);
+    const c1 = near(xs, rect.x1);
+    const r0 = near(ys, rect.y0);
+    const r1 = near(ys, rect.y1);
+    if (c0 < 0 || c1 <= c0 || r0 < 0 || r1 <= r0) return;
+    const covered = cells.filter(
+      (cell) => cell.column >= c0 && cell.column + cell.columns <= c1 && cell.row >= r0 && cell.row < r1,
+    );
+    const area = covered.reduce((sum, cell) => sum + (cell.box.x1 - cell.box.x0) * (cell.box.y1 - cell.box.y0), 0);
+    if (
+      covered.length === 0 ||
+      Math.abs(area - (rect.x1 - rect.x0) * (rect.y1 - rect.y0)) >
+        TOLERANCE * 4 * (rect.x1 - rect.x0 + rect.y1 - rect.y0)
+    )
+      return;
+    for (const cell of covered) cell.fill = item.fill;
+    fills.push(index);
+  });
+  return { grid: { xs: [...xs], ys: [...ys], cells, line }, fills };
 }
 
 /** 只靠对齐的表格：最少几行、几列 */

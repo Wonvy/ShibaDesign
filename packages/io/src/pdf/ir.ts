@@ -228,6 +228,28 @@ export interface PdfImageItem extends PdfItemBase {
   matrix: Matrix;
 }
 
+/** 表格的一格：左上角在第几行、第几列，跨几行几列，范围（页面坐标），底色 */
+export interface PdfTableCell {
+  row: number;
+  column: number;
+  rows: number;
+  columns: number;
+  box: Box;
+  /** 铺在这一格上的底色（原来是一个单独的填充矩形，收进来了）；省略是没有 */
+  fill?: Color;
+}
+
+/**
+ * 画了格子线的表格的网格（见 tables.ts）：列线、行线的位置，每一格，格子线的样式（长度最多的那种）。
+ * 没有跨行的合并格子时才有：生成节点时整个表格换成自动布局的行和格子，改字时行跟着变高
+ */
+export interface PdfTableGrid {
+  xs: number[];
+  ys: number[];
+  cells: PdfTableCell[];
+  line: { color: Color; width: number };
+}
+
 /** 需要先合成、再整体应用透明度或混合模式的一组对象（PDF 的透明组），或者一段没法合并成一个对象的文字 */
 export interface PdfGroupItem extends PdfItemBase {
   kind: 'group';
@@ -238,6 +260,8 @@ export interface PdfGroupItem extends PdfItemBase {
   table?: boolean;
   /** 表格的一行：这一行每一格的范围（页面坐标），里面的字宽度固定成格子的宽度 */
   cells?: Box[];
+  /** 画了格子线的表格的网格：有它时生成自动布局的行和格子（格子线变成格子的描边），见 build.ts 的 tableNode */
+  grid?: PdfTableGrid;
   /** PDF 的一个图层（可选内容组，Illustrator 的图层就是这样存的），name 是图层名 */
   layer?: boolean;
   /** 图层是关着的：编组照样导进来，设成隐藏 */

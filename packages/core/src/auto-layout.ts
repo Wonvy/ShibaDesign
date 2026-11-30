@@ -98,6 +98,11 @@ export interface LayoutItem {
   limits?: LayoutLimits;
   /** 从上沿到第一行文字基线的距离（按基线对齐时用）；省略表示没有文字，按底边算 */
   baseline?: number;
+  /**
+   * 现在的大小就是它内容的大小（包住内容的自动布局画框，编辑器排之前先按内容排过）。画框交叉轴包住内容、它在交叉轴上填满时，
+   * 这一排有多厚按它现在的大小算，再把它拉齐；没有这个标记的填满的子对象不算厚度（它的大小可能是上次拉出来的）
+   */
+  hugs?: boolean;
 }
 
 /** 按基线对齐时一组东西的排法：基线以上最高的、基线以下最深的，每个的上沿离这一组上沿多远 */
@@ -149,9 +154,11 @@ export function computeLayout(
   const padCrossEnd = horizontal ? bottom : right;
   // 间距可以是负的：相邻的互相压着（头像列表）
   const gap = layout.gap;
-  // 包住内容的方向上"填满"没有意义（画框的大小反过来由内容决定），按固定算
+  // 主轴包住内容时"填满"没有意义（画框的大小反过来由内容决定），按固定算。
+  // 交叉轴包住内容时"填满"照 CSS 的 stretch：先按内容算出这一排多厚，再把填满的拉到这么厚（表格一行里的格子一样高）
   const fillMain = (item: LayoutItem) => !mainHug && (horizontal ? item.sizing.h : item.sizing.v) === 'fill';
   const fillCross = (item: LayoutItem) => !crossHug && (horizontal ? item.sizing.v : item.sizing.h) === 'fill';
+  const stretchCross = (item: LayoutItem) => crossHug && (horizontal ? item.sizing.v : item.sizing.h) === 'fill';
   const mainOf = (w: number, h: number) => (horizontal ? w : h);
   const crossOf = (w: number, h: number) => (horizontal ? h : w);
 
@@ -191,18 +198,33 @@ export function computeLayout(
   // 按基线对齐：基线以上最高的加基线以下最深的才是这一排的高度
   const band = alignsBaseline(layout) ? baselineBand(sized.map((s) => ({ baseline: s.item.baseline, h: s.h }))) : null;
   if (crossHug) {
-    innerCross = band ? band.above + band.below : sized.reduce((max, s) => Math.max(max, crossOf(s.w, s.h)), 0);
+    // 拉齐的子对象只有标了 hugs 的才算厚度（别的可能是上次拉出来的大小，算进去就缩不回来）；一个都没有时按都算
+    const natural = sized.filter((s) => !stretchCross(s.item) || s.item.hugs);
+    const basis = natural.length > 0 ? natural : sized;
+    innerCross = band ? band.above + band.below : basis.reduce((max, s) => Math.max(max, crossOf(s.w, s.h)), 0);
   }
 
-  const used = sized.reduce((sum, s) => sum + mainOf(s.w, s.h), 0) + gaps;
   // 包住内容的画框按自己的最小最大夹住（夹小了的话内容伸出去）
-  const mainLength = mainHug
-    ? clampToLimits(frameLimits, horizontal, used + padMainStart + padMainEnd)
-    : mainOf(size[0], size[1]);
   const crossLength = crossHug
     ? clampToLimits(frameLimits, !horizontal, innerCross + padCrossStart + padCrossEnd)
     : crossOf(size[0], size[1]);
-  if (crossHug) innerCross = crossLength - padCrossStart - padCrossEnd;
+  if (crossHug) {
+    innerCross = crossLength - padCrossStart - padCrossEnd;
+    if (!band) {
+      for (const s of sized) {
+        if (!stretchCross(s.item)) continue;
+        if (horizontal) s.h = clampToLimits(s.item.limits, false, innerCross);
+        else {
+          s.w = clampToLimits(s.item.limits, true, innerCross);
+          remeasure(s);
+        }
+      }
+    }
+  }
+  const used = sized.reduce((sum, s) => sum + mainOf(s.w, s.h), 0) + gaps;
+  const mainLength = mainHug
+    ? clampToLimits(frameLimits, horizontal, used + padMainStart + padMainEnd)
+    : mainOf(size[0], size[1]);
   const available = mainLength - padMainStart - padMainEnd;
 
   let cursor = padMainStart;

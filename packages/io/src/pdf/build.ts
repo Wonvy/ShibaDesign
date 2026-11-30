@@ -82,6 +82,7 @@ import {
   type PdfPage,
   type PdfPathItem,
   type PdfSoftMask,
+  type PdfTableGrid,
   type PdfTextFont,
   type PdfTextItem,
   type PdfTextStyleRun,
@@ -249,6 +250,17 @@ function toStroke(stroke: PdfPathItem['stroke']): Stroke | null {
     ...(stroke.join ? { join: stroke.join } : {}),
     ...(stroke.miterLimit !== undefined ? { miterLimit: round(stroke.miterLimit) } : {}),
   };
+}
+
+/** 文本节点挪了 (-dx, -dy) 时，保真外观的字形挪回去（画出来还在原处），第一行基线的位置跟着挪 */
+function shiftAppearance(text: TextNode, dx: number, dy: number): TextNode {
+  const appearance = text.appearance!;
+  const runs = appearance.runs.map((run) => ({
+    ...run,
+    glyphs: run.glyphs.map((v, i) => (i % 3 === 1 ? round(v + dx) : i % 3 === 2 ? round(v + dy) : v)),
+  }));
+  const baseline = appearance.baseline !== undefined ? { baseline: round(appearance.baseline + dy) } : {};
+  return { ...text, appearance: { ...appearance, runs, ...baseline } };
 }
 
 function boxPath(box: Box): PathData {
@@ -847,8 +859,162 @@ export class PdfDocumentBuilder {
       case 'image':
         return this.imageNode(item, parent);
       case 'group':
-        return this.groupNode(item, parent);
+        return item.grid ? this.tableNode(item, item.grid, parent) : this.groupNode(item, parent);
     }
+  }
+
+  /**
+   * 画了格子线的表格换成自动布局（#189）：表格是竖排的自动布局画框（宽固定、高包住内容），每一行是横排的（高包住内容，
+   * 最小是原来的行高），每一格是一个画框（宽固定，在这一行里高度拉齐；自己竖排、包住内容，内边距按字原来离格子边多远），
+   * 格子线变成格子的描边（居中画，相邻两格的描边正好叠在同一条线上），铺在格子上的底色变成格子的填充。
+   * 改字时那一格变高、这一行跟着变高、下面的行往下挪（排列由编辑器的整理器做）。
+   * 生成时直接按排出来的样子摆好（和原来的位置一样），没改字之前看起来不变
+   */
+  private async tableNode(item: PdfGroupItem, grid: PdfTableGrid, parent: NodeId): Promise<Draft | null> {
+    const { xs, ys } = grid;
+    const x0 = xs[0]!;
+    const y0 = ys[0]!;
+    const width = round(xs[xs.length - 1]! - x0);
+    const height = round(ys[ys.length - 1]! - y0);
+    const stroke: Stroke = { color: grid.line.color, width: round(Math.max(0.1, grid.line.width)) };
+    const table = createNode('frame', {
+      parent,
+      index: '',
+      seq: this.nextSeq('frame'),
+      transform: [1, 0, 0, 1, round(x0), round(y0)],
+      size: [width, height],
+      cornerRadius: 0,
+      fill: null,
+      stroke: null,
+      clip: false,
+      layout: {
+        direction: 'vertical',
+        gap: 0,
+        padding: [0, 0, 0, 0],
+        justify: 'start',
+        align: 'start',
+        sizing: { h: 'fixed', v: 'hug' },
+      },
+    });
+    this.nodes[table.id] = table;
+    // 格子里的字：按中心落在哪一格
+    const texts = item.items.flatMap((row) => (row.kind === 'group' ? row.items : [row]));
+    const center = (t: PdfItem): [number, number] =>
+      t.kind === 'text' ? [t.x + (t.dirX * t.length) / 2, t.y - t.size * 0.3] : [NaN, NaN];
+    const rows: Draft[] = [];
+    for (let r = 0; r + 1 < ys.length; r++) {
+      const rowHeight = round(ys[r + 1]! - ys[r]!);
+      const row = createNode('frame', {
+        parent: table.id,
+        index: '',
+        seq: this.nextSeq('frame'),
+        transform: [1, 0, 0, 1, 0, round(ys[r]! - y0)],
+        size: [width, rowHeight],
+        cornerRadius: 0,
+        fill: null,
+        stroke: null,
+        clip: false,
+        layout: {
+          direction: 'horizontal',
+          gap: 0,
+          padding: [0, 0, 0, 0],
+          justify: 'start',
+          align: 'start',
+          sizing: { h: 'fixed', v: 'hug' },
+        },
+        layoutLimits: { minH: rowHeight },
+      });
+      this.nodes[row.id] = row;
+      const cells: Draft[] = [];
+      for (const cell of grid.cells.filter((c) => c.row === r).sort((a, b) => a.column - b.column)) {
+        const box = cell.box;
+        const cellWidth = round(box.x1 - box.x0);
+        const frame = createNode('frame', {
+          parent: row.id,
+          index: '',
+          seq: this.nextSeq('frame'),
+          transform: [1, 0, 0, 1, round(box.x0 - x0), 0],
+          size: [cellWidth, rowHeight],
+          cornerRadius: 0,
+          fill: cell.fill ? solid(cell.fill) : null,
+          stroke,
+          clip: false,
+          layoutSizing: { h: 'fixed', v: 'fill' },
+          layout: {
+            direction: 'vertical',
+            gap: 0,
+            padding: [0, 0, 0, 0],
+            justify: 'start',
+            align: 'start',
+            sizing: { h: 'fixed', v: 'hug' },
+          },
+        });
+        this.nodes[frame.id] = frame;
+        const inside = texts.filter((t) => {
+          const [cx, cy] = center(t);
+          return cx >= box.x0 && cx <= box.x1 && cy >= box.y0 && cy <= box.y1;
+        });
+        if (inside.length > 0) await this.addItems(inside, frame.id);
+        this.fitTableCell(frame.id, [box.x0, ys[r]!], cellWidth, rowHeight);
+        cells.push(this.nodes[frame.id]!);
+      }
+      this.place(cells, row.id);
+      rows.push(this.nodes[row.id]!);
+    }
+    this.place(rows, table.id);
+    return this.nodes[table.id]!;
+  }
+
+  /**
+   * 表格的一格：里面的东西换到格子的坐标里，按原来离格子边多远定内边距（左右一样宽，字填满中间、改字时在格子里折行），
+   * 上下按原来的位置留，几段字之间按原来的距离；排出来和原来的位置一样
+   */
+  private fitTableCell(cellId: NodeId, origin: [number, number], cellWidth: number, rowHeight: number): void {
+    const toCell = (t: Matrix): Matrix => [t[0], t[1], t[2], t[3], round(t[4] - origin[0]), round(t[5] - origin[1])];
+    const kids = Object.values(this.nodes)
+      .filter((n) => n.parent === cellId)
+      .sort((a, b) => a.transform[5] - b.transform[5]);
+    if (kids.length === 0) return;
+    for (const kid of kids) this.nodes[kid.id] = { ...kid, transform: toCell(kid.transform) } as Draft;
+    const placed = kids.map((k) => this.nodes[k.id]!);
+    const left = Math.max(0, Math.min(...placed.map((n) => n.transform[4])));
+    const right = Math.max(...placed.map((n) => n.transform[4] + n.size[0]));
+    const inset = round(Math.max(0, Math.min(left, cellWidth - right)));
+    const top = Math.max(0, Math.min(...placed.map((n) => n.transform[5])));
+    const bottom = Math.max(...placed.map((n) => n.transform[5] + n.size[1]));
+    const gaps = placed.slice(1).map((n, i) => n.transform[5] - (placed[i]!.transform[5] + placed[i]!.size[1]));
+    const gap = gaps.length > 0 ? round(Math.max(0, gaps.reduce((sum, g) => sum + g, 0) / gaps.length)) : 0;
+    const inner = round(Math.max(1, cellWidth - inset * 2));
+    let y = round(top);
+    for (const node of placed) {
+      let next: Draft = {
+        ...node,
+        transform: [node.transform[0], node.transform[1], node.transform[2], node.transform[3], inset, y],
+      } as Draft;
+      // 横排的字：宽度填满格子（左右各留 inset），改字时在格子里折行；保真外观按原来的字形照样画（指纹跟着更新）
+      if (next.type === 'text' && !next.vertical && !next.onPath && Math.abs(next.transform[1]) < 1e-6) {
+        let text: TextNode = {
+          ...next,
+          sizing: 'fixed',
+          size: [inner, next.size[1]],
+          layoutSizing: { h: 'fill', v: 'fixed' },
+        };
+        if (text.appearance) text = { ...text, appearance: { ...text.appearance, basis: textAppearanceBasis(text) } };
+        // 字挪了位置（不是从左内边距开始的一行字、几段字之间的距离取了平均）：保真外观的字形挪回原来的位置
+        const dx = node.transform[4] - inset;
+        const dy = node.transform[5] - y;
+        if (text.appearance && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)) text = shiftAppearance(text, dx, dy);
+        next = text;
+      }
+      this.nodes[node.id] = next;
+      y = round(y + next.size[1] + gap);
+    }
+    const frame = this.nodes[cellId] as Extract<Draft, { type: 'frame' }>;
+    const padBottom = round(Math.max(0, rowHeight - bottom));
+    this.nodes[cellId] = {
+      ...frame,
+      layout: { ...frame.layout!, gap, padding: [round(top), inset, padBottom, inset] },
+    } as Draft;
   }
 
   /**
