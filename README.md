@@ -35,7 +35,7 @@ npm run dev
 
 ### 桌面版
 
-桌面版（`apps/desktop`，Electron）用的是同一份界面，装好以后不用联网。安装包在仓库的 [Releases](https://github.com/Wonvy/ShibaDesign/releases) 页面下载：macOS 的 dmg（Apple 芯片、Intel）、Windows 的安装程序（x64、arm64）和免安装的 zip、Linux 的 AppImage 和 deb（x64、arm64）。安装包没有代码签名，第一次打开时系统会拦一下：macOS 到"系统设置 → 隐私与安全性"最下面点"仍要打开"，Windows 在 SmartScreen 的提示里点"更多信息 → 仍要运行"。人实际用过的只有 macOS（Apple 芯片）；Windows、Linux 的安装包在 GitHub Actions 的运行器上自动开起来检查过，没有在真的机器上装过。
+桌面版（`apps/desktop`，Electron）用的是同一份界面，装好以后不用联网。安装包在仓库的 [Releases](https://github.com/Wonvy/ShibaDesign/releases) 页面下载（第一个带安装包的版本是 0.2.0）：macOS 的 dmg（Apple 芯片、Intel）、Windows 的安装程序（x64、arm64）和免安装的 zip、Linux 的 AppImage 和 deb（x64、arm64）。安装包没有代码签名，第一次打开时系统会拦一下：macOS 到"系统设置 → 隐私与安全性"最下面点"仍要打开"，Windows 在 SmartScreen 的提示里点"更多信息 → 仍要运行"。人实际用过的只有 macOS（Apple 芯片）；Windows、Linux 的安装包在 GitHub Actions 的运行器上自动开起来检查过，没有在真的机器上装过。
 
 | 命令                                       | 作用                                                                    |
 | ------------------------------------------ | ----------------------------------------------------------------------- |
