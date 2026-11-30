@@ -44,7 +44,6 @@ import {
   OutlineFont,
   PdfWriter,
   formatNumber,
-  parseSfnt,
   pdfDate,
   pdfName,
   pdfText,
@@ -56,6 +55,7 @@ import {
   type PdfDict,
   type PdfRef,
 } from '@shiba/io';
+import { exportFont } from './text/embed';
 import { bakeImage, bakePlan } from './bake';
 import type { GeometryCache } from './geometry';
 import { placeImage, type ImageCache } from './images';
@@ -66,6 +66,7 @@ import type { TextAppearances } from './text/appearance';
 import type { FontManager, LoadedFace } from './text/fonts';
 import type { TextLayouts } from './text/layout';
 import { TextShaper, decorationData, type DecorationLine, type ShapedEmoji, type ShapedText } from './text/shaped';
+import { outlineTexts, type TextOutlinePart } from './text/outline';
 
 export { toPathData } from './path-data';
 
@@ -226,6 +227,8 @@ class PdfExporter {
   /** 字形库 → 用它的字形做的 Type3 字体（一个字体只能放 256 个字形，所以可能有好几个） */
   private readonly outlineFonts = new Map<string, { name: string; ref: PdfRef; font: OutlineFont }[]>();
   private readonly shaped = new Map<NodeId, ShapedText>();
+  /** 用了不许嵌入的字体的文字：画成轮廓（按颜色分开的路径，节点本地坐标），见 prepareText */
+  private readonly outlined = new Map<NodeId, TextOutlinePart[]>();
   private readonly shaper: TextShaper;
   private counter = 0;
   /** 当前页面用到了透明度或混合模式 */
@@ -521,6 +524,8 @@ class PdfExporter {
 
   dispose(): void {
     this.shaper.dispose();
+    for (const parts of this.outlined.values()) for (const part of parts) part.path.delete();
+    this.outlined.clear();
   }
 
   // ───────────── 页面与节点 ─────────────
@@ -1336,10 +1341,16 @@ class PdfExporter {
     for (const board of boards) visit(board);
 
     const failed = new Set<string>();
+    const restricted = new Set<string>();
     await Promise.all(
       [...needed.values()].map(async (face) => {
         try {
-          const font = parseSfnt(new Uint8Array(await face.embeddable()));
+          const font = await exportFont(face);
+          // 字体的许可不让嵌进文件：这些字画成轮廓
+          if (font.embeddingRestricted) {
+            restricted.add(face.key);
+            return;
+          }
           const name = `F${++this.counter}`;
           const ref = this.writer.alloc();
           this.embedded.set(face.key, { name, ref, font: new EmbeddedFont(font, face.key) });
@@ -1350,6 +1361,7 @@ class PdfExporter {
         }
       }),
     );
+    const toOutline: TextNode[] = [];
     for (const [id, shaped] of this.shaped) {
       if (shaped === 'raster') continue;
       // 有字体文件取不到的文字只能画成图片
@@ -1357,12 +1369,34 @@ class PdfExporter {
         this.shaped.set(id, 'raster');
         continue;
       }
+      // 用了不许嵌入的字体：整段字画成轮廓（渐变文字、带彩色表情的画成图片）
+      if (shaped.runs.some((run) => restricted.has(run.face.key))) {
+        const node = this.c.store.get(id);
+        if (node?.type === 'text' && !node.fillGradient && shaped.emoji.length === 0) toOutline.push(node);
+        else this.shaped.set(id, 'raster');
+        continue;
+      }
       // 字形编号按嵌入的字体文件对一遍，见 TextShaper.remapToEmbedded
       for (const run of shaped.runs) this.shaper.remapToEmbedded(run, this.embedded.get(run.face.key)!.font.font.bytes);
+    }
+    if (toOutline.length > 0) {
+      const parts = await outlineTexts(this.c, toOutline);
+      for (const node of toOutline) {
+        const outline = parts.get(node.id);
+        if (outline) this.outlined.set(node.id, outline);
+        else this.shaped.set(node.id, 'raster');
+      }
     }
   }
 
   private drawText(content: ContentStream, node: TextNode, paint: Paint): void {
+    const outlined = this.outlined.get(node.id);
+    if (outlined) {
+      for (const part of outlined) {
+        this.fillPath(content, { data: toPathData(this.c.ck, part.path), evenOdd: false }, part.color, paint);
+      }
+      return;
+    }
     if (this.shaper.frozen(node)) {
       if (node.fill) this.drawFrozenText(content, node, node.fill.color, paint);
       return;

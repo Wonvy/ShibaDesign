@@ -37,7 +37,9 @@ describe('文档里带的字体', () => {
   it('存在根节点上，校验通过；资源算文档用到的（保存时带上）', () => {
     const store = DocStore.create();
     store.transact('add fonts', (tx) =>
-      tx.update(store.root.id, { fonts: [FONT, { ...FONT, assetId: 'b'.repeat(40), weight: 700, aliases: ['别名'] }] }),
+      tx.update(store.root.id, {
+        fonts: [FONT, { ...FONT, assetId: 'b'.repeat(40), weight: 700, aliases: ['别名'], weightRange: [100, 900] }],
+      }),
     );
     expect(() => validateDocument(store.toJSON())).not.toThrow();
     expect(assetIdsOf(store.root)).toEqual(['a'.repeat(40), 'b'.repeat(40)]);
@@ -50,6 +52,8 @@ describe('文档里带的字体', () => {
     ['斜体不是布尔', [{ ...FONT, italic: 'yes' }]],
     ['资源 id 太长', [{ ...FONT, assetId: 'x'.repeat(100) }]],
     ['别名不是字符串', [{ ...FONT, aliases: [1] }]],
+    ['粗细轴的范围反了', [{ ...FONT, weightRange: [700, 400] }]],
+    ['粗细轴的范围越界', [{ ...FONT, weightRange: [0, 2000] }]],
   ])('打开的文件里写坏了（%s）时报错', (_label, fonts) => {
     const store = DocStore.create();
     const data = store.toJSON();

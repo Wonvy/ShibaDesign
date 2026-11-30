@@ -141,6 +141,8 @@ export class FontSources {
             chunk: 'all',
             weight: face.weight,
             italic: face.italic,
+            // 可变字体的命名样子（系统把它们分开列，给的是同一个文件）：加载后按它对上轴值
+            instance: { postscriptName: face.postscriptName, style: face.style },
             load: () => this.loadLocal(family, face.postscriptName),
           })),
         },
@@ -150,7 +152,7 @@ export class FontSources {
       if (this.bundled.has(name)) continue;
       const { assets } = this.editor;
       wanted.set(name, {
-        signature: `document:${entries.map((e) => `${e.assetId}@${e.weight}${e.italic ? 'i' : ''}`).join(',')}`,
+        signature: `document:${entries.map((e) => `${e.assetId}@${e.weight}${e.italic ? 'i' : ''}${e.weightRange ? `~${e.weightRange.join('-')}` : ''}`).join(',')}`,
         source: {
           name,
           origin: 'document',
@@ -159,6 +161,8 @@ export class FontSources {
             chunk: 'all',
             weight: entry.weight,
             italic: entry.italic,
+            // 可变字体：登记时按粗细轴展开成 100 一档的几个字重
+            ...(entry.weightRange ? { weightRange: entry.weightRange } : {}),
             load: async () => {
               const bytes = assets.get(entry.assetId);
               if (!bytes) throw new Error(`missing font asset ${entry.assetId}`);
@@ -270,12 +274,16 @@ export async function addFontFiles(editor: Editor, files: readonly File[]): Prom
         const aliases = face.aliases
           .filter((a) => a.trim() && a.length <= MAX_FONT_NAME && a !== family)
           .slice(0, MAX_FONT_ALIASES);
+        const range = face.weightRange
+          ? ([Math.max(1, Math.round(face.weightRange[0])), Math.min(1000, Math.round(face.weightRange[1]))] as const)
+          : null;
         added.push({
           family,
           assetId: meta.id,
           weight: Math.min(1000, Math.max(1, Math.round(face.weight))),
           italic: face.italic,
           ...(aliases.length > 0 ? { aliases } : {}),
+          ...(range && range[0] < range[1] ? { weightRange: range } : {}),
         });
         if (!result.families.includes(family)) result.families.push(family);
       }

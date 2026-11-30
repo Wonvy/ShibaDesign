@@ -1,4 +1,5 @@
 import type { CanvasKit, TypefaceFontProvider } from 'canvaskit-wasm';
+import { instanceCoordinates, readCmap, variationInfo, weightRange, withWeightClass } from '@shiba/io';
 import type { ColorEmojiSource } from './emoji';
 
 /**
@@ -17,6 +18,16 @@ export interface FontFaceSource {
   weight: number;
   /** 斜体。省略表示正体 */
   italic?: boolean;
+  /**
+   * 可变字体：粗细轴（wght）的范围。登记时按 100 一档展开成几个字重（用到哪档才加载哪档，都是这一个文件），
+   * 排版时按要的字重设粗细轴。省略表示不知道（本机字体系统已经把命名的样子分开列了；加载后看文件里有没有粗细轴）
+   */
+  weightRange?: readonly [number, number];
+  /**
+   * 系统把可变字体的每个命名样子（"Bold"、"Condensed Light"）当一个字体列出来、给的是同一个文件：
+   * 这个字体是哪个样子。加载后按它对上文件里的命名实例，用它的全部轴值画（宽窄轴这些也对）
+   */
+  instance?: { postscriptName?: string; style?: string };
   /** 这个文件覆盖的码点区间（闭区间）。省略表示不清楚覆盖范围，任何文字都会加载它 */
   ranges?: readonly (readonly [number, number])[];
   load(): Promise<ArrayBuffer>;
@@ -38,6 +49,11 @@ export interface LoadedFace {
   bytes: ArrayBuffer;
   /** 可以嵌进 PDF 的字节，见 FontFaceSource.loadEmbeddable */
   embeddable(): Promise<ArrayBuffer>;
+  /**
+   * 可变字体在排版时设的轴（{ wght: 650 }）：嵌进 PDF、SVG、转轮廓之前要按它实例化（io 的 instanceVariableFont）。
+   * 普通字体没有
+   */
+  variation?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -77,6 +93,24 @@ interface Face {
   promise: Promise<void> | null;
   bytes: ArrayBuffer | null;
   embeddable: Promise<ArrayBuffer> | null;
+  /** 加载后看到的变化（可变字体）；普通字体是 null，见 FaceVariation */
+  variation: FaceVariation | null;
+}
+
+/**
+ * 可变字体的一个字体怎么设轴：
+ * - instance：系统列出的命名样子，用它的全部轴值（固定的）
+ * - weight：标准刻度的粗细轴，按排版要的字重设（超出范围的取边上）
+ */
+type FaceVariation =
+  | { kind: 'instance'; coordinates: Readonly<Record<string, number>> }
+  | { kind: 'weight'; range: readonly [number, number] };
+
+/** 按要的字重算出这个字体排版时设的轴；不是可变字体时 null */
+function axesFor(variation: FaceVariation | null, weight: number): Record<string, number> | null {
+  if (!variation) return null;
+  if (variation.kind === 'instance') return { ...variation.coordinates };
+  return { wght: Math.max(variation.range[0], Math.min(variation.range[1], weight)) };
 }
 
 interface Chunk {
@@ -85,6 +119,10 @@ interface Chunk {
   ranges: readonly (readonly [number, number])[] | null;
   /** 键见 faceKey */
   faces: Map<string, Face>;
+  /**
+   * 没声明区间的分片（本机字体、文档里带的字体）加载后从字符映射表读出的覆盖范围；还没加载、读不出时 null
+   */
+  covered: ReadonlySet<number> | null;
 }
 
 function faceKey(weight: number, italic: boolean): string {
@@ -126,6 +164,8 @@ export class FontManager {
   private _epoch = 0;
 
   private fallbacks: string[] = [];
+  /** 最后兜底的家族（中文的替代字体），见 setLastResort */
+  private lastResort: string[] = [];
   /** 同一个名字登记过几次：去掉再登记时交给排版引擎的内部名字要换一个，引擎里登记过的字体去不掉 */
   private generations = new Map<string, number>();
   /** 小写的家族名和别名 → 家族名；增删家族后重建 */
@@ -165,10 +205,11 @@ export class FontManager {
     // 第一次登记的内部名字是 "Inter#latin"；再登记的加上次数，免得和引擎里登记过的旧文件混在一起
     const prefix = generation === 0 ? source.name : `${source.name}~${generation}`;
     const chunks = new Map<string, Chunk>();
-    for (const face of source.faces) {
+    const faces = expandVariable(source.faces);
+    for (const face of faces) {
       let chunk = chunks.get(face.chunk);
       if (!chunk) {
-        chunk = { skFamily: `${prefix}#${face.chunk}`, ranges: face.ranges ?? null, faces: new Map() };
+        chunk = { skFamily: `${prefix}#${face.chunk}`, ranges: face.ranges ?? null, faces: new Map(), covered: null };
         chunks.set(face.chunk, chunk);
       }
       chunk.faces.set(faceKey(face.weight, !!face.italic), {
@@ -177,6 +218,7 @@ export class FontManager {
         promise: null,
         bytes: null,
         embeddable: null,
+        variation: null,
       });
     }
 
@@ -200,8 +242,8 @@ export class FontManager {
       ends: spans.map((s) => s.end),
       owners: spans.map((s) => s.owner),
       catchAll,
-      weights: [...new Set(source.faces.map((f) => f.weight))].sort((a, b) => a - b),
-      italic: source.faces.some((f) => f.italic),
+      weights: [...new Set(faces.map((f) => f.weight))].sort((a, b) => a - b),
+      italic: faces.some((f) => f.italic),
     });
     this.nameIndex = null;
   }
@@ -408,8 +450,16 @@ export class FontManager {
       if (!this.used.has(name)) this.used.set(name, { slot, actual });
       if (actual && !out.includes(actual)) out.push(actual);
     });
-    for (const name of this.fallbacks) if (!out.includes(name)) out.push(name);
+    for (const name of [...this.lastResort, ...this.fallbacks]) if (!out.includes(name)) out.push(name);
     return out;
+  }
+
+  /**
+   * 最后兜底的家族：接在文本自己的两个字体后面、符号和表情的后备字体前面。中文那一格选了没有中文字的字体
+   * （本机的西文字体）时中文字由它来画，不画成方框。和后备字体不同，它照常出现在字体菜单里
+   */
+  setLastResort(names: readonly string[]): void {
+    this.lastResort = [...names];
   }
 
   /** 某个家族有哪些字重可选（正体、斜体合起来） */
@@ -441,15 +491,21 @@ export class FontManager {
 
   /** 等一段文字需要的字体全部加载完。导出和测试用 */
   async ensure(families: readonly string[], text: string, weight: number, italic = false): Promise<void> {
-    const { chunks } = this.plan(families, text);
-    const waits: Promise<void>[] = [];
-    for (const chunk of chunks) {
-      const face = pickFace(chunk, weight, italic);
-      if (!face) continue;
-      if (face.status === 'idle') this.load(chunk, face);
-      if (face.promise) waits.push(face.promise);
+    // 本机、文档里带的字体加载完才知道覆盖哪些字，这之后可能还要给它没有的字加载后面的字体：再算一遍
+    for (let round = 0; round < 4; round++) {
+      const { chunks } = this.plan(families, text);
+      const waits: Promise<void>[] = [];
+      let fresh = false;
+      for (const chunk of chunks) {
+        const face = pickFace(chunk, weight, italic);
+        if (!face) continue;
+        if (face.status === 'idle') this.load(chunk, face);
+        if (face.status === 'loading') fresh = true;
+        if (face.promise) waits.push(face.promise);
+      }
+      await Promise.all(waits);
+      if (!fresh) return;
     }
-    await Promise.all(waits);
   }
 
   /**
@@ -464,12 +520,20 @@ export class FontManager {
     const face = pickFace({ ...chunk, faces: loaded }, weight, italic);
     if (!face?.bytes) return null;
     const bytes = face.bytes;
+    // 可变字体：排版时设的轴（命名样子的轴值，或者按字重设粗细轴），导出时按它实例化
+    const axes = axesFor(face.variation, weight);
+    const suffix = axes
+      ? `v${Object.entries(axes)
+          .map(([tag, value]) => `${tag}=${Math.round(value * 100) / 100}`)
+          .join(',')}`
+      : '';
     return {
-      key: `${skFamily}@${faceKey(face.source.weight, !!face.source.italic)}`,
+      key: `${skFamily}@${faceKey(face.source.weight, !!face.source.italic)}${suffix}`,
       family: familyName,
-      weight: face.source.weight,
+      weight: face.variation?.kind === 'weight' ? axes!.wght! : face.source.weight,
       italic: !!face.source.italic,
       bytes,
+      ...(axes ? { variation: axes } : {}),
       embeddable: () => {
         face.embeddable ??= face.source.loadEmbeddable?.() ?? Promise.resolve(bytes);
         // 失败了下次重试，不要把失败缓存起来
@@ -492,6 +556,27 @@ export class FontManager {
       }
     }
     return out;
+  }
+
+  /**
+   * 排版一段字时要设的轴（CanvasKit 的 fontVariations）：这几个内部家族名（resolve 返回的 names）里第一个
+   * 已经加载的可变字体，按要的字重挑出的那个字体的轴值。没有可变字体时 null（普通字体不受轴影响，但不设可以
+   * 省得引擎每段字都复制一份字体）。一段字只能设一组轴，两格都是可变字体时以前面的为准
+   */
+  variationsFor(
+    skFamilies: readonly string[],
+    weight: number,
+    italic = false,
+  ): { axis: string; value: number }[] | null {
+    for (const skFamily of skFamilies) {
+      const familyName = this.chunkFamilies.get(skFamily);
+      const chunk = familyName ? this.families.get(familyName)?.bySkFamily.get(skFamily) : undefined;
+      if (!chunk) continue;
+      const loaded = new Map([...chunk.faces].filter(([, face]) => face.status === 'loaded'));
+      const axes = axesFor(pickFace({ ...chunk, faces: loaded }, weight, italic)?.variation ?? null, weight);
+      if (axes) return Object.entries(axes).map(([axis, value]) => ({ axis, value }));
+    }
+    return null;
   }
 
   /** 字体文件加载完成时通知。同一时刻完成的多个文件只通知一次 */
@@ -520,9 +605,19 @@ export class FontManager {
     for (const name of this.expand(families)) {
       const family = this.family(name);
       if (!family) continue;
-      // 没声明区间的字体文件不知道到底覆盖哪些字符：总是带上它，但不把任何字符算作"已解决"，
-      // 这样后面的家族仍会为这些字符准备回退
-      family.catchAll.forEach(add);
+      for (const chunk of family.catchAll) {
+        add(chunk);
+        if (chunk.covered) {
+          // 加载后知道了覆盖哪些字：只认这些，别的交给后面的家族
+          for (const cp of [...remaining]) if (chunk.covered.has(cp)) remaining.delete(cp);
+        } else if (this.coverable(family) && [...chunk.faces.values()].some((f) => f.status !== 'failed')) {
+          // 本机、文档里带的字体还没加载：先当它全包了，等加载完知道了覆盖范围再给它没有的字找后面的家族，
+          // 免得每次都把后面字体的分片（中文字体几十个）也下载一遍
+          remaining.clear();
+        }
+        // 别的没声明区间的（PDF 里内嵌的字体）：不知道到底覆盖哪些字，总是带上它，但不把任何字算作"已解决"，
+        // 这样后面的家族仍会为这些字准备回退
+      }
       for (const cp of [...remaining]) {
         const owner = lookup(family, cp);
         if (!owner) continue;
@@ -533,13 +628,36 @@ export class FontManager {
     return { chunks };
   }
 
+  /** 加载后能读覆盖范围的家族：本机的、文档里带的（PDF 内嵌的字体按名字现找，字符映射表常常不全，不读） */
+  private coverable(family: Family): boolean {
+    return family.origin !== 'bundled' && !this.resolved.has(family.name);
+  }
+
   private load(chunk: Chunk, face: Face): void {
     face.status = 'loading';
     face.promise = face.source
       .load()
-      .then((bytes) => {
+      .then((loaded) => {
+        let bytes = loaded;
+        // 可变字体：文件里写的字重改成这一档的字重。排版引擎按它认样子，不改的话拿默认是常规的文件排粗体，
+        // 会在粗细轴变粗之上再模拟加粗一次
+        const variation = faceVariation(bytes, face.source);
+        if (variation) {
+          const patched = withWeightClass(new Uint8Array(bytes), face.source.weight);
+          bytes = patched.slice().buffer as ArrayBuffer;
+          face.variation = variation;
+        }
         this.provider.registerFont(bytes, chunk.skFamily);
         face.bytes = bytes;
+        const familyName = this.chunkFamilies.get(chunk.skFamily);
+        const family = familyName ? this.families.get(familyName) : undefined;
+        if (!chunk.ranges && !chunk.covered && family && this.coverable(family)) {
+          try {
+            chunk.covered = new Set(readCmap(new Uint8Array(bytes)).keys());
+          } catch {
+            // 读不出：照旧不知道覆盖范围
+          }
+        }
         face.status = 'loaded';
         this._epoch += 1;
         this.notify();
@@ -560,6 +678,41 @@ export class FontManager {
       this.notifyQueued = false;
       for (const listener of [...this.listeners]) listener();
     });
+  }
+}
+
+/** 可变字体按粗细轴的范围展开成 100 一档的几个字重（加上范围的两头），都读同一个文件 */
+function expandVariable(faces: readonly FontFaceSource[]): FontFaceSource[] {
+  const out: FontFaceSource[] = [];
+  for (const face of faces) {
+    if (!face.weightRange) {
+      out.push(face);
+      continue;
+    }
+    const [min, max] = face.weightRange;
+    const steps = new Set<number>([Math.round(min), Math.round(max)]);
+    for (let w = Math.ceil(min / 100) * 100; w <= max; w += 100) steps.add(w);
+    for (const weight of [...steps].sort((a, b) => a - b)) out.push({ ...face, weight });
+  }
+  return out;
+}
+
+/**
+ * 加载的字体文件是可变字体时怎么设轴：对得上命名样子的用它的轴值；标准刻度的粗细轴按字重设；
+ * 都不是（刻度不标准、又不知道是哪个样子）时 null，用默认的样子。读不了（WOFF2 这些）时也是 null
+ */
+function faceVariation(bytes: ArrayBuffer, source: FontFaceSource): FaceVariation | null {
+  try {
+    const data = new Uint8Array(bytes);
+    if (!variationInfo(data)) return null;
+    if (source.instance) {
+      const coordinates = instanceCoordinates(data, source.instance);
+      if (coordinates) return { kind: 'instance', coordinates };
+    }
+    const range = weightRange(data);
+    return range ? { kind: 'weight', range } : null;
+  } catch {
+    return null;
   }
 }
 

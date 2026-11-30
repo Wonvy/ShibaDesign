@@ -1353,3 +1353,26 @@ describe('导出 SVG：彩色表情', () => {
     expect(transparent).toHaveLength(2);
   });
 });
+
+/** Inter 的拉丁字母分片，OS/2 的 fsType 改成"受限"（许可不让嵌进文件） */
+function lockedInter(): ArrayBuffer {
+  const sfnt = toSfnt(
+    new Uint8Array(readFileSync(require.resolve('@fontsource/inter/files/inter-latin-400-normal.woff'))),
+  ).slice();
+  const os2 = parseSfnt(sfnt).tables.get('OS/2')!;
+  new DataView(sfnt.buffer).setUint16(os2.offset + 8, 0x0002);
+  return sfnt.buffer as ArrayBuffer;
+}
+
+describe('不许嵌入的字体', () => {
+  it('不写进 @font-face，字画成轮廓；别的字照常是文字', async () => {
+    const env = setup();
+    env.fonts.addFamily({ name: 'Locked', faces: [{ chunk: 'all', weight: 400, load: async () => lockedInter() }] });
+    text(env, 'Locked', { style: { ...text(env, 'x').style, fontFamily: { latin: 'Locked', cjk: 'Noto Sans SC' } } });
+    const svg = await exportBoard(env);
+    expect(svg).not.toContain('font-family:"Locked"');
+    expect(svg).toContain('font-family:"Inter"');
+    expect(svg).not.toMatch(/>Locked</);
+    expect(elements(svg, 'path').length).toBeGreaterThan(0);
+  });
+});

@@ -5,6 +5,7 @@ import { DocStore, createNode, rgba, solid, type PageNode, type TextNode } from 
 import { createEditor } from '@shiba/editor';
 import { buildSfnt, parseSfnt, toSfnt } from '@shiba/io';
 import { loadCanvasKit, parseUnicodeRange, type CanvasKit, type FontFaceSource } from '@shiba/renderer';
+import { variableInter } from '../../../packages/io/test/variable-fixture';
 import { fontLookup } from '../src/font-names';
 import { addFontFiles, attachFontSources, removeDocumentFamily } from '../src/font-sources';
 import { substituteFont } from '../src/fonts';
@@ -269,6 +270,16 @@ describe('把字体文件加进文档', () => {
     } finally {
       delete host.window;
     }
+  });
+
+  it('可变字体的文件：记下粗细轴的范围（登记时按 100 一档展开，见 renderer 的测试）；和随应用带的同名时用随应用带的', async () => {
+    const { editor, store } = setup();
+    const result = await addFontFiles(editor, [new File([variableInter().slice()], 'InterVariable.ttf')]);
+    expect(result).toEqual({ families: ['Inter'], failed: [] });
+    const font = (store.root as PageNode).fonts!.find((f) => f.weightRange);
+    expect(font).toMatchObject({ family: 'Inter', weight: 400, weightRange: [400, 700] });
+    // 测试里 Inter 是随应用带的（setup 里登记的），同名时它优先
+    expect(editor.fonts.familyInfos().find((f) => f.name === 'Inter')?.origin).toBe('bundled');
   });
 
   it('读不了的文件说清楚为什么：WOFF2、不是字体、太多', async () => {

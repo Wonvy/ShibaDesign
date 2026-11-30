@@ -43,7 +43,6 @@ import {
   dataUrl,
   escapeText,
   jpegInfo,
-  parseSfnt,
   serializeSvg,
   svgColor,
   svgEl,
@@ -55,6 +54,7 @@ import {
   type SfntFont,
   type SvgElement,
 } from '@shiba/io';
+import { exportFont } from './text/embed';
 import { bakeImage, bakePlan } from './bake';
 import { placeImage } from './images';
 import { clipsChildren, isPlainShape, type NodeTypeDef, type ShapeParts } from './node-types';
@@ -304,8 +304,12 @@ class SvgExporter {
         .filter((face) => !this.faces.has(face.key))
         .map(async (face) => {
           try {
-            const font = parseSfnt(new Uint8Array(await face.embeddable()));
-            const outlines = this.mode === 'outline' || rotated.has(face.key) ? new GlyphOutlines(font) : null;
+            const font = await exportFont(face);
+            // 字体的许可不让嵌进文件：这些字画成轮廓
+            const outlines =
+              this.mode === 'outline' || rotated.has(face.key) || font.embeddingRestricted
+                ? new GlyphOutlines(font)
+                : null;
             this.faces.set(face.key, { face, font, outlines });
           } catch (error) {
             console.warn(`[shiba] 字体无法写进 SVG：${face.key}`, error);
@@ -349,9 +353,15 @@ class SvgExporter {
   }
 
   /** 记下一段字要用的字，做字体子集时留下它们的字形 */
+  /** 这段字画成轮廓：导出时选了转成轮廓，或者字体的许可不让嵌进文件 */
+  private asOutline(run: ShapedRun): boolean {
+    return this.mode === 'outline' || this.faces.get(run.face.key)?.font.embeddingRestricted === true;
+  }
+
   private registerChars(run: ShapedRun): void {
     const prepared = this.faces.get(run.face.key);
-    if (!prepared || !run.color) return;
+    // 画成轮廓的字不嵌字体
+    if (!prepared || !run.color || this.asOutline(run)) return;
     const chars = new Set<number>();
     for (const text of run.text) for (const char of visibleChars(text)) chars.add(char.codePointAt(0)!);
     const glyphs = new Set<number>(run.glyphs);
@@ -1154,7 +1164,7 @@ class SvgExporter {
     runs.forEach((run, index) => {
       emojiBefore(run.start);
       if (!run.color) return;
-      if (this.mode === 'outline') {
+      if (this.asOutline(run)) {
         const path = this.outlineRun(run, run.color);
         if (path) out.push(path);
         return;

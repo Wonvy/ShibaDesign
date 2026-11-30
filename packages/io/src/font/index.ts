@@ -21,3 +21,13 @@ export {
   type FontFaceInfo,
   type FontStyle,
 } from './info';
+export {
+  instanceCoordinates,
+  instanceVariableFont,
+  variationInfo,
+  weightRange,
+  withWeightClass,
+  type NamedInstance,
+  type VariationAxis,
+  type VariationInfo,
+} from './variation';

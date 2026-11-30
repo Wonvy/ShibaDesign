@@ -2,9 +2,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DocStore, createNode, rgba, solid, type TextNode } from '@shiba/core';
+import { parseSfnt, readCmap } from '@shiba/io';
+import { compatible, glyphPoints, interStatic, variableInter } from '../../io/test/variable-fixture';
+import { exportFont } from '../src/text/embed';
 import {
   FontManager,
   TextLayouts,
+  drawTextLayout,
   ensureTextFonts,
   loadCanvasKit,
   parseUnicodeRange,
@@ -180,5 +184,195 @@ describe('缺的字体', () => {
       await width(layouts, fonts, addText(store, 'Hello', 'Arimo')),
       3,
     );
+  });
+});
+
+describe('可变字体', () => {
+  /** 测试用的可变字体（Inter 常规和粗体拼的，粗细轴 400～700，见 io 的 variable-fixture）和静态的 Inter 粗体 */
+  function variableSetup() {
+    const env = setup();
+    const bytes = variableInter();
+    let loads = 0;
+    env.fonts.addFamily({
+      name: 'Inter Variable',
+      origin: 'document',
+      faces: [
+        {
+          chunk: 'all',
+          weight: 400,
+          weightRange: [400, 700],
+          load: async () => {
+            loads += 1;
+            return bytes.slice().buffer as ArrayBuffer;
+          },
+        },
+      ],
+    });
+    return { ...env, loads: () => loads };
+  }
+
+  function ink(layout: ReturnType<TextLayouts['get']>): number {
+    const surface = ck.MakeSurface(600, 120)!;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.WHITE);
+    canvas.translate(0, 10);
+    drawTextLayout(canvas, layout);
+    const image = surface.makeImageSnapshot();
+    const pixels = image.readPixels(0, 0, {
+      width: 600,
+      height: 120,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    }) as Uint8Array;
+    image.delete();
+    surface.delete();
+    let sum = 0;
+    for (let i = 0; i < pixels.length; i += 4) sum += 255 - pixels[i]!;
+    return sum / 255;
+  }
+
+  it('按粗细轴的范围展开成 100 一档的几个字重，用到哪档只加载那一档（都是同一个文件）', async () => {
+    const { store, fonts, layouts, loads } = variableSetup();
+    expect(fonts.familyInfos().find((f) => f.name === 'Inter Variable')?.weights).toEqual([400, 500, 600, 700]);
+    const node = addText(store, 'Hello', 'Inter Variable');
+    await width(layouts, fonts, node);
+    expect(loads()).toBe(1);
+    expect(fonts.variationsFor(fonts.resolve(['Inter Variable', 'Noto Sans SC'], 'Hello', 400).names, 650)).toEqual([
+      { axis: 'wght', value: 650 },
+    ]);
+  });
+
+  it('粗体按粗细轴排：和静态的粗体文件一样宽、一样黑（引擎没有再模拟加粗一次）；550 在两者之间', async () => {
+    const { store, fonts, layouts } = variableSetup();
+    const styled = (family: string, weight: number): TextNode => {
+      const node = addText(store, 'Hamburgefonstiv', family);
+      store.transact('w', (tx) => tx.update(node.id, { style: { ...node.style, fontWeight: weight } }));
+      return store.get(node.id) as TextNode;
+    };
+    const variable700 = styled('Inter Variable', 700);
+    const static700 = styled('Inter', 700);
+    const variable400 = styled('Inter Variable', 400);
+    const variable550 = styled('Inter Variable', 550);
+    const w700 = await width(layouts, fonts, variable700);
+    // 引擎给可变字体的字宽取整的地方和静态字体不完全一样：十几个字差不到 1.5 像素
+    expect(Math.abs(w700 - (await width(layouts, fonts, static700)))).toBeLessThan(1.5);
+    const w400 = await width(layouts, fonts, variable400);
+    expect(Math.abs(w400 - (await width(layouts, fonts, styled('Inter', 400))))).toBeLessThan(1.5);
+    const w550 = await width(layouts, fonts, variable550);
+    expect(w550).toBeGreaterThan(w400 + 1);
+    expect(w550).toBeLessThan(w700 - 1);
+    const a = ink(layouts.get(variable700));
+    const b = ink(layouts.get(static700));
+    expect(Math.abs(a - b) / b).toBeLessThan(0.02);
+  });
+
+  it('导出用的字体：按排版时的粗细实例化，字宽和粗体文件一样；超出范围的取边上', async () => {
+    const { store, fonts, layouts } = variableSetup();
+    const node = addText(store, 'H', 'Inter Variable');
+    store.transact('w', (tx) => tx.update(node.id, { style: { ...node.style, fontWeight: 650 } }));
+    await width(layouts, fonts, store.get(node.id) as TextNode);
+    const name = fonts.resolve(['Inter Variable', 'Noto Sans SC'], 'H', 650).names[0]!;
+    const face = fonts.loadedFace(name, 650)!;
+    expect(face.variation).toEqual({ wght: 650 });
+    expect(face.weight).toBe(650);
+    expect(fonts.loadedFace(name, 900)!.variation).toEqual({ wght: 700 });
+    const bold = parseSfnt(interStatic(700));
+    const regular = parseSfnt(interStatic(400));
+    const exported = await exportFont(fonts.loadedFace(name, 700)!);
+    const h = readCmap(exported.bytes).get(0x48)!;
+    expect(compatible(glyphPoints(regular, h), glyphPoints(bold, h))).toBe(true);
+    expect(exported.advance(h)).toBe(bold.advance(h));
+    expect(glyphPoints(exported, h).xs).toEqual(glyphPoints(bold, h).xs);
+    expect(exported.tables.has('gvar')).toBe(false);
+  });
+});
+
+describe('本机、文档里带的字体的覆盖范围', () => {
+  it('加载完读出覆盖哪些字：加载前不给后面的字体下载分片；没有的字（中文）交给后面的字体，最后有中文的兜底', async () => {
+    const store = DocStore.create();
+    const fonts = new FontManager(ck);
+    const loaded: string[] = [];
+    const track = (pkg: string, prefix: string): FontFaceSource[] =>
+      fontsourceFaces(pkg, prefix).map((face) => ({
+        ...face,
+        load: async () => {
+          loaded.push(`${prefix}#${face.chunk}`);
+          return face.load();
+        },
+      }));
+    fonts.addFamily({ name: 'Noto Sans SC', faces: track('@fontsource/noto-sans-sc', 'noto-sans-sc') });
+    // 只有拉丁字母的字体当文档里带的字体（不声明区间，像本机字体那样）
+    const arimo = readFileSync(require.resolve('@fontsource/arimo/files/arimo-latin-400-normal.woff'));
+    fonts.addFamily({
+      name: 'Latin Only',
+      origin: 'document',
+      faces: [
+        {
+          chunk: 'all',
+          weight: 400,
+          load: async () => {
+            loaded.push('latin-only');
+            return arimo.buffer.slice(arimo.byteOffset, arimo.byteOffset + arimo.byteLength) as ArrayBuffer;
+          },
+        },
+      ],
+    });
+    fonts.setLastResort(['Noto Sans SC']);
+    const layouts = new TextLayouts(ck, store, fonts);
+    fonts.onChange(() => layouts.clear());
+
+    // 西文、中文两格都是这个只有拉丁字母的字体：加载前不下载思源黑体的分片
+    const first = fonts.resolve(['Latin Only', 'Latin Only'], 'Hello 你好', 400);
+    expect(first.pending).toBe(true);
+    await Promise.resolve();
+    expect(loaded).toEqual(['latin-only']);
+    // 加载完：英文归它，中文交给兜底的思源黑体，只下载用到的分片
+    await fonts.ensure(['Latin Only', 'Latin Only'], 'Hello 你好', 400);
+    expect(loaded[0]).toBe('latin-only');
+    expect(loaded.length).toBeGreaterThan(1);
+    expect(loaded.slice(1).every((name) => name.startsWith('noto-sans-sc#'))).toBe(true);
+    const node = addText(store, 'Hello 你好', 'Latin Only');
+    store.transact('cjk', (tx) =>
+      tx.update(node.id, { style: { ...node.style, fontFamily: { latin: 'Latin Only', cjk: 'Latin Only' } } }),
+    );
+    const layout = layouts.get(store.get(node.id) as TextNode);
+    expect(layout.blocks[0]!.paragraph.unresolvedCodepoints()).toEqual([]);
+    // 只有英文时不下载中文字体
+    loaded.length = 0;
+    await fonts.ensure(['Latin Only', 'Latin Only'], 'Hello', 400);
+    expect(loaded).toEqual([]);
+  });
+});
+
+describe('本机的可变字体', () => {
+  it('系统把命名样子分开列（同一个文件）：按 PostScript 名对上命名实例，用它的轴值；对不上时按字重设粗细轴', async () => {
+    const store = DocStore.create();
+    const fonts = new FontManager(ck);
+    const bytes = variableInter();
+    const face = (weight: number, postscriptName: string, style: string): FontFaceSource => ({
+      chunk: 'all',
+      weight,
+      instance: { postscriptName, style },
+      load: async () => bytes.slice().buffer as ArrayBuffer,
+    });
+    fonts.addFamily({
+      name: 'Inter Local',
+      origin: 'local',
+      faces: [
+        face(400, 'Inter-Regular', 'Regular'),
+        face(700, 'Inter-Bold', 'Bold'),
+        face(600, 'Inter-SemiBold', 'SemiBold'),
+      ],
+    });
+    const layouts = new TextLayouts(ck, store, fonts);
+    fonts.onChange(() => layouts.clear());
+    for (const weight of [400, 600, 700]) await fonts.ensure(['Inter Local'], 'H', weight);
+    const name = fonts.resolve(['Inter Local'], 'H', 700).names[0]!;
+    expect(fonts.loadedFace(name, 700)!.variation).toEqual({ wght: 700 });
+    expect(fonts.variationsFor([name], 700)).toEqual([{ axis: 'wght', value: 700 }]);
+    // 文件里没有 SemiBold 这个命名实例：按字重设粗细轴
+    expect(fonts.loadedFace(name, 600)!.variation).toEqual({ wght: 600 });
+    expect(fonts.loadedFace(name, 400)!.variation).toEqual({ wght: 400 });
   });
 });

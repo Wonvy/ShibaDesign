@@ -26,7 +26,7 @@ import {
   type Stroke,
   type TextNode,
 } from '@shiba/core';
-import { encodePng, importPdf, readCmap, srgbProfile, type PdfEnvironment } from '@shiba/io';
+import { encodePng, importPdf, parseSfnt, readCmap, srgbProfile, toSfnt, type PdfEnvironment } from '@shiba/io';
 import {
   FontManager,
   GeometryCache,
@@ -1870,5 +1870,38 @@ describe('导出 PDF：链接、书签、无障碍标签、PDF/A 和 PDF/X', () 
     expect(x).toContain(`/GTS_PDFXVersion ${hex('PDF/X-4')}`);
     expect(x).toContain('<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>');
     expect(x).toContain('/Trapped /False');
+  });
+});
+
+/** Inter 的拉丁字母分片，OS/2 的 fsType 改成"受限"（许可不让嵌进文件） */
+function lockedInter(): ArrayBuffer {
+  const sfnt = toSfnt(
+    new Uint8Array(readFileSync(require.resolve('@fontsource/inter/files/inter-latin-400-normal.woff'))),
+  ).slice();
+  const os2 = parseSfnt(sfnt).tables.get('OS/2')!;
+  new DataView(sfnt.buffer).setUint16(os2.offset + 8, 0x0002);
+  return sfnt.buffer as ArrayBuffer;
+}
+
+describe('不许嵌入的字体', () => {
+  it('不嵌进 PDF，字画成填色的路径（复制不出这段字）；别的字照常是文字', async () => {
+    const env = setup();
+    env.fonts.addFamily({ name: 'Locked', faces: [{ chunk: 'all', weight: 400, load: async () => lockedInter() }] });
+    text(env, 'Plain');
+    const locked = text(env, 'Locked');
+    env.store.transact('font', (tx) =>
+      tx.update(locked.id, { style: { ...locked.style, fontFamily: { latin: 'Locked', cjk: 'Noto Sans SC' } } }),
+    );
+    const { textContent, ops } = await exportAndOpen(env);
+    expect(textContent).toContain('Plain');
+    expect(textContent).not.toContain('Locked');
+    // 新版 pdf.js 把填色并进了 constructPath（第一个参数是画法）
+    const fills = [pdfjs.OPS.fill, pdfjs.OPS.eoFill];
+    const filled = ops.fnArray.filter(
+      (op, i) =>
+        fills.includes(op) ||
+        (op === pdfjs.OPS.constructPath && fills.includes((ops.argsArray[i] as unknown[])[0] as number)),
+    );
+    expect(filled.length).toBeGreaterThan(0);
   });
 });

@@ -1419,6 +1419,7 @@ export class TextLayouts {
     // 上标、下标：按缩小的字号占位置，画成透明的，真正的字形另外抬高或降低画（见 TextLayout.scripts）
     const script = style.script !== 'normal';
     const color = style.color && !script ? toSkColor(ck, style.color) : ck.TRANSPARENT;
+    const variations = this.fonts.variationsFor(families, style.fontWeight, style.italic);
     return {
       color,
       fontFamilies: families,
@@ -1432,6 +1433,9 @@ export class TextLayouts {
       letterSpacing: style.letterSpacing,
       // 竖排时标点（，。「」……）换成竖排的字形，立着画的时候位置、方向才对
       fontFeatures: this.verticalBuild ? [{ name: 'vert', value: 1 }] : [],
+      // 可变字体：按字重设粗细轴，或者用系统列出的命名样子的轴值（加载时已经把文件里写的字重改成了这个字体的字重，
+      // 引擎不会再模拟加粗）
+      ...(variations ? { fontVariations: variations } : {}),
       decoration,
       decorationColor: color,
       decorationThickness: 1,

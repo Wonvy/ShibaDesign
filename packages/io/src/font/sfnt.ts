@@ -31,6 +31,11 @@ export interface SfntFont {
   weight: number;
   /** PostScript 名，只含 PDF 名字里能用的字符 */
   postscriptName: string;
+  /**
+   * 字体的许可不让嵌进文件（OS/2 的 fsType 是"受限"，或者只许嵌位图）。导出时这样的字体不嵌，字画成轮廓。
+   * 可以嵌入、只许预览打印、可以编辑的都算能嵌（我们嵌的是子集，导出的文件里不能改字）
+   */
+  embeddingRestricted: boolean;
   /** 某个字形的步进宽度，字体单位 */
   advance(glyph: number): number;
 }
@@ -173,7 +178,13 @@ export function parseSfnt(input: Uint8Array): SfntFont {
   let descent = view.getInt16(hhea.offset + 6);
   let capHeight = Math.round(ascent * 0.7);
   let weight = 400;
+  let embeddingRestricted = false;
   const os2 = tables.get('OS/2');
+  if (os2 && os2.length >= 10) {
+    const fsType = view.getUint16(os2.offset + 8);
+    // 第 1 位是受限；同时写了别的用途（第 2、3 位）时按宽的那个算
+    embeddingRestricted = (fsType & 0x000e) === 0x0002 || (fsType & 0x0200) !== 0;
+  }
   if (os2 && os2.length >= 78) {
     weight = view.getUint16(os2.offset + 4);
     const version = view.getUint16(os2.offset);
@@ -210,6 +221,7 @@ export function parseSfnt(input: Uint8Array): SfntFont {
     italicAngle,
     fixedPitch,
     weight,
+    embeddingRestricted,
     postscriptName: postscriptName(bytes, view, tables.get('name')) ?? 'Font',
     advance: (glyph) =>
       glyph < numberOfHMetrics ? view.getUint16(hmtx.offset + glyph * 4) : glyph < numGlyphs ? lastAdvance : 0,

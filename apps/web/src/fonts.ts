@@ -138,6 +138,8 @@ export function registerFonts(fonts: FontManager): void {
   // 文档里写的字体我们没有（别人电脑上的字体、打开的 PPTX 用的字体）：按无衬线、衬线、等宽换成我们有的显示，
   // 字体名不变，装上了或者加进文档以后自动换回来
   fonts.setSubstitute(substituteFont);
+  // 中文那一格选了没有中文字的字体（本机的西文字体）时，中文字最后由思源黑体画，不画成方框
+  fonts.setLastResort([DEFAULT_FONTS.cjk]);
   // 表情画成彩色的（用浏览器自带的彩色表情字体画的位图，见 emoji.ts）；排版还是按单色的 Noto Emoji
   const emoji = browserColorEmoji();
   if (emoji) fonts.setColorEmoji(emoji);

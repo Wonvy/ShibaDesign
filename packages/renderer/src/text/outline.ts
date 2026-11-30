@@ -1,6 +1,7 @@
 import type { CanvasKit, Path } from 'canvaskit-wasm';
 import type { Color, NodeId, TextNode } from '@shiba/core';
-import { GlyphOutlines, parseSfnt, type SfntFont } from '@shiba/io';
+import { GlyphOutlines, type SfntFont } from '@shiba/io';
+import { exportFont } from './embed';
 import { fromPathData } from '../path-data';
 import type { TextAppearances } from './appearance';
 import type { FontManager, LoadedFace } from './fonts';
@@ -78,7 +79,7 @@ export async function outlineTexts(
     await Promise.all(
       [...needed.values()].map(async (face) => {
         try {
-          const font = parseSfnt(new Uint8Array(await face.embeddable()));
+          const font = await exportFont(face);
           faces.set(face.key, { font, outlines: new GlyphOutlines(font) });
         } catch (error) {
           console.warn(`[shiba] 读不出字形，不能转成轮廓：${face.key}`, error);

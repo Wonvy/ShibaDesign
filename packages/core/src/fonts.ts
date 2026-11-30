@@ -17,6 +17,11 @@ export interface DocumentFont {
   italic: boolean;
   /** 字体文件里家族名的别的写法（中文名），文档里写的是它们时也认这个字体。省略表示没有 */
   aliases?: readonly string[];
+  /**
+   * 可变字体的粗细轴范围：这个文件能排这个范围里的任何字重（排版时设粗细轴，导出时实例化）。
+   * 省略表示是普通字体，只有 weight 这一个字重
+   */
+  weightRange?: readonly [number, number];
 }
 
 /** 一份文档最多带多少个字体文件 */
@@ -29,6 +34,15 @@ export const MAX_FONT_ALIASES = 16;
 export const MAX_FONT_BYTES = 64 * 1024 * 1024;
 
 const isName = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= MAX_FONT_NAME;
+
+function isWeightRange(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    value.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 1000) &&
+    (value[0] as number) <= (value[1] as number)
+  );
+}
 
 /** 校验 PageNode.fonts（打开的文件按不可信输入处理） */
 export function isDocumentFontList(value: unknown): boolean {
@@ -47,7 +61,8 @@ export function isDocumentFontList(value: unknown): boolean {
       f.weight <= 1000 &&
       typeof f.italic === 'boolean' &&
       (f.aliases === undefined ||
-        (Array.isArray(f.aliases) && f.aliases.length <= MAX_FONT_ALIASES && f.aliases.every(isName)))
+        (Array.isArray(f.aliases) && f.aliases.length <= MAX_FONT_ALIASES && f.aliases.every(isName))) &&
+      (f.weightRange === undefined || isWeightRange(f.weightRange))
     );
   });
 }
