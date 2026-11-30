@@ -8,6 +8,7 @@ import {
   PATH_LINE,
   PATH_MOVE,
   PATH_QUAD,
+  applyToPoint,
   createNode,
   encodedImageSize,
   invert,
@@ -116,6 +117,16 @@ interface Theme {
   fonts: { major: { latin: string; ea: string }; minor: { latin: string; ea: string } };
   /** 效果样式（fmtScheme 的 effectStyleLst），形状的 effectRef idx 从 1 数 */
   effects: XmlElement[];
+}
+
+/**
+ * 编组的填充（#197，形状写 grpFill 时用）：填充本身，渐变时两端在当前这一层坐标里的位置（像素）。
+ * PowerPoint 的编组渐变铺满整个编组，里面每个形状露出它那一块，所以两端按编组算、到形状上再换成形状自己的比例
+ */
+interface GroupPaint {
+  fill: Fill | null;
+  start?: { x: number; y: number };
+  end?: { x: number; y: number };
 }
 
 /** 一层：母版或版式（占位框、非占位框的形状） */
@@ -560,21 +571,21 @@ class PptxReader {
   // ───────────── 形状 ─────────────
 
   /** 形状树里的一项变成节点（编组带着子孙）。outer 是外面几层编组的变换（这一层的坐标 → 这一页的坐标） */
-  private async item(item: XmlElement, scope: Scope, outer: Matrix): Promise<SceneNode[]> {
+  private async item(item: XmlElement, scope: Scope, outer: Matrix, paint?: GroupPaint): Promise<SceneNode[]> {
     switch (item.name) {
       case 'p:sp':
       case 'p:cxnSp':
-        return this.shape(item, scope, outer);
+        return this.shape(item, scope, outer, paint);
       case 'p:pic':
         return this.picture(item, scope);
       case 'p:grpSp':
-        return this.group(item, scope, outer);
+        return this.group(item, scope, outer, paint);
       case 'p:graphicFrame':
         return this.graphicFrame(item, scope);
       case 'mc:AlternateContent': {
         const choice = child(item, 'mc:Choice') ?? child(item, 'mc:Fallback');
         const out: SceneNode[] = [];
-        for (const c of choice?.children ?? []) out.push(...(await this.item(c, scope, outer)));
+        for (const c of choice?.children ?? []) out.push(...(await this.item(c, scope, outer, paint)));
         return out;
       }
       default:
@@ -612,7 +623,7 @@ class PptxReader {
     return null;
   }
 
-  private async shape(sp: XmlElement, scope: Scope, outer: Matrix): Promise<SceneNode[]> {
+  private async shape(sp: XmlElement, scope: Scope, outer: Matrix, paint?: GroupPaint): Promise<SceneNode[]> {
     const box = this.frame(sp, 'p:spPr', scope);
     if (!box) return [];
     const { matrix, w, h } = box;
@@ -625,7 +636,11 @@ class PptxReader {
     const useBackground = truthy(sp.attrs.useBgFill) && sp.name === 'p:sp';
 
     // 填充、描边：自己写的，没写时用 p:style 里引用主题的
-    let fill = useBackground ? (this.backdrop?.fill ?? null) : this.fill(spPr, scope, [w, h]);
+    let fill = useBackground
+      ? (this.backdrop?.fill ?? null)
+      : child(spPr, 'a:grpFill')
+        ? groupFillOn(paint, matrix, w, h)
+        : this.fill(spPr, scope, [w, h]);
     if (fill === undefined) {
       const ref = child(style, 'a:fillRef');
       fill = ref && intAttr(ref, 'idx', 0) > 0 ? solidOrNull(this.color(ref.children[0], scope)) : null;
@@ -637,7 +652,7 @@ class PptxReader {
       const image = await this.blip(child(blipFill, 'a:blip'), scope);
       if (image) fill = { type: 'image', assetId: image.id, fit: 'cover' };
     }
-    const stroke = this.stroke(child(spPr, 'a:ln'), child(style, 'a:lnRef'), scope);
+    const stroke = this.stroke(child(spPr, 'a:ln'), child(style, 'a:lnRef'), scope, [w, h]);
     const geometry = this.geometry(spPr, w, h);
     const backdropImage = useBackground ? (this.backdrop?.image ?? null) : null;
     if (backdropImage && geometry) {
@@ -852,7 +867,7 @@ class PptxReader {
     return [frame];
   }
 
-  private async group(grp: XmlElement, scope: Scope, outer: Matrix): Promise<SceneNode[]> {
+  private async group(grp: XmlElement, scope: Scope, outer: Matrix, inherited?: GroupPaint): Promise<SceneNode[]> {
     const xfrm = path(grp, 'p:grpSpPr', 'a:xfrm');
     const name = path(grp, 'p:nvGrpSpPr', 'p:cNvPr')?.attrs.name;
     // 编组的变换：子坐标（chOff、chExt）→ 编组在父坐标里的位置（off、ext），再加上旋转、翻转
@@ -869,8 +884,32 @@ class PptxReader {
       transform = multiply(matrix, [sx, 0, 0, sy, -px(intAttr(chOff, 'x', 0)) * sx, -px(intAttr(chOff, 'y', 0)) * sy]);
       box = [w, h];
     }
+    // 编组的填充（里面写 grpFill 的形状用）：自己写的，写 grpFill 或者没写时接着用外面那一层的。
+    // 外面传进来的两端在父坐标里，换到这一层的子坐标；自己的按编组的外框（子坐标里就是 chOff、chExt）
+    const grpSpPr = child(grp, 'p:grpSpPr');
+    const back = invert(transform);
+    let paint: GroupPaint | undefined =
+      inherited && back
+        ? {
+            fill: inherited.fill,
+            ...(inherited.start && inherited.end
+              ? { start: point(back, inherited.start), end: point(back, inherited.end) }
+              : {}),
+          }
+        : undefined;
+    const own = child(grpSpPr, 'a:grpFill') ? undefined : this.fill(grpSpPr, scope, box);
+    if (own !== undefined) {
+      paint = { fill: own };
+      if (own?.type === 'gradient' && back) {
+        // 渐变两端：编组外框里的比例 → 父坐标 → 子坐标
+        const frame = xfrm ? frameOf(xfrm) : null;
+        const at = (rel: { x: number; y: number }) =>
+          frame ? point(back, applyPoint(frame.matrix, rel.x * frame.w, rel.y * frame.h)) : rel;
+        paint = { fill: own, start: at(own.start), end: at(own.end) };
+      }
+    }
     const kids: SceneNode[] = [];
-    for (const item of grp.children) kids.push(...(await this.item(item, scope, multiply(outer, transform))));
+    for (const item of grp.children) kids.push(...(await this.item(item, scope, multiply(outer, transform), paint)));
     if (kids.length === 0) return [];
     const effects = this.effects(child(grp, 'p:grpSpPr'), null, scope, transform, box[0], box[1]);
     const group = createNode('group', {
@@ -1196,20 +1235,37 @@ class PptxReader {
   }
 
   /** 描边：自己写的线（a:ln），没写时用 p:style 的 lnRef（主题的线，粗细按 1 磅） */
-  private stroke(ln: XmlElement | null, ref: XmlElement | null, scope: Scope): Stroke | null {
+  private stroke(
+    ln: XmlElement | null,
+    ref: XmlElement | null,
+    scope: Scope,
+    size: [number, number] = [0, 0],
+  ): Stroke | null {
     if (ln && child(ln, 'a:noFill')) return null;
     const width = ln?.attrs.w !== undefined ? px(intAttr(ln, 'w', 12700)) : PX_PER_PT * 0.75;
     let color: Color | null = null;
     const fill = child(ln, 'a:solidFill');
     if (fill) color = this.color(fill.children[0], scope);
-    const gradient = child(ln, 'a:gradFill');
-    if (!color && gradient) {
-      const first = child(child(gradient, 'a:gsLst'), 'a:gs');
+    // 渐变的线（#197）：照样是渐变描边，颜色留第一个色标当退路
+    const gradientEl = child(ln, 'a:gradFill');
+    let gradient: GradientFill | null = null;
+    if (!color && gradientEl) {
+      const first = child(child(gradientEl, 'a:gsLst'), 'a:gs');
       color = this.color(first?.children[0], scope);
+      const g = this.gradient(gradientEl, scope, size);
+      if (g?.type === 'gradient') gradient = g;
     }
     if (!color && ref && intAttr(ref, 'idx', 0) > 0) color = this.color(ref.children[0], scope);
     if (!color) return null;
-    const stroke: Stroke = { color, width: round(Math.max(0.1, width)) };
+    const cap = CAPS[ln?.attrs.cap ?? ''];
+    const join = child(ln, 'a:round') ? 'round' : child(ln, 'a:bevel') ? 'bevel' : undefined;
+    const stroke: Stroke = {
+      color,
+      width: round(Math.max(0.1, width)),
+      ...(gradient ? { gradient } : {}),
+      ...(cap ? { cap } : {}),
+      ...(join ? { join } : {}),
+    };
     const dash = child(ln, 'a:prstDash')?.attrs.val;
     const pattern = dash ? DASHES[dash] : undefined;
     const out: Stroke = pattern ? { ...stroke, dash: pattern.map((d) => round(d * stroke.width)) } : stroke;
@@ -1316,6 +1372,8 @@ class PptxReader {
     let baseColor: Color = forceColor ?? rgba(0, 0, 0);
     let align: TextNode['align'] = 'left';
     let estimate = 0;
+    /** 最长的一个断不开的词（西文、数字）按替代字体估出来有多宽 */
+    let longestWord = 0;
     const contentWidth = Math.max(1, vertical ? h - top - bottom : w - left - right);
 
     for (const [pi, p] of paragraphs.entries()) {
@@ -1400,6 +1458,7 @@ class PptxReader {
       let paraChars = 0;
       let paraWidth = 0;
       let maxSize = 0;
+      let word = 0;
       for (const piece of pieces) {
         const { style, color } = runStyle(piece.rPr);
         maxSize = Math.max(maxSize, style.fontSize);
@@ -1410,6 +1469,12 @@ class PptxReader {
           for (let k = 0; k < chars.length; k++) charStyles.push(diff);
           paraChars++;
           paraWidth += (isWide(ch) ? 1 : 0.55) * style.fontSize + style.letterSpacing;
+          // 断不开的词：空白、中日韩的字（哪里都能断）之间的一串
+          if (/\s/.test(ch) || isWide(ch)) word = 0;
+          else {
+            word += latinWidth(ch) * style.fontSize + style.letterSpacing;
+            longestWord = Math.max(longestWord, word);
+          }
         }
       }
       if (maxSize === 0) maxSize = endStyle.style.fontSize;
@@ -1465,7 +1530,16 @@ class PptxReader {
     }
     if (!base) return null;
 
-    const box = vertical ? h - top - bottom : w - left - right;
+    let box = vertical ? h - top - bottom : w - left - right;
+    // 原文件的字体我们没有（常见的是窄的标题字体，比如 Bahnschrift SemiBold Condensed）：换成的字体更宽，
+    // 一个词在原来正好放得下的框里放不下，会从中间断开（"01"断成"0"和看不见的"1"）。折行的框里最长的那个词
+    // 按替代字体估出来比框宽时，按对齐方式往两边（居中）、往左（靠右）或者往右（靠左）放宽到放得下（#197）
+    let shift = 0;
+    if (wrap && !vertical && longestWord > box) {
+      const extra = Math.ceil(longestWord - box) + 1;
+      shift = align === 'center' ? -extra / 2 : align === 'right' ? -extra : 0;
+      box += extra;
+    }
     let dy = top;
     if (!vertical && anchor !== 't') {
       const room = h - top - bottom - estimate;
@@ -1475,7 +1549,7 @@ class PptxReader {
     const spans = spansFromStyles(nodeBase, charStyles);
     const transform = vertical
       ? multiply(matrix, translation(round(w - right), round(top)))
-      : multiply(matrix, translation(round(left), round(dy)));
+      : multiply(matrix, translation(round(left + shift), round(dy)));
     return createNode('text', {
       parent: null,
       index: '',
@@ -1775,6 +1849,62 @@ function presetPath(
     case 'ellipse':
     case 'flowChartConnector':
       return { kind: 'ellipse' };
+    case 'arc': {
+      // 弧：只描边的一段椭圆弧（adj1、adj2 是起止角，六万分之一度，顺时针，默认 270° 到 0°）
+      const st = adj(1, 16200000);
+      const en = adj(2, 0);
+      let sweep = en - st;
+      if (sweep <= 0) sweep += 21600000;
+      const rx = w / 2;
+      const ry = h / 2;
+      const a = (st / 60000) * (Math.PI / 180);
+      const data: number[] = [PATH_MOVE, rx + rx * Math.cos(a), ry + ry * Math.sin(a)];
+      arcTo(data, rx + rx * Math.cos(a), ry + ry * Math.sin(a), rx, ry, st, sweep);
+      return { kind: 'path', data, open: true };
+    }
+    case 'downArrowCallout':
+    case 'upArrowCallout': {
+      // 箭头标注：一个方框下面（上面）伸出一个箭头。adj1 箭杆宽、adj2 箭头宽、adj3 箭头高（按短边），adj4 方框占的高度
+      const a2 = Math.min(Math.max(0, adj(2, 25000)), (50000 * w) / ss);
+      const a1 = Math.min(Math.max(0, adj(1, 25000)), a2 * 2);
+      const a3 = Math.min(Math.max(0, adj(3, 25000)), (100000 * h) / ss);
+      const a4 = Math.min(Math.max(0, adj(4, 64977)), 100000 - (a3 * ss) / h);
+      const hc = w / 2;
+      const dx1 = (ss * a2) / 100000;
+      const dx2 = (ss * a1) / 200000;
+      const [x1, x2, x3, x4] = [hc - dx1, hc - dx2, hc + dx2, hc + dx1];
+      const dy3 = (ss * a3) / 100000;
+      const boxH = (h * a4) / 100000;
+      if (kind === 'downArrowCallout') {
+        return poly([
+          [0, 0],
+          [w, 0],
+          [w, boxH],
+          [x3, boxH],
+          [x3, h - dy3],
+          [x4, h - dy3],
+          [hc, h],
+          [x1, h - dy3],
+          [x2, h - dy3],
+          [x2, boxH],
+          [0, boxH],
+        ]);
+      }
+      const top = h - boxH;
+      return poly([
+        [0, top],
+        [x2, top],
+        [x2, dy3],
+        [x1, dy3],
+        [hc, 0],
+        [x4, dy3],
+        [x3, dy3],
+        [x3, top],
+        [w, top],
+        [w, h],
+        [0, h],
+      ]);
+    }
     case 'donut': {
       // 空心圆：外圈顺时针、里圈逆时针（非零环绕规则下中间是空的），圈的粗细按短边的比例（默认 25%）
       const d = Math.min(ss / 2, Math.max(0, (ss * adj(1, 25000)) / 100000));
@@ -1984,6 +2114,47 @@ function ellipsePath(data: number[], cx: number, cy: number, rx: number, ry: num
     data.push(PATH_CUBIC, ...c1, ...c2, ...b);
   }
   data.push(PATH_CLOSE);
+}
+
+/**
+ * 一个西文字符在替代字体（Arimo、Inter 这类无衬线）里大约多宽（字号的倍数）：没有字体的度量，按类别估，
+ * 宁可估宽一点（放宽文本框用，只在词放不下时才放宽）
+ */
+function latinWidth(ch: string): number {
+  if (/[0-9]/.test(ch)) return 0.58;
+  if (/[MW]/.test(ch)) return 0.86;
+  if (/[A-Z]/.test(ch)) return 0.7;
+  if (/[mw]/.test(ch)) return 0.84;
+  if (/[a-z]/.test(ch)) return 0.56;
+  if (/[.,:;'!|ilI]/.test(ch)) return 0.3;
+  return 0.6;
+}
+
+/** 线的端点：PowerPoint 的写法 → 我们的 */
+const CAPS: Record<string, Stroke['cap']> = { rnd: 'round', sq: 'square', flat: 'butt' };
+
+const point = (m: Matrix, p: { x: number; y: number }): { x: number; y: number } => applyPoint(m, p.x, p.y);
+
+function applyPoint(m: Matrix, x: number, y: number): { x: number; y: number } {
+  const [px2, py2] = applyToPoint(m, x, y);
+  return { x: px2, y: py2 };
+}
+
+/**
+ * 写 grpFill 的形状用编组的填充：纯色照用；渐变的两端（编组那一层的坐标）换到形状自己的外框里的比例，
+ * 这样几个形状拼起来是一整片渐变。没有编组的填充时不填
+ */
+function groupFillOn(paint: GroupPaint | undefined, matrix: Matrix, w: number, h: number): Fill | null {
+  if (!paint?.fill) return null;
+  const fill = paint.fill;
+  if (fill.type !== 'gradient' || !paint.start || !paint.end) return fill;
+  const back = invert(matrix);
+  if (!back || w <= 0 || h <= 0) return fill;
+  const rel = (p: { x: number; y: number }) => {
+    const local = point(back, p);
+    return { x: Math.round((local.x / w) * 10000) / 10000, y: Math.round((local.y / h) * 10000) / 10000 };
+  };
+  return { ...fill, start: rel(paint.start), end: rel(paint.end) };
 }
 
 /** 投影的对齐点（缩放时不动的那一点）在形状外框里的位置 */

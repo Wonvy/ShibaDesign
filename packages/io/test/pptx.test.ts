@@ -377,3 +377,146 @@ function multiplyAll(a: readonly number[], b: readonly number[]): number[] {
     a[1]! * b[4]! + a[3]! * b[5]! + a[5]!,
   ];
 }
+
+/** 第二份真文件（一份毕业答辩模板）测出来的：编组的填充（grpFill）、弧和箭头标注、渐变的线、窄字体的数字 */
+function groupFillPptx(): Uint8Array {
+  const sp = (id: number, name: string, box: string, geom: string, fill: string, extra = '') =>
+    `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${box}${geom}${fill}${extra}</p:spPr></p:sp>`;
+  const rect = '<a:prstGeom prst="rect"/>';
+  const grp = (id: number, name: string, xf: string, fill: string, body: string) =>
+    `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>${xf}${fill}</p:grpSpPr>${body}</p:grpSp>`;
+  // 1 像素 = 9525 EMU
+  const e = (pxv: number) => pxv * 9525;
+  const groupXfrm = (x: number, y: number, w: number, h: number, cw = w, ch = h, cx = 0, cy = 0) =>
+    `<a:xfrm><a:off x="${e(x)}" y="${e(y)}"/><a:ext cx="${e(w)}" cy="${e(h)}"/><a:chOff x="${e(cx)}" y="${e(cy)}"/><a:chExt cx="${e(cw)}" cy="${e(ch)}"/></a:xfrm>`;
+  const slide =
+    `${XML}<p:sld ${NS}><p:cSld><p:spTree>` +
+    // 编组：强调色填充，子坐标是一半大；里面一个 grpFill 的形状，和一个 grpFill 的编组里再套一个 grpFill 的形状
+    grp(
+      2,
+      'Solid group',
+      groupXfrm(0, 0, 200, 200, 100, 100),
+      '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>',
+      sp(3, 'Inherits', xfrm(0, 0, e(50), e(50)), rect, '<a:grpFill/>') +
+        grp(
+          4,
+          'Nested',
+          groupXfrm(50, 50, 50, 50),
+          '<a:grpFill/>',
+          sp(5, 'Deep', xfrm(e(50), e(50), e(25), e(25)), rect, '<a:grpFill/>'),
+        ),
+    ) +
+    // 编组：从左到右的红蓝渐变，宽 200；里面左右两半各一个 grpFill 的矩形，拼起来是一整片渐变
+    grp(
+      6,
+      'Gradient group',
+      // 子坐标和父坐标一样（PowerPoint 存的文件大多这样）
+      groupXfrm(300, 0, 200, 100, 200, 100, 300, 0),
+      '<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>',
+      sp(7, 'Left half', xfrm(e(300), 0, e(100), e(100)), rect, '<a:grpFill/>') +
+        sp(8, 'Right half', xfrm(e(400), 0, e(100), e(100)), rect, '<a:grpFill/>'),
+    ) +
+    sp(
+      9,
+      'Arc',
+      xfrm(0, e(300), e(100), e(100)),
+      '<a:prstGeom prst="arc"/>',
+      '<a:noFill/>',
+      '<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>',
+    ) +
+    sp(
+      10,
+      'Down callout',
+      xfrm(e(200), e(300), e(100), e(100)),
+      '<a:prstGeom prst="downArrowCallout"/>',
+      '<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>',
+    ) +
+    sp(
+      11,
+      'Up callout',
+      xfrm(e(400), e(300), e(100), e(100)),
+      '<a:prstGeom prst="upArrowCallout"/>',
+      '<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>',
+    ) +
+    // 渐变的线、圆头、圆角拐角
+    `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="12" name="Fancy line"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(0, e(500), e(200), 0)}<a:prstGeom prst="line"/><a:ln w="25400" cap="rnd"><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill><a:round/></a:ln></p:spPr></p:cxnSp>` +
+    // 窄字体的数字：框里正好放得下 "01"（左右各留 21 像素），换成的字体宽了要放宽，居中的往两边放
+    `<p:sp><p:nvSpPr><p:cNvPr id="13" name="Number"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(e(600), e(300), e(132), e(128))}<a:prstGeom prst="rect"/><a:noFill/></p:spPr>` +
+    `<p:txBody><a:bodyPr wrap="square" lIns="${e(21)}" rIns="${e(21)}"><a:spAutoFit/></a:bodyPr><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="6600"><a:latin typeface="Bahnschrift SemiBold Condensed"/></a:rPr><a:t>01</a:t></a:r></a:p></p:txBody></p:sp>` +
+    // 正常的一段话：词都放得下，不放宽
+    `<p:sp><p:nvSpPr><p:cNvPr id="14" name="Prose"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(e(800), e(300), e(300), e(100))}<a:prstGeom prst="rect"/><a:noFill/></p:spPr>` +
+    `<p:txBody><a:bodyPr wrap="square"/><a:p><a:r><a:rPr sz="1800"/><a:t>Short words wrap normally here</a:t></a:r></a:p></p:txBody></p:sp>` +
+    `</p:spTree></p:cSld></p:sld>`;
+  return zipSync({
+    '[Content_Types].xml': strToU8(
+      `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+    ),
+    'ppt/presentation.xml': strToU8(
+      `${XML}<p:presentation ${NS}><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    ),
+    'ppt/_rels/presentation.xml.rels': strToU8(
+      rels([
+        ['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'],
+        ['rId2', 'slide', 'slides/slide1.xml'],
+      ]),
+    ),
+    'ppt/theme/theme1.xml': strToU8(
+      `${XML}<a:theme ${NS} name="T"><a:themeElements><a:clrScheme name="C"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="004394"/></a:accent1></a:clrScheme><a:fontScheme name="F"><a:majorFont><a:latin typeface="Arial"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>`,
+    ),
+    'ppt/slideMasters/slideMaster1.xml': strToU8(
+      `${XML}<p:sldMaster ${NS}><p:cSld><p:spTree/></p:cSld><p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/></p:sldMaster>`,
+    ),
+    'ppt/slideMasters/_rels/slideMaster1.xml.rels': strToU8(rels([['rId1', 'theme', '../theme/theme1.xml']])),
+    'ppt/slideLayouts/slideLayout1.xml': strToU8(`${XML}<p:sldLayout ${NS}><p:cSld><p:spTree/></p:cSld></p:sldLayout>`),
+    'ppt/slideLayouts/_rels/slideLayout1.xml.rels': strToU8(
+      rels([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']]),
+    ),
+    'ppt/slides/slide1.xml': strToU8(slide),
+    'ppt/slides/_rels/slide1.xml.rels': strToU8(rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']])),
+  });
+}
+
+describe('打开 PPTX：第二份真文件测出来的（#197）', () => {
+  it('写 grpFill 的形状用编组的填充（套着的编组接着往里传）；编组的渐变按整个编组铺，几个形状拼起来是一整片', async () => {
+    const { document } = await importPptx(groupFillPptx(), { fonts: FONTS });
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const named = (name: string) => nodes.find((n) => n.name === name) as RectNode;
+    const blue = { type: 'solid', color: { r: 0, g: 0x43 / 255, b: 0x94 / 255, a: 1 } };
+    expect(named('Inherits').fill).toEqual(blue);
+    expect(named('Deep').fill).toEqual(blue);
+    // 左边那块：编组的渐变 0–200 落在它的 0–100 上，两端是 0 和 2；右边那块是 -1 和 1
+    expect(named('Left half').fill).toMatchObject({ type: 'gradient', start: { x: 0, y: 0.5 }, end: { x: 2, y: 0.5 } });
+    expect(named('Right half').fill).toMatchObject({ start: { x: -1, y: 0.5 }, end: { x: 1, y: 0.5 } });
+  });
+
+  it('弧是只描边的一段弧；上下箭头标注有箭头的尖；渐变的线、圆头、圆角拐角照原样', async () => {
+    const { document, report } = await importPptx(groupFillPptx(), { fonts: FONTS });
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const named = (name: string) => nodes.find((n) => n.name === name) as PathNode;
+    expect(report.issues.shapes).toBe(0);
+    const arc = named('Arc');
+    expect(arc.fill).toBeNull();
+    expect(arc.subpaths[0]!.closed).toBe(false);
+    // 默认从 270°（正上方）顺时针到 0°（右边）：从 (50, 0) 到 (100, 50)
+    const ends = arc.subpaths[0]!.anchors;
+    expect([Math.round(ends[0]!.x), Math.round(ends[0]!.y)]).toEqual([50, 0]);
+    expect([Math.round(ends.at(-1)!.x), Math.round(ends.at(-1)!.y)]).toEqual([100, 50]);
+    const down = named('Down callout').subpaths[0]!.anchors;
+    expect(down.some((a) => Math.abs(a.x - 50) < 0.01 && Math.abs(a.y - 100) < 0.01)).toBe(true);
+    const up = named('Up callout').subpaths[0]!.anchors;
+    expect(up.some((a) => Math.abs(a.x - 50) < 0.01 && a.y === 0)).toBe(true);
+    const line = named('Fancy line').stroke!;
+    expect(line).toMatchObject({ cap: 'round', join: 'round', gradient: { type: 'gradient', kind: 'linear' } });
+  });
+
+  it('窄字体的数字在折行的框里放不下时放宽框（居中的往两边放）；词都放得下的不动', async () => {
+    const { document } = await importPptx(groupFillPptx(), { fonts: FONTS });
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const number = nodes.find((n) => n.name === 'Number') as TextNode;
+    // 原来里面宽 90；"01" 在 88 像素的替代字体里估出来 102.08 宽：放宽 14 到 104，往左挪一半
+    expect(number.size[0]).toBe(104);
+    expect(number.transform[4]).toBeCloseTo(600 + 21 - 7, 5);
+    const prose = nodes.find((n) => n.name === 'Prose') as TextNode;
+    expect(prose.size[0]).toBe(300 - 9.6 * 2);
+  });
+});
