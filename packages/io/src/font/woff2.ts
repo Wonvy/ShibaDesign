@@ -1,6 +1,6 @@
 import decompress from 'brotli/decompress.js';
 import { bbox, writeSimpleGlyph } from './glyph-write';
-import { FontFormatError, buildSfnt, isWoff2 } from './sfnt';
+import { FontFormatError, buildCollection, buildSfnt, isWoff2 } from './sfnt';
 
 /**
  * WOFF2 解开成普通的字体文件（TrueType / OpenType）。网页字体大多是这种格式，随应用带的字体分片也是。
@@ -9,6 +9,9 @@ import { FontFormatError, buildSfnt, isWoff2 } from './sfnt';
  * 从 glyf 推回来），hmtx 可以省掉等于字形左边的左边距。这里按 W3C 的 WOFF2 规范一项项还原：
  * 解压（Brotli 用 brotli 包里 Google 参考实现的 JS 移植），还原 glyf、loca、hmtx，再拼回一个字体文件。
  * 字形编号、字形的点、字宽都和压缩前一样（loca 一律写成 4 字节的格式）。
+ *
+ * 字体集合（.ttc 压成的 WOFF2，flavor 是 ttcf）：目录后面多一段集合头，写着每个字体用目录里的哪几张表（可以几个字体共用一张），
+ * 解开成一个 .ttc（加字体文件时按集合拆开，见 info.ts 的 extractFace）。
  *
  * Brotli 解码器带着一份 120 KB 的静态字典，只在加字体文件、导出时用到：调用方用到时才加载这个模块。
  * 字体文件来自用户，按不可信输入处理：越界、数据不对时抛 FontFormatError。
@@ -100,13 +103,17 @@ interface Entry {
   transformed: boolean;
 }
 
-/** WOFF2 → TrueType / OpenType。不是 WOFF2、数据不对时抛 FontFormatError；字体集合（WOFF2 的 .ttc）不认 */
+/** 集合里最多几个字体 */
+const MAX_FONTS = 256;
+
+/**
+ * WOFF2 → TrueType / OpenType；字体集合解开成 .ttc。不是 WOFF2、数据不对时抛 FontFormatError
+ */
 export function woff2ToSfnt(input: Uint8Array): Uint8Array {
   const r = new Reader(input);
   if (!isWoff2(input)) throw new FontFormatError('not WOFF2');
   r.u32();
   const flavor = r.u32();
-  if (flavor === TTC) throw new FontFormatError('WOFF2 font collections are not supported');
   r.u32(); // length
   const numTables = r.u16();
   r.u16(); // reserved
@@ -137,6 +144,25 @@ export function woff2ToSfnt(input: Uint8Array): Uint8Array {
   }
   const total = entries.reduce((n, e) => n + e.length, 0);
   if (total > MAX_SIZE) throw new FontFormatError('WOFF2 too large');
+  // 集合头：每个字体用目录里的哪几张表
+  let fonts: { flavor: number; indices: number[] }[] | null = null;
+  if (flavor === TTC) {
+    r.u32(); // 集合的版本
+    const count = r.u255();
+    if (count === 0 || count > MAX_FONTS) throw new FontFormatError('bad WOFF2 collection');
+    fonts = [];
+    for (let i = 0; i < count; i++) {
+      const n = r.u255();
+      const fontFlavor = r.u32();
+      const indices: number[] = [];
+      for (let k = 0; k < n; k++) {
+        const index = r.u255();
+        if (index >= entries.length) throw new FontFormatError('bad WOFF2 collection table index');
+        indices.push(index);
+      }
+      fonts.push({ flavor: fontFlavor, indices });
+    }
+  }
   const compressed = r.take(totalCompressedSize);
   let data: Uint8Array;
   try {
@@ -147,15 +173,28 @@ export function woff2ToSfnt(input: Uint8Array): Uint8Array {
   if (!data || data.length < total) throw new FontFormatError('bad WOFF2 compressed data');
 
   // 解压出来的表按目录的顺序紧挨着
-  const tables = new Map<string, Uint8Array>();
-  const transformed = new Set<string>();
+  const raw: Uint8Array[] = [];
   let offset = 0;
   for (const entry of entries) {
-    tables.set(entry.tag, data.subarray(offset, offset + entry.length));
-    if (entry.transformed) transformed.add(entry.tag);
+    raw.push(data.subarray(offset, offset + entry.length));
     offset += entry.length;
   }
+  if (fonts) return collection(entries, raw, fonts);
+  const tables = new Map<string, Uint8Array>();
+  const transformed = new Set<string>();
+  entries.forEach((entry, i) => {
+    tables.set(entry.tag, raw[i]!);
+    if (entry.transformed) transformed.add(entry.tag);
+  });
+  restoreTransforms(tables, transformed);
+  return buildSfnt(
+    flavor,
+    entries.map((e) => ({ tag: e.tag, data: tables.get(e.tag)! })),
+  );
+}
 
+/** 还原变换过的 glyf、loca、hmtx（tables 原地换成还原后的），head 里的 loca 格式改成 4 字节 */
+function restoreTransforms(tables: Map<string, Uint8Array>, transformed: ReadonlySet<string>): void {
   if (transformed.has('glyf')) {
     if (!transformed.has('loca')) throw new FontFormatError('WOFF2 glyf without loca');
     const { glyf, loca, xMins } = reconstructGlyf(tables.get('glyf')!);
@@ -170,10 +209,40 @@ export function woff2ToSfnt(input: Uint8Array): Uint8Array {
   } else if (transformed.has('hmtx') || transformed.has('loca')) {
     throw new FontFormatError('unsupported WOFF2 transform');
   }
-  return buildSfnt(
-    flavor,
-    entries.map((e) => ({ tag: e.tag, data: tables.get(e.tag)! })),
-  );
+}
+
+/**
+ * 字体集合：每个字体按自己用的那几张表还原（共用的表、还原出来的 glyf 只做一次），拼成 .ttc。
+ * 规范里 glyf 后面紧跟着它的 loca；hmtx 的变换要这个字体自己的 hhea、maxp
+ */
+function collection(
+  entries: readonly Entry[],
+  raw: readonly Uint8Array[],
+  fonts: readonly { flavor: number; indices: number[] }[],
+): Uint8Array {
+  const restored = new Map<string, Map<string, Uint8Array>>();
+  const out = fonts.map((font) => {
+    const tables = new Map<string, Uint8Array>();
+    const transformed = new Set<string>();
+    for (const index of font.indices) {
+      const entry = entries[index]!;
+      tables.set(entry.tag, raw[index]!);
+      if (entry.transformed) transformed.add(entry.tag);
+    }
+    // 同一组变换过的表（几个字体共用 glyf 的情况）只还原一次，还原出来的也共用
+    const key = ['glyf', 'loca', 'hmtx', 'head']
+      .map((tag) => font.indices.find((i) => entries[i]!.tag === tag) ?? -1)
+      .join(',');
+    const done = restored.get(key);
+    if (done) for (const [tag, data] of done) tables.set(tag, data);
+    else if (transformed.size > 0) {
+      const before = new Map(tables);
+      restoreTransforms(tables, transformed);
+      restored.set(key, new Map([...tables].filter(([tag, data]) => before.get(tag) !== data)));
+    }
+    return { flavor: font.flavor, tables: [...tables].map(([tag, data]) => ({ tag, data })) };
+  });
+  return buildCollection(out);
 }
 
 /** 三元组编码的一个点（相对上一个点的 dx、dy），见规范 5.2 */

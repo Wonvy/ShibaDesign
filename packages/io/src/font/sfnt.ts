@@ -145,6 +145,60 @@ export function buildSfnt(flavor: number, input: { tag: string; data: Uint8Array
   return out;
 }
 
+/**
+ * 拼字体集合（.ttc）：头、每个字体的表目录，再是表的数据。几个字体共用的表（同一个数组）只放一份。
+ * head 里的整体校验值照原样留着（拆出单个字体时 buildSfnt 会重算）
+ */
+export function buildCollection(
+  fonts: readonly { flavor: number; tables: readonly { tag: string; data: Uint8Array }[] }[],
+): Uint8Array {
+  const sorted = fonts.map((f) => [...f.tables].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)));
+  let offset = 12 + fonts.length * 4;
+  const directories: number[] = [];
+  for (const tables of sorted) {
+    directories.push(offset);
+    offset += 12 + tables.length * 16;
+  }
+  const placed = new Map<Uint8Array, number>();
+  for (const tables of sorted) {
+    for (const table of tables) {
+      if (placed.has(table.data)) continue;
+      placed.set(table.data, offset);
+      offset += (table.data.length + 3) & ~3;
+    }
+  }
+  const out = new Uint8Array(offset);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x74746366); // 'ttcf'
+  view.setUint32(4, 0x00010000);
+  view.setUint32(8, fonts.length);
+  directories.forEach((at, i) => view.setUint32(12 + i * 4, at));
+  sorted.forEach((tables, f) => {
+    const at = directories[f]!;
+    const count = tables.length;
+    let power = 1;
+    let log = 0;
+    while (power * 2 <= count) {
+      power *= 2;
+      log++;
+    }
+    view.setUint32(at, fonts[f]!.flavor);
+    view.setUint16(at + 4, count);
+    view.setUint16(at + 6, power * 16);
+    view.setUint16(at + 8, log);
+    view.setUint16(at + 10, count * 16 - power * 16);
+    tables.forEach((table, i) => {
+      const record = at + 12 + i * 16;
+      view.setUint32(record, tagNumber(table.tag));
+      view.setUint32(record + 4, checksum(table.data));
+      view.setUint32(record + 8, placed.get(table.data)!);
+      view.setUint32(record + 12, table.data.length);
+    });
+  });
+  for (const [data, at] of placed) out.set(data, at);
+  return out;
+}
+
 /** 读字体文件。不是 TrueType / OpenType（或者缺了必需的表）时抛错 */
 export function parseSfnt(input: Uint8Array): SfntFont {
   const bytes = toSfnt(input);
