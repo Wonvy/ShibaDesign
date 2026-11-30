@@ -419,6 +419,7 @@
       "saved": "已保存到 {{name}}",
       "downloaded": "已下载 {{name}}",
       "exported": "已导出 {{name}}",
+      "largeAudio": "用到的音频一共 {{size}} MB，会整个放进导出的网页，文件会很大、手机上打开慢。可以剪短，或者换成压缩过的格式（比如 MP3、M4A）",
       "saveFailed": "保存失败",
       "exportFailed": "无法导出：对象为空，或导出尺寸超过 8192 像素",
       "exportingPdf": "正在导出 PDF（{{count}} 页）…",
@@ -2064,7 +2065,15 @@
       "delay": "晚几秒放",
       "across": "连着放",
       "slidesUnit": "页",
-      "trimSummary": "放 {{length}} 秒（整段 {{total}} 秒）。连着放几页时，后面哪一页有自己的声音就停"
+      "trimSummary": "放 {{length}} 秒（整段 {{total}} 秒）。连着放几页时，后面哪一页有自己的声音就停",
+      "loop": "循环播放，直到停止",
+      "loopHint": "剪辑的那一段放完了从头再放，一直到这段声音该停的时候（翻出连着放的几页、后面哪一页有自己的声音、往回翻、演示结束）",
+      "keep": "翻页时接着放完",
+      "zoomIn": "放大波形",
+      "zoomOut": "缩小波形",
+      "zoomHint": "整段的波形，点 + 放大看细节",
+      "zoomRange": "{{from}}–{{to}} 秒（放大 {{zoom}} 倍，滚轮左右挪）",
+      "pan": "看波形的哪一段"
     },
     "pptx": {
       "opening": "正在打开 PPTX…",

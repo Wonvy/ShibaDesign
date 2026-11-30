@@ -420,6 +420,7 @@
       "saved": "Saved to {{name}}",
       "downloaded": "Downloaded {{name}}",
       "exported": "Exported {{name}}",
+      "largeAudio": "The audio adds up to {{size}} MB and is embedded whole in the exported page, so the file will be large and slow to open on phones. Trim it, or use a compressed format (such as MP3 or M4A)",
       "saveFailed": "Could not save",
       "exportFailed": "Could not export: the object is empty, or the output exceeds 8192 pixels",
       "exportingPdf": "Exporting PDF ({{count}} pages)…",
@@ -2074,7 +2075,15 @@
       "delay": "Delay",
       "across": "Span",
       "slidesUnit": "slides",
-      "trimSummary": "Plays {{length}} s (of {{total}} s). When it spans slides, it stops at a later slide that has its own sound"
+      "trimSummary": "Plays {{length}} s (of {{total}} s). When it spans slides, it stops at a later slide that has its own sound",
+      "loop": "Loop until stopped",
+      "loopHint": "When the trimmed part ends it starts again, until the sound would stop anyway (leaving its slides, a later slide with its own sound, going back, or the end of the show)",
+      "keep": "Keep playing after the slide changes",
+      "zoomIn": "Zoom in on the waveform",
+      "zoomOut": "Zoom out on the waveform",
+      "zoomHint": "Whole waveform. Click + to see detail",
+      "zoomRange": "{{from}}–{{to}} s ({{zoom}}×, scroll to move)",
+      "pan": "Part of the waveform to show"
     },
     "pptx": {
       "opening": "Opening PPTX…",

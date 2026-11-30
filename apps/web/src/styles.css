@@ -4547,6 +4547,27 @@ button.template-card:hover,
   touch-action: none;
 }
 
+/* 波形的放大（#206）：上面一行写着看着哪一段、− / + 两个按钮，放大时下面一根滑块挪 */
+.sound-zoom {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  margin-bottom: 2px;
+}
+
+.sound-zoom .field-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sound-pan {
+  width: 100%;
+  margin: 2px 0 0;
+}
+
 .sound-wave rect {
   fill: var(--accent);
 }

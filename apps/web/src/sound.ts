@@ -138,7 +138,10 @@ export async function startRecording(editor: Editor): Promise<Recording> {
   };
 }
 
-/** 音频的波形：时长（毫秒）和均匀分成几段、每段最响的地方（0–1）。剪辑时画给人看 */
+/**
+ * 音频的波形：时长（毫秒）和均匀分成几段、每段最响的地方（0–1）。剪辑时画给人看；默认分得很细（WAVE_BUCKETS），
+ * 放大看细节时界面按看着的那一段挑出来再合并（waveBars）
+ */
 export interface SoundWave {
   duration: number;
   peaks: number[];
@@ -147,7 +150,25 @@ export interface SoundWave {
 const waves = new Map<string, Promise<SoundWave | null>>();
 
 /** 解出一段声音的波形（同一个资源只解一次）；解不开时 null */
-export function soundWave(editor: Editor, assetId: string, buckets = 160): Promise<SoundWave | null> {
+/** 波形默认分多少段（放大 16 倍时还有 128 段可看） */
+export const WAVE_BUCKETS = 2048;
+
+/** 波形里 [from, to)（毫秒）这一段合并成 count 根柱子（每根取最响的） */
+export function waveBars(wave: SoundWave, from: number, to: number, count: number): number[] {
+  const n = wave.peaks.length;
+  if (n === 0 || wave.duration <= 0 || to <= from) return [];
+  const out = new Array<number>(count).fill(0);
+  for (let i = 0; i < count; i++) {
+    const a = Math.floor(((from + ((to - from) * i) / count) / wave.duration) * n);
+    const b = Math.max(a + 1, Math.ceil(((from + ((to - from) * (i + 1)) / count) / wave.duration) * n));
+    let peak = 0;
+    for (let j = Math.max(0, a); j < Math.min(n, b); j++) peak = Math.max(peak, wave.peaks[j]!);
+    out[i] = peak;
+  }
+  return out;
+}
+
+export function soundWave(editor: Editor, assetId: string, buckets = WAVE_BUCKETS): Promise<SoundWave | null> {
   const key = `${assetId}:${buckets}`;
   let pending = waves.get(key);
   if (!pending) {

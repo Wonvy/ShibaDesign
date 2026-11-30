@@ -440,6 +440,11 @@ export interface SlideSound extends SoundRef {
   delay?: number;
   /** 连着放几页（含这一页），省略是 1；翻到后面某一页有自己的声音、或者往回翻时停 */
   across?: number;
+  /**
+   * 循环播放，直到停止（PPT 的同名选项，#206）：剪辑的那一段放完了从头再放，一直到这段声音该停的时候
+   * （翻出连着放的那几页、后面某一页有自己的声音、往回翻、演示结束）。只在第一遍淡入，不淡出。省略是放一遍
+   */
+  loop?: boolean;
 }
 
 export interface SlideDeck {

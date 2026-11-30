@@ -117,7 +117,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
 
   // ───────────── 声音 ─────────────
   // 背景音乐从头放到尾、循环；每页的声音在这一页出现时（或者等它的 delay）放，翻走时停，设了 across 时连着放几页；
-  // 动画开始时放它带的声音，翻页时停。声音可以剪掉头尾（start、end，循环时只在这一段里循环）、淡入淡出（fadeIn、fadeOut）：
+  // 动画开始时放它带的声音，翻页时停（keep 的接着放完）；一页的声音可以循环到停（loop）。
+  // 声音可以剪掉头尾（start、end，循环时只在这一段里循环）、淡入淡出（fadeIn、fadeOut）：
   // 一个每 40 毫秒走一次的计时器管放到哪里停、怎么淡。浏览器不让没点过页面就出声（导出的网页刚打开时）：
   // 放不出来的等第一次点击、按键时再放
   const muted = !!options.manual || !!options.muted;
@@ -221,8 +222,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   }
   /** 翻到第 index 页：动画的声音停；这一页的声音还在连着放的范围里就接着放，否则停，放这一页自己的 */
   function slideSoundsFor(index: number): void {
-    for (const p of effectSounds) stopSound(p);
-    effectSounds = [];
+    // 动画的声音翻页时停，keep 的接着放完（放完时计时器自己停）
+    for (const p of effectSounds) if (!p.spec.keep) stopSound(p);
+    effectSounds = effectSounds.filter((p) => p.spec.keep && active.indexOf(p) >= 0);
     const sound = data.slides[index]!.sound;
     const keep = !sound && slideSoundFrom >= 0 && index >= slideSoundFrom && index < slideSoundFrom + slideSoundAcross;
     if (keep) return;
@@ -237,7 +239,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     if (muted) return;
     const start = (): void => {
       slideSoundTimer = 0;
-      slideSound = makeSound(sound, false);
+      slideSound = makeSound(sound, !!sound.loop);
       playSound(slideSound);
     };
     if (sound.delay && sound.delay > 0) slideSoundTimer = later(start, sound.delay);

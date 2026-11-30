@@ -1,24 +1,34 @@
+import { Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MAX_SOUND_ACROSS, type SlideSound, type SoundRef } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
-import { soundWave, type SoundWave } from '../sound';
+import { soundWave, waveBars, type SoundWave } from '../sound';
 import { NumberField } from '../ui/controls';
+
+/** 波形上画多少根柱子 */
+const BARS = 160;
+/** 最多放大几倍 */
+const MAX_ZOOM = 32;
 
 /**
  * 声音的剪辑、淡入淡出（#196）：上面是波形，剪掉的头尾是灰的，两根竖线拖着改起点、终点（拖动是一步撤销）；
- * 下面几个数（秒）：起点、终点、淡入、淡出。一页的声音另外有"晚几秒放""连着放几页"
+ * 下面几个数（秒）：起点、终点、淡入、淡出。一页的声音另外有"晚几秒放""连着放几页""循环播放，直到停止"。
+ * 波形能放大看细节（#206）：右上角的 − / +（每次两倍，最多 32 倍），放大时在波形上滚轮左右挪、下面的滑块挪
  */
 export function SoundTrim(props: {
   editor: Editor;
   sound: SoundRef | SlideSound;
-  /** 一页的声音：多出延迟、跨几页 */
+  /** 一页的声音：多出延迟、跨几页、循环到停 */
   slide?: boolean;
   onChange: (sound: SoundRef | SlideSound, mergeKey?: string) => void;
 }): ReactNode {
   const { editor, sound, slide, onChange } = props;
   const { t } = useTranslation();
   const [wave, setWave] = useState<SoundWave | null>(null);
+  /** 放大几倍、看着的那一段从第几毫秒开始 */
+  const [zoom, setZoom] = useState(1);
+  const [viewStart, setViewStart] = useState(0);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ edge: 'start' | 'end'; key: string } | null>(null);
   useEffect(() => {
@@ -38,12 +48,32 @@ export function SoundTrim(props: {
   const millis = (s: number): number => Math.round(s * 1000);
   const slideSound = sound as SlideSound;
 
-  /** 拖竖线：按波形的宽换算成毫秒，起点不越过终点（至少隔 0.1 秒） */
+  // 看着的那一段：长度是总长 ÷ 放大倍数，开头夹在 [0, 总长 − 长度]
+  const span = duration ? duration / zoom : 0;
+  const clampView = (at: number): number => (duration ? Math.min(duration - span, Math.max(0, at)) : 0);
+  const view = clampView(viewStart);
+  /** 放大、缩小：看着的那一段的中间不动 */
+  const zoomTo = (next: number): void => {
+    if (!duration) return;
+    const z = Math.min(MAX_ZOOM, Math.max(1, next));
+    const center = view + span / 2;
+    const nextSpan = duration / z;
+    setZoom(z);
+    setViewStart(Math.min(duration - nextSpan, Math.max(0, center - nextSpan / 2)));
+  };
+
+  /** 波形上的横坐标（屏幕像素）→ 毫秒（按看着的那一段算） */
+  const timeAt = (clientX: number): number | null => {
+    const box = svg.current?.getBoundingClientRect();
+    if (!box || !duration || box.width <= 0) return null;
+    return Math.min(duration, Math.max(0, view + ((clientX - box.left) / box.width) * span));
+  };
+
+  /** 拖竖线：起点不越过终点（至少隔 0.1 秒） */
   const move = (clientX: number): void => {
     const held = drag.current;
-    const box = svg.current?.getBoundingClientRect();
-    if (!held || !box || !duration || box.width <= 0) return;
-    const at = Math.min(duration, Math.max(0, ((clientX - box.left) / box.width) * duration));
+    const at = timeAt(clientX);
+    if (!held || at === null) return;
     const rounded = Math.round(at / 10) * 10;
     if (held.edge === 'start') onChange({ ...sound, start: Math.min(rounded, end - 100) }, held.key);
     else onChange({ ...sound, end: Math.max(rounded, start + 100) }, held.key);
@@ -54,62 +84,114 @@ export function SoundTrim(props: {
     editor.store.sealHistory();
   };
 
-  const x = (ms: number): number => (duration ? (ms / duration) * 100 : 0);
+  const x = (ms: number): number => (span ? ((ms - view) / span) * 100 : 0);
+  const bars = wave && duration ? waveBars(wave, view, view + span, BARS) : [];
   return (
     <div className="sound-trim">
       {wave && duration ? (
-        <svg
-          ref={svg}
-          className="sound-wave"
-          viewBox="0 0 100 32"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label={t('sound.trimWave')}
-          // 在波形上哪里按下都行：抓离得近的那根竖线，挪到按下的地方（细线不好点中）
-          onPointerDown={(e) => {
-            const box = svg.current?.getBoundingClientRect();
-            if (!box || box.width <= 0) return;
-            const at = ((e.clientX - box.left) / box.width) * duration;
-            const edge = Math.abs(at - start) <= Math.abs(at - end) ? 'start' : 'end';
-            drag.current = { edge, key: editor.newMergeKey('sound-trim') };
-            try {
-              e.currentTarget.setPointerCapture(e.pointerId);
-            } catch {
-              // 抓不住就只在波形上收
-            }
-            move(e.clientX);
-          }}
-          onPointerMove={(e) => move(e.clientX)}
-          onPointerUp={finish}
-          onLostPointerCapture={finish}
-        >
-          {wave.peaks.map((peak, i) => {
-            const bx = (i / wave.peaks.length) * 100;
-            const ms = (i / wave.peaks.length) * duration;
-            const h = Math.max(0.6, peak * 30);
-            return (
-              <rect
-                key={i}
-                className={ms < start || ms > end ? 'is-cut' : undefined}
-                x={bx}
-                y={16 - h / 2}
-                width={100 / wave.peaks.length}
-                height={h}
-              />
-            );
-          })}
-          {(['start', 'end'] as const).map((edge) => (
-            <line
-              key={edge}
-              className="sound-wave-edge"
-              x1={x(edge === 'start' ? start : end)}
-              x2={x(edge === 'start' ? start : end)}
-              y1={0}
-              y2={32}
-              vectorEffect="non-scaling-stroke"
+        <>
+          <div className="sound-zoom">
+            <span className="field-note">
+              {zoom > 1
+                ? t('sound.zoomRange', { from: seconds(view), to: seconds(view + span), zoom })
+                : t('sound.zoomHint')}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              title={t('sound.zoomOut')}
+              aria-label={t('sound.zoomOut')}
+              disabled={zoom <= 1}
+              onClick={() => zoomTo(zoom / 2)}
+            >
+              <Minus size={12} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title={t('sound.zoomIn')}
+              aria-label={t('sound.zoomIn')}
+              disabled={zoom >= MAX_ZOOM}
+              onClick={() => zoomTo(zoom * 2)}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+          <svg
+            ref={svg}
+            className="sound-wave"
+            viewBox="0 0 100 32"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={t('sound.trimWave')}
+            // 在波形上哪里按下都行：抓离得近的那根竖线，挪到按下的地方（细线不好点中）
+            onPointerDown={(e) => {
+              const at = timeAt(e.clientX);
+              if (at === null) return;
+              const edge = Math.abs(at - start) <= Math.abs(at - end) ? 'start' : 'end';
+              drag.current = { edge, key: editor.newMergeKey('sound-trim') };
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // 抓不住就只在波形上收
+              }
+              move(e.clientX);
+            }}
+            onPointerMove={(e) => move(e.clientX)}
+            onPointerUp={finish}
+            onLostPointerCapture={finish}
+            // 放大时滚轮左右挪（竖着滚也算）
+            onWheel={(e) => {
+              if (zoom <= 1) return;
+              const box = svg.current?.getBoundingClientRect();
+              const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+              if (!box || box.width <= 0 || delta === 0) return;
+              setViewStart(clampView(view + (delta / box.width) * span));
+            }}
+          >
+            {bars.map((peak, i) => {
+              const ms = view + ((i + 0.5) / bars.length) * span;
+              const h = Math.max(0.6, peak * 30);
+              return (
+                <rect
+                  key={i}
+                  className={ms < start || ms > end ? 'is-cut' : undefined}
+                  x={(i / bars.length) * 100}
+                  y={16 - h / 2}
+                  width={100 / bars.length}
+                  height={h}
+                />
+              );
+            })}
+            {(['start', 'end'] as const).map((edge) => {
+              const at = edge === 'start' ? start : end;
+              if (at < view || at > view + span) return null;
+              return (
+                <line
+                  key={edge}
+                  className="sound-wave-edge"
+                  x1={x(at)}
+                  x2={x(at)}
+                  y1={0}
+                  y2={32}
+                  vectorEffect="non-scaling-stroke"
+                />
+              );
+            })}
+          </svg>
+          {zoom > 1 && (
+            <input
+              type="range"
+              className="sound-pan"
+              aria-label={t('sound.pan')}
+              min={0}
+              max={Math.max(0, Math.round(duration - span))}
+              step={10}
+              value={Math.round(view)}
+              onChange={(e) => setViewStart(clampView(Number(e.target.value)))}
             />
-          ))}
-        </svg>
+          )}
+        </>
       ) : (
         <p className="menu-hint">{wave === null && duration === null ? t('sound.trimLoading') : ''}</p>
       )}
@@ -167,6 +249,19 @@ export function SoundTrim(props: {
           </>
         )}
       </div>
+      {slide && (
+        <label className="check-row" title={t('sound.loopHint')}>
+          <input
+            type="checkbox"
+            checked={slideSound.loop === true}
+            onChange={(e) => {
+              const { loop: _old, ...rest } = slideSound;
+              onChange(e.target.checked ? { ...rest, loop: true } : rest);
+            }}
+          />
+          {t('sound.loop')}
+        </label>
+      )}
       {duration !== null && (
         <p className="menu-hint">
           {t('sound.trimSummary', {

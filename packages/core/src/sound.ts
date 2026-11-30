@@ -29,13 +29,14 @@ export function tidySoundRef(sound: SoundRef): SoundRef {
   return out;
 }
 
-/** 整理一页的声音：另外夹延迟，跨几页是 1 到 MAX_SOUND_ACROSS 的整数（1 去掉） */
+/** 整理一页的声音：另外夹延迟，跨几页是 1 到 MAX_SOUND_ACROSS 的整数（1 去掉），循环只留 true */
 export function tidySlideSound(sound: SlideSound): SlideSound {
   const out: SlideSound = { ...tidySoundRef(sound) };
   const delay = clampTime(sound.delay);
   if (delay) out.delay = delay;
   const across = Number.isFinite(sound.across) ? Math.round(Math.min(MAX_SOUND_ACROSS, Math.max(1, sound.across!))) : 1;
   if (across > 1) out.across = across;
+  if (sound.loop === true) out.loop = true;
   return out;
 }
 

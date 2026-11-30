@@ -449,7 +449,10 @@ function isSlideSound(value: unknown): boolean {
     isObject(value) &&
     (value.delay === undefined || (isFiniteNumber(value.delay) && value.delay >= 0 && value.delay <= MAX_SOUND_TIME)) &&
     (value.across === undefined ||
-      (Number.isInteger(value.across) && (value.across as number) >= 1 && (value.across as number) <= MAX_SOUND_ACROSS))
+      (Number.isInteger(value.across) &&
+        (value.across as number) >= 1 &&
+        (value.across as number) <= MAX_SOUND_ACROSS)) &&
+    (value.loop === undefined || typeof value.loop === 'boolean')
   );
 }
 
@@ -756,6 +759,7 @@ function isDeck(value: unknown): boolean {
         (a.expressions === undefined || isKeyframeExpressions(a.expressions)) &&
         (a.colorTracks === undefined || isColorTracks(a.colorTracks)) &&
         (a.sound === undefined || isSoundRef(a.sound)) &&
+        (a.soundKeep === undefined || typeof a.soundKeep === 'boolean') &&
         (a.easing === undefined || isKeyEasing(a.easing)),
     )
   );

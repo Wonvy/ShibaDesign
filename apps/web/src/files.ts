@@ -853,6 +853,18 @@ export async function exportImage(
   }
 }
 
+/** 导出的网页里内嵌的音频超过这么多字节时提示（#206） */
+export const LARGE_AUDIO_BYTES = 10 * 1024 * 1024;
+
+/**
+ * 音频整个内嵌进网页（data: 地址，还要再大三分之一）：很大的音乐会让文件大很多、手机上打开慢。超过 LARGE_AUDIO_BYTES 时提示一句，
+ * 说怎么变小（剪短、换成压缩过的格式）。照样导出
+ */
+function warnLargeAudio(bytes: number): void {
+  if (bytes <= LARGE_AUDIO_BYTES) return;
+  toast(t('file.largeAudio', { size: Math.round(bytes / 1024 / 1024) }), 'warning');
+}
+
 /**
  * 把演示稿导出成一个可以独立播放的 HTML 文件：图片和播放器都内嵌在文件里，
  * 断网也能播，发给别人双击就能打开。
@@ -864,6 +876,7 @@ export async function exportHtml(editor: Editor): Promise<void> {
     toast(t('present.empty'), 'error');
     return;
   }
+  warnLargeAudio(compiled.audioBytes);
   const bytes = new TextEncoder().encode(buildPresentationHtml(compiled.data));
   const name = `${title}.html`;
   try {
@@ -894,6 +907,7 @@ export async function sendToPhone(editor: Editor): Promise<void> {
     toast(t('present.empty'), 'error');
     return;
   }
+  warnLargeAudio(compiled.audioBytes);
   const bytes = new TextEncoder().encode(buildPresentationHtml(compiled.data));
   const name = `${title}.html`;
   const file = new File([toBuffer(bytes)], name, { type: 'text/html' });

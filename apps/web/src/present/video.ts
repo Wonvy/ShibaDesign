@@ -391,13 +391,14 @@ async function mixSound(
     if (!sound) continue;
     const buffer = await decode(sound.src);
     if (!buffer) continue;
-    play(buffer, sound, (time + (sound.delay ?? 0)) / 1000, slideSoundStop(data, shown, i, seconds), false);
+    // 循环到停的（#206）：在剪辑的那一段里循环，到该停的时候停
+    play(buffer, sound, (time + (sound.delay ?? 0)) / 1000, slideSoundStop(data, shown, i, seconds), !!sound.loop);
   }
   for (const { sound, time } of effects) {
     const buffer = await decode(sound.src);
     if (!buffer) continue;
-    // 翻到下一页时停
-    const next = shown.find((entry) => entry.time > time);
+    // 翻到下一页时停；接着放完的（keep，#206）不停
+    const next = sound.keep ? undefined : shown.find((entry) => entry.time > time);
     play(buffer, sound, time / 1000, next ? next.time / 1000 : seconds, false);
   }
   return context.startRendering();

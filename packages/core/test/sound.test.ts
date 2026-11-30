@@ -83,3 +83,48 @@ describe('声音的剪辑、淡入淡出、延迟和跨页（#196）', () => {
     }
   });
 });
+
+describe('声音的再补充（#206）', () => {
+  it('一页的声音循环到停：只留 true；动画的声音翻页时接着放完；文件校验要是真假', () => {
+    expect(tidySlideSound({ assetId: 'a', loop: true })).toEqual({ assetId: 'a', loop: true });
+    expect(tidySlideSound({ assetId: 'a', loop: false })).toEqual({ assetId: 'a' });
+    const store = DocStore.create();
+    const board = store.transact('board', (tx) =>
+      tx.create(
+        createNode('artboard', {
+          parent: store.root.id,
+          index: 'a0',
+          seq: 1,
+          size: [100, 100],
+          fill: null,
+          deck: {
+            order: 'a0',
+            notes: '',
+            sound: { assetId: 's1', loop: true },
+            animations: [
+              {
+                id: 'x',
+                target: 'r',
+                effect: 'entrance.fade',
+                start: 'onClick',
+                duration: 500,
+                delay: 0,
+                sound: { assetId: 's2' },
+                soundKeep: true,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+    for (const patch of [
+      (deck: Record<string, unknown>) => ((deck.sound as Record<string, unknown>).loop = 'yes'),
+      (deck: Record<string, unknown>) => ((deck.animations as Record<string, unknown>[])[0]!.soundKeep = 1),
+    ]) {
+      const data = JSON.parse(JSON.stringify(store.toJSON()));
+      patch(data.nodes[board.id].deck);
+      expect(() => validateDocument(data)).toThrow();
+    }
+  });
+});

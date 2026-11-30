@@ -79,6 +79,8 @@ export interface CompiledPresentation {
   data: PresentationData;
   /** 每一页对应的画板 id，和 data.slides 一一对应。演讲者视图按它读备注（备注不写进播放器的数据，导出的网页里没有） */
   slideIds: NodeId[];
+  /** 用到的音频文件一共多少字节（同一个文件算一次）：导出的网页把它们整个内嵌，太大时提示（#206） */
+  audioBytes: number;
   /** 释放预览时创建的临时图片地址 */
   dispose(): void;
 }
@@ -335,6 +337,7 @@ export async function compilePresentation(
       ...base,
       ...(sound.delay ? { delay: sound.delay } : {}),
       ...(sound.across && sound.across > 1 ? { across: sound.across } : {}),
+      ...(sound.loop ? { loop: true } : {}),
     };
   };
 
@@ -536,14 +539,15 @@ export async function compilePresentation(
     const usable = failed.size > 0 ? links.filter((link) => !failed.has(link)) : links;
     const sound = toSlideSound(slide.deck?.sound);
     // 动画带的声音：放在这条动画编出来的第一项上（拆开的文字只在第一部分开始时放一次）
-    const animationSounds = new Map(animations.flatMap((a) => (a.sound ? [[a.id, a.sound] as const] : [])));
+    const animationSounds = new Map(animations.flatMap((a) => (a.sound ? [[a.id, a] as const] : [])));
     const sounded = new Set<string>();
     const soundOf = (source: string): { sound?: PlayerSound } => {
-      const ref = animationSounds.get(source);
-      if (!ref || sounded.has(source)) return {};
+      const animation = animationSounds.get(source);
+      if (!animation || sounded.has(source)) return {};
       sounded.add(source);
-      const sound = toSound(ref);
-      return sound ? { sound } : {};
+      const sound = toSound(animation.sound);
+      // 翻页时接着放完（#206）
+      return sound ? { sound: animation.soundKeep ? { ...sound, keep: true } : sound } : {};
     };
     return {
       width,
@@ -626,6 +630,10 @@ export async function compilePresentation(
       ...(soundtrack ? { soundtrack } : {}),
     },
     slideIds,
+    audioBytes: [...soundSources].reduce(
+      (sum, [assetId, src]) => sum + (src ? (editor.assets.get(assetId)?.length ?? 0) : 0),
+      0,
+    ),
     dispose: () => urls.forEach((url) => URL.revokeObjectURL(url)),
   };
 }

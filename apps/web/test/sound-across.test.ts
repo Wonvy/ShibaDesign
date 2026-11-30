@@ -6,6 +6,7 @@ import type { PlayerSlide } from '@shiba/player';
 import { loadCanvasKit, type CanvasKit } from '@shiba/renderer';
 import { compilePresentation } from '../src/present/compile';
 import { slideSoundStop } from '../src/present/video';
+import { waveBars } from '../src/sound';
 
 const require = createRequire(import.meta.url);
 let ck: CanvasKit;
@@ -101,5 +102,79 @@ describe('声音跨页、动画的声音（#196）', () => {
     // 同一个文件：几处用的是同一份地址
     expect(step[0]!.sound!.src).toBe(compiled.sound!.src);
     expect(compiled.sound!.src.startsWith('data:audio/wav;base64,')).toBe(true);
+  });
+});
+
+describe('声音的再补充（#206）', () => {
+  it('编译时带上循环到停、动画的声音翻页时接着放完；算出内嵌的音频有多大', async () => {
+    const store = DocStore.create();
+    const editor = createEditor({
+      ck,
+      store,
+      theme: { background: rgba(0, 0, 0), accent: '#00f', label: '#888', handleFill: '#fff' },
+      defaultFonts: { latin: 'Inter', cjk: 'Noto Sans SC' },
+    });
+    const wav = new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0, 87, 65, 86, 69]);
+    const meta = await editor.assets.add(wav, { mime: 'audio/wav', name: 'beep.wav', width: 0, height: 0 });
+    let board = '';
+    let rect = '';
+    store.transact('build', (tx) => {
+      board = tx.create(
+        createNode('artboard', {
+          parent: store.root.id,
+          index: 'a0',
+          seq: 1,
+          size: [1000, 600],
+          fill: solid(rgba(1, 1, 1)),
+          deck: { order: 'a0', notes: '', sound: { assetId: meta.id, loop: true } },
+        }),
+      ).id;
+      rect = tx.create(
+        createNode('rect', {
+          parent: board,
+          index: 'a0',
+          seq: 1,
+          transform: translation(100, 100),
+          size: [100, 100],
+          cornerRadius: 0,
+          fill: solid(rgba(1, 0, 0)),
+          stroke: null,
+        }),
+      ).id;
+    });
+    store.transact('animate', (tx) => {
+      const slide = store.get(board) as ArtboardNode;
+      tx.update(board, {
+        deck: {
+          ...slide.deck!,
+          animations: [
+            {
+              id: 'a',
+              target: rect,
+              effect: 'entrance.fade',
+              start: 'onClick',
+              duration: 500,
+              delay: 0,
+              sound: { assetId: meta.id },
+              soundKeep: true,
+            },
+          ],
+        },
+      });
+    });
+    const compiled = await compilePresentation(editor, 'export', 'test', { slides: [board] });
+    const slide = compiled.data.slides[0]!;
+    expect(slide.sound).toMatchObject({ loop: true });
+    expect(slide.steps[1]![0]!.sound).toMatchObject({ keep: true });
+    // 同一个文件只算一次
+    expect(compiled.audioBytes).toBe(wav.length);
+  });
+
+  it('波形放大：看着的那一段合并成几根柱子，每根取最响的', () => {
+    const wave = { duration: 1000, peaks: [0.1, 0.9, 0.2, 0.3, 0.5, 0.4, 0.8, 0.0] };
+    expect(waveBars(wave, 0, 1000, 4)).toEqual([0.9, 0.3, 0.5, 0.8]);
+    // 放大看后一半：一根柱子对一段
+    expect(waveBars(wave, 500, 1000, 4)).toEqual([0.5, 0.4, 0.8, 0]);
+    expect(waveBars(wave, 500, 500, 4)).toEqual([]);
   });
 });

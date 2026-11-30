@@ -403,7 +403,9 @@ export function patchAnimation(
   editor: Editor,
   slideId: NodeId,
   animationId: string,
-  patch: Partial<Pick<SlideAnimation, 'expressions' | 'easing' | 'colorTracks' | 'delay' | 'duration' | 'sound'>>,
+  patch: Partial<
+    Pick<SlideAnimation, 'expressions' | 'easing' | 'colorTracks' | 'delay' | 'duration' | 'sound' | 'soundKeep'>
+  >,
   mergeKey?: string,
 ): void {
   const slide = editor.store.get(slideId);

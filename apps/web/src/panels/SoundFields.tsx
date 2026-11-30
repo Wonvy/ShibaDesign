@@ -31,6 +31,7 @@ export function SoundFields({ editor, slide }: { editor: Editor; slide: Artboard
         label={t('sound.soundtrack')}
         hint={t('sound.soundtrackHint')}
         sound={soundtrack}
+        loop
         onChange={(sound, mergeKey) => editor.commands.run('present.setSoundtrack', { sound, mergeKey })}
       />
     </div>
@@ -38,8 +39,8 @@ export function SoundFields({ editor, slide }: { editor: Editor; slide: Artboard
 }
 
 /**
- * 一段声音的一行：选文件（或者录音）、试听（按剪辑的那一段）、去掉、音量，展开是剪辑和淡入淡出（一页的声音还有延迟、跨几页）。
- * 幻灯片的声音、背景音乐、动画带的声音都用它
+ * 一段声音的一行：选文件（或者录音）、试听（按剪辑的那一段，连同淡入淡出、循环）、去掉、音量，展开是剪辑和淡入淡出
+ * （一页的声音还有延迟、跨几页、循环到停）。幻灯片的声音、背景音乐、动画带的声音都用它；动画的声音另外有"翻页时接着放完"
  */
 export function SoundRow(props: {
   editor: Editor;
@@ -47,21 +48,35 @@ export function SoundRow(props: {
   hint: string;
   sound: SoundRef | SlideSound | undefined;
   recordable?: boolean;
-  /** 一页的声音：剪辑里多出延迟、跨几页 */
+  /** 一页的声音：剪辑里多出延迟、跨几页、循环到停 */
   slide?: boolean;
+  /** 试听时循环（背景音乐） */
+  loop?: boolean;
+  /** 动画的声音：翻页时接着放完（#206） */
+  keep?: { value: boolean; onChange: (keep: boolean) => void };
   onChange: (sound: SoundRef | SlideSound | null, mergeKey?: string) => void;
 }): ReactNode {
-  const { editor, label, hint, sound, recordable, slide, onChange } = props;
+  const { editor, label, hint, sound, recordable, slide, keep, onChange } = props;
   const slideSound = sound as SlideSound | undefined;
   const trimmed =
     !!sound &&
-    !!(sound.start || sound.end || sound.fadeIn || sound.fadeOut || slideSound?.delay || (slideSound?.across ?? 1) > 1);
+    !!(
+      sound.start ||
+      sound.end ||
+      sound.fadeIn ||
+      sound.fadeOut ||
+      slideSound?.delay ||
+      (slideSound?.across ?? 1) > 1 ||
+      slideSound?.loop
+    );
   const [trimOpen, setTrimOpen] = useState(trimmed);
   const { t } = useTranslation();
   const [recording, setRecording] = useState<{ handle: Recording; started: number } | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
+  /** 试听时管淡入淡出、循环、到终点停的计时器 */
+  const ticker = useRef(0);
   const [mergeKey] = useState(() => editor.newMergeKey('sound-volume'));
   const meta = sound ? editor.assets.meta(sound.assetId) : undefined;
 
@@ -74,6 +89,7 @@ export function SoundRow(props: {
   useEffect(
     () => () => {
       audio.current?.pause();
+      window.clearInterval(ticker.current);
       recording?.handle.cancel();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,36 +130,72 @@ export function SoundRow(props: {
     }
   };
 
+  const stopPreview = (): void => {
+    window.clearInterval(ticker.current);
+    ticker.current = 0;
+    audio.current?.pause();
+    setPlaying(false);
+  };
+
+  /**
+   * 试听：按剪辑的那一段放，淡入淡出、循环和演示时一样（#206 以前试听不淡）。一个每 40 毫秒走一次的计时器管音量、
+   * 到终点时停或者回到起点（循环的只在第一遍淡入、不淡出，同播放器）
+   */
   const togglePlay = (): void => {
     if (playing) {
-      audio.current?.pause();
-      setPlaying(false);
+      stopPreview();
       return;
     }
     const bytes = sound ? editor.assets.get(sound.assetId) : undefined;
     if (!sound || !bytes) return;
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: meta?.mime ?? 'audio/mpeg' }));
     const player = new Audio(url);
-    player.volume = sound.volume ?? 1;
+    const volume = sound.volume ?? 1;
+    const from = (sound.start ?? 0) / 1000;
+    const looping = !!props.loop || !!slideSound?.loop;
+    const fadeIn = (sound.fadeIn ?? 0) / 1000;
+    const fadeOut = (sound.fadeOut ?? 0) / 1000;
+    let looped = false;
+    player.volume = fadeIn > 0 ? 0 : volume;
     const done = (): void => {
+      window.clearInterval(ticker.current);
+      ticker.current = 0;
       setPlaying(false);
       URL.revokeObjectURL(url);
     };
-    player.addEventListener('ended', done);
-    // 按剪辑的那一段试听：从起点放，到终点停
-    if (sound.start)
-      player.addEventListener('loadedmetadata', () => (player.currentTime = sound.start! / 1000), { once: true });
-    if (sound.end) {
-      player.addEventListener('timeupdate', () => {
-        if (player.currentTime < sound.end! / 1000) return;
-        player.pause();
-        done();
-      });
-    }
+    player.addEventListener('ended', () => {
+      if (!looping) return done();
+      player.currentTime = from;
+      looped = true;
+      void player.play();
+    });
+    if (from > 0) player.addEventListener('loadedmetadata', () => (player.currentTime = from), { once: true });
+    const tick = (): void => {
+      const t = player.currentTime;
+      const to = sound.end ? sound.end / 1000 : Number.isFinite(player.duration) ? player.duration : Infinity;
+      if (t >= to - 0.02) {
+        if (looping) {
+          player.currentTime = from;
+          looped = true;
+        } else {
+          player.pause();
+          done();
+          return;
+        }
+      }
+      let k = 1;
+      if (fadeIn > 0 && !looped) k = Math.min(k, (t - from) / fadeIn);
+      if (fadeOut > 0 && !looping && to !== Infinity) k = Math.min(k, (to - t) / fadeOut);
+      player.volume = volume * Math.min(1, Math.max(0, k));
+    };
     audio.current?.pause();
+    window.clearInterval(ticker.current);
     audio.current = player;
     void player.play().then(
-      () => setPlaying(true),
+      () => {
+        setPlaying(true);
+        ticker.current = window.setInterval(tick, 40);
+      },
       () => URL.revokeObjectURL(url),
     );
   };
@@ -198,8 +250,7 @@ export function SoundRow(props: {
               title={t('sound.remove')}
               aria-label={t('sound.remove')}
               onClick={() => {
-                audio.current?.pause();
-                setPlaying(false);
+                stopPreview();
                 onChange(null);
               }}
             >
@@ -221,7 +272,6 @@ export function SoundRow(props: {
               value={Math.round((sound.volume ?? 1) * 100)}
               onChange={(e) => {
                 const volume = Number(e.target.value) / 100;
-                if (audio.current) audio.current.volume = volume;
                 onChange({ ...sound, volume }, mergeKey);
               }}
               onPointerUp={() => editor.store.sealHistory()}
@@ -230,6 +280,12 @@ export function SoundRow(props: {
             <span className="field-note">{Math.round((sound.volume ?? 1) * 100)}%</span>
           </div>
         </div>
+      )}
+      {sound && !recording && keep && (
+        <label className="check-row">
+          <input type="checkbox" checked={keep.value} onChange={(e) => keep.onChange(e.target.checked)} />
+          {t('sound.keep')}
+        </label>
       )}
       {sound && !recording && (
         <>

@@ -243,6 +243,8 @@ export interface PlayerSound {
   /** 开头淡入、结尾淡出各多少毫秒（循环的只在第一遍淡入）。省略是不淡 */
   fadeIn?: number;
   fadeOut?: number;
+  /** 动画带的声音：翻页时不停、接着放完（#206）。省略是翻页时停 */
+  keep?: boolean;
 }
 
 /** 一页的声音：另外可以晚一点放、连着放几页 */
@@ -251,6 +253,8 @@ export interface PlayerSlideSound extends PlayerSound {
   delay?: number;
   /** 连着放几页（含这一页）；后面某一页有自己的声音、往回翻时停 */
   across?: number;
+  /** 循环播放，直到停止（#206）：剪辑的那一段放完了从头再放 */
+  loop?: boolean;
 }
 
 export interface PresentationData {

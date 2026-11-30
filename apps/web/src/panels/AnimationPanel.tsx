@@ -246,8 +246,19 @@ export function AnimationList(props: {
                     label={t('animation.sound')}
                     hint={t('animation.soundHint')}
                     sound={animation.sound}
+                    keep={{
+                      value: animation.soundKeep === true,
+                      onChange: (value) =>
+                        patchAnimation(editor, slide.id, animation.id, { soundKeep: value ? true : undefined }),
+                    }}
                     onChange={(sound, mergeKey) =>
-                      patchAnimation(editor, slide.id, animation.id, { sound: sound ?? undefined }, mergeKey)
+                      patchAnimation(
+                        editor,
+                        slide.id,
+                        animation.id,
+                        sound ? { sound } : { sound: undefined, soundKeep: undefined },
+                        mergeKey,
+                      )
                     }
                   />
                 </div>
