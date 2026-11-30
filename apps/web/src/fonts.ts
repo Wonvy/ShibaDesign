@@ -89,14 +89,9 @@ function buildFaces(prefix: string, ranges: Record<string, string>, files: Recor
           weight,
           italic,
           ranges: parseUnicodeRange(range),
+          // 导出 PDF、SVG 时嵌入的也是这个 WOFF2，导出时解开（见 renderer 的 text/embed.ts）。
+          // 以前另外带一份 WOFF 给导出用，十几兆，现在不带了
           load: () => fetchBytes(url),
-          // 导出 PDF 时嵌入字体要用同一个文件的 WOFF 版本，见 font-files.ts
-          loadEmbeddable: async () => {
-            const { embeddableUrl } = await import('./font-files');
-            const embeddable = embeddableUrl(`${file}.woff`);
-            if (!embeddable) throw new Error(`no embeddable font for ${file}`);
-            return fetchBytes(embeddable);
-          },
         });
       }
     }

@@ -48,13 +48,18 @@ const OTTO = 0x4f54544f; // 'OTTO'
 
 export class FontFormatError extends Error {}
 
+/** 是不是 WOFF2 文件（解开要用 woff2.ts 里带 Brotli 解码器的 woff2ToSfnt，用到时才加载） */
+export function isWoff2(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0) === WOFF2;
+}
+
 /** 把 WOFF 解成普通的字体文件；本来就是 TrueType / OpenType 的原样返回 */
 export function toSfnt(input: Uint8Array): Uint8Array {
   const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
   if (input.length < 12) throw new FontFormatError('font too short');
   const signature = view.getUint32(0);
   if (signature === TRUETYPE || signature === TRUE || signature === OTTO) return input;
-  if (signature === WOFF2) throw new FontFormatError('WOFF2 is not supported');
+  if (signature === WOFF2) throw new FontFormatError('WOFF2 needs woff2ToSfnt');
   if (signature !== WOFF) throw new FontFormatError('unknown font format');
 
   const flavor = view.getUint32(4);

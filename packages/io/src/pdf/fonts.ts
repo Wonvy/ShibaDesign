@@ -60,13 +60,9 @@ export function fontCategory(font: PdfTextFont): FontCategory {
   return 'sans';
 }
 
-/** 按字体名里的字重词猜粗细，100 到 900 */
-export function fontWeight(font: PdfTextFont): number {
-  const raw = font.name.replace(/^[A-Z]{6}\+/, '');
-  // 日文字体常用 W3、W6 这样的写法
-  const numbered = /(?:^|[-_ ,])W([1-9])(?:$|[-_ ,])/i.exec(raw);
-  if (numbered) return Number(numbered[1]) * 100;
-  const name = normalize(raw);
+/** 名字里的字重词 → 粗细；没有字重词时 null */
+function weightWord(text: string): number | null {
+  const name = normalize(text);
   if (/hairline|thin/.test(name)) return 100;
   if (/extralight|ultralight/.test(name)) return 200;
   if (/semilight|light/.test(name)) return 300;
@@ -75,7 +71,24 @@ export function fontWeight(font: PdfTextFont): number {
   if (/semibold|demibold|demi/.test(name)) return 600;
   if (/bold|粗/.test(name)) return 700;
   if (/medium/.test(name)) return 500;
-  return font.bold ? 700 : 400;
+  if (/regular|book|roman|normal/.test(name)) return 400;
+  return null;
+}
+
+/**
+ * 按字体名里的字重词猜粗细，100 到 900。先看连字符（或逗号）后面的样式部分（"NotoSansSCThin-Bold" 是粗体，
+ * 家族名里的 Thin 不算），没有再看整个名字
+ */
+export function fontWeight(font: PdfTextFont): number {
+  const raw = font.name.replace(/^[A-Z]{6}\+/, '');
+  // 日文字体常用 W3、W6 这样的写法
+  const numbered = /(?:^|[-_ ,])W([1-9])(?:$|[-_ ,])/i.exec(raw);
+  if (numbered) return Number(numbered[1]) * 100;
+  const style = /[-,]([^-,]+)$/.exec(raw)?.[1];
+  const fromStyle = style ? weightWord(style) : null;
+  if (fromStyle !== null) return fromStyle;
+  const whole = weightWord(raw);
+  return whole !== null && whole !== 400 ? whole : font.bold ? 700 : 400;
 }
 
 /**

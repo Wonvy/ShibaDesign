@@ -1,6 +1,7 @@
 export {
   FontFormatError,
   buildSfnt,
+  isWoff2,
   parseSfnt,
   subsetTrueType,
   toSfnt,
@@ -31,3 +32,4 @@ export {
   type VariationAxis,
   type VariationInfo,
 } from './variation';
+export { woff2ToSfnt } from './woff2';

@@ -87,7 +87,6 @@ function fontsourceFaces(pkg: string, prefix: string): FontFaceSource[] {
           italic,
           ranges: parseUnicodeRange(range),
           load: async () => file(`${name}.woff2`),
-          loadEmbeddable: async () => file(`${name}.woff`),
         });
       }
     }

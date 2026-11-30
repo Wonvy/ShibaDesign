@@ -32,8 +32,8 @@ export interface FontFaceSource {
   ranges?: readonly (readonly [number, number])[];
   load(): Promise<ArrayBuffer>;
   /**
-   * 同一个字体文件的另一种封装，用于嵌进导出的 PDF：TrueType、OpenType 或 WOFF（不能是 WOFF2）。
-   * 字形编号必须和 load() 的完全一样。load() 本来就不是 WOFF2 时可以省略。
+   * 同一个字体文件的另一种封装，用于嵌进导出的 PDF。字形编号必须和 load() 的完全一样。
+   * 一般不用给：导出时 load() 拿到的 WOFF2 会先解开（见 text/embed.ts）
    */
   loadEmbeddable?(): Promise<ArrayBuffer>;
 }

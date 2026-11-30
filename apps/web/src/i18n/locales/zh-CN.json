@@ -2324,7 +2324,6 @@
       "addFailed": "加不了字体文件「{{name}}」：{{reason}}",
       "reason": {
         "tooLarge": "文件太大（最大 64 MB）",
-        "woff2": "还不支持 WOFF2，请用 TTF、OTF 或 WOFF",
         "invalid": "不是能用的字体文件",
         "tooMany": "文档里的字体文件太多了（最多 256 个）"
       },

@@ -9,7 +9,7 @@ import {
   type PageNode,
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
-import { FontFormatError, extractFace, parseSfnt, readFontFaces, type FontLookup } from '@shiba/io';
+import { FontFormatError, extractFace, isWoff2, parseSfnt, readFontFaces, type FontLookup } from '@shiba/io';
 import type { FontFamilySource } from '@shiba/renderer';
 import { fontLookup } from './font-names';
 import { FALLBACK_FONTS, substituteFont } from './fonts';
@@ -244,11 +244,11 @@ export function attachFontSources(editor: Editor): FontSources {
 /** 加字体文件的结果：加进来的家族，读不了的文件（文件名和原因） */
 export interface AddFontsResult {
   families: string[];
-  failed: { file: string; reason: 'tooLarge' | 'woff2' | 'invalid' | 'tooMany' }[];
+  failed: { file: string; reason: 'tooLarge' | 'invalid' | 'tooMany' }[];
 }
 
-/** 加字体文件时认的扩展名（.woff2 的解压要带很大的解码器，导出时又嵌不进去，先不认） */
-export const FONT_FILE_ACCEPT = '.ttf,.otf,.ttc,.otc,.woff';
+/** 加字体文件时认的扩展名 */
+export const FONT_FILE_ACCEPT = '.ttf,.otf,.ttc,.otc,.woff,.woff2';
 
 /**
  * 把字体文件加进文档：每个字体（.ttc 里有好几个）拆成单独的文件存进资源库，记进文档的字体清单（一步撤销）。
@@ -262,8 +262,10 @@ export async function addFontFiles(editor: Editor, files: readonly File[]): Prom
       result.failed.push({ file: file.name, reason: 'tooLarge' });
       continue;
     }
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bytes: Uint8Array = new Uint8Array(await file.arrayBuffer());
     try {
+      // WOFF2 先解开：解码器（带 Brotli 的字典）用到时才加载
+      if (isWoff2(bytes)) bytes = (await import('./woff2')).woff2ToSfnt(bytes);
       for (const face of readFontFaces(bytes)) {
         // 系统界面专用的隐藏字体（名字以点开头）不要
         if (face.family.startsWith('.')) continue;
@@ -289,7 +291,7 @@ export async function addFontFiles(editor: Editor, files: readonly File[]): Prom
       }
     } catch (error) {
       if (!(error instanceof FontFormatError)) throw error;
-      result.failed.push({ file: file.name, reason: /WOFF2/.test(error.message) ? 'woff2' : 'invalid' });
+      result.failed.push({ file: file.name, reason: 'invalid' });
     }
   }
   if (added.length === 0) return result;

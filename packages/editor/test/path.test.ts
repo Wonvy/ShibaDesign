@@ -51,7 +51,6 @@ function fontsourceFaces(pkg: string, prefix: string, weights = [400, 700]): Fon
         italic: false,
         ranges: parseUnicodeRange(range),
         load: async () => file(`${pkg}/files/${name}.woff2`),
-        loadEmbeddable: async () => file(`${pkg}/files/${name}.woff`),
       });
     }
   }

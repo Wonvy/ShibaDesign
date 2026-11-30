@@ -282,18 +282,28 @@ describe('把字体文件加进文档', () => {
     expect(editor.fonts.familyInfos().find((f) => f.name === 'Inter')?.origin).toBe('bundled');
   });
 
-  it('读不了的文件说清楚为什么：WOFF2、不是字体、太多', async () => {
-    const { editor } = setup();
+  it('WOFF2 的字体文件：解开存成 TrueType；读不了的文件说清楚为什么（不是字体、坏了的 WOFF2）', async () => {
+    const { editor, store } = setup();
+    const broken = new Uint8Array(
+      readFileSync(require.resolve('@fontsource/arimo/files/arimo-latin-700-normal.woff2')),
+    );
+    broken.fill(0xff, 200, 400);
     const result = await addFontFiles(editor, [
       fontFile('@fontsource/arimo/files/arimo-latin-400-normal.woff2', 'a.woff2'),
       new File([new Uint8Array(100)], 'b.ttf'),
+      new File([broken], 'c.woff2'),
     ]);
     expect(result).toEqual({
-      families: [],
+      families: ['Arimo'],
       failed: [
-        { file: 'a.woff2', reason: 'woff2' },
         { file: 'b.ttf', reason: 'invalid' },
+        { file: 'c.woff2', reason: 'invalid' },
       ],
     });
+    const font = (store.root as PageNode).fonts![0]!;
+    expect(font).toMatchObject({ family: 'Arimo', weight: 400 });
+    const asset = editor.assets.get(font.assetId)!;
+    expect(editor.assets.meta(font.assetId)?.mime).toBe('font/ttf');
+    expect(new DataView(asset.buffer, asset.byteOffset).getUint32(0)).toBe(0x00010000);
   });
 });

@@ -1016,6 +1016,11 @@ describe('字体匹配', () => {
       ['Montserrat-Black', 900],
       ['HiraginoSans-W6', 600],
       ['SourceHanSansSC-Medium', 500],
+      // 家族名里的 Thin 不算，看连字符后面的样式（fontsource 的思源黑体 WOFF2 里就是这个名字）
+      ['ABCDEF+NotoSansSCThin-Bold', 700],
+      ['TimesNewRomanPS-BoldMT', 700],
+      ['Times-Roman', 400],
+      ['Arial,BoldItalic', 700],
     ];
     for (const [name, weight] of cases) expect([name, fontWeight(font(name))]).toEqual([name, weight]);
     expect(fontWeight(font('XYZ', { bold: true }))).toBe(700);

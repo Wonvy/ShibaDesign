@@ -1,3 +1,4 @@
+import { bbox, clamp16, writeSimpleGlyph } from './glyph-write';
 import { readNames } from './names';
 import { FontFormatError, buildSfnt, toSfnt } from './sfnt';
 
@@ -324,55 +325,6 @@ function readGlyph(bytes: Uint8Array, view: DataView, start: number, end: number
   return { kind: 'composite', components };
 }
 
-/** 写回一个简单字形（不带提示指令），坐标按 TrueType 的紧凑写法 */
-function writeSimple(glyph: SimpleGlyph): Uint8Array {
-  const { endPts, onCurve, xs, ys } = glyph;
-  const flags: number[] = [];
-  const xBytes: number[] = [];
-  const yBytes: number[] = [];
-  let px = 0;
-  let py = 0;
-  for (let i = 0; i < xs.length; i++) {
-    let flag = onCurve[i] ? 1 : 0;
-    const dx = xs[i]! - px;
-    const dy = ys[i]! - py;
-    px = xs[i]!;
-    py = ys[i]!;
-    if (dx === 0) flag |= 0x10;
-    else if (Math.abs(dx) < 256) {
-      flag |= 0x02 | (dx > 0 ? 0x10 : 0);
-      xBytes.push(Math.abs(dx));
-    } else xBytes.push((dx >> 8) & 0xff, dx & 0xff);
-    if (dy === 0) flag |= 0x20;
-    else if (Math.abs(dy) < 256) {
-      flag |= 0x04 | (dy > 0 ? 0x20 : 0);
-      yBytes.push(Math.abs(dy));
-    } else yBytes.push((dy >> 8) & 0xff, dy & 0xff);
-    flags.push(flag);
-  }
-  const box = bbox(xs, ys);
-  const out = new Uint8Array(10 + endPts.length * 2 + 2 + flags.length + xBytes.length + yBytes.length);
-  const view = new DataView(out.buffer);
-  view.setInt16(0, endPts.length);
-  view.setInt16(2, box[0]);
-  view.setInt16(4, box[1]);
-  view.setInt16(6, box[2]);
-  view.setInt16(8, box[3]);
-  let at = 10;
-  for (const p of endPts) {
-    view.setUint16(at, p);
-    at += 2;
-  }
-  view.setUint16(at, 0);
-  at += 2;
-  out.set(flags, at);
-  at += flags.length;
-  out.set(xBytes, at);
-  at += xBytes.length;
-  out.set(yBytes, at);
-  return out;
-}
-
 function writeComposite(glyph: CompositeGlyph, box: [number, number, number, number]): Uint8Array {
   const parts: Uint8Array[] = [];
   const header = new Uint8Array(10);
@@ -409,23 +361,6 @@ function writeComposite(glyph: CompositeGlyph, box: [number, number, number, num
     at += p.length;
   }
   return out;
-}
-
-const clamp16 = (v: number): number => Math.max(-32768, Math.min(32767, Math.round(v)));
-
-function bbox(xs: readonly number[], ys: readonly number[]): [number, number, number, number] {
-  if (xs.length === 0) return [0, 0, 0, 0];
-  let x0 = Infinity;
-  let y0 = Infinity;
-  let x1 = -Infinity;
-  let y1 = -Infinity;
-  for (let i = 0; i < xs.length; i++) {
-    x0 = Math.min(x0, xs[i]!);
-    x1 = Math.max(x1, xs[i]!);
-    y0 = Math.min(y0, ys[i]!);
-    y1 = Math.max(y1, ys[i]!);
-  }
-  return [clamp16(x0), clamp16(y0), clamp16(x1), clamp16(y1)];
 }
 
 // ───────────── gvar ─────────────
@@ -733,6 +668,94 @@ function hvarDeltas(view: DataView, hvar: Table, coords: readonly number[], glyp
   return out;
 }
 
+// ───────────── 名字 ─────────────
+
+const WEIGHT_NAMES: Readonly<Record<number, string>> = {
+  100: 'Thin',
+  200: 'ExtraLight',
+  300: 'Light',
+  400: 'Regular',
+  500: 'Medium',
+  600: 'SemiBold',
+  700: 'Bold',
+  800: 'ExtraBold',
+  900: 'Black',
+};
+
+/**
+ * 实例的 PostScript 名：正好是某个命名实例的用它写的名字；否则是默认名字的家族部分加上粗细
+ * （"STIXTwoText-SemiBold"、"Inter-W650"），别的轴不是默认值时再加上轴和值
+ */
+function instanceName(
+  bytes: Uint8Array,
+  view: DataView,
+  tables: Map<string, Table>,
+  info: VariationInfo,
+  position: Readonly<Record<string, number>>,
+): string {
+  const value = (axis: VariationAxis): number =>
+    Math.max(axis.min, Math.min(axis.max, position[axis.tag] ?? axis.default));
+  const named = info.instances.find(
+    (instance) =>
+      instance.postscriptName &&
+      info.axes.every((axis, i) => Math.abs((instance.coordinates[i] ?? axis.default) - value(axis)) < 0.01),
+  );
+  if (named?.postscriptName) return named.postscriptName;
+  const current = (readNames(bytes, view, tables.get('name'), [6]).get(6)?.[0] ?? 'Font').replace(
+    /[^A-Za-z0-9]/g,
+    (c) => (c === '-' ? '-' : ''),
+  );
+  const parts: string[] = [];
+  for (const axis of info.axes) {
+    const v = Math.round(value(axis));
+    if (axis.tag === 'wght') parts.push(WEIGHT_NAMES[v] ?? `W${v}`);
+    else if (Math.abs(value(axis) - axis.default) >= 0.01) parts.push(`${axis.tag.trim()}${v}`);
+  }
+  return `${current.split('-')[0] || 'Font'}-${parts.join('') || 'Regular'}`.slice(0, 63);
+}
+
+/** 名字表里的 PostScript 名（6 号）换成别的；不是 0 型的名字表原样返回 */
+function withPostscriptName(table: Uint8Array, name: string): Uint8Array {
+  const view = new DataView(table.buffer, table.byteOffset, table.byteLength);
+  if (table.length < 6 || view.getUint16(0) !== 0) return table;
+  const count = view.getUint16(2);
+  const storage = view.getUint16(4);
+  if (6 + count * 12 > table.length) return table;
+  const records: { header: number[]; data: Uint8Array }[] = [];
+  for (let i = 0; i < count; i++) {
+    const at = 6 + i * 12;
+    const platform = view.getUint16(at);
+    const header = [platform, view.getUint16(at + 2), view.getUint16(at + 4), view.getUint16(at + 6)];
+    const length = view.getUint16(at + 8);
+    const offset = storage + view.getUint16(at + 10);
+    let data = table.subarray(offset, Math.min(table.length, offset + length));
+    if (header[3] === 6) {
+      const ascii = name.replace(/[^\x20-\x7e]/g, '');
+      if (platform === 0 || platform === 3) {
+        data = new Uint8Array(ascii.length * 2);
+        for (let k = 0; k < ascii.length; k++) data[k * 2 + 1] = ascii.charCodeAt(k);
+      } else data = new TextEncoder().encode(ascii);
+    }
+    records.push({ header, data });
+  }
+  const size = records.reduce((n, r) => n + r.data.length, 0);
+  const out = new Uint8Array(6 + count * 12 + size);
+  const ov = new DataView(out.buffer);
+  ov.setUint16(0, 0);
+  ov.setUint16(2, count);
+  ov.setUint16(4, 6 + count * 12);
+  let offset = 0;
+  records.forEach((record, i) => {
+    const at = 6 + i * 12;
+    record.header.forEach((v, k) => ov.setUint16(at + k * 2, v));
+    ov.setUint16(at + 8, record.data.length);
+    ov.setUint16(at + 10, offset);
+    out.set(record.data, 6 + count * 12 + offset);
+    offset += record.data.length;
+  });
+  return out;
+}
+
 // ───────────── 实例化 ─────────────
 
 /** 去掉的表：变化用的，以及按旧字形算好的设备度量（hdmx 这些，变了以后不对） */
@@ -877,7 +900,7 @@ export function instanceVariableFont(input: Uint8Array, position: Readonly<Recor
     const glyph = glyphs[g];
     const data =
       glyph?.kind === 'simple'
-        ? writeSimple(glyph)
+        ? writeSimpleGlyph(glyph)
         : glyph?.kind === 'composite'
           ? writeComposite(glyph, boxOf(g))
           : new Uint8Array(0);
@@ -951,7 +974,10 @@ export function instanceVariableFont(input: Uint8Array, position: Readonly<Recor
     else if (tag === 'hmtx') out.push({ tag, data: newHmtx });
     else if (tag === 'head') out.push({ tag, data: newHead });
     else if (tag === 'hhea') out.push({ tag, data: newHhea });
-    else if (tag === 'OS/2') {
+    else if (tag === 'name') {
+      // PostScript 名改成这个样子的（导出的 PDF 里字体叫这个名字，再打开时按它认粗细）
+      out.push({ tag, data: withPostscriptName(copy('name'), instanceName(bytes, view, tables, info, position)) });
+    } else if (tag === 'OS/2') {
       const data = copy('OS/2');
       const wght = position.wght;
       if (wght !== undefined && data.length >= 6) {

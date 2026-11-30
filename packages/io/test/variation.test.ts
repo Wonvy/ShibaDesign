@@ -52,6 +52,10 @@ describe('可变字体', () => {
     expect(instance.tables.has('fvar')).toBe(false);
     expect(instance.tables.has('gvar')).toBe(false);
     expect(instance.weight).toBe(700);
+    // PostScript 名换成这个样子的：正好是命名实例的用它的名字，别的按粗细起名
+    expect(instance.postscriptName).toBe('Inter-Bold');
+    expect(parseSfnt(instanceVariableFont(variableInter(), { wght: 650 })).postscriptName).toBe('Inter-W650');
+    expect(parseSfnt(instanceVariableFont(variableInter(), { wght: 500 })).postscriptName).toBe('Inter-Medium');
     // 子集照常能做
     expect(() => subsetTrueType(instance, [36, 37, 38])).not.toThrow();
   });

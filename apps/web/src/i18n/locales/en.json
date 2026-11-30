@@ -2361,7 +2361,6 @@
       "addFailed": "Couldn’t add the font file “{{name}}”: {{reason}}",
       "reason": {
         "tooLarge": "the file is too large (64 MB at most)",
-        "woff2": "WOFF2 isn’t supported yet; use TTF, OTF or WOFF",
         "invalid": "it isn’t a usable font file",
         "tooMany": "the document has too many font files (256 at most)"
       },
