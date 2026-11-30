@@ -45,7 +45,14 @@ import { MAX_KEYFRAMES, MAX_REPEAT, UNTIL_CLICK } from './animation';
 import { MAX_EXPRESSION_LENGTH } from './keyframe-expression';
 import { COLOR_PROPERTIES } from './keyframe-paint';
 import { MAX_SOUND_ACROSS, MAX_SOUND_TIME } from './sound';
-import { KEYFRAME_EASINGS, MAX_TRACK_KEYS, TRACK_LIMITS, TRACK_PROPERTIES, isKeyEasing } from './keyframe-tracks';
+import {
+  EXPRESSION_PROPERTIES,
+  KEYFRAME_EASINGS,
+  MAX_TRACK_KEYS,
+  TRACK_LIMITS,
+  TRACK_PROPERTIES,
+  isKeyEasing,
+} from './keyframe-tracks';
 import { TEXT_UNITS } from './text-units';
 import { MAX_VARIABLE_NUMBER, NUMBER_TARGETS } from './variables';
 
@@ -523,7 +530,8 @@ function isKeyframeExpressions(value: unknown): boolean {
     isObject(value) &&
     Object.entries(value).every(
       ([property, source]) =>
-        (TRACK_PROPERTIES as readonly string[]).includes(property) &&
+        // 轨道的属性，加上两个值的属性（位置、缩放、大小，#204）
+        (EXPRESSION_PROPERTIES as readonly string[]).includes(property) &&
         typeof source === 'string' &&
         source.length <= MAX_EXPRESSION_LENGTH,
     )

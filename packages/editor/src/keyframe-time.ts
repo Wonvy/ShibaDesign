@@ -4,6 +4,7 @@ import {
   getEffect,
   invert,
   isRestPose,
+  layerPoser,
   multiply,
   paintNode,
   rotation,
@@ -112,17 +113,59 @@ export function slideLayerOrder(
   return { index, count: children.length };
 }
 
-/** 算表达式时这条动画的情况（层序、对象和这一页的大小），和排时间、编译时给的一样 */
+/** 对象的名字（表达式的 thisComp.layer("名字")）：和图层面板里显示的一样（editor.labelOf，界面层按语言注入） */
+export function slideLayerNames(editor: Editor, ids: Iterable<NodeId>): Map<NodeId, string> {
+  const names = new Map<NodeId, string>();
+  for (const id of ids) {
+    const node = editor.store.get(id);
+    if (node && node.type !== 'page') names.set(id, editor.labelOf(node as SceneNode));
+  }
+  return names;
+}
+
+/**
+ * 算表达式时这条动画的情况（层序、对象和这一页的大小、名字），和排时间、编译时给的一样。
+ * 别的对象（thisComp.layer）按这一页排好的样子取值（第一次用到时才排），界面上画表达式的走向、检查写错的地方用
+ */
 export function expressionContextOf(editor: Editor, slide: ArtboardNode, animation: SlideAnimation): ExpressionContext {
   const order = slideLayerOrder(editor.store, slide);
   const node = editor.store.get(animation.target);
   const toSlide = node ? slideTransformOf(editor.store, node.id) : null;
   const box = node && toSlide ? transformRect(toSlide, editor.geometry.localBounds(node)) : null;
+  const boxes = animationBoxes(editor, slide);
+  const names = slideLayerNames(editor, boxes.keys());
+  let timed: { schedule: SlideSchedule; timeline: SlideTimeline } | null = null;
+  const posers = new Map<NodeId, (time: number) => LayerPose>();
+  const indexOf = (id: NodeId): number => order.index.get(id) ?? 1;
   return {
     seed: animation.id,
-    index: order.index.get(animation.target) ?? 1,
+    index: indexOf(animation.target),
     layer: { width: box?.w ?? 0, height: box?.h ?? 0 },
     comp: { width: slide.size[0], height: slide.size[1], numLayers: order.count },
+    target: animation.target,
+    ...(node ? { name: editor.labelOf(node) } : {}),
+    others: {
+      find: (ref) => {
+        let id: NodeId | undefined;
+        for (const candidate of boxes.keys()) {
+          const match = typeof ref === 'number' ? indexOf(candidate) === ref : names.get(candidate) === ref;
+          if (match && (id === undefined || indexOf(candidate) < indexOf(id))) id = candidate;
+        }
+        if (id === undefined) return null;
+        const b = boxes.get(id)!;
+        return { id, name: names.get(id) ?? '', index: indexOf(id), width: b.w, height: b.h };
+      },
+      value: (id, property, time) => {
+        timed ??= slideAnimationTimeline(editor, slide);
+        const span = timed.timeline.spans.get(animation.id);
+        let poser = posers.get(id);
+        if (!poser) posers.set(id, (poser = layerPoser(timed.schedule, timed.timeline, id)));
+        const pose = poser((span?.start ?? 0) + time * 1000);
+        if (property === 'width' || property === 'height' || property === 'cornerRadius')
+          return pose.paint?.[property] ?? TRACK_REST[property];
+        return pose[property];
+      },
+    },
   };
 }
 
@@ -131,10 +174,12 @@ export function slideAnimationTimeline(
   editor: Editor,
   slide: ArtboardNode,
 ): { schedule: SlideSchedule; timeline: SlideTimeline } {
+  const boxes = animationBoxes(editor, slide);
   const schedule = scheduleAnimations(slide.deck?.animations ?? [], {
     slide: { width: slide.size[0], height: slide.size[1] },
-    boxes: animationBoxes(editor, slide),
+    boxes,
     layers: slideLayerOrder(editor.store, slide),
+    names: slideLayerNames(editor, boxes.keys()),
   });
   return { schedule, timeline: slideTimeline(schedule) };
 }

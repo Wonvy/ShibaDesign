@@ -6,7 +6,9 @@ import {
   KEYFRAME_EASINGS,
   TRACK_REST,
   TRANSFORM_PROPERTIES,
+  activeExpressions,
   colorValueAt,
+  compoundOf,
   easingBezier,
   isBezierEasing,
   paintSupport,
@@ -25,6 +27,7 @@ import {
   type ColorProperty,
   type ColorTracks,
   type ExpressionContext,
+  type ExpressionProperty,
   type KeyEasing,
   type KeyframeExpressions,
   type KeyframeTracks,
@@ -33,7 +36,14 @@ import {
 } from '@shiba/core';
 import { ColorSwatch, NumberField } from '../ui/controls';
 import { BACK_EASING, EasingCurve } from './EasingCurve';
-import { ExpressionField, ExpressionSparkline, expressionSamples } from './ExpressionField';
+import {
+  ExpressionField,
+  ExpressionSparkline,
+  expressionOwner,
+  expressionSamples,
+  linkExpression,
+  unlinkExpression,
+} from './ExpressionField';
 
 /**
  * 关键帧轨道的界面零件（#199）：一个属性一行（左边名字、右边一条轨道，菱形是关键帧），选中一个菱形以后在 KeyEditor 里
@@ -128,6 +138,8 @@ export function TrackRows(props: {
   onExpressions?: (expressions: KeyframeExpressions) => void;
   /** 算表达式时这条动画的情况（层序、大小） */
   context?: ExpressionContext;
+  /** 这一页上的对象名字（表达式里 thisComp.layer("…") 的提示） */
+  layerNames?: readonly string[];
   /** 颜色的关键帧；给了 onColorTracks 和 restColor（对象原来的颜色）时多一行颜色 */
   colorTracks?: ColorTracks;
   onColorTracks?: (colorTracks: ColorTracks) => void;
@@ -144,20 +156,22 @@ export function TrackRows(props: {
     comp: { width: 0, height: 0, numLayers: 1 },
   };
   const { t } = useTranslation();
-  /** 表达式输入框打开着的属性 */
-  const [editing, setEditing] = useState<ReadonlySet<TrackProperty>>(new Set());
-  const toggleEditing = (property: TrackProperty, open: boolean): void => {
+  /** 表达式输入框打开着的属性（两个值一起写的是那个两个值的属性） */
+  const [editing, setEditing] = useState<ReadonlySet<ExpressionProperty>>(new Set());
+  const toggleEditing = (property: ExpressionProperty, open: boolean, also?: ExpressionProperty): void => {
     const next = new Set(editing);
     if (open) next.add(property);
     else next.delete(property);
+    if (also) next.delete(also);
     setEditing(next);
   };
-  const setExpression = (property: TrackProperty, source: string | undefined): void => {
+  const setExpression = (property: ExpressionProperty, source: string | undefined): void => {
     if (!onExpressions) return;
     const { [property]: _old, ...rest } = expressions;
     onExpressions(source === undefined ? rest : { ...rest, [property]: source });
     if (source === undefined) toggleEditing(property, false);
   };
+  const active = activeExpressions(expressions);
   const [dragging, setDraggingState] = useState<{ property: KeyProperty; index: number; at: number } | null>(null);
   const drag = useRef<{ property: KeyProperty; index: number; at: number } | null>(null);
   const setDragging = (value: typeof drag.current): void => {
@@ -226,9 +240,13 @@ export function TrackRows(props: {
       {rows.map((property) => {
         const keys = keysOf(property);
         const numeric = !isColorProperty(property);
-        const source = numeric ? expressions[property] : undefined;
-        const scripted = typeof source === 'string' && source.trim() !== '';
-        const open = numeric && editing.has(property);
+        // 管这个属性的表达式：它自己的，或者两个值一起写的（输入框开在两个里的第一行下面）
+        const owner = numeric ? expressionOwner(expressions, property) : null;
+        const source = owner ? active[owner] : undefined;
+        const scripted = owner !== null;
+        const compound = numeric ? compoundOf(property) : null;
+        const linked = owner !== null && owner !== property;
+        const open = owner !== null && editing.has(owner) && (!linked || compound?.index === 0);
         return (
           <Fragment key={property}>
             <div className="kf-row">
@@ -245,10 +263,11 @@ export function TrackRows(props: {
                     title={scripted ? t('expression.edit') : t('expression.add')}
                     aria-label={scripted ? t('expression.edit') : t('expression.add')}
                     onClick={() => {
-                      if (!scripted) {
+                      if (!numeric) return;
+                      if (!owner) {
                         setExpression(property, 'value');
                         toggleEditing(property, true);
-                      } else toggleEditing(property, !open);
+                      } else toggleEditing(owner, !editing.has(owner));
                     }}
                   >
                     =
@@ -320,15 +339,35 @@ export function TrackRows(props: {
                 })}
               </div>
             </div>
-            {open && scripted && numeric && (
+            {open && owner && source !== undefined && numeric && (
               <div className="kf-expr-row" style={props.labelWidth ? { paddingLeft: props.labelWidth } : undefined}>
                 <ExpressionField
-                  property={property}
+                  property={owner}
                   source={source}
                   tracks={tracks}
                   duration={duration}
                   context={context}
-                  onChange={(next) => setExpression(property, next)}
+                  expressions={expressions}
+                  layerNames={props.layerNames}
+                  onChange={(next) => setExpression(owner, next)}
+                  {...(compound && onExpressions
+                    ? {
+                        link: {
+                          linked,
+                          onToggle: () => {
+                            if (linked) {
+                              onExpressions(unlinkExpression(expressions, compound.compound, property));
+                              toggleEditing(property, true, compound.compound);
+                            } else {
+                              const next = linkExpression(expressions, property);
+                              if (!next) return;
+                              onExpressions(next.expressions);
+                              toggleEditing(next.open, true, property);
+                            }
+                          },
+                        },
+                      }
+                    : {})}
                 />
               </div>
             )}

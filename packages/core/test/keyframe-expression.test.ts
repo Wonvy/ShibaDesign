@@ -41,7 +41,8 @@ function run(source: string, time = 0, tracks?: KeyframeTracks): number | string
   const compiled = compileExpression(source);
   if (!compiled.ok) return `${compiled.error.code}:${compiled.error.detail}`;
   const result = evaluateExpression(compiled.program, env(time, tracks));
-  return result.ok ? Math.round(result.value * 10000) / 10000 : `${result.error.code}:${result.error.detail}`;
+  if (!result.ok) return `${result.error.code}:${result.error.detail}`;
+  return typeof result.value === 'number' ? Math.round(result.value * 10000) / 10000 : `[${result.value.join(', ')}]`;
 }
 
 describe('关键帧的表达式', () => {

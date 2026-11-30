@@ -42,6 +42,7 @@ export {
   patchAnimation,
   positionInSpan,
   slideAnimationTimeline,
+  slideLayerNames,
   slideLayerOrder,
   writeTracks,
   type AnimationScene,

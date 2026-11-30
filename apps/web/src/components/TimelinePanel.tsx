@@ -28,6 +28,7 @@ import {
   type KeySelection,
   type TrackMap,
 } from '../panels/KeyframeTracks';
+import { layerNamesOf } from '../panels/ExpressionField';
 
 /** 左边名字那一列的宽度 */
 const LABEL = 168;
@@ -458,6 +459,7 @@ export function TimelinePanel(): ReactNode {
                         })
                       }
                       context={expressionContextOf(editor, slide, animation)}
+                      layerNames={layerNamesOf(editor, slide.id)}
                       properties={trackPropertiesFor(target)}
                       colorTracks={animation.colorTracks}
                       onColorTracks={(next) =>

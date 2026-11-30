@@ -36,7 +36,14 @@ import {
   type TextNode,
   type TextPartBox,
 } from '@shiba/core';
-import { animationTargetOf, playableSlides, slideLayerOrder, textAnimationParts, type Editor } from '@shiba/editor';
+import {
+  animationTargetOf,
+  playableSlides,
+  slideLayerNames,
+  slideLayerOrder,
+  textAnimationParts,
+  type Editor,
+} from '@shiba/editor';
 import { svgPath } from '@shiba/io';
 import type {
   PlayerBackdrop,
@@ -481,6 +488,7 @@ export async function compilePresentation(
       boxes,
       parts,
       layers: slideLayerOrder(store, slide),
+      names: slideLayerNames(editor, boxes.keys()),
     });
     /** 拆开的各部分在图层盒子里的外框 */
     const partBoxes = new Map<string, Rect>();
@@ -539,7 +547,7 @@ export async function compilePresentation(
       layers,
       steps: schedule.steps.map((step) =>
         spreadPieces(nestedParts(step, nestedPieces), pieces).map(
-          ({ source, target, part, group, move, fx, paint: _paint, ...rest }) => {
+          ({ source, target, part, group, move, fx, paint: _paint, cycles, ...rest }) => {
             // 部分的平移在图层里面做：幻灯片坐标里的位移换算到文本的本地坐标（文本转过、缩放过时方向才对）
             const inverse = part ? inverses.get(target) : undefined;
             // 一组一起播的几部分（按段落播、按字拆开）：缩放、旋转、擦除按整组的中心和范围做
@@ -553,6 +561,8 @@ export async function compilePresentation(
               ...(!part && cells.has(source) ? { cells: cells.get(source) } : {}),
               ...soundOf(source),
               ...rest,
+              // 几遍连着编成一段的：播放时一段一段地播（见 ScheduledAnimation.cycles）
+              ...cycleTiming(rest, cycles),
             };
           },
         ),
@@ -1052,6 +1062,19 @@ async function buildStrips(
     }
   }
   return out;
+}
+
+/**
+ * 几遍连着编成一段（有表达式又重复播放，见 core 的 ScheduledAnimation.cycles）：播放器按一段的时长、段数播，
+ * 一直重复到单击的照样一直重复
+ */
+export function cycleTiming(
+  timing: { duration: number; iterations?: number },
+  cycles: number | undefined,
+): { duration?: number; iterations?: number } {
+  if (!cycles || cycles <= 1) return {};
+  const iterations = (timing.iterations ?? 1) / cycles;
+  return { duration: timing.duration * cycles, ...(iterations > 1 ? { iterations } : { iterations: undefined }) };
 }
 
 export function nestedParts<T extends { target: NodeId; part?: string }>(

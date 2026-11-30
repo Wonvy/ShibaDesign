@@ -124,7 +124,7 @@ export function cssEasingBezier(css: string | null | undefined): BezierEasing | 
 }
 
 /** 平移、旋转缩放、不透明度三样分别看是哪条动画说了算 */
-type Channel = 'translate' | 'transform' | 'opacity';
+export type Channel = 'translate' | 'transform' | 'opacity';
 const CHANNELS: readonly Channel[] = ['translate', 'transform', 'opacity'];
 
 /** 一帧里这个属性的值换成几个数：平移 [x, y]，旋转缩放 [角度, 宽, 高]，不透明度 [值] */
@@ -156,8 +156,16 @@ function channelValue(channel: Channel, raw: string | number | undefined): numbe
 
 const REST_CHANNEL: Record<Channel, number[]> = { translate: [0, 0], transform: [0, 1, 1], opacity: [1] };
 
-/** 一组关键帧里某个属性在进度 p（0–1，已经套过整条动画的缓动）的值；这组关键帧没有这个属性时返回 null */
-function framesValue(frames: readonly Keyframe[], channel: Channel, p: number): number[] | null {
+/**
+ * 一组关键帧里某个属性在进度 p（0–1，已经套过整条动画的缓动）的值：read 把一帧里的这个属性读成几个数（没有时 null），
+ * 帧和帧之间按前一帧的缓动过渡，开头结尾没写这个属性时按 rest 补上。这组关键帧都没有这个属性时返回 null
+ */
+export function framesSample(
+  frames: readonly Keyframe[],
+  read: (frame: Keyframe) => number[] | null,
+  p: number,
+  rest: readonly number[],
+): number[] | null {
   // 没写 offset 的帧在前后写了的之间均匀排开（Web Animations 的规则）
   const offsets: (number | null)[] = frames.map((f) => (typeof f.offset === 'number' ? f.offset : null));
   if (offsets.length > 0) {
@@ -172,15 +180,14 @@ function framesValue(frames: readonly Keyframe[], channel: Channel, p: number): 
     const b = offsets[j]!;
     for (let k = i; k < j; k++) offsets[k] = a + ((b - a) * (k - i + 1)) / (j - i + 1);
   }
-  const keys: { at: number; value: number[]; easing: string | undefined }[] = [];
+  const keys: { at: number; value: readonly number[]; easing: string | undefined }[] = [];
   frames.forEach((frame, i) => {
-    const value = channelValue(channel, frame[channel]);
+    const value = read(frame);
     if (value) keys.push({ at: offsets[i]!, value, easing: frame.easing as string | undefined });
   });
   if (keys.length === 0) return null;
-  // 开头、结尾没写这个属性时，按原来的样子补上
-  if (keys[0]!.at > 0) keys.unshift({ at: 0, value: REST_CHANNEL[channel], easing: undefined });
-  if (keys[keys.length - 1]!.at < 1) keys.push({ at: 1, value: REST_CHANNEL[channel], easing: undefined });
+  if (keys[0]!.at > 0) keys.unshift({ at: 0, value: rest, easing: undefined });
+  if (keys[keys.length - 1]!.at < 1) keys.push({ at: 1, value: rest, easing: undefined });
   const t = Math.min(1, Math.max(0, p));
   let i = 0;
   while (i + 2 < keys.length && keys[i + 1]!.at <= t) i++;
@@ -191,26 +198,35 @@ function framesValue(frames: readonly Keyframe[], channel: Channel, p: number): 
   return a.value.map((v, k) => v + ((b.value[k] ?? v) - v) * eased);
 }
 
-/**
- * 某个时刻（毫秒，时间轴上的）这一页上每个对象的样子：只返回动画碰到了的对象（被藏起来的、正在动的、动完停在别处的）
- */
-export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, time: number): Map<NodeId, LayerPose> {
-  type Item = {
-    target: NodeId;
-    start: number;
-    end: number;
-    duration: number;
-    iterations: number;
-    easing: string;
-    fx?: Keyframe[];
-    move?: Keyframe[];
-    paint?: Keyframe[];
-    show: boolean;
-    hide: boolean;
-    order: number;
-  };
-  // 每条动画（文字拆开播的几部分合成一条）
-  const items = new Map<string, Item>();
+/** 一组关键帧里平移、旋转缩放、不透明度在进度 p 的值；这组关键帧没有这个属性时返回 null */
+export function framesChannel(frames: readonly Keyframe[], channel: Channel, p: number): number[] | null {
+  return framesSample(frames, (frame) => channelValue(channel, frame[channel]), p, REST_CHANNEL[channel]);
+}
+
+/** 排在时间轴上的一条动画（文字拆开播的几部分合成一条） */
+interface TimedItem {
+  target: NodeId;
+  start: number;
+  end: number;
+  duration: number;
+  iterations: number;
+  cycles: number;
+  easing: string;
+  fx?: Keyframe[];
+  move?: Keyframe[];
+  paint?: Keyframe[];
+  show: boolean;
+  hide: boolean;
+  order: number;
+}
+
+/** 排好的步骤 → 时间轴上的每条动画（按开始的先后，同时开始的按列表顺序），和一开始藏着的对象 */
+function timedItems(
+  schedule: SlideSchedule,
+  timeline: SlideTimeline,
+  only?: NodeId,
+): { launched: TimedItem[]; hidden: Set<NodeId> } {
+  const items = new Map<string, TimedItem>();
   const hiddenParts = new Set(schedule.hiddenPartsAtStart);
   const hidden = new Set<NodeId>(schedule.hiddenAtStart);
   let order = 0;
@@ -218,6 +234,7 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
     const offset = timeline.steps[index]?.start ?? 0;
     for (const s of step) {
       if (s.part && hiddenParts.has(s.part)) hidden.add(s.target);
+      if (only !== undefined && s.target !== only) continue;
       const iterations = s.iterations ?? 1;
       const start = offset + s.start;
       const end = start + s.duration * iterations;
@@ -233,6 +250,7 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
         end,
         duration: s.duration,
         iterations,
+        cycles: Math.max(1, s.cycles ?? 1),
         easing: s.easing,
         fx: s.fx,
         move: s.move,
@@ -245,7 +263,31 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
   });
   // 开始的先后（同时开始的按列表顺序）就是盖住的先后
   const launched = [...items.values()].sort((a, b) => a.start - b.start || a.order - b.order);
+  return { launched, hidden };
+}
 
+/**
+ * 一条动画在某个时刻播到关键帧的哪里（0–1，没套整条动画的缓动）。几遍连着编成一段的（cycles，见 ScheduledAnimation），
+ * 是在这一段里的位置：第几遍、这一遍里多少，换算到整段
+ */
+function itemProgress(item: TimedItem, time: number): number {
+  const span = item.end - item.start;
+  if (item.duration <= 0 || span <= 0) return 1;
+  if (item.cycles > 1) {
+    const done = Math.min(item.iterations, Math.max(0, (time - item.start) / item.duration));
+    if (done >= item.iterations) {
+      const rest = item.iterations % item.cycles;
+      return rest === 0 ? 1 : rest / item.cycles;
+    }
+    return (done % item.cycles) / item.cycles;
+  }
+  if (time >= item.end) return 1;
+  const elapsed = (time - item.start) / (span / item.iterations);
+  return elapsed - Math.floor(elapsed);
+}
+
+/** 按时间轴上的动画算某个时刻的样子（只算碰到了的对象） */
+function posesAt(launched: readonly TimedItem[], hidden: ReadonlySet<NodeId>, time: number): Map<NodeId, LayerPose> {
   const poses = new Map<NodeId, LayerPose>();
   const pose = (id: NodeId): LayerPose => {
     let p = poses.get(id);
@@ -270,25 +312,17 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
   }
 
   // 每个属性：已经开始的动画里最后开始的那条说了算
-  const winners = new Map<string, { item: Item; value: number[] }>();
+  const winners = new Map<string, { item: TimedItem; value: number[] }>();
   /** 宽高、圆角、颜色的胶片：一格一格地换，取进度到了的最后一格 */
   const paints = new Map<NodeId, Keyframe>();
   for (const item of launched) {
     if (item.start > time) break;
-    const span = item.end - item.start;
-    let progress: number;
-    if (item.duration <= 0 || span <= 0) progress = 1;
-    else if (time >= item.end) progress = 1;
-    else {
-      const elapsed = (time - item.start) / (span / item.iterations);
-      progress = elapsed - Math.floor(elapsed);
-    }
     // 整条动画的缓动
-    const p = cssEasingFunction(item.easing)(progress);
+    const p = cssEasingFunction(item.easing)(itemProgress(item, time));
     for (const channel of CHANNELS) {
       const frames = channel === 'translate' ? item.move : item.fx;
       if (!frames) continue;
-      const value = framesValue(frames, channel, p);
+      const value = framesChannel(frames, channel, p);
       if (value) winners.set(`${item.target}\u0000${channel}`, { item, value });
     }
     if (item.paint && item.paint.length > 0) {
@@ -311,6 +345,27 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
     } else p.opacity = Math.min(1, Math.max(0, value[0]!));
   }
   return poses;
+}
+
+/**
+ * 某个时刻（毫秒，时间轴上的）这一页上每个对象的样子：只返回动画碰到了的对象（被藏起来的、正在动的、动完停在别处的）
+ */
+export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, time: number): Map<NodeId, LayerPose> {
+  const { launched, hidden } = timedItems(schedule, timeline);
+  return posesAt(launched, hidden, time);
+}
+
+/**
+ * 一个对象在各个时刻的样子（表达式引用别的对象时用，见 scheduleAnimations）：先挑出它的动画，之后每次只算它
+ */
+export function layerPoser(
+  schedule: SlideSchedule,
+  timeline: SlideTimeline,
+  target: NodeId,
+): (time: number) => LayerPose {
+  const { launched, hidden } = timedItems(schedule, timeline, target);
+  const rest: LayerPose = { ...REST_POSE, visible: !hidden.has(target) };
+  return (time) => posesAt(launched, hidden, time).get(target) ?? rest;
 }
 
 /** 这个样子是不是和原来一样（不用另外画） */

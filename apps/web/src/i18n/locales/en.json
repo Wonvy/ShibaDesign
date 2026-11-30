@@ -2146,7 +2146,10 @@
         "width": "Width (added)",
         "height": "Height (added)",
         "cornerRadius": "Corner radius (added)",
-        "fill": "Color"
+        "fill": "Color",
+        "position": "Position (X, Y)",
+        "scale": "Scale (width, height)",
+        "size": "Size (width, height added)"
       },
       "short": {
         "x": "X",
@@ -2226,9 +2229,15 @@
         "loopPingpong": "Ping-pong the keyframes: loopOut(\"pingpong\")",
         "bounce": "Bounce and settle",
         "stagger": "Stagger by layer order, 0.1 s apart",
-        "random": "A random value per object (constant over time)"
+        "random": "A random value per object (constant over time)",
+        "follow": "Follow the rotation of the layer above, 0.1 s behind"
       },
       "remove": "Remove the expression (follow the keyframes)",
+      "link": "Write both values together (value is [first, second], and so is the result)",
+      "unlink": "Write the two values separately",
+      "hints": "Suggestions",
+      "effectTitle": "Expressions",
+      "effectHint": "value is what this effect does on its own (for a fly-in, how far it has moved). Move, scale, rotation and opacity can have expressions",
       "errors": {
         "tooLong": "The expression is too long",
         "syntax": "Something's wrong near character {{at}} ({{detail}})",
@@ -2237,7 +2246,9 @@
         "unknownMember": "There's no property “{{detail}}”",
         "badArgument": "Wrong arguments for {{detail}}",
         "notNumber": "The result isn't a number",
-        "tooComplex": "Too complex (nested too deeply, or too many steps)"
+        "tooComplex": "Too complex (nested too deeply, or too many steps)",
+        "noLayer": "There's no object called “{{detail}}” on this slide",
+        "cycle": "{{detail}} and this property refer to each other, so neither can be worked out"
       }
     }
   }

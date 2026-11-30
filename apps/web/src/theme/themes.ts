@@ -28,7 +28,11 @@ export type ThemeVar =
   | '--accent-text'
   | '--danger'
   | '--component'
-  | '--shadow';
+  | '--shadow'
+  /** 表达式输入框的上色：字符串、数、注释（#204） */
+  | '--code-string'
+  | '--code-number'
+  | '--code-comment';
 
 export const THEMES: ThemeDef[] = [
   {
@@ -49,6 +53,9 @@ export const THEMES: ThemeDef[] = [
       '--danger': '#d92d20',
       '--component': '#7c3aed',
       '--shadow': '0 8px 28px rgba(15, 23, 42, 0.16)',
+      '--code-string': '#15803d',
+      '--code-number': '#b45309',
+      '--code-comment': '#8a919c',
     },
     canvas: {
       background: rgba(0.905, 0.912, 0.925),
@@ -80,6 +87,9 @@ export const THEMES: ThemeDef[] = [
       '--danger': '#ff6b5e',
       '--component': '#b197fc',
       '--shadow': '0 8px 28px rgba(0, 0, 0, 0.5)',
+      '--code-string': '#86d993',
+      '--code-number': '#f2b366',
+      '--code-comment': '#7d848f',
     },
     canvas: {
       background: rgba(0.085, 0.09, 0.1),

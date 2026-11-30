@@ -4,13 +4,15 @@ import {
   MIN_KEY_GAP,
   MAX_TRACK_KEYS,
   SHAPE_PROPERTIES,
+  ExpressionEvaluator,
+  activeExpressions,
   easingFunction,
-  trackPropertyValue,
-  type ExpressionContext,
+  samplePoints,
+  scriptedProperty,
+  tracksSource,
+  type FrameOptions,
   type KeyEasing,
-  type KeyframeExpressions,
   type KeyframeTracks,
-  type ShapeProperty,
 } from './keyframe-tracks';
 
 /**
@@ -228,38 +230,36 @@ type PaintFrame = Record<string, string | number>;
 
 /**
  * 有宽高、圆角、颜色的关键帧（或者表达式）时，按每秒 30 帧取点（至少两帧、最多 120 帧，加上每个关键帧的位置），
- * 每一帧记下这一刻这几样的值。没有时返回 undefined。播放器一格一格地换（不在两帧之间过渡），画布上也一样
+ * 每一帧记下这一刻这几样的值。没有时返回 undefined。播放器一格一格地换（不在两帧之间过渡），画布上也一样。
+ * 重复的几遍连着编时（options.cycles，有表达式又重复播放）按整段取点，见 samplePoints
  */
 export function paintFrames(
   tracks: KeyframeTracks,
   colorTracks: ColorTracks | undefined,
   duration: number,
-  options: { expressions?: KeyframeExpressions; context?: ExpressionContext } = {},
+  options: FrameOptions = {},
 ): PaintFrame[] | undefined {
-  const expressions = options.expressions ?? {};
-  const shapes = SHAPE_PROPERTIES.filter(
-    (p) => (tracks[p]?.length ?? 0) > 0 || (typeof expressions[p] === 'string' && expressions[p]!.trim() !== ''),
-  );
+  const expressions = activeExpressions(options.expressions);
+  const shapes = SHAPE_PROPERTIES.filter((p) => (tracks[p]?.length ?? 0) > 0 || scriptedProperty(expressions, p));
   const fill = tidyColorTrack(colorTracks?.fill);
   if (shapes.length === 0 && fill.length === 0) return undefined;
-  const n = Math.min(MAX_PAINT_FRAMES, Math.max(2, Math.ceil((Math.max(0, duration) / 1000) * PAINT_FPS)));
-  const at = new Set<number>();
-  for (let i = 0; i <= n; i++) at.add(Math.round((i / n) * 10000) / 10000);
-  for (const p of shapes) for (const k of tracks[p] ?? []) at.add(Math.round(k.at * 10000) / 10000);
-  for (const k of fill) at.add(Math.round(k.at * 10000) / 10000);
+  const scripted = shapes.some((p) => scriptedProperty(expressions, p));
+  const cycles = scripted ? Math.max(1, Math.floor(options.cycles ?? 1)) : 1;
+  const extra = [...shapes.flatMap((p) => (tracks[p] ?? []).map((k) => k.at)), ...fill.map((k) => k.at)];
+  // 胶片的每一格都是一张图：几遍连着编时整段也最多 MAX_PAINT_FRAMES 格
+  const points = samplePoints(duration, PAINT_FPS, 2, MAX_PAINT_FRAMES, extra, cycles, options.ease, MAX_PAINT_FRAMES);
+  const evaluator = new ExpressionEvaluator(tracksSource(tracks), expressions, duration, options.context, cycles);
+  const seconds = Math.max(0, duration) / 1000;
   const black: Color = { r: 0, g: 0, b: 0, a: 1 };
-  return [...at]
-    .sort((a, b) => a - b)
-    .map((offset) => {
-      const frame: PaintFrame = { offset };
-      for (const p of shapes) {
-        frame[p] = round2(
-          trackPropertyValue(tracks, expressions, p as ShapeProperty, offset, duration, options.context),
-        );
-      }
-      if (fill.length > 0) frame.fill = paintColorCss(colorValueAt(fill, offset, black));
-      return frame;
+  return points.map(({ offset, at, cycle }) => {
+    const frame: PaintFrame = { offset };
+    const time = (cycle + at) * seconds;
+    evaluator.at(time, at, () => {
+      for (const p of shapes) frame[p] = round2(evaluator.value(p, time));
     });
+    if (fill.length > 0) frame.fill = paintColorCss(colorValueAt(fill, at, black));
+    return frame;
+  });
 }
 
 /** 胶片的一帧 → 这几样的值（没写的是不变） */

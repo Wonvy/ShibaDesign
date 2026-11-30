@@ -4849,21 +4849,135 @@ button.template-card:hover,
   gap: 4px;
 }
 
+/* 表达式输入框（#204）：底下一层上了色的字（kf-expr-shade），上面的输入框字是透明的、只留光标，两层字一样排 */
+.kf-expr-editor {
+  position: relative;
+}
+
+.kf-expr-shade,
 .kf-expr-input {
+  box-sizing: border-box;
   width: 100%;
   min-height: 34px;
+  margin: 0;
   padding: 4px 6px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--panel-2);
-  color: var(--text);
   font:
     11px / 1.45 ui-monospace,
     SFMono-Regular,
     Menlo,
     Consolas,
     monospace;
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.kf-expr-shade {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--panel-2);
+  color: var(--text);
+  pointer-events: none;
+}
+
+.kf-expr-input {
+  position: relative;
+  display: block;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
   resize: vertical;
+}
+
+.kf-expr-input::selection {
+  background: var(--accent-soft);
+  color: transparent;
+}
+
+.kf-expr-input::placeholder {
+  color: var(--text-dim);
+}
+
+.kf-tok-comment {
+  color: var(--code-comment);
+  font-style: italic;
+}
+
+.kf-tok-string {
+  color: var(--code-string);
+}
+
+.kf-tok-number {
+  color: var(--code-number);
+}
+
+.kf-tok-keyword {
+  color: var(--component);
+}
+
+.kf-tok-builtin {
+  color: var(--accent);
+}
+
+.kf-tok-member {
+  color: color-mix(in srgb, var(--accent) 65%, var(--text));
+}
+
+.kf-tok-operator {
+  color: var(--text-dim);
+}
+
+/* 打字时的提示：贴在输入框下面 */
+.kf-expr-hints {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 180px;
+  margin: 0;
+  padding: 3px;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.kf-expr-hints li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font:
+    11px / 1.4 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  cursor: pointer;
+}
+
+.kf-expr-hints li.is-active {
+  background: var(--accent-soft);
+}
+
+.kf-expr-hint-name {
+  color: var(--text);
+}
+
+.kf-expr-hint-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kf-expr-input:focus {
@@ -4873,13 +4987,16 @@ button.template-card:hover,
 
 .kf-expr-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   align-items: center;
+  justify-content: flex-end;
   min-width: 0;
 }
 
+/* 窄的时候（属性栏里）说明单独占一行，按钮排到下一行的右边 */
 .kf-expr-status {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
   font-size: 11px;
   color: var(--text-dim);
@@ -4892,6 +5009,48 @@ button.template-card:hover,
 .kf-expr-snippets {
   flex: none;
   max-width: 120px;
+}
+
+/* 别的效果上的表达式（#204）：属性栏动画设置里收着的一节，占满动画设置的整行 */
+.anim-expressions {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 4px 0;
+}
+
+.anim-expressions-head {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.anim-expressions-count {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.anim-expressions-label {
+  flex: none;
+  width: 96px;
+}
+
+.anim-expressions-code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tl-side-title {

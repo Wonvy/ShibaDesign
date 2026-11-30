@@ -45,6 +45,7 @@ import { IconButton, NumberField, Section } from '../ui/controls';
 import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
 import { SoundFields, SoundRow } from './SoundFields';
+import { EffectExpressions } from './EffectExpressions';
 import { KeyframeTimeline } from './KeyframeTimeline';
 import { SpeedCurveField } from './EasingCurve';
 
@@ -236,6 +237,9 @@ export function AnimationList(props: {
                   animation={animation}
                   onChange={(easing) => patchAnimation(editor, slide.id, animation.id, { easing })}
                 />
+                {!def?.instant && animation.effect !== KEYFRAMES_EFFECT && (
+                  <EffectExpressions slideId={slide.id} animation={animation} />
+                )}
                 <div className="anim-sound">
                   <SoundRow
                     editor={editor}

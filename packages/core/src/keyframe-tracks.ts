@@ -1,5 +1,15 @@
 import type { AnimationKeyframe } from './animation';
-import { MAX_EXPRESSION_LENGTH, expressionSeed, expressionValue, type ExpressionEnv } from './keyframe-expression';
+import {
+  MAX_EXPRESSION_LENGTH,
+  compileExpression,
+  evaluateExpression,
+  expressionSeed,
+  type ExpressionEnv,
+  type ExpressionError,
+  type ExpressionLayer,
+  type ExpressionLayers,
+  type ExpressionValue,
+} from './keyframe-expression';
 
 /**
  * 关键帧的属性轨道（#199）：每个属性（挪动的 X、Y，缩放的宽、高，旋转，不透明度）一条轨道，各有各的关键帧，
@@ -77,10 +87,45 @@ export type KeyframeTracks = { readonly [P in TrackProperty]?: readonly TrackKey
 export const MAX_TRACK_KEYS = 100;
 
 /**
+ * 两个值的属性（#204）：位置（X、Y）、缩放（宽、高）、大小（宽高加多少）可以一起写一个表达式，value 是 [第一个, 第二个]，
+ * 结果也是两个数的数组（和 After Effects 的 position、scale 一样）。写了它，这两个属性各自的表达式就不算了
+ */
+export const COMPOUND_PROPERTIES = {
+  position: ['x', 'y'],
+  scale: ['scaleX', 'scaleY'],
+  size: ['width', 'height'],
+} as const satisfies Record<string, readonly [TrackProperty, TrackProperty]>;
+export type CompoundProperty = keyof typeof COMPOUND_PROPERTIES;
+export const EXPRESSION_PROPERTIES = [...TRACK_PROPERTIES, 'position', 'scale', 'size'] as const;
+/** 能写表达式的属性：轨道的属性，加上两个值的属性 */
+export type ExpressionProperty = (typeof EXPRESSION_PROPERTIES)[number];
+
+export function isCompoundProperty(property: string): property is CompoundProperty {
+  return Object.prototype.hasOwnProperty.call(COMPOUND_PROPERTIES, property);
+}
+
+/** 某个属性属于哪个两个值的属性、是第几位；不属于的返回 null */
+export function compoundOf(property: TrackProperty): { compound: CompoundProperty; index: number } | null {
+  for (const [compound, parts] of Object.entries(COMPOUND_PROPERTIES)) {
+    const index = (parts as readonly string[]).indexOf(property);
+    if (index >= 0) return { compound: compound as CompoundProperty, index };
+  }
+  return null;
+}
+
+/**
  * 属性的表达式（After Effects 式，见 keyframe-expression.ts）：有表达式的属性每一刻的值由它算，value 是那一刻关键帧的值。
  * 没有关键帧的属性也能写（value 是原来的样子）
  */
-export type KeyframeExpressions = { readonly [P in TrackProperty]?: string };
+export type KeyframeExpressions = { readonly [P in ExpressionProperty]?: string };
+
+/** 这一页上别的对象（thisComp.layer）：怎么找、怎么拿它某个属性在某个时刻的值（排时间时给，见 scheduleAnimations） */
+export interface OtherLayers {
+  /** 按名字或层序（1 是最上面）找，找不到返回 null */
+  find(ref: string | number): { id: string; name: string; index: number; width: number; height: number } | null;
+  /** time 是这条动画开始以后的秒数（和表达式的 time 同一个基准）；算不了（互相引用）时返回 null */
+  value(id: string, property: TrackProperty, time: number): number | null;
+}
 
 /** 算表达式时要知道的这条动画、这个对象、这一页的情况 */
 export interface ExpressionContext {
@@ -90,6 +135,11 @@ export interface ExpressionContext {
   index: number;
   layer: { width: number; height: number };
   comp: { width: number; height: number; numLayers: number };
+  /** 这个对象（thisLayer.name；thisComp.layer 找到它自己时当成 thisLayer） */
+  target?: string;
+  name?: string;
+  /** 这一页上别的对象。省略时 thisComp.layer 找不到对象 */
+  others?: OtherLayers;
 }
 
 const NO_CONTEXT: ExpressionContext = {
@@ -99,16 +149,221 @@ const NO_CONTEXT: ExpressionContext = {
   comp: { width: 0, height: 0, numLayers: 1 },
 };
 
-/** 真的要算的表达式：只认那几个属性、有内容、不超长的 */
+/**
+ * 真的要算的表达式：只认那几个属性、有内容、不超长的。两个值的属性写了表达式时，它的两个属性各自的不算
+ */
 export function activeExpressions(expressions: KeyframeExpressions | undefined): KeyframeExpressions {
-  const out: { -readonly [P in TrackProperty]?: string } = {};
-  for (const property of TRACK_PROPERTIES) {
+  const out: { -readonly [P in ExpressionProperty]?: string } = {};
+  for (const property of EXPRESSION_PROPERTIES) {
     const source = expressions?.[property];
     if (typeof source === 'string' && source.trim() !== '' && source.length <= MAX_EXPRESSION_LENGTH) {
       out[property] = source;
     }
   }
+  for (const [compound, parts] of Object.entries(COMPOUND_PROPERTIES)) {
+    if (out[compound as CompoundProperty] !== undefined) for (const part of parts) delete out[part];
+  }
   return out;
+}
+
+/** 有没有管某个属性的表达式（它自己的，或者它所在的两个值的属性的） */
+export function scriptedProperty(expressions: KeyframeExpressions, property: TrackProperty): boolean {
+  const compound = compoundOf(property);
+  return expressions[property] !== undefined || (!!compound && expressions[compound.compound] !== undefined);
+}
+
+/**
+ * 属性"关键帧的值"从哪来：轨道（关键帧效果），或者效果自己编出来的关键帧（进入、强调这些效果，见 effect-expressions.ts）。
+ * at 是在这一遍里的位置（0–1）
+ */
+export interface KeyedSource {
+  value(property: TrackProperty, at: number): number;
+  keys(property: TrackProperty): readonly TrackKey[];
+}
+
+/** 轨道当关键帧的值 */
+export function tracksSource(tracks: KeyframeTracks): KeyedSource {
+  const tidy = new Map<TrackProperty, TrackKey[]>();
+  const keys = (property: TrackProperty): TrackKey[] => {
+    let list = tidy.get(property);
+    if (!list) {
+      list = tidyTrack(tracks[property]);
+      tidy.set(property, list);
+    }
+    return list;
+  };
+  return { value: (property, at) => trackValueAt(keys(property), at, TRACK_REST[property]), keys };
+}
+
+/**
+ * 一条动画的表达式怎么算（#204）：每个属性按时刻（秒）取值，有表达式的按表达式算，表达式里用到这个对象自己的别的属性
+ * （thisLayer.transform.rotation、两个值的属性）时接着按这条动画算，互相引用时报 cycle（这几个都照关键帧走）；
+ * 用到别的对象时问 context.others。
+ *
+ * 重复播放时（cycles > 1）几遍连在一起算：time 一直往前走（和 After Effects 一样），关键帧的值按这一遍里的位置取
+ */
+export class ExpressionEvaluator {
+  private readonly active: KeyframeExpressions;
+  private readonly seconds: number;
+  private readonly stack = new Set<ExpressionProperty>();
+  private readonly cache = new Map<string, ExpressionValue>();
+  /** 正在算的这一点：时刻和它在这一遍里的位置（套过速度曲线的位置不一定等于时刻换算出来的） */
+  private current: { time: number; at: number } | null = null;
+  private readonly layers: ExpressionLayers;
+
+  constructor(
+    private readonly source: KeyedSource,
+    expressions: KeyframeExpressions | undefined,
+    duration: number,
+    private readonly context: ExpressionContext = NO_CONTEXT,
+    private readonly cycles = 1,
+  ) {
+    this.active = activeExpressions(expressions);
+    this.seconds = Math.max(0, duration) / 1000;
+    const others = context.others;
+    const self: ExpressionLayer = {
+      name: context.name ?? '',
+      index: context.index,
+      width: context.layer.width,
+      height: context.layer.height,
+      value: (property, time) => this.tryValue(property, time),
+    };
+    this.layers = {
+      self,
+      find: (ref) => {
+        const found = others?.find(ref);
+        if (!found || !others) return null;
+        if (context.target !== undefined && found.id === context.target) return self;
+        return {
+          name: found.name,
+          index: found.index,
+          width: found.width,
+          height: found.height,
+          value: (property, time) => others.value(found.id, property, time),
+        };
+      },
+    };
+  }
+
+  /** 有表达式的属性 */
+  get expressions(): KeyframeExpressions {
+    return this.active;
+  }
+
+  /** 时刻（秒）→ 在这一遍里的位置（0–1）。几遍连着算时，正好在两遍之间的时刻算前一遍的末尾 */
+  position(time: number): number {
+    if (this.current && time === this.current.time) return this.current.at;
+    if (this.seconds <= 0) return time > 0 ? 1 : 0;
+    const u = time / this.seconds;
+    if (u <= 0) return 0;
+    if (u >= this.cycles) return 1;
+    return u - (Math.ceil(u) - 1);
+  }
+
+  /** 在某一点上算（time 秒，这一遍里的位置 at）：body 里取的值都按这一点 */
+  at<T>(time: number, at: number, body: () => T): T {
+    const previous = this.current;
+    this.current = { time, at };
+    this.cache.clear();
+    try {
+      return body();
+    } finally {
+      this.current = previous;
+    }
+  }
+
+  /** 关键帧的值（不管表达式） */
+  keyed(property: TrackProperty, time: number): number {
+    return this.source.value(property, this.position(time));
+  }
+
+  /** 属性在某个时刻的值：有表达式时按表达式（出错、互相引用时照关键帧），否则是关键帧的值 */
+  value(property: TrackProperty, time: number): number {
+    return this.tryValue(property, time) ?? this.keyed(property, time);
+  }
+
+  /** 同上，但互相引用时返回 null（表达式里用到时好一路报上去） */
+  tryValue(property: TrackProperty, time: number): number | null {
+    const compound = compoundOf(property);
+    if (compound && this.active[compound.compound] !== undefined) {
+      const v = this.evaluate(compound.compound, time);
+      return v === null ? null : Array.isArray(v) ? (v[compound.index] ?? 0) : (v as number);
+    }
+    if (this.active[property] === undefined) return this.keyed(property, time);
+    const v = this.evaluate(property, time);
+    return v === null ? null : Array.isArray(v) ? (v[0] ?? 0) : (v as number);
+  }
+
+  /** 表达式在某个时刻出的错（界面上显示）；没有表达式、没错时返回 null */
+  error(name: ExpressionProperty, time: number, at = this.position(time)): ExpressionError | null {
+    const source = this.active[name];
+    if (source === undefined) return null;
+    const compiled = compileExpression(source);
+    if (!compiled.ok) return compiled.error;
+    return this.at(time, at, () => {
+      this.stack.add(name);
+      try {
+        const result = evaluateExpression(compiled.program, this.env(name, time));
+        return result.ok ? null : result.error;
+      } finally {
+        this.stack.delete(name);
+      }
+    });
+  }
+
+  private evaluate(name: ExpressionProperty, time: number): ExpressionValue | null {
+    const key = `${name}@${time}`;
+    const cached = this.cache.get(key);
+    if (cached !== undefined) return cached;
+    if (this.stack.has(name)) return null;
+    const env = this.env(name, time);
+    const compiled = compileExpression(this.active[name]!);
+    let value: ExpressionValue = env.value;
+    if (compiled.ok) {
+      this.stack.add(name);
+      let result: ReturnType<typeof evaluateExpression>;
+      try {
+        result = evaluateExpression(compiled.program, env);
+      } finally {
+        this.stack.delete(name);
+      }
+      // 互相引用：不记下来（换个先后可能就不在环里），往上报
+      if (!result.ok && result.error.code === 'cycle') return null;
+      if (result.ok) value = result.value;
+    }
+    this.cache.set(key, value);
+    return value;
+  }
+
+  private env(name: ExpressionProperty, time: number): ExpressionEnv {
+    const parts: readonly TrackProperty[] = isCompoundProperty(name) ? COMPOUND_PROPERTIES[name] : [name];
+    const keyedAt = (t: number): ExpressionValue =>
+      parts.length === 1 ? this.keyed(parts[0]!, t) : parts.map((p) => this.keyed(p, t));
+    // 两个值的属性：两条轨道的关键帧时刻合在一起
+    const positions: number[] = [];
+    for (const part of parts) {
+      for (const key of this.source.keys(part)) {
+        if (!positions.some((at) => Math.abs(at - key.at) < MIN_KEY_GAP)) positions.push(key.at);
+      }
+    }
+    positions.sort((a, b) => a - b);
+    const s = this.seconds;
+    return {
+      time,
+      value: keyedAt(time),
+      valueAtTime: keyedAt,
+      keys: positions.map((at) => ({
+        time: at * s,
+        value: parts.length === 1 ? this.source.value(parts[0]!, at) : parts.map((p) => this.source.value(p, at)),
+      })),
+      duration: s,
+      index: this.context.index,
+      layer: this.context.layer,
+      comp: this.context.comp,
+      seed: expressionSeed(`${this.context.seed}:${name}`),
+      layers: this.layers,
+    };
+  }
 }
 
 /**
@@ -123,15 +378,12 @@ export function trackPropertyValue(
   duration: number,
   context: ExpressionContext = NO_CONTEXT,
 ): number {
-  const keys = tidyTrack(tracks[property]);
-  const rest = TRACK_REST[property];
-  const keyed = trackValueAt(keys, at, rest);
-  const source = expressions?.[property];
-  if (typeof source !== 'string' || source.trim() === '') return keyed;
-  return expressionValue(source, expressionEnv(keys, property, at, duration, context, keyed));
+  const evaluator = new ExpressionEvaluator(tracksSource(tracks), expressions, duration, context);
+  const time = (at * Math.max(0, duration)) / 1000;
+  return evaluator.at(time, at, () => evaluator.value(property, time));
 }
 
-/** 表达式算某一刻时的环境 */
+/** 表达式算某一刻时的环境（一个数的属性，不带别的对象；界面上检查表达式、测试用） */
 export function expressionEnv(
   keys: readonly TrackKey[],
   property: TrackProperty,
@@ -154,6 +406,57 @@ export function expressionEnv(
     seed: expressionSeed(`${context.seed}:${property}`),
   };
 }
+
+/** 编关键帧时取的一个点：在整段里的位置 offset（几遍连着编时是几遍合起来的），这一遍里的位置 at，第几遍 cycle */
+export interface SamplePoint {
+  offset: number;
+  at: number;
+  cycle: number;
+}
+
+/** 几遍连着编时整段最多取多少个点 */
+export const MAX_CYCLE_SAMPLES = 900;
+
+/**
+ * 取点（#204）。一遍时：按每秒 perSecond 个均匀取（min 到 max 个），加上 extra 里的位置，at 就是 offset
+ * （速度曲线播放时再套）。几遍连着编时（cycles > 1）：按整段的长度取（最多 MAX_CYCLE_SAMPLES 个），每一遍的
+ * 速度曲线（ease）算进 at 里（播放时整段匀速），两遍之间在同一个位置放两个点：前一遍的末尾、后一遍的开头，一下跳过去。
+ * 整段最多 maxTotal 个点
+ */
+export function samplePoints(
+  duration: number,
+  perSecond: number,
+  min: number,
+  max: number,
+  extra: readonly number[] = [],
+  cycles = 1,
+  ease: (t: number) => number = (t) => t,
+  maxTotal = MAX_CYCLE_SAMPLES,
+): SamplePoint[] {
+  const seconds = Math.max(0, duration) / 1000;
+  if (cycles <= 1) {
+    const n = Math.min(max, Math.max(min, Math.ceil(seconds * perSecond)));
+    const at = new Set<number>();
+    for (let i = 0; i <= n; i++) at.add(round(i / n, 4));
+    for (const t of extra) at.add(round(Math.min(1, Math.max(0, t)), 4));
+    return [...at].sort((a, b) => a - b).map((offset) => ({ offset, at: offset, cycle: 0 }));
+  }
+  const total = Math.min(maxTotal, Math.max(min * cycles, Math.ceil(seconds * cycles * perSecond)));
+  const m = Math.max(2, Math.round(total / cycles));
+  const points: SamplePoint[] = [];
+  for (let k = 0; k < cycles; k++) {
+    for (let j = 0; j <= m; j++) {
+      const u = j / m;
+      points.push({
+        offset: round((k + u) / cycles, 6),
+        at: Math.min(1, Math.max(0, ease(u))),
+        cycle: k,
+      });
+    }
+  }
+  return points;
+}
+
 /** 同一条轨道上两帧至少隔多远（按这条动画的比例），比这近的算同一帧 */
 export const MIN_KEY_GAP = 0.001;
 
@@ -426,6 +729,14 @@ const SAMPLES_PER_SECOND = 60;
 const MIN_SAMPLES = 8;
 const MAX_SAMPLES = 240;
 
+/** 编关键帧时的选项：表达式、算表达式的情况；重复的几遍连着编（cycles，这时每一遍的速度曲线 ease 算进去） */
+export interface FrameOptions {
+  expressions?: KeyframeExpressions;
+  context?: ExpressionContext;
+  cycles?: number;
+  ease?: (t: number) => number;
+}
+
 /**
  * 把轨道编成 Web Animations 的关键帧：缩放、旋转、不透明度作用在对象自己上（fx，以中心为原点），挪动是整体平移（move）。
  * 有表达式的属性按表达式算（options.expressions，这时总是按下面第二种取点）。
@@ -433,16 +744,17 @@ const MAX_SAMPLES = 240;
  *   缓动写在帧上，和以前一样；
  * - 对不齐时（每个属性各有各的关键帧、各有各的缓动），Web Animations 的一组关键帧只能有一种分段，就按时长每秒取 60 个点
  *   （至少 8、最多 240 个，加上每个关键帧的位置；定格的在跳之前多取一个点），点和点之间匀速，各属性按自己的缓动算准。
+ * - 有表达式又重复播放时，几遍连着编成一段（options.cycles，见 samplePoints），time 一直往前走。
  * 都是相对对象原来的样子；没有挪动时不编平移的那一组
  */
 export function trackFrames(
   tracks: KeyframeTracks,
   duration: number,
-  options: { expressions?: KeyframeExpressions; context?: ExpressionContext } = {},
+  options: FrameOptions = {},
 ): { fx: Frame[]; move?: Frame[] } {
   // 只管变换的属性；宽高、圆角编成胶片（paintFrames）
   const expressions = activeExpressions(options.expressions);
-  for (const p of SHAPE_PROPERTIES) delete (expressions as Record<string, string>)[p];
+  for (const p of [...SHAPE_PROPERTIES, 'size'] as const) delete (expressions as Record<string, string>)[p];
   const scripted = Object.keys(expressions).length > 0;
   const tidy: { -readonly [P in TrackProperty]?: TrackKey[] } = {};
   for (const property of TRANSFORM_PROPERTIES) {
@@ -463,48 +775,58 @@ export function trackFrames(
     }) &&
     times.every((_, i) => present.every((p) => sameEasing(tidy[p]![i]!.easing, tidy[present[0]!]![i]!.easing)));
 
-  let points: { at: number; easing: string }[];
+  const cycles = scripted ? Math.max(1, Math.floor(options.cycles ?? 1)) : 1;
+  let points: (SamplePoint & { easing: string })[];
   if (aligned) {
     points = times.map((at, i) => ({
+      offset: at,
       at,
+      cycle: 0,
       easing: easingCss(present.length > 0 ? tidy[present[0]!]![i]!.easing : undefined),
     }));
   } else {
-    const n = Math.min(
-      MAX_SAMPLES,
-      Math.max(MIN_SAMPLES, Math.ceil((Math.max(0, duration) / 1000) * SAMPLES_PER_SECOND)),
-    );
-    const at = new Set<number>();
-    for (let i = 0; i <= n; i++) at.add(round(i / n, 4));
-    for (const t of times) at.add(round(t, 4));
     // 定格的那一段：在下一帧之前多取一个点，跳得干脆
+    const extra = [...times];
     for (const p of present) {
       const keys = tidy[p]!;
       keys.forEach((k, i) => {
-        if (k.easing === 'hold' && keys[i + 1]) at.add(round(Math.max(k.at, keys[i + 1]!.at - 0.0005), 4));
+        if (k.easing === 'hold' && keys[i + 1]) extra.push(Math.max(k.at, keys[i + 1]!.at - 0.0005));
       });
     }
-    points = [...at].sort((a, b) => a - b).map((t) => ({ at: t, easing: 'linear' }));
+    points = samplePoints(duration, SAMPLES_PER_SECOND, MIN_SAMPLES, MAX_SAMPLES, extra, cycles, options.ease).map(
+      (point) => ({ ...point, easing: 'linear' }),
+    );
   }
 
-  const value = (p: TrackProperty, at: number): number =>
-    expressions[p]
-      ? Math.min(1e6, Math.max(-1e6, trackPropertyValue(tidy, expressions, p, at, duration, options.context)))
-      : trackValueAt(tidy[p], at, TRACK_REST[p]);
-  const fx = points.map(({ at, easing }) => {
-    const sx = round(value('scaleX', at), 4);
-    const sy = round(value('scaleY', at), 4);
+  const evaluator = new ExpressionEvaluator(tracksSource(tidy), expressions, duration, options.context, cycles);
+  const seconds = Math.max(0, duration) / 1000;
+  const values = points.map((point) => {
+    const time = (point.cycle + point.at) * seconds;
+    return evaluator.at(time, point.at, () => {
+      const out = {} as Record<TransformProperty, number>;
+      for (const p of TRANSFORM_PROPERTIES) {
+        out[p] = scriptedProperty(expressions, p)
+          ? Math.min(1e6, Math.max(-1e6, evaluator.value(p, time)))
+          : evaluator.keyed(p, time);
+      }
+      return out;
+    });
+  });
+  const fx = points.map(({ offset, easing }, i) => {
+    const v = values[i]!;
+    const sx = round(v.scaleX, 4);
+    const sy = round(v.scaleY, 4);
     return {
-      offset: at,
-      transform: `rotate(${round(value('rotate', at), 2)}deg) ${sx === sy ? `scale(${sx})` : `scale(${sx}, ${sy})`}`,
-      opacity: round(Math.min(1, Math.max(0, value('opacity', at))), 4),
+      offset,
+      transform: `rotate(${round(v.rotate, 2)}deg) ${sx === sy ? `scale(${sx})` : `scale(${sx}, ${sy})`}`,
+      opacity: round(Math.min(1, Math.max(0, v.opacity)), 4),
       easing,
     };
   });
-  if (!tidy.x && !tidy.y && !expressions.x && !expressions.y) return { fx };
-  const move = points.map(({ at, easing }) => ({
-    offset: at,
-    translate: `${round(value('x', at), 2)}px ${round(value('y', at), 2)}px`,
+  if (!tidy.x && !tidy.y && !scriptedProperty(expressions, 'x') && !scriptedProperty(expressions, 'y')) return { fx };
+  const move = points.map(({ offset, easing }, i) => ({
+    offset,
+    translate: `${round(values[i]!.x, 2)}px ${round(values[i]!.y, 2)}px`,
     easing,
   }));
   return { fx, move };

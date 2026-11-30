@@ -10,8 +10,13 @@
  * - 能用的名字：time（这条动画开始以后的秒数）、value（这一刻关键帧的值）、index（对象在这一页上的层序，最上面是 1）、
  *   duration（这条动画一遍的秒数）、numKeys、velocity、speed，函数 wiggle、loopOut、loopIn、linear、ease、easeIn、easeOut、
  *   clamp、random、gaussRandom、seedRandom、noise、valueAtTime、key、nearestKey、degreesToRadians、radiansToDegrees、
- *   framesToTime、timeToFrames，Math 下的常用函数和常数，thisComp（width、height、numLayers、frameDuration）、
- *   thisLayer（width、height、index）。
+ *   framesToTime、timeToFrames，向量的 add、sub、mul、div、length、normalize、dot，Math 下的常用函数和常数，
+ *   thisComp（width、height、numLayers、frameDuration、layer(名字或层序)）、thisLayer，以及 transform、position、scale、
+ *   rotation、opacity（这个对象自己的属性）。
+ * - 数组（#204）：`[x, y]`、`v[0]`、`v.length`，加减按位、乘除一个数，位置、缩放、大小这种两个值的属性的 value 就是数组。
+ * - 对象的属性（#204）：`thisComp.layer("名字").transform.rotation` 这样拿到的是一个"属性"，参与运算时是这一刻的值，
+ *   也可以 `.valueAtTime(t)`、`.velocity`、`.speed`。值和轨道的一样都是相对对象原来的样子（挪了多少、缩放的倍数、
+ *   转了多少度、不透明度 0–1），按同一时刻算（见 keyframe-tracks.ts、animation.ts 的 scheduleAnimations）。
  * 没有循环、没有自定义函数，算一次的步数有上限，不会卡死。
  *
  * 内核不产生给人看的文字：出错时只给错误的种类（code）和相关的那段文字（detail），界面按语言包翻译
@@ -27,7 +32,18 @@ const MAX_DEPTH = 200;
 export const EXPRESSION_FPS = 60;
 
 export type ExpressionErrorCode =
-  'tooLong' | 'syntax' | 'unknownName' | 'notFunction' | 'unknownMember' | 'badArgument' | 'notNumber' | 'tooComplex';
+  | 'tooLong'
+  | 'syntax'
+  | 'unknownName'
+  | 'notFunction'
+  | 'unknownMember'
+  | 'badArgument'
+  | 'notNumber'
+  | 'tooComplex'
+  /** thisComp.layer(...) 找不到这个对象 */
+  | 'noLayer'
+  /** 互相引用（A 的表达式用到 B，B 的又用到 A） */
+  | 'cycle';
 
 export interface ExpressionError {
   code: ExpressionErrorCode;
@@ -37,16 +53,44 @@ export interface ExpressionError {
   at?: number;
 }
 
+/** 数组（位置、缩放这种两个值的属性，`[x, y]` 的写法） */
+export type ExpressionVector = readonly number[];
+/** 属性的值：一个数，或者两个值的属性的数组 */
+export type ExpressionValue = number | ExpressionVector;
+
+/** 能引用的属性：和轨道的属性一样（keyframe-tracks.ts 的 TrackProperty），都相对对象原来的样子 */
+export type LayerProperty =
+  'x' | 'y' | 'scaleX' | 'scaleY' | 'rotate' | 'opacity' | 'width' | 'height' | 'cornerRadius';
+
+/** 表达式里看到的一个对象 */
+export interface ExpressionLayer {
+  name: string;
+  /** 层序，最上面是 1 */
+  index: number;
+  /** 外框大小（幻灯片坐标） */
+  width: number;
+  height: number;
+  /** 某个属性在某个时刻（秒，和 time 同一个基准）的值；正在算它（互相引用）时返回 null */
+  value(property: LayerProperty, time: number): number | null;
+}
+
+/** 这一页上的对象：thisLayer 的属性、thisComp.layer(...) */
+export interface ExpressionLayers {
+  self: ExpressionLayer;
+  /** 按名字或层序（1 是最上面）找，找不到返回 null */
+  find(ref: string | number): ExpressionLayer | null;
+}
+
 /** 算一刻的值要知道的东西 */
 export interface ExpressionEnv {
   /** 这条动画开始以后的秒数 */
   time: number;
-  /** 这一刻关键帧的值（没有关键帧时是原来的样子） */
-  value: number;
+  /** 这一刻关键帧的值（没有关键帧时是原来的样子）；两个值的属性是数组 */
+  value: ExpressionValue;
   /** 某个时刻（秒）关键帧的值 */
-  valueAtTime: (time: number) => number;
+  valueAtTime: (time: number) => ExpressionValue;
   /** 这条轨道的关键帧，时刻是秒，按时刻排好 */
-  keys: readonly { time: number; value: number }[];
+  keys: readonly { time: number; value: ExpressionValue }[];
   /** 这条动画一遍的秒数 */
   duration: number;
   /** 对象在这一页上的层序，最上面是 1 */
@@ -57,6 +101,8 @@ export interface ExpressionEnv {
   comp: { width: number; height: number; numLayers: number };
   /** 随机数、抖动的种子：每条动画的每个属性不一样，同一份文件每次算出来一样 */
   seed: number;
+  /** 这一页上的对象（thisLayer 的属性、thisComp.layer）。省略时只有大小、层序 */
+  layers?: ExpressionLayers;
 }
 
 // ───────────── 记号 ─────────────
@@ -86,6 +132,8 @@ const OPERATORS = [
   ')',
   '{',
   '}',
+  '[',
+  ']',
   ',',
   ';',
   '.',
@@ -178,6 +226,8 @@ type Expr =
   | { kind: 'bool'; value: boolean }
   | { kind: 'name'; name: string; at: number }
   | { kind: 'member'; object: Expr; name: string; at: number }
+  | { kind: 'index'; object: Expr; index: Expr; at: number }
+  | { kind: 'array'; items: Expr[]; at: number }
   | { kind: 'call'; callee: Expr; args: Expr[]; at: number }
   | { kind: 'unary'; op: string; arg: Expr }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
@@ -381,6 +431,11 @@ class Parser {
         const name = this.next();
         if (name.type !== 'name') throw new SyntaxFail('.', name.at);
         expr = { kind: 'member', object: expr, name: name.value, at: name.at };
+      } else if (this.isOp('[')) {
+        const at = this.next().at;
+        const index = this.expression();
+        this.expectOp(']');
+        expr = { kind: 'index', object: expr, index, at };
       } else if (this.isOp('(')) {
         const at = this.next().at;
         const args: Expr[] = [];
@@ -408,6 +463,16 @@ class Parser {
       this.expectOp(')');
       return inner;
     }
+    if (t.type === 'op' && t.value === '[') {
+      const items: Expr[] = [];
+      if (!this.isOp(']')) {
+        do items.push(this.expression());
+        while (this.isOp(',') && this.next());
+      }
+      this.expectOp(']');
+      if (items.length > MAX_VECTOR) throw new SyntaxFail('[', t.at);
+      return { kind: 'array', items, at: t.at };
+    }
     throw new SyntaxFail(t.type === 'end' ? '' : String(t.value), t.at);
   }
 }
@@ -423,7 +488,20 @@ interface Fn {
 interface Obj {
   readonly props: ReadonlyMap<string, Value>;
 }
-type Value = number | string | boolean | Fn | Obj;
+/**
+ * 对象的一个属性（thisComp.layer("B").transform.rotation 这类）：参与运算时换成这一刻的值，
+ * 也能 .valueAtTime(t) 拿别的时刻的。at 出错（互相引用）时抛 EvalFail
+ */
+interface Prop {
+  readonly label: string;
+  readonly at: (time: number) => ExpressionValue;
+  /** 两个值的属性取其中一位（scale[0]）：只算那一位，不碰另一位（另一位可能正是在算的这个属性） */
+  readonly component?: (index: number, time: number) => number | undefined;
+}
+type Value = number | string | boolean | Fn | Obj | Prop | ExpressionVector;
+
+/** 数组最多几个数 */
+const MAX_VECTOR = 16;
 
 class EvalFail extends Error {
   constructor(
@@ -435,14 +513,33 @@ class EvalFail extends Error {
   }
 }
 
-const isFn = (v: Value): v is Fn => typeof v === 'object' && 'fn' in v;
-const isObj = (v: Value): v is Obj => typeof v === 'object' && 'props' in v;
+const isVec = (v: Value | undefined): v is ExpressionVector => Array.isArray(v);
+const isFn = (v: Value): v is Fn => typeof v === 'object' && !isVec(v) && 'fn' in v;
+const isObj = (v: Value): v is Obj => typeof v === 'object' && !isVec(v) && 'props' in v;
+const isProp = (v: Value | undefined): v is Prop => typeof v === 'object' && !isVec(v) && 'at' in v;
 
 function num(v: Value | undefined, name: string): number {
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
   throw new EvalFail('badArgument', name);
 }
+
+/** 一个数或者一个数组（函数的参数、运算的两边） */
+function numOrVec(v: Value | undefined, name: string): ExpressionValue {
+  if (isVec(v)) return v;
+  return num(v, name);
+}
+
+/** 两个数或数组按位算：数和数组时数和每一位算；两个数组长短不一时短的那个缺的当 0（和 After Effects 的 add 一样） */
+function zip(a: ExpressionValue, b: ExpressionValue, f: (x: number, y: number) => number): ExpressionValue {
+  if (!isVec(a) && !isVec(b)) return f(a, b);
+  if (!isVec(a)) return (b as ExpressionVector).map((y) => f(a, y));
+  if (!isVec(b)) return a.map((x) => f(x, b));
+  const n = Math.max(a.length, b.length);
+  return Array.from({ length: n }, (_, i) => f(a[i] ?? 0, b[i] ?? 0));
+}
+
+const mapValue = (v: ExpressionValue, f: (x: number) => number): ExpressionValue => (isVec(v) ? v.map(f) : f(v));
 
 function truthy(v: Value): boolean {
   if (typeof v === 'number') return v !== 0 && !Number.isNaN(v);
@@ -515,6 +612,17 @@ class Run {
     return hash01(this.env.seed ^ Math.imul(this.randomSeed, 0x9e3779b1), frame, this.calls++);
   }
 
+  /** 属性换成这一刻的值；别的原样 */
+  plain(v: Value): Value {
+    return isProp(v) ? v.at(this.env.time) : v;
+  }
+
+  /** 某个值的变化率（每秒），按前后各一帧算 */
+  slope(at: (time: number) => ExpressionValue, time: number): ExpressionValue {
+    const h = 1 / EXPRESSION_FPS;
+    return zip(at(time + h), at(time - h), (a, b) => (a - b) / (2 * h));
+  }
+
   lookup(name: string, at: number): Value {
     const local = this.locals.get(name);
     if (local !== undefined) return local;
@@ -534,24 +642,72 @@ class Run {
       case 'numKeys':
         return env.keys.length;
       case 'velocity':
-      case 'speed': {
-        const h = 1 / EXPRESSION_FPS;
-        const v = (env.valueAtTime(env.time + h) - env.valueAtTime(env.time - h)) / (2 * h);
-        return name === 'speed' ? Math.abs(v) : v;
-      }
+        return this.slope(env.valueAtTime, env.time);
+      case 'speed':
+        return vectorLength(this.slope(env.valueAtTime, env.time));
       case 'thisComp':
         return obj({
           width: env.comp.width,
           height: env.comp.height,
           numLayers: env.comp.numLayers,
           frameDuration: 1 / EXPRESSION_FPS,
+          layer: fn('layer', (args) => {
+            const ref = args[0];
+            const key = typeof ref === 'string' ? ref : num(ref, 'layer');
+            const found = env.layers?.find(key) ?? null;
+            if (!found) throw new EvalFail('noLayer', String(key));
+            return layerObject(found);
+          }),
         });
       case 'thisLayer':
-        return obj({ width: env.layer.width, height: env.layer.height, index: env.index });
+        return env.layers
+          ? layerObject(env.layers.self)
+          : obj({ width: env.layer.width, height: env.layer.height, index: env.index });
+      case 'transform':
+      case 'position':
+      case 'scale':
+      case 'rotation':
+      case 'opacity': {
+        // 这个对象自己的属性（和 After Effects 一样可以直接写 rotation、transform.position）
+        if (!env.layers) break;
+        const self = layerObject(env.layers.self);
+        return self.props.get(name)!;
+      }
     }
     const builtin = BUILTINS.get(name);
     if (builtin !== undefined) return builtin;
     throw new EvalFail('unknownName', name, at);
+  }
+
+  /** 对象.名字：内置对象列出的属性；属性的 value、valueAtTime、velocity、speed；数组的 length */
+  member(target: Value, name: string, at: number): Value {
+    if (isProp(target)) {
+      const prop = target;
+      switch (name) {
+        case 'value':
+          return prop.at(this.env.time);
+        case 'valueAtTime':
+          return fn('valueAtTime', (args) => prop.at(num(args[0], 'valueAtTime')));
+        case 'velocity':
+          return this.slope(prop.at, this.env.time);
+        case 'speed':
+          return vectorLength(this.slope(prop.at, this.env.time));
+        case 'velocityAtTime':
+          return fn('velocityAtTime', (args) => this.slope(prop.at, num(args[0], 'velocityAtTime')));
+        case 'speedAtTime':
+          return fn('speedAtTime', (args) => vectorLength(this.slope(prop.at, num(args[0], 'speedAtTime'))));
+        case 'length':
+          return mapLength(prop.at(this.env.time), name, at);
+      }
+      throw new EvalFail('unknownMember', name, at);
+    }
+    if (isVec(target)) {
+      if (name === 'length') return target.length;
+      throw new EvalFail('unknownMember', name, at);
+    }
+    const value = isObj(target) ? target.props.get(name) : undefined;
+    if (value === undefined) throw new EvalFail('unknownMember', name, at);
+    return value;
   }
 
   expr(e: Expr): Value {
@@ -563,49 +719,140 @@ class Run {
         return e.value;
       case 'name':
         return this.lookup(e.name, e.at);
-      case 'member': {
-        const target = this.expr(e.object);
-        const value = isObj(target) ? target.props.get(e.name) : undefined;
-        if (value === undefined) throw new EvalFail('unknownMember', e.name, e.at);
-        return value;
+      case 'member':
+        return this.member(this.expr(e.object), e.name, e.at);
+      case 'index': {
+        const raw = this.expr(e.object);
+        const i = num(this.plain(this.expr(e.index)), '[]');
+        if (isProp(raw) && raw.component && Number.isInteger(i)) {
+          const item = raw.component(i, this.env.time);
+          if (item === undefined) throw new EvalFail('badArgument', '[]', e.at);
+          return item;
+        }
+        const target = this.plain(raw);
+        if (!isVec(target)) throw new EvalFail('badArgument', '[]', e.at);
+        const item = Number.isInteger(i) ? target[i] : undefined;
+        if (item === undefined) throw new EvalFail('badArgument', '[]', e.at);
+        return item;
       }
+      case 'array':
+        return e.items.map((item) => num(this.plain(this.expr(item)), '[]'));
       case 'call': {
         const callee = this.expr(e.callee);
         if (!isFn(callee)) {
           const label = e.callee.kind === 'name' ? e.callee.name : e.callee.kind === 'member' ? e.callee.name : '';
           throw new EvalFail('notFunction', label, e.at);
         }
+        // 函数拿到的参数都是值（属性换成这一刻的）
         return callee.fn(
-          e.args.map((a) => this.expr(a)),
+          e.args.map((a) => this.plain(this.expr(a))),
           this,
         );
       }
       case 'unary': {
-        const v = this.expr(e.arg);
+        const v = this.plain(this.expr(e.arg));
         if (e.op === '!') return !truthy(v);
-        const n = num(v, e.op);
-        return e.op === '-' ? -n : n;
+        const n = numOrVec(v, e.op);
+        return e.op === '-' ? mapValue(n, (x) => -x) : n;
       }
       case 'logical': {
         const left = this.expr(e.left);
-        if (e.op === '&&') return truthy(left) ? this.expr(e.right) : left;
-        return truthy(left) ? left : this.expr(e.right);
+        if (e.op === '&&') return truthy(this.plain(left)) ? this.expr(e.right) : left;
+        return truthy(this.plain(left)) ? left : this.expr(e.right);
       }
       case 'cond':
-        return truthy(this.expr(e.test)) ? this.expr(e.yes) : this.expr(e.no);
+        return truthy(this.plain(this.expr(e.test))) ? this.expr(e.yes) : this.expr(e.no);
       case 'binary': {
-        const a = this.expr(e.left);
-        const b = this.expr(e.right);
+        const a = this.plain(this.expr(e.left));
+        const b = this.plain(this.expr(e.right));
         return binary(e.op, a, b);
       }
     }
   }
 }
 
+function mapLength(v: ExpressionValue, name: string, at: number): number {
+  if (isVec(v)) return v.length;
+  throw new EvalFail('unknownMember', name, at);
+}
+
+/** 数组的长度（向量的模）；一个数就是它的绝对值 */
+function vectorLength(v: ExpressionValue): number {
+  return isVec(v) ? Math.hypot(...v) : Math.abs(v);
+}
+
+/** 一个属性：名字（出错时显示）和取某一刻的值 */
+function prop(layer: ExpressionLayer, label: string, properties: readonly LayerProperty[]): Prop {
+  const read = (property: LayerProperty, time: number): number => {
+    const value = layer.value(property, time);
+    if (value === null) throw new EvalFail('cycle', label);
+    return value;
+  };
+  if (properties.length === 1) return { label, at: (time) => read(properties[0]!, time) };
+  return {
+    label,
+    at: (time) => properties.map((p) => read(p, time)),
+    component: (index, time) => (properties[index] === undefined ? undefined : read(properties[index]!, time)),
+  };
+}
+
+/**
+ * 表达式里的一个对象：名字、层序、大小，transform 下的 position（[x, y]）、xPosition、yPosition、scale（[宽, 高] 的倍数）、
+ * rotation、opacity（0–1），也能直接写在对象上（thisLayer.rotation）；size（宽高加多少）、cornerRadius（圆角加多少）
+ */
+function layerObject(layer: ExpressionLayer): Obj {
+  const position = prop(layer, 'position', ['x', 'y']);
+  const scale = prop(layer, 'scale', ['scaleX', 'scaleY']);
+  const rotation = prop(layer, 'rotation', ['rotate']);
+  const opacity = prop(layer, 'opacity', ['opacity']);
+  const transform = obj({
+    position,
+    xPosition: prop(layer, 'xPosition', ['x']),
+    yPosition: prop(layer, 'yPosition', ['y']),
+    scale,
+    rotation,
+    opacity,
+  });
+  return obj({
+    name: layer.name,
+    index: layer.index,
+    width: layer.width,
+    height: layer.height,
+    transform,
+    position,
+    scale,
+    rotation,
+    opacity,
+    size: prop(layer, 'size', ['width', 'height']),
+    cornerRadius: prop(layer, 'cornerRadius', ['cornerRadius']),
+  });
+}
+
 function binary(op: string, a: Value, b: Value): Value {
   if (op === '+' && (typeof a === 'string' || typeof b === 'string')) {
-    if (isFn(a) || isFn(b) || isObj(a) || isObj(b)) throw new EvalFail('badArgument', op);
+    if (isFn(a) || isFn(b) || isObj(a) || isObj(b) || isProp(a) || isProp(b)) throw new EvalFail('badArgument', op);
     return String(a) + String(b);
+  }
+  if (isVec(a) || isVec(b)) {
+    if (op === '===' || op === '==' || op === '!==' || op === '!=') {
+      const same = isVec(a) && isVec(b) && a.length === b.length && a.every((v, i) => v === b[i]);
+      return op.startsWith('=') ? same : !same;
+    }
+    const x = numOrVec(a, op);
+    const y = numOrVec(b, op);
+    switch (op) {
+      case '+':
+        return zip(x, y, (p, q) => p + q);
+      case '-':
+        return zip(x, y, (p, q) => p - q);
+      case '*':
+        return zip(x, y, (p, q) => p * q);
+      case '/':
+        return zip(x, y, (p, q) => p / q);
+      case '%':
+        return zip(x, y, (p, q) => p % q);
+    }
+    throw new EvalFail('badArgument', op);
   }
   if (op === '===' || op === '==') return a === b;
   if (op === '!==' || op === '!=') return a !== b;
@@ -651,7 +898,7 @@ function exec(run: Run, s: Stmt, out: { value: Value | undefined }): boolean {
       return false;
     case 'assign': {
       let value = run.expr(s.value);
-      if (s.op !== '=') value = binary(s.op[0]!, run.lookup(s.name, 0), value);
+      if (s.op !== '=') value = binary(s.op[0]!, run.plain(run.lookup(s.name, 0)), run.plain(value));
       run.locals.set(s.name, value);
       out.value = value;
       return false;
@@ -674,25 +921,25 @@ function fn(name: string, body: (args: Value[], run: Run) => Value): Fn {
   return { name, fn: body };
 }
 
-/** After Effects 的插值：linear(t, tMin, tMax, v1, v2) 或 linear(t, v1, v2)（t 在 0–1），超出两头夹住 */
+/** After Effects 的插值：linear(t, tMin, tMax, v1, v2) 或 linear(t, v1, v2)（t 在 0–1），超出两头夹住；v1、v2 可以是数组 */
 function interpolate(name: string, curve: (u: number) => number): Fn {
   return fn(name, (args) => {
     const n = (i: number) => num(args[i], name);
     let u: number;
-    let v1: number;
-    let v2: number;
+    let v1: ExpressionValue;
+    let v2: ExpressionValue;
     if (args.length >= 5) {
       const [t, t0, t1] = [n(0), n(1), n(2)];
       u = t1 === t0 ? (t >= t1 ? 1 : 0) : (t - t0) / (t1 - t0);
-      v1 = n(3);
-      v2 = n(4);
+      v1 = numOrVec(args[3], name);
+      v2 = numOrVec(args[4], name);
     } else if (args.length === 3) {
       u = n(0);
-      v1 = n(1);
-      v2 = n(2);
+      v1 = numOrVec(args[1], name);
+      v2 = numOrVec(args[2], name);
     } else throw new EvalFail('badArgument', name);
-    u = Math.min(1, Math.max(0, u));
-    return v1 + (v2 - v1) * curve(u);
+    const k = curve(Math.min(1, Math.max(0, u)));
+    return zip(v1, v2, (a, b) => a + (b - a) * k);
   });
 }
 
@@ -720,8 +967,10 @@ function loop(name: 'loopOut' | 'loopIn'): Fn {
     if (type === 'continue') {
       const h = Math.min(span, 1 / EXPRESSION_FPS);
       const edge = out ? end : start;
-      const slope = out ? (v(edge) - v(edge - h)) / h : (v(edge + h) - v(edge)) / h;
-      return v(edge) + slope * (t - edge);
+      const slope = out
+        ? zip(v(edge), v(edge - h), (a, b) => (a - b) / h)
+        : zip(v(edge + h), v(edge), (a, b) => (a - b) / h);
+      return zip(v(edge), slope, (a, s) => a + s * (t - edge));
     }
     const phase = out ? (t - start) / span : (end - t) / span;
     const cycles = Math.floor(phase);
@@ -732,8 +981,12 @@ function loop(name: 'loopOut' | 'loopIn'): Fn {
     }
     const local = out ? start + f * span : end - f * span;
     if (type === 'offset') {
-      const delta = v(end) - v(start);
-      return v(local) + (out ? cycles : -cycles) * delta;
+      const k = out ? cycles : -cycles;
+      return zip(
+        v(local),
+        zip(v(end), v(start), (a, b) => a - b),
+        (a, d) => a + k * d,
+      );
     }
     return v(local);
   });
@@ -801,15 +1054,20 @@ const BUILTINS: ReadonlyMap<string, Value> = new Map<string, Value>([
       const octaves = Math.min(10, Math.max(1, Math.floor(args[2] === undefined ? 1 : num(args[2], 'wiggle'))));
       const mult = args[3] === undefined ? 0.5 : num(args[3], 'wiggle');
       const t = args[4] === undefined ? run.env.time : num(args[4], 'wiggle');
-      let sum = 0;
-      let a = amp;
-      let f = freq;
-      for (let k = 0; k < octaves; k++) {
-        sum += a * valueNoise(t * f + k * 17.31, run.env.seed + k);
-        a *= mult;
-        f *= 2;
-      }
-      return run.env.value + sum;
+      // 两个值的属性每一位各抖各的（第一位和一个数的属性一样）
+      const shake = (dim: number): number => {
+        let sum = 0;
+        let a = amp;
+        let f = freq;
+        for (let k = 0; k < octaves; k++) {
+          sum += a * valueNoise(t * f + k * 17.31, run.env.seed + k + dim * 1013);
+          a *= mult;
+          f *= 2;
+        }
+        return sum;
+      };
+      const value = run.env.value;
+      return isVec(value) ? value.map((v, i) => v + shake(i)) : value + shake(0);
     }),
   ],
   ['loopOut', loop('loopOut')],
@@ -821,30 +1079,36 @@ const BUILTINS: ReadonlyMap<string, Value> = new Map<string, Value>([
   [
     'clamp',
     fn('clamp', (args) => {
-      const [v, lo, hi] = [num(args[0], 'clamp'), num(args[1], 'clamp'), num(args[2], 'clamp')];
-      return Math.min(Math.max(v, Math.min(lo, hi)), Math.max(lo, hi));
+      const [v, lo, hi] = [numOrVec(args[0], 'clamp'), numOrVec(args[1], 'clamp'), numOrVec(args[2], 'clamp')];
+      const low = zip(lo, hi, Math.min);
+      const high = zip(lo, hi, Math.max);
+      return zip(zip(v, low, Math.max), high, Math.min);
     }),
   ],
   [
     'random',
     fn('random', (args, run) => {
-      const r = run.random();
-      if (args.length === 0) return r;
-      if (args.length === 1) return r * num(args[0], 'random');
-      const lo = num(args[0], 'random');
-      return lo + r * (num(args[1], 'random') - lo);
+      if (args.length === 0) return run.random();
+      // 给的是数组时每一位一个随机数
+      if (args.length === 1) return mapValue(numOrVec(args[0], 'random'), (hi) => run.random() * hi);
+      return zip(numOrVec(args[0], 'random'), numOrVec(args[1], 'random'), (lo, hi) => lo + run.random() * (hi - lo));
     }),
   ],
   [
     'gaussRandom',
     fn('gaussRandom', (args, run) => {
       // 钟形分布：大约九成落在 0–1（或者给的范围）里
-      const u = Math.max(1e-12, run.random());
-      const g = 0.5 + Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * run.random()) * 0.304;
-      if (args.length === 0) return g;
-      if (args.length === 1) return g * num(args[0], 'gaussRandom');
-      const lo = num(args[0], 'gaussRandom');
-      return lo + g * (num(args[1], 'gaussRandom') - lo);
+      const gauss = (): number => {
+        const u = Math.max(1e-12, run.random());
+        return 0.5 + Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * run.random()) * 0.304;
+      };
+      if (args.length === 0) return gauss();
+      if (args.length === 1) return mapValue(numOrVec(args[0], 'gaussRandom'), (hi) => gauss() * hi);
+      return zip(
+        numOrVec(args[0], 'gaussRandom'),
+        numOrVec(args[1], 'gaussRandom'),
+        (lo, hi) => lo + gauss() * (hi - lo),
+      );
     }),
   ],
   [
@@ -888,6 +1152,33 @@ const BUILTINS: ReadonlyMap<string, Value> = new Map<string, Value>([
       Math.round((args[0] === undefined ? run.env.time : num(args[0], 'timeToFrames')) * EXPRESSION_FPS),
     ),
   ],
+  // 向量（数组）的运算，和 After Effects 的同名函数一样
+  ['add', fn('add', (args) => zip(numOrVec(args[0], 'add'), numOrVec(args[1], 'add'), (a, b) => a + b))],
+  ['sub', fn('sub', (args) => zip(numOrVec(args[0], 'sub'), numOrVec(args[1], 'sub'), (a, b) => a - b))],
+  ['mul', fn('mul', (args) => zip(numOrVec(args[0], 'mul'), num(args[1], 'mul'), (a, b) => a * b))],
+  ['div', fn('div', (args) => zip(numOrVec(args[0], 'div'), num(args[1], 'div'), (a, b) => a / b))],
+  [
+    'length',
+    fn('length', (args) => {
+      const a = numOrVec(args[0], 'length');
+      return args.length > 1 ? vectorLength(zip(a, numOrVec(args[1], 'length'), (p, q) => p - q)) : vectorLength(a);
+    }),
+  ],
+  [
+    'normalize',
+    fn('normalize', (args) => {
+      const v = numOrVec(args[0], 'normalize');
+      const n = vectorLength(v);
+      return mapValue(v, (x) => (n > 0 ? x / n : 0));
+    }),
+  ],
+  [
+    'dot',
+    fn('dot', (args) => {
+      const product = zip(numOrVec(args[0], 'dot'), numOrVec(args[1], 'dot'), (a, b) => a * b);
+      return isVec(product) ? product.reduce((s, v) => s + v, 0) : product;
+    }),
+  ],
 ]);
 
 // ───────────── 对外 ─────────────
@@ -927,31 +1218,43 @@ export function compileExpression(source: string): CompileResult {
   return result;
 }
 
-export type EvaluateResult = { ok: true; value: number } | { ok: false; error: ExpressionError };
+export type EvaluateResult = { ok: true; value: ExpressionValue } | { ok: false; error: ExpressionError };
 
-/** 算一刻的值：最后的结果要是一个有限的数（true / false 当 1 / 0） */
+/**
+ * 算一刻的值。一个数的属性：结果要是一个有限的数（true / false 当 1 / 0）；两个值的属性（env.value 是数组）：
+ * 结果是同样长的数组（多出来的不要），或者一个数（每一位都是它）
+ */
 export function evaluateExpression(program: CompiledExpression, env: ExpressionEnv): EvaluateResult {
   const run = new Run(env);
   const out: { value: Value | undefined } = { value: undefined };
+  let value: Value | undefined;
   try {
     for (const s of program.body) if (exec(run, s, out)) break;
+    value = out.value === undefined ? undefined : run.plain(out.value);
   } catch (error) {
     if (error instanceof EvalFail)
       return { ok: false, error: { code: error.code, detail: error.detail, at: error.at } };
     if (error instanceof RangeError) return { ok: false, error: { code: 'tooComplex', detail: '' } };
     throw error;
   }
-  const value = out.value;
-  const n = typeof value === 'number' ? value : typeof value === 'boolean' ? (value ? 1 : 0) : NaN;
-  if (!Number.isFinite(n)) return { ok: false, error: { code: 'notNumber', detail: '' } };
-  return { ok: true, value: n };
+  const notNumber: EvaluateResult = { ok: false, error: { code: 'notNumber', detail: '' } };
+  const scalar = typeof value === 'number' ? value : typeof value === 'boolean' ? (value ? 1 : 0) : null;
+  if (isVec(env.value)) {
+    const dims = env.value.length;
+    const vector =
+      scalar !== null ? Array.from({ length: dims }, () => scalar) : isVec(value) ? value.slice(0, dims) : null;
+    if (!vector || vector.length < dims || !vector.every(Number.isFinite)) return notNumber;
+    return { ok: true, value: vector };
+  }
+  if (scalar === null || !Number.isFinite(scalar)) return notNumber;
+  return { ok: true, value: scalar };
 }
 
 /**
  * 解析并算一刻的值，出错时用关键帧的值（和 After Effects 一样：表达式有错时属性照关键帧走）。
  * 只要值、不关心错误时用它
  */
-export function expressionValue(source: string, env: ExpressionEnv): number {
+export function expressionValue(source: string, env: ExpressionEnv): ExpressionValue {
   const compiled = compileExpression(source);
   if (!compiled.ok) return env.value;
   const result = evaluateExpression(compiled.program, env);

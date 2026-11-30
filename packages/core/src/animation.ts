@@ -1,5 +1,9 @@
+import { cssEasingFunction, layerPoser, slideTimeline, type LayerPose } from './animation-time';
+import { effectExpressions, expressFrames, insetFractions } from './effect-expressions';
 import { paintFrames, type ColorTracks } from './keyframe-paint';
 import {
+  TRACK_REST,
+  activeExpressions,
   easingCss,
   trackFrames,
   tracksOf,
@@ -7,6 +11,8 @@ import {
   type KeyframeEasing,
   type KeyframeExpressions,
   type KeyframeTracks,
+  type OtherLayers,
+  type TrackProperty,
 } from './keyframe-tracks';
 import type { NodeId, SoundRef, Subpath } from './model';
 import { MOTION_PRESETS, motionPathEnds, sampleMotionPath } from './motion';
@@ -253,6 +259,13 @@ export interface EffectContext {
   id?: string;
   /** 对象在这一页上的层序（最上面是 1）和这一页一共几层（表达式的 index、thisComp.numLayers） */
   layer?: { index: number; count: number };
+  /** 关键帧效果：几遍连着编（有表达式又重复播放时，见 ScheduledAnimation.cycles）和每一遍的缓动 */
+  cycles?: number;
+  ease?: (t: number) => number;
+  /** 关键帧效果：表达式里的这个对象（id、名字）和这一页上别的对象 */
+  target?: NodeId;
+  name?: string;
+  others?: OtherLayers;
 }
 
 export interface EffectFrames {
@@ -464,7 +477,12 @@ registerEffect({
         index: ctx.layer?.index ?? 1,
         layer: { width: ctx.box.w, height: ctx.box.h },
         comp: { width: ctx.slide.width, height: ctx.slide.height, numLayers: ctx.layer?.count ?? 1 },
+        ...(ctx.target !== undefined ? { target: ctx.target } : {}),
+        ...(ctx.name !== undefined ? { name: ctx.name } : {}),
+        ...(ctx.others ? { others: ctx.others } : {}),
       },
+      ...(ctx.cycles ? { cycles: ctx.cycles } : {}),
+      ...(ctx.ease ? { ease: ctx.ease } : {}),
     };
     const frames = trackFrames(tracks, ctx.duration ?? 1000, options);
     const paint = paintFrames(tracks, ctx.colorTracks, ctx.duration ?? 1000, options);
@@ -580,6 +598,12 @@ export interface ScheduledAnimation {
   iterations?: number;
   /** 一直重复到下一次单击 */
   loop?: boolean;
+  /**
+   * 有表达式又重复播放时几遍连着编成一段（#204）：fx、move、paint 是这么多遍连起来的（表达式的 time 一直往前走，
+   * 每一遍的缓动已经算进去，easing 是匀速）。播放时一段的时长是 duration × cycles，播 iterations ÷ cycles 段
+   * （一直重复的照样一直重复）。duration、iterations 还是一遍的时长和遍数。省略是 1
+   */
+  cycles?: number;
   easing: string;
   fx?: Keyframe[];
   move?: Keyframe[];
@@ -621,6 +645,74 @@ export interface ScheduleInput {
   parts?: ReadonlyMap<NodeId, readonly TextPartBox[]>;
   /** 每个对象在这一页上的层序（最上面是 1）和一共几层，关键帧的表达式用（index、thisComp.numLayers）。省略时都当 1 */
   layers?: { index: ReadonlyMap<NodeId, number>; count: number };
+  /** 每个对象的名字（表达式的 thisComp.layer("名字")），界面层按显示名给。省略时只能按层序找 */
+  names?: ReadonlyMap<NodeId, string>;
+}
+
+/** 几遍连着编时一段最长多少毫秒（再长的分成几段一样长的，每段从头算 time） */
+export const MAX_CYCLE_SPAN = 30000;
+
+/**
+ * 有表达式又重复播放时几遍连着编（见 ScheduledAnimation.cycles）：一段不超过 MAX_CYCLE_SPAN；一直重复到单击的编一段、
+ * 一段一段地重复；播几遍的能全编进一段就全编，不能时分成几段一样长的（取能整除的），分不了就不连着编
+ */
+export function cyclesFor(duration: number, iterations: number, loop: boolean): number {
+  if (duration <= 0 || (!loop && iterations <= 1)) return 1;
+  const fit = Math.max(1, Math.floor(MAX_CYCLE_SPAN / duration));
+  if (loop) return Math.min(fit, MAX_REPEAT);
+  if (iterations <= fit) return iterations;
+  for (let c = fit; c > 1; c--) if (iterations % c === 0) return c;
+  return 1;
+}
+
+/** 某个样子里某个属性的值（和轨道的属性一样，相对原来的样子） */
+function poseValue(pose: LayerPose, property: TrackProperty): number {
+  switch (property) {
+    case 'x':
+    case 'y':
+    case 'scaleX':
+    case 'scaleY':
+    case 'rotate':
+    case 'opacity':
+      return pose[property];
+    default:
+      return pose.paint?.[property] ?? TRACK_REST[property];
+  }
+}
+
+/** 有向图的强连通分量（Tarjan）：先出来的是被依赖的（边从用的指向被用的），一个分量里的互相依赖 */
+function stronglyConnected(nodes: readonly string[], edges: ReadonlyMap<string, readonly string[]>): string[][] {
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const out: string[][] = [];
+  let counter = 0;
+  const visit = (v: string): void => {
+    index.set(v, counter);
+    low.set(v, counter);
+    counter++;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of edges.get(v) ?? []) {
+      if (!index.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v)!, low.get(w)!));
+      } else if (onStack.has(w)) low.set(v, Math.min(low.get(v)!, index.get(w)!));
+    }
+    if (low.get(v) === index.get(v)) {
+      const group: string[] = [];
+      let w: string;
+      do {
+        w = stack.pop()!;
+        onStack.delete(w);
+        group.push(w);
+      } while (w !== v);
+      out.push(group);
+    }
+  };
+  for (const v of nodes) if (!index.has(v)) visit(v);
+  return out;
 }
 
 /**
@@ -667,6 +759,45 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
   const moved = new Map<NodeId, Point>();
   let previous: { start: number; end: number } | null = null;
 
+  // 表达式引用别的对象（thisComp.layer）：先照常排一遍，引用一律当别的对象没动、记下谁引用了谁；
+  // 排完再按依赖的先后，用排好的样子把引用了别人的那几条重编一遍（见下面的 resolveReferences）
+  const candidates = [...input.boxes.keys()];
+  const indexOf = (id: NodeId): number => input.layers?.index.get(id) ?? 1;
+  const find: OtherLayers['find'] = (ref) => {
+    let id: NodeId | undefined;
+    if (typeof ref === 'number') id = candidates.find((c) => indexOf(c) === ref);
+    else {
+      // 同名的取最上面的
+      for (const c of candidates) {
+        if (input.names?.get(c) !== ref) continue;
+        if (id === undefined || indexOf(c) < indexOf(id)) id = c;
+      }
+    }
+    if (id === undefined) return null;
+    const box = input.boxes.get(id)!;
+    return { id, name: input.names?.get(id) ?? '', index: indexOf(id), width: box.w, height: box.h };
+  };
+  /** 每条动画引用了哪些对象 */
+  const references = new Map<string, Set<NodeId>>();
+  const recording = (animationId: string): OtherLayers => ({
+    find,
+    value: (id, property) => {
+      let set = references.get(animationId);
+      if (!set) references.set(animationId, (set = new Set()));
+      set.add(id);
+      return TRACK_REST[property];
+    },
+  });
+  /** 引用了别人的动画怎么重编：编出来的几组（文字拆开播时一组一组的）各放回哪几项 */
+  const rebuilds = new Map<
+    string,
+    {
+      target: NodeId;
+      groups: { items: ScheduledAnimation[]; rect: Rect; step: number; whole: boolean }[];
+      make: (rect: Rect, others: OtherLayers) => RebuiltFrames;
+    }
+  >();
+
   for (const animation of animations) {
     const def = getEffect(animation.effect);
     const box = input.boxes.get(animation.target);
@@ -682,9 +813,22 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
     // 瞬间完成的效果重复没有意义
     const { iterations, loop } = def.instant ? { iterations: 1, loop: false } : repeatOf(animation);
     const offset = moved.get(animation.target) ?? { x: 0, y: 0 };
-    const build = (rect: Rect): EffectFrames =>
-      def.build({
-        box: { ...rect, x: rect.x + offset.x, y: rect.y + offset.y },
+    const keyframed = def.id === KEYFRAMES_EFFECT;
+    // 有表达式（关键帧效果上的，或者别的效果上管挪动、缩放、旋转、不透明度的）又重复播放：几遍连着编
+    const scripted =
+      !def.instant &&
+      Object.keys(keyframed ? activeExpressions(animation.expressions) : effectExpressions(animation.expressions))
+        .length > 0;
+    const cycles = scripted ? cyclesFor(duration, iterations, loop) : 1;
+    // 速度曲线：设了就代替效果自带的缓动
+    const speed = animation.easing !== undefined && !def.instant ? easingCss(animation.easing) : null;
+    const curve = (frames: EffectFrames): string => speed ?? frames.easing;
+    const layer = { index: indexOf(animation.target), count: input.layers?.count ?? 1 };
+    const name = input.names?.get(animation.target);
+    const make = (rect: Rect, others: OtherLayers): RebuiltFrames => {
+      const shifted = { ...rect, x: rect.x + offset.x, y: rect.y + offset.y };
+      const frames = def.build({
+        box: shifted,
         slide: input.slide,
         direction: animation.direction ?? 'left',
         path: animation.path,
@@ -694,12 +838,40 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         ...(animation.expressions ? { expressions: animation.expressions } : {}),
         ...(animation.colorTracks ? { colorTracks: animation.colorTracks } : {}),
         id: animation.id,
-        layer: { index: input.layers?.index.get(animation.target) ?? 1, count: input.layers?.count ?? 1 },
+        layer,
         duration,
+        target: animation.target,
+        ...(name !== undefined ? { name } : {}),
+        others,
+        ...(cycles > 1 ? { cycles, ease: cssEasingFunction(speed ?? 'linear') } : {}),
       });
-    // 速度曲线：设了就代替效果自带的缓动
-    const curve = (frames: EffectFrames): string =>
-      animation.easing !== undefined && !def.instant ? easingCss(animation.easing) : frames.easing;
+      const expressed =
+        keyframed || !scripted
+          ? frames
+          : expressFrames(frames, {
+              expressions: animation.expressions,
+              duration,
+              context: {
+                seed: animation.id,
+                index: layer.index,
+                layer: { width: shifted.w, height: shifted.h },
+                comp: { width: input.slide.width, height: input.slide.height, numLayers: layer.count },
+                target: animation.target,
+                ...(name !== undefined ? { name } : {}),
+                others,
+              },
+              cycles,
+              easing: curve(frames),
+            });
+      return {
+        fx: expressed.fx,
+        move: shiftMove(expressed.move, offset),
+        paint: expressed.paint,
+        // 几遍连着编时每一遍的缓动已经算进去了
+        easing: cycles > 1 ? 'linear' : curve(expressed),
+      };
+    };
+    const others = recording(animation.id);
     if (def.kind === 'motion' && animation.path) {
       const { end } = motionPathEnds(animation.path);
       moved.set(animation.target, { x: offset.x + end.x, y: offset.y + end.y });
@@ -708,9 +880,11 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
       duration,
       ...(iterations > 1 ? { iterations } : {}),
       ...(loop ? { loop: true } : {}),
+      ...(cycles > 1 ? { cycles } : {}),
       show: def.kind === 'entrance',
       hide: def.kind === 'exit',
     };
+    const groups: { items: ScheduledAnimation[]; rect: Rect; step: number; whole: boolean }[] = [];
 
     const unit = textUnitOf(animation);
     const parts = unit ? input.parts?.get(animation.target) : undefined;
@@ -720,15 +894,16 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
     if (unit && parts && parts.length > 0) {
       // 拆开播：同一组（同一段、同一个词，逐字时每部分自己一组）的几部分一起播，效果按这一组的外框算，组与组错开
       const delay = textDelayOf(animation, unit);
-      const groups = new Map<number, TextPartBox[]>();
+      const partGroups = new Map<number, TextPartBox[]>();
       parts.forEach((part, index) => {
         const key = unit === 'paragraph' ? part.paragraph : unit === 'word' ? part.word : index;
-        const group = groups.get(key);
+        const group = partGroups.get(key);
         if (group) group.push(part);
-        else groups.set(key, [part]);
+        else partGroups.set(key, [part]);
       });
-      [...groups.values()].forEach((group, index) => {
-        const frames = build(unionRects(group.map((part) => part.box)));
+      [...partGroups.values()].forEach((group, index) => {
+        const rect = unionRects(group.map((part) => part.box));
+        const frames = make(rect, others);
         let at = start + index * delay;
         if (stepped) {
           at = start;
@@ -739,33 +914,40 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         }
         last = at;
         const together = group.length > 1 ? group.map((part) => part.id) : undefined;
+        const items: ScheduledAnimation[] = [];
         for (const part of group) {
-          steps[steps.length - 1]!.push({
+          const item: ScheduledAnimation = {
             source: animation.id,
             target: animation.target,
             part: part.id,
             ...(together ? { group: together } : {}),
             start: at,
-            easing: curve(frames),
+            easing: frames.easing,
             fx: frames.fx,
-            move: shiftMove(frames.move, offset),
+            move: frames.move,
             ...timing,
-          });
+          };
+          steps[steps.length - 1]!.push(item);
+          items.push(item);
         }
+        groups.push({ items, rect, step: steps.length - 1, whole: false });
       });
     } else {
-      const frames = build(box);
-      steps[steps.length - 1]!.push({
+      const frames = make(box, others);
+      const item: ScheduledAnimation = {
         source: animation.id,
         target: animation.target,
         start,
-        easing: curve(frames),
+        easing: frames.easing,
         fx: frames.fx,
-        move: shiftMove(frames.move, offset),
+        move: frames.move,
         ...(frames.paint ? { paint: frames.paint } : {}),
         ...timing,
-      });
+      };
+      steps[steps.length - 1]!.push(item);
+      groups.push({ items: [item], rect: box, step: steps.length - 1, whole: true });
     }
+    if (scripted) rebuilds.set(animation.id, { target: animation.target, groups, make });
     // 每段单击一次时，后面"与上一动画同时"的跟着最后一段
     previous = { start: stepped ? last : start, end: last + duration * iterations };
 
@@ -777,7 +959,78 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
       }
     }
   }
-  return { steps, hiddenAtStart, hiddenPartsAtStart };
+  const schedule: SlideSchedule = { steps, hiddenAtStart, hiddenPartsAtStart };
+  if (references.size > 0) resolveReferences(schedule, references, rebuilds, find);
+  return schedule;
+}
+
+/** 重编出来的关键帧：放回排好的那几项 */
+interface RebuiltFrames {
+  fx?: Keyframe[];
+  move?: Keyframe[];
+  paint?: Keyframe[];
+  easing: string;
+}
+
+/**
+ * 表达式引用了别的对象的动画重编一遍（#204）：引用的值是那个对象在同一时刻（这条动画开始的时刻加上表达式的 time）
+ * 排好的样子（slidePoseAt 同一套算法，算上它所有的动画）。被引用的对象自己的动画也引用了别人时，先编它（按依赖的先后）；
+ * 互相引用（绕成一圈）的，圈里的引用一律报 cycle，表达式照关键帧走。时间（每条动画什么时候开始）不受表达式影响，排一遍就定了
+ */
+function resolveReferences(
+  schedule: SlideSchedule,
+  references: ReadonlyMap<string, ReadonlySet<NodeId>>,
+  rebuilds: ReadonlyMap<
+    string,
+    {
+      target: NodeId;
+      groups: { items: ScheduledAnimation[]; rect: Rect; step: number; whole: boolean }[];
+      make: (rect: Rect, others: OtherLayers) => RebuiltFrames;
+    }
+  >,
+  find: OtherLayers['find'],
+): void {
+  const timeline = slideTimeline(schedule);
+  const referencing = [...references.keys()].filter((id) => rebuilds.has(id));
+  /** 每个对象上引用了别人的动画 */
+  const byTarget = new Map<NodeId, string[]>();
+  for (const id of referencing) {
+    const target = rebuilds.get(id)!.target;
+    byTarget.set(target, [...(byTarget.get(target) ?? []), id]);
+  }
+  const edges = new Map<string, string[]>(
+    referencing.map((id) => [id, [...references.get(id)!].flatMap((target) => byTarget.get(target) ?? [])]),
+  );
+  for (const group of stronglyConnected(referencing, edges)) {
+    const cyclic = group.length > 1 || (edges.get(group[0]!) ?? []).includes(group[0]!);
+    const blocked = new Set(cyclic ? group.map((id) => rebuilds.get(id)!.target) : []);
+    for (const id of group) {
+      const rebuild = rebuilds.get(id)!;
+      for (const entry of rebuild.groups) {
+        const begin = (timeline.steps[entry.step]?.start ?? 0) + entry.items[0]!.start;
+        const posers = new Map<NodeId, ReturnType<typeof layerPoser>>();
+        const others: OtherLayers = {
+          find,
+          value: (target, property, time) => {
+            if (blocked.has(target)) return null;
+            let poser = posers.get(target);
+            if (!poser) posers.set(target, (poser = layerPoser(schedule, timeline, target)));
+            return poseValue(poser(begin + time * 1000), property);
+          },
+        };
+        const frames = rebuild.make(entry.rect, others);
+        for (const item of entry.items) {
+          item.fx = frames.fx;
+          item.move = frames.move;
+          item.easing = frames.easing;
+          if (entry.whole) {
+            if (frames.paint) item.paint = frames.paint;
+            else delete item.paint;
+          }
+        }
+      }
+    }
+  }
 }
 
 function unionRects(rects: readonly Rect[]): Rect {
@@ -816,21 +1069,6 @@ export function partFx(fx: readonly Keyframe[], part: Rect, group?: Rect | null)
     }
     return out;
   });
-}
-
-/** inset(...) 里按百分比（或 0）写的四个边 → 比例 [上, 右, 下, 左]；写法不认识时返回 null */
-function insetFractions(value: string): [number, number, number, number] | null {
-  const match = /^inset\(([^)]*)\)$/.exec(value.trim());
-  if (!match) return null;
-  const values: number[] = [];
-  for (const token of match[1]!.trim().split(/\s+/)) {
-    const m = /^(-?\d*\.?\d+)(%?)$/.exec(token);
-    if (!m || (m[2] !== '%' && Number(m[1]) !== 0)) return null;
-    values.push(Number(m[1]) / 100);
-  }
-  if (values.length === 0 || values.length > 4) return null;
-  const [t, r = t, b = t, l = r] = values as [number, number?, number?, number?];
-  return [t, r, b, l];
 }
 
 /** 一步动画从开始到全部播完要多久，毫秒 */

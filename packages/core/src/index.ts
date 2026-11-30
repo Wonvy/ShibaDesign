@@ -12,6 +12,7 @@ export * from './keyframe-tracks';
 export * from './animation-time';
 export * from './keyframe-expression';
 export * from './keyframe-paint';
+export * from './effect-expressions';
 export * from './sound';
 export * from './text-units';
 export * from './text-appearance';

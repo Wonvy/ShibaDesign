@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { restFill, tracksOf, type KeyframeTracks, type NodeId, type SlideAnimation } from '@shiba/core';
 import { expressionContextOf, patchAnimation, positionInSpan, writeTracks } from '@shiba/editor';
 import { showPanel } from '../dock/store';
+import { layerNamesOf } from './ExpressionField';
 import { useEditor, useEditorState } from '../editor/context';
 import {
   FULL_TRACK,
@@ -55,6 +56,7 @@ export function KeyframeTimeline(props: { slideId: NodeId; animation: SlideAnima
           })
         }
         context={context}
+        layerNames={layerNamesOf(editor, slideId)}
         properties={trackPropertiesFor(target)}
         colorTracks={animation.colorTracks}
         onColorTracks={setColors}

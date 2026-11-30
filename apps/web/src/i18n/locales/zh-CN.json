@@ -2116,7 +2116,10 @@
         "width": "宽度（加多少）",
         "height": "高度（加多少）",
         "cornerRadius": "圆角（加多少）",
-        "fill": "颜色"
+        "fill": "颜色",
+        "position": "位置（X、Y）",
+        "scale": "缩放（宽、高）",
+        "size": "大小（宽、高加多少）"
       },
       "short": {
         "x": "X",
@@ -2196,9 +2199,15 @@
         "loopPingpong": "关键帧往返：loopOut(\"pingpong\")",
         "bounce": "弹一下，越弹越小",
         "stagger": "按层序错开 0.1 秒",
-        "random": "每个对象一个随机值（不随时间变）"
+        "random": "每个对象一个随机值（不随时间变）",
+        "follow": "跟着上一层的对象转，晚 0.1 秒"
       },
       "remove": "去掉表达式（照关键帧走）",
+      "link": "两个值一起写（value 是 [第一个, 第二个]，结果也写成两个数）",
+      "unlink": "分开写（两个值各写各的）",
+      "hints": "能接着写的",
+      "effectTitle": "表达式",
+      "effectHint": "value 是这个效果本来的值（比如飞入时挪了多少）；挪动、缩放、旋转、不透明度能写",
       "errors": {
         "tooLong": "表达式太长了",
         "syntax": "第 {{at}} 个字附近写得不对（{{detail}}）",
@@ -2207,7 +2216,9 @@
         "unknownMember": "没有“{{detail}}”这个属性",
         "badArgument": "{{detail}} 的参数不对",
         "notNumber": "算出来的不是一个数",
-        "tooComplex": "太复杂了（套得太深，或者算的步数太多）"
+        "tooComplex": "太复杂了（套得太深，或者算的步数太多）",
+        "noLayer": "这一页上没有叫“{{detail}}”的对象",
+        "cycle": "{{detail}} 和这个属性互相引用，算不出来"
       }
     }
   }
