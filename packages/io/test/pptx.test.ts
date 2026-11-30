@@ -230,3 +230,150 @@ describe('打开 PPTX', () => {
     ).toBe('empty');
   });
 });
+
+/**
+ * 拿真的 PPTX 测出来的（#197，一份"转盘式切换"的模板）：用背景填充的镜片形状、投影、空心圆、平滑切换按内容配对
+ */
+function carouselPptx(): Uint8Array {
+  const lens = (id: number, name: string, rot: number) =>
+    `<p:sp useBgFill="1"><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(952500, 0, 1905000, 1905000, ` rot="${rot}"`)}` +
+    `<a:custGeom><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="50" y="0"/></a:moveTo><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:lnTo><a:pt x="0" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom><a:ln><a:noFill/></a:ln>` +
+    `<a:effectLst><a:outerShdw blurRad="508000" dist="95250" dir="5400000" sx="110000" sy="110000" algn="ctr" rotWithShape="0"><a:schemeClr val="tx1"><a:alpha val="70000"/></a:schemeClr></a:outerShdw><a:glow rad="10000"><a:srgbClr val="FF0000"/></a:glow></a:effectLst></p:spPr>` +
+    `<p:style><a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></p:style></p:sp>`;
+  const titled = (id: number, name: string, y: number, text: string) =>
+    `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="${y}"/><a:ext cx="952500" cy="476250"/><a:chOff x="0" y="0"/><a:chExt cx="952500" cy="476250"/></a:xfrm></p:grpSpPr>` +
+    `<p:sp><p:nvSpPr><p:cNvPr id="${id + 1}" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(0, 0, 952500, 476250)}</p:spPr><p:txBody><a:bodyPr wrap="none"/><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:grpSp>`;
+  const morph = `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p159="http://schemas.microsoft.com/office/powerpoint/2015/09/main"><mc:Choice Requires="p159"><p:transition spd="slow" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" p14:dur="1500"><p159:morph option="byObject"/></p:transition></mc:Choice><mc:Fallback><p:transition spd="slow"><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>`;
+  const bg = `<p:bg><p:bgPr><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>`;
+  const files: Record<string, Uint8Array> = {
+    '[Content_Types].xml': strToU8(
+      `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+    ),
+    'ppt/presentation.xml': strToU8(
+      `${XML}<p:presentation ${NS}><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId3"/><p:sldId id="258" r:id="rId4"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    ),
+    'ppt/_rels/presentation.xml.rels': strToU8(
+      rels([
+        ['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'],
+        ['rId2', 'slide', 'slides/slide1.xml'],
+        ['rId3', 'slide', 'slides/slide2.xml'],
+        ['rId4', 'slide', 'slides/slide3.xml'],
+      ]),
+    ),
+    'ppt/theme/theme1.xml': strToU8(
+      `${XML}<a:theme ${NS} name="T"><a:themeElements><a:clrScheme name="C"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="156082"/></a:accent1></a:clrScheme><a:fontScheme name="F"><a:majorFont><a:latin typeface="Calibri"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme>` +
+        `<a:fmtScheme name="M"><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst><a:outerShdw blurRad="38100" dist="19050" dir="0"><a:schemeClr val="phClr"><a:alpha val="50000"/></a:schemeClr></a:outerShdw></a:effectLst></a:effectStyle></a:effectStyleLst></a:fmtScheme></a:themeElements></a:theme>`,
+    ),
+    'ppt/slideMasters/slideMaster1.xml': strToU8(
+      `${XML}<p:sldMaster ${NS}><p:cSld><p:spTree/></p:cSld><p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/></p:sldMaster>`,
+    ),
+    'ppt/slideMasters/_rels/slideMaster1.xml.rels': strToU8(rels([['rId1', 'theme', '../theme/theme1.xml']])),
+    'ppt/slideLayouts/slideLayout1.xml': strToU8(`${XML}<p:sldLayout ${NS}><p:cSld><p:spTree/></p:cSld></p:sldLayout>`),
+    'ppt/slideLayouts/_rels/slideLayout1.xml.rels': strToU8(
+      rels([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']]),
+    ),
+    'ppt/media/image1.png': PNG,
+    // 第一页：背景是图片；镜片转 30°；两段标题（第二段在页面下面等着转上来）
+    'ppt/slides/slide1.xml': strToU8(
+      `${XML}<p:sld ${NS}><p:cSld>${bg}<p:spTree>${lens(2, 'Lens 4', 1800000)}${titled(3, 'Group 5', 952500, 'One')}${titled(5, 'Group 1', 7620000, 'Two')}</p:spTree></p:cSld></p:sld>`,
+    ),
+    // 第二页（平滑）：名字都换了，"Group 1" 是另一段字；镜片转到 120°
+    'ppt/slides/slide2.xml': strToU8(
+      `${XML}<p:sld ${NS}><p:cSld>${bg}<p:spTree>${lens(2, 'Lens 18', 7200000)}${titled(3, 'Group 24', -2857500, 'One')}${titled(5, 'Group 19', 952500, 'Two')}${titled(7, 'Group 1', 7620000, 'Three')}${titled(9, '!!Hero', 0, 'Original')}</p:spTree></p:cSld>${morph}</p:sld>`,
+    ),
+    // 第三页：空心圆（转成两个圈）、主题效果样式的投影（phClr 是 effectRef 的颜色）、!! 开头的名字强制配对
+    'ppt/slides/slide3.xml': strToU8(
+      `${XML}<p:sld ${NS}><p:cSld><p:spTree>` +
+        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Ring"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(0, 0, 952500, 952500)}<a:prstGeom prst="donut"><a:avLst><a:gd name="adj" fmla="val 30000"/></a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="156082"/></a:solidFill></p:spPr>` +
+        `<p:style><a:lnRef idx="0"><a:schemeClr val="accent1"/></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="2"><a:srgbClr val="FF0000"/></a:effectRef><a:fontRef idx="minor"/></p:style></p:sp>` +
+        `${titled(3, '!!Hero', 0, 'Changed')}</p:spTree></p:cSld>${morph}</p:sld>`,
+    ),
+  };
+  for (const i of [1, 2, 3]) {
+    files[`ppt/slides/_rels/slide${i}.xml.rels`] = strToU8(
+      rels([
+        ['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'],
+        ['rId2', 'image', '../media/image1.png'],
+      ]),
+    );
+  }
+  return zipSync(files);
+}
+
+describe('打开 PPTX：拿真文件测出来的（#197）', () => {
+  it('用背景填充的形状变成按形状遮的蒙版组，里面是按页摆着的背景图；投影换成我们的，发光记一笔', async () => {
+    const { document, report } = await importPptx(carouselPptx(), { fonts: FONTS });
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const kids = (id: string) => nodes.filter((n) => n.parent === id).sort((a, b) => (a.index < b.index ? -1 : 1));
+    const boards = nodes.filter((n) => n.type === 'artboard') as ArtboardNode[];
+    const first = kids(boards[0]!.id);
+    const lens = first.find((n) => n.name === 'Lens 4') as GroupNode;
+    expect(lens.type).toBe('group');
+    expect(lens.mask).toBe('shape');
+    // 蒙版组带着形状的变换（平滑切换时跟着转）：转了 30°，中心在 (150, 100)
+    expect(Math.round((Math.atan2(lens.transform[1], lens.transform[0]) * 180) / Math.PI)).toBe(30);
+    const [back, mask] = kids(lens.id) as [RectNode, PathNode];
+    expect(mask.type).toBe('path');
+    expect(mask.fill).toEqual({ type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } });
+    // 背景图：和页一样大，把形状的变换倒回去，正好摆在页的 (0, 0)
+    expect(back.fill).toMatchObject({ type: 'image' });
+    expect(back.size).toEqual([1280, 720]);
+    const m = multiplyAll(lens.transform, back.transform);
+    expect(m.map((v) => Math.round(v * 1000) / 1000)).toEqual([1, 0, 0, 1, 0, 0]);
+    // 投影：模糊 53.33（40 磅），往下 10（rotWithShape="0"：按页的方向，形状转了 30° 就反着转回来），放大 110% 换成扩展 10
+    const shadow = lens.effects![0]!;
+    expect(shadow).toMatchObject({ type: 'dropShadow', blur: 53.33, spread: 10, color: { r: 0, g: 0, b: 0, a: 0.7 } });
+    const [sx, sy] = [(shadow as { x: number }).x, (shadow as { y: number }).y];
+    expect(Math.round(sx * 100) / 100).toBe(5);
+    expect(Math.round(sy * 100) / 100).toBe(8.66);
+    expect(report.issues.effects).toBe(2);
+  });
+
+  it('空心圆是外圈加反着走的里圈；主题效果样式的投影（phClr 换成 effectRef 的颜色）', async () => {
+    const { document, report } = await importPptx(carouselPptx(), { fonts: FONTS });
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const ring = nodes.find((n) => n.name === 'Ring') as PathNode;
+    expect(ring.type).toBe('path');
+    expect(ring.subpaths).toHaveLength(2);
+    // 里圈的半径：外圈 50，圈粗 30%（30）
+    const inner = ring.subpaths[1]!.anchors.map((a) => a.x);
+    expect(Math.min(...inner)).toBeCloseTo(30, 5);
+    expect(report.issues.shapes).toBe(0);
+    expect(ring.effects).toEqual([
+      { type: 'dropShadow', color: { r: 1, g: 0, b: 0, a: 0.5 }, x: 2, y: 0, blur: 4, spread: 0 },
+    ]);
+  });
+
+  it('平滑切换按内容配对：名字换了的镜片、字一样的编组用上一页的 lineageId；同名不同内容的不配；!! 开头的名字强制配上', async () => {
+    const { document } = await importPptx(carouselPptx(), { fonts: FONTS });
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const kids = (id: string) => nodes.filter((n) => n.parent === id);
+    const boards = (nodes.filter((n) => n.type === 'artboard') as ArtboardNode[]).sort(
+      (a, b) => a.transform[4] - b.transform[4],
+    );
+    const [one, two, three] = boards.map((b) => kids(b.id));
+    const named = (list: SceneNode[] | undefined, name: string) => list!.find((n) => n.name === name)!;
+    expect(named(two, 'Lens 18').lineageId).toBe(named(one, 'Lens 4').lineageId);
+    expect(named(two, 'Group 24').lineageId).toBe(named(one, 'Group 5').lineageId);
+    expect(named(two, 'Group 19').lineageId).toBe(named(one, 'Group 1').lineageId);
+    // 同名的"Group 1"内容不一样（Two、Three）：不配
+    expect(named(two, 'Group 1').lineageId).not.toBe(named(one, 'Group 1').lineageId);
+    // 第二页的背景图和第一页是同一张，也配上（不闪）
+    expect(two!.find((n) => n.type === 'rect')!.lineageId).toBe(one!.find((n) => n.type === 'rect')!.lineageId);
+    // 第三页：!! 开头、名字一样的强制配上（字不一样）；空心圆没有对得上的
+    expect(named(three, '!!Hero').lineageId).toBe(named(two, '!!Hero').lineageId);
+    expect(two!.some((n) => n.lineageId === named(three, 'Ring').lineageId)).toBe(false);
+  });
+});
+
+/** 两个变换相乘（先 b 后 a） */
+function multiplyAll(a: readonly number[], b: readonly number[]): number[] {
+  return [
+    a[0]! * b[0]! + a[2]! * b[1]!,
+    a[1]! * b[0]! + a[3]! * b[1]!,
+    a[0]! * b[2]! + a[2]! * b[3]!,
+    a[1]! * b[2]! + a[3]! * b[3]!,
+    a[0]! * b[4]! + a[2]! * b[5]! + a[4]!,
+    a[1]! * b[4]! + a[3]! * b[5]! + a[5]!,
+  ];
+}

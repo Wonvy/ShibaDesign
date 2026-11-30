@@ -130,13 +130,22 @@ export async function loadDraft(): Promise<Draft | null> {
         journal.adopt(document);
         const wanted = wantedAssets(document);
         const assets: Asset[] = [];
+        const current = journal;
         for (const id of await journal.assetIds()) {
-          // 文档已经不再引用的资源，趁启动时清掉
-          if (!wanted.has(id)) await journal.removeAsset(id);
-          else {
-            const asset = await journal.readAsset(id);
-            if (asset) assets.push(asset);
+          // 文档已经不再引用的资源，趁启动时清掉。清不掉（上一个页面关掉时还拿着这个文件，或者别的标签页正在写）
+          // 就留着下次再清：以前这一步出错会把整份草稿当成坏的，换成新文档（#197 测真文件时发现）
+          if (!wanted.has(id)) {
+            await current.removeAsset(id).catch((error: unknown) => {
+              console.warn('[shiba] 清不掉草稿里不用的资源，下次再清', id, error);
+            });
+            continue;
           }
+          // 读不出来的资源跳过（文档照样打开，这张图片显示成缺图），不连累整份草稿
+          const asset = await current.readAsset(id).catch((error: unknown) => {
+            console.warn('[shiba] 草稿里的资源读不出来，先跳过', id, error);
+            return null;
+          });
+          if (asset) assets.push(asset);
         }
         return { document, assets };
       }

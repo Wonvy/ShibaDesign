@@ -2084,7 +2084,8 @@
         "media": "{{count}} 个视频、音频只留了封面",
         "shapes": "{{count}} 个少见的形状画成了矩形",
         "images": "{{count}} 张图片的格式读不了（EMF、WMF 这类）",
-        "animations": "{{count}} 页的动画没有导入"
+        "animations": "{{count}} 页的动画没有导入",
+        "effects": "{{count}} 个效果认不了（发光、柔化边缘、倒影这些；投影、内阴影能认）"
       }
     },
     "svg": {

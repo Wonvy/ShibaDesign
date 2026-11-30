@@ -2101,7 +2101,9 @@
         "images_one": "{{count}} image is in a format that can't be read (EMF, WMF…)",
         "images": "{{count}} images are in formats that can't be read (EMF, WMF…)",
         "animations_one": "Animations on {{count}} slide weren't imported",
-        "animations": "Animations on {{count}} slides weren't imported"
+        "animations": "Animations on {{count}} slides weren't imported",
+        "effects_one": "{{count}} effect couldn't be read (glow, soft edges, reflections; shadows can)",
+        "effects": "{{count}} effects couldn't be read (glow, soft edges, reflections; shadows can)"
       }
     },
     "svg": {

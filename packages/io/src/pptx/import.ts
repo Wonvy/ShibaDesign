@@ -10,6 +10,7 @@ import {
   PATH_QUAD,
   createNode,
   encodedImageSize,
+  invert,
   keyBetween,
   multiply,
   rgba,
@@ -23,6 +24,7 @@ import {
   type CharacterStyle,
   type Color,
   type DocumentData,
+  type Effect,
   type Fill,
   type GradientFill,
   type Matrix,
@@ -65,6 +67,8 @@ export interface PptxImportIssues {
   images: number;
   /** 动画（没有导入） */
   animations: number;
+  /** 认不了的效果（发光、柔化边缘、倒影这些；投影、内阴影能认） */
+  effects: number;
 }
 
 export interface PptxImportReport {
@@ -110,6 +114,8 @@ interface Part {
 interface Theme {
   colors: Record<string, Color>;
   fonts: { major: { latin: string; ea: string }; minor: { latin: string; ea: string } };
+  /** 效果样式（fmtScheme 的 effectStyleLst），形状的 effectRef idx 从 1 数 */
+  effects: XmlElement[];
 }
 
 /** 一层：母版或版式（占位框、非占位框的形状） */
@@ -161,8 +167,22 @@ class PptxReader {
   private readonly images = new Map<string, Promise<{ id: string; width: number; height: number } | null>>();
   private readonly nodes: Record<NodeId, SceneNode> = {};
   private readonly fonts: FontChoices;
-  private readonly issues: PptxImportIssues = { charts: 0, diagrams: 0, media: 0, shapes: 0, images: 0, animations: 0 };
+  private readonly issues: PptxImportIssues = {
+    charts: 0,
+    diagrams: 0,
+    media: 0,
+    shapes: 0,
+    images: 0,
+    animations: 0,
+    effects: 0,
+  };
+  /**
+   * 正在读的这一页的背景（"用背景填充"的形状用，#197）：颜色、渐变，或者垫在最下面的那张图片；还有这一页的大小
+   */
+  private backdrop: { fill: ArtboardNode['fill']; image: { id: string } | null; size: [number, number] } | null = null;
   private objects = 0;
+  /** 画板，按页的先后 */
+  private readonly boards: NodeId[] = [];
   private readonly seq: Record<string, number> = {};
   private defaultText: XmlElement | null = null;
 
@@ -202,6 +222,7 @@ class PptxReader {
       slides++;
     }
     if (slides === 0) throw new PptxImportError('empty');
+    this.pairMorphs();
 
     const document: DocumentData = { version: 1, rootId: root.id, nodes: this.nodes } as DocumentData;
     let valid: DocumentData;
@@ -282,6 +303,7 @@ class PptxReader {
         major: { latin: face('a:majorFont', 'a:latin'), ea: face('a:majorFont', 'a:ea') },
         minor: { latin: face('a:minorFont', 'a:latin'), ea: face('a:minorFont', 'a:ea') },
       },
+      effects: children(path(xml, 'a:themeElements', 'a:fmtScheme', 'a:effectStyleLst'), 'a:effectStyle'),
     };
   }
 
@@ -317,6 +339,7 @@ class PptxReader {
 
     const notes = this.notesOf(slide);
     const background = await this.background(slide, layout, master, scope);
+    this.backdrop = { fill: background.fill, image: background.image, size: [width, height] };
     const transition = this.transitionOf(slide.xml);
     if (child(slide.xml, 'p:timing') && allText(child(slide.xml, 'p:timing')!).length >= 0) {
       const timing = child(slide.xml, 'p:timing')!;
@@ -371,6 +394,8 @@ class PptxReader {
       out.push(...(await this.item(item, scope, IDENTITY)));
     }
     this.place(out, board.id);
+    this.boards.push(board.id);
+    this.backdrop = null;
   }
 
   /** 把一串节点（第一层的）挂到 parent 下，按先后排层序；里面的子孙已经挂好了 */
@@ -379,6 +404,82 @@ class PptxReader {
     for (const node of nodes) {
       index = keyBetween(index, null);
       this.nodes[node.id] = { ...node, parent, index } as SceneNode;
+    }
+  }
+
+  /**
+   * 平滑切换（PowerPoint 的"平滑"，#197）：我们按 lineageId 给前后两页的对象配对，PowerPoint 按内容配对（一样的字、
+   * 一样的形状；名字以 !! 开头、两页上一样的强制配上）。名字不能当依据：复制幻灯片做出来的稿子，同一个对象在两页上的名字
+   * 常常不一样（"形状 4"、"形状 18"），不同的对象倒可能同名（两页上各有一个"编组 1"）。所以设了平滑的那一页，
+   * 第一层的对象和上一页的这样配：先配 !! 开头、名字一样的；再配内容一样的（编组、文字按里面的字，形状按种类、轮廓和大小，
+   * 图片按图片）。两边都只有一个的才配，配上的用上一页的 lineageId
+   */
+  private pairMorphs(): void {
+    const kids = new Map<NodeId, SceneNode[]>();
+    for (const node of Object.values(this.nodes)) {
+      if (!node.parent) continue;
+      const list = kids.get(node.parent);
+      if (list) list.push(node);
+      else kids.set(node.parent, [node]);
+    }
+    const textOf = (node: SceneNode): string =>
+      node.type === 'text'
+        ? node.text
+        : (kids.get(node.id) ?? [])
+            .slice()
+            .sort((a, b) => (a.index < b.index ? -1 : 1))
+            .map(textOf)
+            .join('\u0001');
+    const signature = (node: SceneNode): string => {
+      const text = textOf(node);
+      const size = 'size' in node ? node.size.map((v) => Math.round(v)).join('x') : '';
+      if (node.type === 'group') return `group|${(kids.get(node.id) ?? []).length}|${text}`;
+      if (node.type === 'text') return `text|${text}`;
+      if (node.type === 'path') {
+        const outline = node.subpaths
+          .map((s) => s.anchors.map((a) => `${Math.round(a.x)},${Math.round(a.y)}`).join(' '))
+          .join('|');
+        return `path|${size}|${outline}`;
+      }
+      const fill = 'fill' in node && node.fill?.type === 'image' ? node.fill.assetId : '';
+      return `${node.type}|${size}|${fill}`;
+    };
+    for (let i = 1; i < this.boards.length; i++) {
+      const board = this.nodes[this.boards[i]!];
+      if (board?.type !== 'artboard' || board.deck?.transition?.effect !== 'smooth') continue;
+      const before = (kids.get(this.boards[i - 1]!) ?? []).slice();
+      const after = (kids.get(board.id) ?? []).slice();
+      const paired = new Set<NodeId>();
+      const used = new Set<NodeId>();
+      const match = (key: (node: SceneNode) => string | null): void => {
+        const count = (list: SceneNode[]): Map<string, SceneNode[]> => {
+          const out = new Map<string, SceneNode[]>();
+          for (const node of list) {
+            const k = key(node);
+            if (k === null) continue;
+            out.set(k, [...(out.get(k) ?? []), node]);
+          }
+          return out;
+        };
+        const left = count(before.filter((n) => !used.has(n.id)));
+        const right = count(after.filter((n) => !paired.has(n.id)));
+        for (const [k, nodes] of right) {
+          const from = left.get(k);
+          if (nodes.length !== 1 || from?.length !== 1) continue;
+          const target = nodes[0]!;
+          const source = from[0]!;
+          this.nodes[target.id] = { ...this.nodes[target.id]!, lineageId: source.lineageId } as SceneNode;
+          paired.add(target.id);
+          used.add(source.id);
+        }
+      };
+      match((node) => (node.name?.startsWith('!!') ? `${node.type}|${node.name}` : null));
+      match(signature);
+      // 后面的页接着配，用的是配好以后的 lineageId
+      kids.set(
+        board.id,
+        after.map((node) => this.nodes[node.id]!),
+      );
     }
   }
 
@@ -458,22 +559,22 @@ class PptxReader {
 
   // ───────────── 形状 ─────────────
 
-  /** 形状树里的一项变成节点（编组带着子孙）。parent 是外面编组的变换（子坐标 → 父坐标），这里只用它算不了的事不用 */
-  private async item(item: XmlElement, scope: Scope, _outer: Matrix): Promise<SceneNode[]> {
+  /** 形状树里的一项变成节点（编组带着子孙）。outer 是外面几层编组的变换（这一层的坐标 → 这一页的坐标） */
+  private async item(item: XmlElement, scope: Scope, outer: Matrix): Promise<SceneNode[]> {
     switch (item.name) {
       case 'p:sp':
       case 'p:cxnSp':
-        return this.shape(item, scope);
+        return this.shape(item, scope, outer);
       case 'p:pic':
         return this.picture(item, scope);
       case 'p:grpSp':
-        return this.group(item, scope);
+        return this.group(item, scope, outer);
       case 'p:graphicFrame':
         return this.graphicFrame(item, scope);
       case 'mc:AlternateContent': {
         const choice = child(item, 'mc:Choice') ?? child(item, 'mc:Fallback');
         const out: SceneNode[] = [];
-        for (const c of choice?.children ?? []) out.push(...(await this.item(c, scope, _outer)));
+        for (const c of choice?.children ?? []) out.push(...(await this.item(c, scope, outer)));
         return out;
       }
       default:
@@ -511,7 +612,7 @@ class PptxReader {
     return null;
   }
 
-  private async shape(sp: XmlElement, scope: Scope): Promise<SceneNode[]> {
+  private async shape(sp: XmlElement, scope: Scope, outer: Matrix): Promise<SceneNode[]> {
     const box = this.frame(sp, 'p:spPr', scope);
     if (!box) return [];
     const { matrix, w, h } = box;
@@ -519,40 +620,179 @@ class PptxReader {
     const style = child(sp, 'p:style');
     const name = path(sp, 'p:nvSpPr', 'p:cNvPr')?.attrs.name ?? path(sp, 'p:nvCxnSpPr', 'p:cNvPr')?.attrs.name;
     const out: SceneNode[] = [];
+    const effects = this.effects(spPr, style, scope, matrix, w, h);
+    // 用背景填充（useBgFill，#197）：形状里露出这一页的背景，背景按页摆着，不跟着形状转、缩放
+    const useBackground = truthy(sp.attrs.useBgFill) && sp.name === 'p:sp';
 
     // 填充、描边：自己写的，没写时用 p:style 里引用主题的
-    let fill = this.fill(spPr, scope, [w, h]);
+    let fill = useBackground ? (this.backdrop?.fill ?? null) : this.fill(spPr, scope, [w, h]);
     if (fill === undefined) {
       const ref = child(style, 'a:fillRef');
       fill = ref && intAttr(ref, 'idx', 0) > 0 ? solidOrNull(this.color(ref.children[0], scope)) : null;
     }
     if (sp.name === 'p:cxnSp') fill = null;
     // 形状里填的是图片
-    const blipFill = child(spPr, 'a:blipFill');
+    const blipFill = useBackground ? null : child(spPr, 'a:blipFill');
     if (blipFill) {
       const image = await this.blip(child(blipFill, 'a:blip'), scope);
       if (image) fill = { type: 'image', assetId: image.id, fit: 'cover' };
     }
     const stroke = this.stroke(child(spPr, 'a:ln'), child(style, 'a:lnRef'), scope);
     const geometry = this.geometry(spPr, w, h);
-    if ((fill || stroke) && geometry) {
+    const backdropImage = useBackground ? (this.backdrop?.image ?? null) : null;
+    if (backdropImage && geometry) {
+      // 背景是图片：按形状遮的蒙版组，里面是按页摆着的一份背景图（外面几层编组的变换倒回去），效果放在蒙版组上
+      const masked = this.backdropShape(geometry, matrix, w, h, outer, backdropImage, name, effects);
+      if (masked) {
+        out.push(masked);
+        this.objects++;
+      }
+      if (stroke) {
+        const outline = this.geometryNode(geometry, matrix, w, h, null, stroke, name);
+        if (outline) out.push(outline);
+      }
+    } else if ((fill || stroke) && geometry) {
       const node = this.geometryNode(geometry, matrix, w, h, fill, stroke, name);
       if (node) {
-        out.push(node);
+        out.push(effects ? ({ ...node, effects } as SceneNode) : node);
         this.objects++;
       }
     }
     const text = await this.textBody(sp, scope, matrix, w, h, name);
     if (text) {
-      out.push(text);
+      // 没有填充、描边的文本框，效果（投影）落在字上（和 PowerPoint 一样）
+      out.push(effects && out.length === 0 ? ({ ...text, effects } as SceneNode) : text);
       this.objects++;
     }
     return out;
   }
 
+  /**
+   * 用背景填充、背景是图片的形状：一个按形状遮的蒙版组（PowerPoint 里这种形状露出的是按页摆着的背景，
+   * 常用来做"透过去看"的镜片，再加一圈投影）。蒙版是形状本身（白色），里面是一份和这一页一样大的背景图，
+   * 位置是这一页的坐标换到形状自己的坐标里（外面几层编组和形状自己的变换倒回去）。形状的变换放在蒙版组上：
+   * 平滑切换按第一层的对象补间，形状在两页上转的角度不一样时（转盘式的切换）蒙版组跟着转
+   */
+  private backdropShape(
+    geometry: NonNullable<ReturnType<PptxReader['geometry']>>,
+    matrix: Matrix,
+    w: number,
+    h: number,
+    outer: Matrix,
+    image: { id: string },
+    name: string | undefined,
+    effects: Effect[] | undefined,
+  ): SceneNode | null {
+    const mask = this.geometryNode(geometry, IDENTITY, w, h, solid(rgba(1, 1, 1)), null, undefined);
+    if (!mask) return null;
+    const [width, height] = this.backdrop?.size ?? [w, h];
+    const back = createNode('rect', {
+      parent: null,
+      index: '',
+      seq: this.next('rect'),
+      transform: invert(multiply(outer, matrix)) ?? IDENTITY,
+      size: [width, height],
+      cornerRadius: 0,
+      fill: { type: 'image', assetId: image.id, fit: 'cover' },
+      stroke: null,
+    });
+    const group = createNode('group', {
+      parent: null,
+      index: '',
+      seq: this.next('group'),
+      mask: 'shape',
+      transform: matrix,
+      ...(name ? { name: tidyName(name) } : {}),
+      ...(effects ? { effects } : {}),
+    });
+    // 蒙版是最上面的那个子节点
+    this.place([back, mask], group.id);
+    return group;
+  }
+
+  /**
+   * 形状的效果（#197）：自己写的 effectLst（空的就是没有），没写时用 p:style 的 effectRef 引用主题的效果样式。
+   * 投影（outerShdw）、内阴影（innerShdw）换成我们的；投影的缩放（sx、sy）换成扩展，按对齐点缩放带来的偏移加到位移上；
+   * rotWithShape="0" 时位移按页的方向（形状转了的话反着转回来）。发光、柔化边缘、倒影这些认不了，记一笔
+   */
+  private effects(
+    spPr: XmlElement | null,
+    style: XmlElement | null,
+    scope: Scope,
+    matrix: Matrix,
+    w: number,
+    h: number,
+  ): Effect[] | undefined {
+    let list = child(spPr, 'a:effectLst');
+    let placeholder: Color | null = null;
+    if (!list) {
+      const ref = child(style, 'a:effectRef');
+      const idx = intAttr(ref, 'idx', 0);
+      if (idx > 0) {
+        list = child(scope.theme.effects[idx - 1], 'a:effectLst');
+        placeholder = this.color(ref?.children[0], scope);
+      }
+    }
+    if (!list) return undefined;
+    const colorOf = (el: XmlElement | undefined): Color | null =>
+      el?.name === 'a:schemeClr' && el.attrs.val === 'phClr' && placeholder
+        ? applyModifiers(placeholder, el.children)
+        : this.color(el, scope);
+    // 形状转了多少（rotWithShape="0" 时阴影的方向按页算）
+    const angle = Math.atan2(matrix[1], matrix[0]);
+    const out: Effect[] = [];
+    for (const el of list.children) {
+      if (el.name !== 'a:outerShdw' && el.name !== 'a:innerShdw') {
+        if (el.name.startsWith('a:')) this.issues.effects++;
+        continue;
+      }
+      const color = colorOf(el.children[0]);
+      if (!color) continue;
+      const dist = px(intAttr(el, 'dist', 0));
+      const dir = (intAttr(el, 'dir', 0) / 60000) * (Math.PI / 180);
+      let x = dist * Math.cos(dir);
+      let y = dist * Math.sin(dir);
+      let spread = 0;
+      if (el.name === 'a:outerShdw') {
+        const sx = intAttr(el, 'sx', 100000) / 100000;
+        const sy = intAttr(el, 'sy', 100000) / 100000;
+        spread = (((sx + sy) / 2 - 1) * (w + h)) / 4;
+        // 不按中心缩放时，阴影的中心跟着挪
+        const [ax, ay] = ALIGN_POINT[el.attrs.algn ?? 'b'] ?? [0.5, 1];
+        x += (sx - 1) * (0.5 - ax) * w;
+        y += (sy - 1) * (0.5 - ay) * h;
+      }
+      if (el.attrs.rotWithShape === '0' && angle !== 0) {
+        const c = Math.cos(-angle);
+        const s = Math.sin(-angle);
+        [x, y] = [x * c - y * s, x * s + y * c];
+      }
+      out.push({
+        type: el.name === 'a:outerShdw' ? 'dropShadow' : 'innerShadow',
+        color,
+        x: round(x),
+        y: round(y),
+        blur: round(px(intAttr(el, 'blurRad', 0))),
+        spread: round(spread),
+      });
+    }
+    return out.length > 0 ? out : undefined;
+  }
+
   private async picture(pic: XmlElement, scope: Scope): Promise<SceneNode[]> {
     const box = this.frame(pic, 'p:spPr', scope);
     if (!box) return [];
+    const pictureEffects = this.effects(child(pic, 'p:spPr'), child(pic, 'p:style'), scope, box.matrix, box.w, box.h);
+    const nodes = await this.pictureNodes(pic, scope, box);
+    if (!pictureEffects || nodes.length === 0) return nodes;
+    return nodes.map((node, i) => (i === 0 ? ({ ...node, effects: pictureEffects } as SceneNode) : node));
+  }
+
+  private async pictureNodes(
+    pic: XmlElement,
+    scope: Scope,
+    box: { matrix: Matrix; w: number; h: number },
+  ): Promise<SceneNode[]> {
     const nvPr = path(pic, 'p:nvPicPr', 'p:nvPr');
     if (child(nvPr, 'a:videoFile') || child(nvPr, 'a:audioFile') || child(nvPr, 'a:quickTimeFile')) this.issues.media++;
     const blipFill = child(pic, 'p:blipFill');
@@ -612,14 +852,12 @@ class PptxReader {
     return [frame];
   }
 
-  private async group(grp: XmlElement, scope: Scope): Promise<SceneNode[]> {
+  private async group(grp: XmlElement, scope: Scope, outer: Matrix): Promise<SceneNode[]> {
     const xfrm = path(grp, 'p:grpSpPr', 'a:xfrm');
     const name = path(grp, 'p:nvGrpSpPr', 'p:cNvPr')?.attrs.name;
-    const kids: SceneNode[] = [];
-    for (const item of grp.children) kids.push(...(await this.item(item, scope, IDENTITY)));
-    if (kids.length === 0) return [];
     // 编组的变换：子坐标（chOff、chExt）→ 编组在父坐标里的位置（off、ext），再加上旋转、翻转
     let transform: Matrix = IDENTITY;
+    let box: [number, number] = [0, 0];
     if (xfrm) {
       const { matrix, w, h } = frameOf(xfrm);
       const chOff = child(xfrm, 'a:chOff');
@@ -629,13 +867,19 @@ class PptxReader {
       const sx = cw > 0 ? w / cw : 1;
       const sy = ch > 0 ? h / ch : 1;
       transform = multiply(matrix, [sx, 0, 0, sy, -px(intAttr(chOff, 'x', 0)) * sx, -px(intAttr(chOff, 'y', 0)) * sy]);
+      box = [w, h];
     }
+    const kids: SceneNode[] = [];
+    for (const item of grp.children) kids.push(...(await this.item(item, scope, multiply(outer, transform))));
+    if (kids.length === 0) return [];
+    const effects = this.effects(child(grp, 'p:grpSpPr'), null, scope, transform, box[0], box[1]);
     const group = createNode('group', {
       parent: null,
       index: '',
       seq: this.next('group'),
       ...(name ? { name: tidyName(name) } : {}),
       transform,
+      ...(effects ? { effects } : {}),
     });
     this.place(kids, group.id);
     return [group];
@@ -1531,6 +1775,14 @@ function presetPath(
     case 'ellipse':
     case 'flowChartConnector':
       return { kind: 'ellipse' };
+    case 'donut': {
+      // 空心圆：外圈顺时针、里圈逆时针（非零环绕规则下中间是空的），圈的粗细按短边的比例（默认 25%）
+      const d = Math.min(ss / 2, Math.max(0, (ss * adj(1, 25000)) / 100000));
+      const data: number[] = [];
+      ellipsePath(data, w / 2, h / 2, w / 2, h / 2, false);
+      if (d < ss / 2) ellipsePath(data, w / 2, h / 2, w / 2 - d, h / 2 - d, true);
+      return { kind: 'path', data, open: false };
+    }
     case 'line':
     case 'straightConnector1':
     case 'bentConnector2':
@@ -1712,6 +1964,41 @@ function regular(sides: number, w: number, h: number): { kind: 'path'; data: num
  * 自定义形状的 arcTo：从当前点沿椭圆（半径 wR、hR）从 stAng 转 swAng（六万分之一度）。
  * 当前点是起点角度在椭圆上的位置，由此推出椭圆的中心；每不到 90 度一段三次曲线。返回终点
  */
+/** 一个椭圆（四段三次曲线，从右边开始；reverse 是逆时针） */
+function ellipsePath(data: number[], cx: number, cy: number, rx: number, ry: number, reverse: boolean): void {
+  const k = 0.5522847498;
+  const pts: [number, number][] = [
+    [cx + rx, cy],
+    [cx, cy + ry],
+    [cx - rx, cy],
+    [cx, cy - ry],
+  ];
+  const order = reverse ? [0, 3, 2, 1, 0] : [0, 1, 2, 3, 0];
+  data.push(PATH_MOVE, ...pts[order[0]!]!);
+  for (let i = 1; i < order.length; i++) {
+    const a = pts[order[i - 1]!]!;
+    const b = pts[order[i]!]!;
+    // 控制点：从 a 沿切线方向（往 b 的那一个轴）、到 b 沿切线方向
+    const c1: [number, number] = a[1] === cy ? [a[0], a[1] + (b[1] - a[1]) * k] : [a[0] + (b[0] - a[0]) * k, a[1]];
+    const c2: [number, number] = b[1] === cy ? [b[0], b[1] + (a[1] - b[1]) * k] : [b[0] + (a[0] - b[0]) * k, b[1]];
+    data.push(PATH_CUBIC, ...c1, ...c2, ...b);
+  }
+  data.push(PATH_CLOSE);
+}
+
+/** 投影的对齐点（缩放时不动的那一点）在形状外框里的位置 */
+const ALIGN_POINT: Record<string, [number, number]> = {
+  tl: [0, 0],
+  t: [0.5, 0],
+  tr: [1, 0],
+  l: [0, 0.5],
+  ctr: [0.5, 0.5],
+  r: [1, 0.5],
+  bl: [0, 1],
+  b: [0.5, 1],
+  br: [1, 1],
+};
+
 function arcTo(
   data: number[],
   x: number,
