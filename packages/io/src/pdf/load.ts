@@ -2,6 +2,7 @@ import { PdfImportError } from './errors';
 import type { Asset, DocumentData, Matrix } from '@shiba/core';
 import { PdfDocumentBuilder, type PdfBuildOptions } from './build';
 import { interpretPage, type PdfFont, type PdfOperatorList, type PdfResources } from './interpret';
+import { GlyphGuesser, type ReferenceGlyphs } from './glyph-guess';
 import { emptyIssues, type PdfImageSource, type PdfIssues } from './ir';
 
 /**
@@ -65,6 +66,11 @@ export interface PdfImportOptions extends PdfBuildOptions {
   onProgress?(done: number, total: number): void;
   /** 打开有密码保护的 PDF 用的密码（用户输入的）；没有密码时省略 */
   password?: string;
+  /**
+   * 参考字体的字形：原文件没写是什么字的字形（ToUnicode 里漏了）拿它们比对形状猜，见 glyph-guess.ts。
+   * 省略时不猜，这些字照旧是解析库凑的控制字符、私用区的字
+   */
+  referenceGlyphs?: ReferenceGlyphs;
 }
 
 export interface PdfImportReport {
@@ -312,6 +318,7 @@ export async function importPdf(
     const layers = await pdf.getOptionalContentConfig().catch(() => null);
     const resources = new DocumentResources(pdfjs, layers);
     const builder = new PdfDocumentBuilder(options);
+    const guesser = options.referenceGlyphs ? new GlyphGuesser(options.referenceGlyphs) : null;
     const limit = Math.min(totalPages, options.maxPages ?? 100);
     const maxObjects = options.maxObjects ?? 60_000;
     const maxAnchors = options.maxAnchors ?? 1_500_000;
@@ -324,7 +331,9 @@ export async function importPdf(
       try {
         const list = await page.getOperatorList();
         await waitForResources(pdfjs, page, list);
-        await builder.addPage(interpretPage(list, resources.forPage(page), { ...size, transform }));
+        const content = interpretPage(list, resources.forPage(page), { ...size, transform });
+        await guesser?.recover(content);
+        await builder.addPage(content);
       } catch (error) {
         // 这一页解析失败：留一张空白画板占位，页码才对得上
         console.warn(`PDF page ${number} failed`, error);

@@ -137,6 +137,11 @@ export interface PdfGlyph {
   text: string;
   /** 步进宽度，单位和轮廓相同 */
   advance: number;
+  /**
+   * 原文件没写这是什么字（没有 ToUnicode，或者 ToUnicode 里漏了它），text 是解析库拿字符码凑的控制字符或私用区的字。
+   * 导入时拿参考字体比对形状猜（见 glyph-guess.ts），猜出来就换掉 text、去掉这个标记
+   */
+  unknown?: boolean;
   /** 这个字的填充色。一行字中间可能换颜色，所以每个字各记一份；还没确定时省略 */
   fill?: Color | null;
   /** 原文件内嵌的字体（解析库转换好的文件）和这个字在里面对应的字符；Type3、没内嵌的字体省略 */

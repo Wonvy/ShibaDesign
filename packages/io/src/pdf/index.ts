@@ -7,6 +7,7 @@ export type { PdfFont, PdfOperatorList, PdfResources, PdfViewport } from './inte
 export { PdfDocumentBuilder } from './build';
 export type { PdfBuildOptions } from './build';
 export { encodePng } from './png';
+export { GUESS_CANDIDATES, type ReferenceGlyphs } from './glyph-guess';
 export { fontCategory, fontItalic, fontWeight } from './fonts';
 export type { FontCategory, FontChoices, FontLookup, FontPair } from './fonts';
 export { familyCategory, isCjkFamily } from './fonts';

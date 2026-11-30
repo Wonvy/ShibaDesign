@@ -1298,8 +1298,9 @@ export class PdfDocumentBuilder {
           if (!isGlyphPath(glyph.outline)) continue;
           index = library.outlines.length;
           library.outlines.push(glyph.outline);
-          // 和文本内容一样把部首码位换回普通汉字，导出的 PDF 里才搜得到"小""页"这样的字
-          library.text.push(plainHanzi(glyph.text).slice(0, 32));
+          // 和文本内容一样把部首码位换回普通汉字，导出的 PDF 里才搜得到"小""页"这样的字。
+          // 不知道是什么字的（猜不出来，见 glyph-guess.ts）记成空的，不把解析库凑的控制字符写进字体的映射表
+          library.text.push(glyph.unknown ? '' : plainHanzi(glyph.text).slice(0, 32));
           library.advances.push(Number.isFinite(glyph.advance) ? glyph.advance : 0);
           library.chars.push(glyph.char ?? '');
           library.index.set(glyph.outline, index);

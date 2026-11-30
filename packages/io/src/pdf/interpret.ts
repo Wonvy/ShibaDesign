@@ -184,6 +184,8 @@ interface GroupFrame {
 interface Glyph {
   fontChar: string;
   unicode: string;
+  /** 原来的字符码。ToUnicode 里查不到这个字时，解析库把字符码直接当成字（见 unknownText） */
+  originalCharCode?: number;
   width: number;
   isSpace: boolean;
   isInFont: boolean;
@@ -1382,7 +1384,7 @@ class Interpreter {
         clip: s.clip,
       });
     };
-    const place = (fontChar: string, px: number, py: number, text: string, advance: number): void => {
+    const place = (fontChar: string, px: number, py: number, text: string, advance: number, unknown = false): void => {
       const outline = this.resources.glyph(font, fontChar);
       if (!outline) return;
       const matrix = multiply(base, [size, 0, 0, -size, px, py]);
@@ -1392,6 +1394,7 @@ class Interpreter {
         matrix,
         text,
         advance,
+        ...(unknown ? { unknown: true } : {}),
         ...(font.data && !font.type3
           ? { char: fontChar, fontData: font.data, fontUnicode: (font.unicode ??= new Map()) }
           : {}),
@@ -1430,8 +1433,9 @@ class Interpreter {
         if (pendingSpace && !glyph.isSpace && !segment.text.endsWith(' ')) segment.text += ' ';
         pendingSpace = false;
         segment.text += glyph.unicode ?? '';
-        // 记下这个字在字体文件里的字符码（空格没有轮廓，字形库里没有它，只能在这里记）
-        if (font.data && !font.type3 && glyph.isInFont && glyph.unicode && glyph.fontChar) {
+        const unknown = unknownText(glyph);
+        // 记下这个字在字体文件里的字符码（空格没有轮廓，字形库里没有它，只能在这里记）。不知道是什么字的不记，见 glyph-guess.ts
+        if (font.data && !font.type3 && glyph.isInFont && glyph.unicode && glyph.fontChar && !unknown) {
           const chars = Array.from(glyph.unicode);
           if (chars.length === 1)
             (font.unicode ??= new Map()).set(chars[0]!.codePointAt(0)!, glyph.fontChar.codePointAt(0)!);
@@ -1439,7 +1443,7 @@ class Interpreter {
         if (font.missing) {
           if (!glyph.isSpace) segment.fallback = true;
         } else if (glyph.isInFont) {
-          place(glyph.fontChar, gx, gy, glyph.unicode ?? '', width * font.fontMatrix[0]);
+          place(glyph.fontChar, gx, gy, glyph.unicode ?? '', width * font.fontMatrix[0], unknown);
           if (glyph.accent) {
             const { fontChar, offset } = glyph.accent;
             place(fontChar, gx + size * offset.x, gy - size * offset.y, '', 0);
@@ -1671,6 +1675,20 @@ class Interpreter {
       this.current.push({ kind: 'group', name: text.trim() || undefined, opacity: 1, blendMode, clip, items });
     }
   }
+}
+
+/**
+ * 原文件没写这个字是什么。两种情况：ToUnicode 明写成替换字符 U+FFFD（Illustrator 存的思源宋体，日期里的数字就是这样）；
+ * ToUnicode 里查不到，解析库把字符码直接当成字，码小的是控制字符，CID 字体的码大（几万）的落在私用区。
+ * 字符码当成字的只认这两段：普通字体的字符码按编码表本来就是字，当成字没错
+ */
+export function unknownText(glyph: { unicode?: string; originalCharCode?: number }): boolean {
+  const text = glyph.unicode;
+  if (!text || text.length !== 1) return false;
+  const code = text.charCodeAt(0);
+  if (code === 0xfffd) return true;
+  if (code !== glyph.originalCharCode) return false;
+  return code < 0x20 || (code >= 0x7f && code < 0xa0) || (code >= 0xe000 && code <= 0xf8ff);
 }
 
 function clamp01(value: unknown): number {

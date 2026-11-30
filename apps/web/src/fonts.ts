@@ -7,7 +7,7 @@ import emojiRanges from '@fontsource/noto-emoji/unicode.json';
 import symbolsRanges from '@fontsource/noto-sans-symbols-2/unicode.json';
 import tinosRanges from '@fontsource/tinos/unicode.json';
 import { documentFontAsset, type AssetStore } from '@shiba/core';
-import { familyCategory, isCjkFamily, parseSfnt, type FontChoices } from '@shiba/io';
+import { familyCategory, isCjkFamily, parseSfnt, type FontCategory, type FontChoices } from '@shiba/io';
 import { parseUnicodeRange, type FontFaceSource, type FontManager } from '@shiba/renderer';
 import { browserColorEmoji } from './emoji';
 import { FONT_ALIASES } from './font-names';
@@ -111,6 +111,30 @@ export const PDF_FONTS: FontChoices = {
   serif: { latin: 'Tinos', cjk: 'Noto Serif SC' },
   mono: { latin: 'Cousine', cjk: 'Noto Sans SC' },
 };
+
+/**
+ * 打开 PDF 时猜"原文件没写是什么字"的字形用的参考字体（见 io 的 glyph-guess.ts）：这一类的中文字体和西文字体，
+ * 各取拉丁字母那一个分片（几十 KB）。中文字体排在前面：中文 PDF 里漏了 ToUnicode 的多半是思源黑体、思源宋体，
+ * 和 Noto Sans SC、Noto Serif SC 是同一套字形
+ */
+export function referenceFontUrls(category: FontCategory, bold: boolean): string[] {
+  const weight = bold ? 700 : 400;
+  const pick = (files: Record<string, string>, name: string): string | undefined =>
+    Object.entries(files).find(([path]) => path.endsWith(`/${name}`))?.[1];
+  const urls =
+    category === 'serif'
+      ? [
+          pick(notoSerifFiles, `noto-serif-sc-latin-${weight}-normal.woff2`),
+          pick(tinosFiles, `tinos-latin-${weight}-normal.woff2`),
+        ]
+      : category === 'mono'
+        ? [pick(cousineFiles, `cousine-latin-${weight}-normal.woff2`)]
+        : [
+            pick(notoFiles, `noto-sans-sc-latin-${weight}-normal.woff2`),
+            pick(arimoFiles, `arimo-latin-${weight}-normal.woff2`),
+          ];
+  return urls.filter((url): url is string => url !== undefined);
+}
 
 /** 随应用带的字体家族：打开 SVG 时写的正好是其中之一（比如自己导出的 Inter）就直接用，不换成替代字体 */
 export const BUNDLED_FAMILIES = ['Inter', 'Noto Sans SC', 'Noto Serif SC', 'Arimo', 'Tinos', 'Cousine'];
