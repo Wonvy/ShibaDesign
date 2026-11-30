@@ -22,6 +22,9 @@ import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
 
 const work = mkdtempSync(path.join(os.tmpdir(), 'shiba-smoke-'));
 app.setPath('userData', path.join(work, 'user-data'));
+// 用 electron scripts/smoke.mjs 启动时 Electron 找不到桌面版的 package.json，版本号用的是它自己的
+// （Linux 上是 "0.0"，自动更新认不出来、直接报错）。设成桌面版的版本号，和打好的包一样
+app.setVersion(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
 const saved = path.join(work, 'smoke.shiba');
 const second = path.join(work, '第二个 文件.shiba');
