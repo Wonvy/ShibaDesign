@@ -132,6 +132,7 @@ const LAYER_MEMBERS: Record<string, string | null> = {
   opacity: null,
   size: null,
   cornerRadius: null,
+  strokeWidth: null,
   name: null,
   index: null,
   width: null,
@@ -148,6 +149,7 @@ const PROPERTY_NAMES = new Set([
   'opacity',
   'size',
   'cornerRadius',
+  'strokeWidth',
 ]);
 
 /** 按记号上色：写到一半的字符串、注释也照样分 */

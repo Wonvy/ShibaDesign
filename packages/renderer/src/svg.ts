@@ -190,11 +190,17 @@ export class SvgLayers {
 
   /**
    * 一个节点里的一部分（编组、画框里的对象单独加了动画时，演示稿把外面那一层拆成几块）：从这个节点开始写，
-   * filter 说每个节点怎么写（同渲染器的 paintFilter），viewBox 是 box（节点本地坐标）。什么都不画时返回 null
+   * filter 说每个节点怎么写（同渲染器的 paintFilter），viewBox 是 box（节点本地坐标）。什么都不画时返回 null。
+   * overrides 里的节点换成给的样子写（编组里的对象按关键帧改了宽高、颜色时一格格画成胶片，#205）
    */
-  piece(id: NodeId, box: Rect, filter: (node: SceneNode) => PaintPart): string | null {
+  piece(
+    id: NodeId,
+    box: Rect,
+    filter: (node: SceneNode) => PaintPart,
+    overrides?: ReadonlyMap<NodeId, SceneNode>,
+  ): string | null {
     const node = this.exporter.context.store.get(id);
-    return node ? this.exporter.piece(node, box, filter) : null;
+    return node ? this.exporter.piece(node, box, filter, overrides) : null;
   }
 
   /** 所有图层用到的字体 */
@@ -251,6 +257,8 @@ class SvgExporter {
   private range: { start: number; end: number } | null = null;
   /** 只写一部分节点（见 piece）；平时是 null，全写 */
   private filter: ((node: SceneNode) => PaintPart) | null = null;
+  /** 换成给的样子写的节点（见 piece）；平时是 null */
+  private overrides: ReadonlyMap<NodeId, SceneNode> | null = null;
   private prefix = '';
   private counter = 0;
   private defs: SvgElement[] = [];
@@ -436,14 +444,21 @@ class SvgExporter {
     return { svg: serializeSvg(root), box };
   }
 
-  piece(node: SceneNode, box: Rect, filter: (node: SceneNode) => PaintPart): string | null {
+  piece(
+    node: SceneNode,
+    box: Rect,
+    filter: (node: SceneNode) => PaintPart,
+    overrides?: ReadonlyMap<NodeId, SceneNode>,
+  ): string | null {
     this.begin(SVG_ID_PLACEHOLDER);
     this.filter = filter;
+    this.overrides = overrides && overrides.size > 0 ? overrides : null;
     let body: SvgElement[];
     try {
       body = this.node(node, IDENTITY, { blend: false, root: false });
     } finally {
       this.filter = null;
+      this.overrides = null;
     }
     if (body.length === 0) return null;
     const root = svgEl(
@@ -664,7 +679,10 @@ class SvgExporter {
   }
 
   private children(nodes: readonly SceneNode[]): SvgElement[] {
-    return nodes.flatMap((child) => this.node(child, child.transform, { blend: true, root: false }));
+    return nodes.flatMap((child) => {
+      const node = this.overrides?.get(child.id) ?? child;
+      return this.node(node, node.transform, { blend: true, root: false });
+    });
   }
 
   private self(node: SceneNode, def: NodeTypeDef): SvgElement[] {

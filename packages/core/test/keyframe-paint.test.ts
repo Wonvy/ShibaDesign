@@ -45,7 +45,7 @@ function rect(patch: Partial<RectNode> = {}): RectNode {
 
 describe('颜色、大小、圆角的关键帧（#203）', () => {
   it('哪些对象能动哪几样：形状、画框能改宽高，矩形画框多边形有圆角，纯色填充和文字能换色', () => {
-    expect(paintSupport(rect())).toEqual({ size: true, cornerRadius: true, fill: true });
+    expect(paintSupport(rect())).toEqual({ size: true, cornerRadius: true, fill: true, stroke: false });
     expect(paintSupport(rect({ fill: null }))).toMatchObject({ fill: false });
     const ellipse = createNode('ellipse', {
       parent: 'p',
@@ -55,9 +55,9 @@ describe('颜色、大小、圆角的关键帧（#203）', () => {
       fill: solid(RED),
       stroke: null,
     });
-    expect(paintSupport(ellipse)).toEqual({ size: true, cornerRadius: false, fill: true });
+    expect(paintSupport(ellipse)).toEqual({ size: true, cornerRadius: false, fill: true, stroke: false });
     const group = createNode('group', { parent: 'p', index: 'a0', seq: 1 });
-    expect(paintSupport(group)).toEqual({ size: false, cornerRadius: false, fill: false });
+    expect(paintSupport(group)).toEqual({ size: false, cornerRadius: false, fill: false, stroke: false });
     expect(paintSupport(undefined).size).toBe(false);
   });
 
@@ -90,7 +90,7 @@ describe('颜色、大小、圆角的关键帧（#203）', () => {
     expect(tracks).toEqual({});
   });
 
-  it('编成胶片：没有这几样时没有；有时按每秒 30 帧取点，加上关键帧的位置，记下宽高圆角加多少和颜色；表达式也算', () => {
+  it('编成胶片：没有这几样时没有；有时按每秒 60 帧取点（#205 以前是 30），加上关键帧的位置，记下宽高圆角加多少和颜色；表达式也算', () => {
     expect(paintFrames({ x: [{ at: 0, value: 5 }] }, undefined, 1000)).toBeUndefined();
     const frames = paintFrames(
       {
@@ -108,7 +108,7 @@ describe('颜色、大小、圆角的关键帧（#203）', () => {
       1000,
       { expressions: { cornerRadius: 'time * 20' } },
     )!;
-    expect(frames.length).toBe(31);
+    expect(frames.length).toBe(61);
     const half = frames.find((f) => f.offset === 0.5)!;
     expect(paintOfFrame(half)).toEqual({
       width: 50,
@@ -142,16 +142,16 @@ describe('颜色、大小、圆角的关键帧（#203）', () => {
     };
     const schedule = scheduleAnimations([animation], { slide: { width: 1000, height: 600 }, boxes });
     const item = schedule.steps[0]![0]!;
-    expect(item.paint!.length).toBe(31);
+    expect(item.paint!.length).toBe(61);
     const timeline = slideTimeline(schedule);
     const pose = slidePoseAt(schedule, timeline, 510).get('a')!;
-    // 510 毫秒：落在第 15 格（0.5）上，不在两格之间插值
+    // 510 毫秒：落在第 30 格（0.5）上，不在两格之间插值
     expect(pose.paint).toEqual({ width: 0, height: 30, cornerRadius: 0, fill: BLUE });
     expect(isRestPose(pose)).toBe(false);
     expect(slidePoseAt(schedule, timeline, 1000).get('a')!.paint!.height).toBe(60);
   });
 
-  it('文件校验：颜色轨道只认 fill，颜色、位置、缓动要合法；宽高圆角的轨道能存', () => {
+  it('文件校验：颜色轨道只认 fill、stroke，颜色、位置、缓动要合法；宽高圆角的轨道能存', () => {
     const store = DocStore.create();
     const animation: SlideAnimation = {
       id: '1',
@@ -177,7 +177,7 @@ describe('颜色、大小、圆角的关键帧（#203）', () => {
     );
     expect(() => validateDocument(store.toJSON())).not.toThrow();
     for (const bad of [
-      { stroke: [{ at: 0, value: BLUE }] },
+      { outline: [{ at: 0, value: BLUE }] },
       { fill: [{ at: 2, value: BLUE }] },
       { fill: [{ at: 0, value: { r: 1 } }] },
       { fill: [{ at: 0, value: BLUE, easing: 'wobble' }] },

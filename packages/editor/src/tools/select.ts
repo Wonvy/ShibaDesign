@@ -28,7 +28,14 @@ import {
 } from '@shiba/core';
 import { flowSequence, hasAutoLayout, layoutFrames, layoutInsertion } from '../auto-layout';
 import { pruneAnimations, setAnimationPath } from '../commands/animation';
-import { beginPoseDrag, keyframeTarget, posedAncestor, updatePoseDrag, type PoseDrag } from '../keyframe-time';
+import {
+  beginPoseDrag,
+  keyframeTarget,
+  keyframeTargets,
+  posedAncestor,
+  updatePoseDrag,
+  type PoseDrag,
+} from '../keyframe-time';
 import { cloneNodes } from '../commands/edit';
 import {
   cornerPatch,
@@ -264,7 +271,7 @@ type Drag =
       key: string;
     }
   // 看着时间轴上的某个时刻时拖关键帧动画的对象：挪动、转、缩放记成那个时刻的关键帧（见 keyframe-time.ts）
-  | { kind: 'pose'; pose: PoseDrag; key: string }
+  | { kind: 'pose'; poses: PoseDrag[]; key: string }
   // 按住动作路径的线拖：整条路径一起挪
   | {
       kind: 'motionPath';
@@ -399,7 +406,7 @@ export function createSelectTool(): Tool {
           hit.kind === 'rotate'
             ? beginPoseDrag(editor, target, 'rotate', world)
             : beginPoseDrag(editor, target, 'scale', world, hit.handle);
-        if (pose) drag = { kind: 'pose', pose, key: editor.newMergeKey('keyframe') };
+        if (pose) drag = { kind: 'pose', poses: [pose], key: editor.newMergeKey('keyframe') };
         return true;
       }
       if (editor.selection.some((id) => posedAncestor(editor, id))) return true;
@@ -465,7 +472,7 @@ export function createSelectTool(): Tool {
         case 'rotate':
           return 'rotate';
         case 'pose':
-          return drag.pose.mode === 'move' ? 'move' : drag.pose.mode === 'rotate' ? 'rotate' : 'resize';
+          return drag.poses[0]!.mode === 'move' ? 'move' : drag.poses[0]!.mode === 'rotate' ? 'rotate' : 'resize';
         case 'marquee':
           return 'marquee';
         case 'corner':
@@ -707,13 +714,17 @@ export function createSelectTool(): Tool {
 
       if (drag.kind === 'pending') {
         if (Math.hypot(e.x - drag.x, e.y - drag.y) < DRAG_THRESHOLD) return;
-        // 看着某个时刻、选中的是关键帧动画的对象：挪动记成这个时刻的关键帧
-        const target = editor.animationTime ? keyframeTarget(editor) : null;
-        const pose = target ? beginPoseDrag(editor, target, 'move', drag.world) : null;
-        if (pose) drag = { kind: 'pose', pose, key: editor.newMergeKey('keyframe') };
+        // 看着某个时刻、选中的是关键帧动画的对象（几个也行，#205）：挪动记成这个时刻的关键帧
+        const targets = editor.animationTime ? keyframeTargets(editor) : [];
+        const from = drag.world;
+        const poses = targets.flatMap((target) => beginPoseDrag(editor, target, 'move', from) ?? []);
+        if (poses.length > 0 && poses.length === targets.length) {
+          drag = { kind: 'pose', poses, key: editor.newMergeKey('keyframe') };
+        }
       }
       if (drag.kind === 'pose') {
-        updatePoseDrag(editor, drag.pose, e.world, e.shift, drag.key);
+        // 几个一起记：同一个合并键，整个拖动是一步撤销
+        for (const pose of drag.poses) updatePoseDrag(editor, pose, e.world, e.shift, drag.key);
         return;
       }
 

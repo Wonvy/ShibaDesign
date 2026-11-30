@@ -379,6 +379,11 @@ export function isRestPose(pose: LayerPose): boolean {
     Math.abs(pose.scaleY - 1) < 1e-6 &&
     Math.abs(pose.opacity - 1) < 1e-6 &&
     (!pose.paint ||
-      (pose.paint.width === 0 && pose.paint.height === 0 && pose.paint.cornerRadius === 0 && !pose.paint.fill))
+      (pose.paint.width === 0 &&
+        pose.paint.height === 0 &&
+        pose.paint.cornerRadius === 0 &&
+        !pose.paint.strokeWidth &&
+        !pose.paint.fill &&
+        !pose.paint.stroke))
   );
 }

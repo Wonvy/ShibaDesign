@@ -5,14 +5,13 @@ import {
   KEYFRAMES_EFFECT,
   effectEasing,
   getEffect,
-  restFill,
   tracksOf,
   type AnimationSpan,
   type KeyframeTracks,
 } from '@shiba/core';
 import {
   expressionContextOf,
-  keyframeTarget,
+  keyframeTargets,
   patchAnimation,
   slideAnimationTimeline,
   writeTracks,
@@ -23,6 +22,7 @@ import { SpeedCurveField } from '../panels/EasingCurve';
 import {
   KeyEditor,
   TrackRows,
+  restColorsFor,
   tidyColorTracks,
   trackPropertiesFor,
   type KeySelection,
@@ -192,7 +192,8 @@ export function TimelinePanel(): ReactNode {
   const step = tickStep(total);
   const ticks: number[] = [];
   for (let at = 0; at <= total + 1e-6; at += step) ticks.push(at);
-  const recording = keyframeTarget(editor);
+  // 选了几个关键帧动画的对象时一起记（#205）
+  const recording = keyframeTargets(editor);
   const percent = (ms: number): number => (ms / total) * 100;
   const spanMap = (span: AnimationSpan): TrackMap => ({
     left: (at) => percent(span.start + at * span.duration),
@@ -306,9 +307,11 @@ export function TimelinePanel(): ReactNode {
           </button>
         )}
         <span className="tl-hint">
-          {recording ? (
+          {recording.length > 0 ? (
             <span className="tl-recording" title={t('timeline.recordingHint')}>
-              {t('timeline.recording', { name: displayName(editor.store.get(recording.target)!, t) })}
+              {recording.length === 1
+                ? t('timeline.recording', { name: displayName(editor.store.get(recording[0]!.target)!, t) })
+                : t('timeline.recordingMany', { count: recording.length })}
             </span>
           ) : time === null ? (
             t('timeline.rulerHint')
@@ -465,7 +468,7 @@ export function TimelinePanel(): ReactNode {
                       onColorTracks={(next) =>
                         patchAnimation(editor, slide.id, animation.id, { colorTracks: tidyColorTracks(next) })
                       }
-                      restColor={restFill(target)}
+                      restColors={restColorsFor(target)}
                     />
                   </div>
                 )}

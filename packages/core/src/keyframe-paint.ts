@@ -21,12 +21,12 @@ import {
  * 所以编译演示稿时按每秒 30 帧把对象在每一刻的样子各画一张，排成一列（"胶片"），播放时按时刻一格一格地换
  * （见 paintFrames、apps/web/src/present/compile.ts 的 strip、播放器的 cells）。画布上直接按那一刻改节点再画（paintNode）。
  *
- * - 宽高、圆角是数，和别的属性一样记在 tracks 里（width、height、cornerRadius），都是相对原来的样子加多少，
- *   宽高以中心为准往两边长；
- * - 颜色记在 colorTracks 里（现在只有 fill：填充或文字的颜色），每个关键帧是那一刻的颜色。
+ * - 宽高、圆角、描边的粗细是数，和别的属性一样记在 tracks 里（width、height、cornerRadius、strokeWidth），
+ *   都是相对原来的样子加多少，宽高以中心为准往两边长；
+ * - 颜色记在 colorTracks 里：fill 是填充或文字的颜色，stroke 是描边的颜色（#205），每个关键帧是那一刻的颜色。
  */
 
-export const COLOR_PROPERTIES = ['fill'] as const;
+export const COLOR_PROPERTIES = ['fill', 'stroke'] as const;
 export type ColorProperty = (typeof COLOR_PROPERTIES)[number];
 
 /** 颜色轨道上的一个关键帧 */
@@ -40,12 +40,15 @@ export interface ColorKey {
 
 export type ColorTracks = { readonly [P in ColorProperty]?: readonly ColorKey[] };
 
-/** 这几样属性在某一刻的样子：宽高、圆角是加多少，fill 是颜色（没有颜色轨道时省略） */
+/** 这几样属性在某一刻的样子：宽高、圆角、描边粗细是加多少，fill、stroke 是颜色（没有颜色轨道时省略） */
 export interface LayerPaint {
   width: number;
   height: number;
   cornerRadius: number;
+  /** 描边的粗细加多少；省略是 0 */
+  strokeWidth?: number;
   fill?: Color;
+  stroke?: Color;
 }
 
 /** 一个对象能动哪几样 */
@@ -56,10 +59,12 @@ export interface PaintSupport {
   cornerRadius: boolean;
   /** 颜色：纯色填充的形状、文字 */
   fill: boolean;
+  /** 描边的颜色、粗细：有描边的形状、文字（渐变描边只能改粗细） */
+  stroke: boolean;
 }
 
 export function paintSupport(node: SceneNode | undefined): PaintSupport {
-  if (!node) return { size: false, cornerRadius: false, fill: false };
+  if (!node) return { size: false, cornerRadius: false, fill: false, stroke: false };
   const size =
     node.type === 'rect' ||
     node.type === 'ellipse' ||
@@ -68,7 +73,20 @@ export function paintSupport(node: SceneNode | undefined): PaintSupport {
     (node.type === 'text' && node.sizing === 'fixed' && !node.onPath);
   const cornerRadius = node.type === 'rect' || node.type === 'frame' || node.type === 'polygon';
   const fill = 'fill' in node && node.fill !== null && typeof node.fill === 'object' && node.fill.type === 'solid';
-  return { size, cornerRadius, fill };
+  const stroke = 'stroke' in node && node.stroke !== null && typeof node.stroke === 'object';
+  return { size, cornerRadius, fill, stroke };
+}
+
+/** 对象原来的描边颜色（渐变描边、没有描边时 null） */
+export function restStroke(node: SceneNode | undefined): Color | null {
+  return node && 'stroke' in node && node.stroke && typeof node.stroke === 'object' && !node.stroke.gradient
+    ? node.stroke.color
+    : null;
+}
+
+/** 某个颜色属性原来的颜色 */
+export function restColorOf(node: SceneNode | undefined, property: ColorProperty): Color | null {
+  return property === 'stroke' ? restStroke(node) : restFill(node);
 }
 
 /** 对象原来的颜色（加颜色关键帧时，没有关键帧的地方用它） */
@@ -103,6 +121,20 @@ export function paintNode(node: SceneNode, paint: LayerPaint): SceneNode {
   }
   if (support.fill && paint.fill && 'fill' in next && next.fill && next.fill.type === 'solid') {
     next = { ...next, fill: { ...next.fill, color: paint.fill } } as SceneNode;
+  }
+  if (support.stroke && 'stroke' in next && next.stroke) {
+    const width = paint.strokeWidth ?? 0;
+    const color = paint.stroke && !next.stroke.gradient ? paint.stroke : null;
+    if (width !== 0 || color) {
+      next = {
+        ...next,
+        stroke: {
+          ...next.stroke,
+          ...(width !== 0 ? { width: Math.max(0, next.stroke.width + width) } : {}),
+          ...(color ? { color } : {}),
+        },
+      } as SceneNode;
+    }
   }
   return next;
 }
@@ -201,9 +233,12 @@ export function removeColorKey(tracks: ColorTracks, property: ColorProperty, ind
 
 // ───────────── 编成一帧帧 ─────────────
 
-/** 胶片每秒几帧 */
-export const PAINT_FPS = 30;
-const MAX_PAINT_FRAMES = 120;
+/**
+ * 胶片每秒几帧（#205）：最多和屏幕一样每秒 60 帧（以前是 30，宽高变化在 60 帧的屏幕上看得出一格格的）；
+ * 一共最多 MAX_PAINT_FRAMES 格，长的动画格子摊开（2 秒以内是 60 帧，4 秒是 30 帧）
+ */
+export const PAINT_FPS = 60;
+export const MAX_PAINT_FRAMES = 120;
 
 const round2 = (v: number): number => Math.round(v * 100) / 100 || 0;
 
@@ -229,7 +264,7 @@ export function parsePaintColor(text: string): Color | null {
 type PaintFrame = Record<string, string | number>;
 
 /**
- * 有宽高、圆角、颜色的关键帧（或者表达式）时，按每秒 30 帧取点（至少两帧、最多 120 帧，加上每个关键帧的位置），
+ * 有宽高、圆角、颜色、描边的关键帧（或者表达式）时，按每秒 60 帧取点（至少两帧、最多 120 帧，加上每个关键帧的位置），
  * 每一帧记下这一刻这几样的值。没有时返回 undefined。播放器一格一格地换（不在两帧之间过渡），画布上也一样。
  * 重复的几遍连着编时（options.cycles，有表达式又重复播放）按整段取点，见 samplePoints
  */
@@ -242,10 +277,15 @@ export function paintFrames(
   const expressions = activeExpressions(options.expressions);
   const shapes = SHAPE_PROPERTIES.filter((p) => (tracks[p]?.length ?? 0) > 0 || scriptedProperty(expressions, p));
   const fill = tidyColorTrack(colorTracks?.fill);
-  if (shapes.length === 0 && fill.length === 0) return undefined;
+  const stroke = tidyColorTrack(colorTracks?.stroke);
+  if (shapes.length === 0 && fill.length === 0 && stroke.length === 0) return undefined;
   const scripted = shapes.some((p) => scriptedProperty(expressions, p));
   const cycles = scripted ? Math.max(1, Math.floor(options.cycles ?? 1)) : 1;
-  const extra = [...shapes.flatMap((p) => (tracks[p] ?? []).map((k) => k.at)), ...fill.map((k) => k.at)];
+  const extra = [
+    ...shapes.flatMap((p) => (tracks[p] ?? []).map((k) => k.at)),
+    ...fill.map((k) => k.at),
+    ...stroke.map((k) => k.at),
+  ];
   // 胶片的每一格都是一张图：几遍连着编时整段也最多 MAX_PAINT_FRAMES 格
   const points = samplePoints(duration, PAINT_FPS, 2, MAX_PAINT_FRAMES, extra, cycles, options.ease, MAX_PAINT_FRAMES);
   const evaluator = new ExpressionEvaluator(tracksSource(tracks), expressions, duration, options.context, cycles);
@@ -258,6 +298,7 @@ export function paintFrames(
       for (const p of shapes) frame[p] = round2(evaluator.value(p, time));
     });
     if (fill.length > 0) frame.fill = paintColorCss(colorValueAt(fill, at, black));
+    if (stroke.length > 0) frame.stroke = paintColorCss(colorValueAt(stroke, at, black));
     return frame;
   });
 }
@@ -266,11 +307,15 @@ export function paintFrames(
 export function paintOfFrame(frame: Readonly<Record<string, string | number>>): LayerPaint {
   const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   const fill = typeof frame.fill === 'string' ? parsePaintColor(frame.fill) : null;
+  const stroke = typeof frame.stroke === 'string' ? parsePaintColor(frame.stroke) : null;
+  const strokeWidth = num(frame.strokeWidth);
   return {
     width: num(frame.width),
     height: num(frame.height),
     cornerRadius: num(frame.cornerRadius),
+    ...(strokeWidth !== 0 ? { strokeWidth } : {}),
     ...(fill ? { fill } : {}),
+    ...(stroke ? { stroke } : {}),
   };
 }
 
@@ -279,13 +324,20 @@ export function samePaint(a: LayerPaint, b: LayerPaint): boolean {
   const same = (x: number, y: number): boolean => Math.abs(x - y) < 0.005;
   // 颜色按写出来的样子比（0–255 的整数、透明度三位小数），写不出差别的算一样
   const byte = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 255);
-  const fillSame =
-    (!a.fill && !b.fill) ||
-    (!!a.fill &&
-      !!b.fill &&
-      byte(a.fill.r) === byte(b.fill.r) &&
-      byte(a.fill.g) === byte(b.fill.g) &&
-      byte(a.fill.b) === byte(b.fill.b) &&
-      Math.abs(a.fill.a - b.fill.a) < 0.001);
-  return same(a.width, b.width) && same(a.height, b.height) && same(a.cornerRadius, b.cornerRadius) && fillSame;
+  const colorSame = (x: Color | undefined, y: Color | undefined): boolean =>
+    (!x && !y) ||
+    (!!x &&
+      !!y &&
+      byte(x.r) === byte(y.r) &&
+      byte(x.g) === byte(y.g) &&
+      byte(x.b) === byte(y.b) &&
+      Math.abs(x.a - y.a) < 0.001);
+  return (
+    same(a.width, b.width) &&
+    same(a.height, b.height) &&
+    same(a.cornerRadius, b.cornerRadius) &&
+    same(a.strokeWidth ?? 0, b.strokeWidth ?? 0) &&
+    colorSame(a.fill, b.fill) &&
+    colorSame(a.stroke, b.stroke)
+  );
 }

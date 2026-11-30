@@ -2116,7 +2116,9 @@
         "width": "宽度（加多少）",
         "height": "高度（加多少）",
         "cornerRadius": "圆角（加多少）",
+        "strokeWidth": "描边粗细（加多少）",
         "fill": "颜色",
+        "stroke": "描边颜色",
         "position": "位置（X、Y）",
         "scale": "缩放（宽、高）",
         "size": "大小（宽、高加多少）"
@@ -2131,7 +2133,9 @@
         "width": "宽+",
         "height": "高+",
         "cornerRadius": "圆角+",
-        "fill": "颜色"
+        "strokeWidth": "描边+",
+        "fill": "颜色",
+        "stroke": "描边色"
       },
       "easing": "缓动",
       "easingHint": "从这一帧到下一帧怎么过渡",
@@ -2161,6 +2165,7 @@
       "rulerHint": "在刻度上点、拖选一个时刻，画布上显示那时的样子",
       "viewingHint": "画布上是这个时刻的样子。选中有关键帧动画的对象、时刻落在那条动画里时，拖它记关键帧",
       "recording": "正在记录“{{name}}”的关键帧",
+      "recordingMany": "正在记录 {{count}} 个对象的关键帧（挪动、方向键一起记；转、缩放要单选）",
       "recordingHint": "在画布上拖、转、缩放这个对象（或者按方向键）会记成这个时刻的关键帧，不改对象本身",
       "click": "第 {{n}} 次单击",
       "expand": "展开每个属性的轨道",

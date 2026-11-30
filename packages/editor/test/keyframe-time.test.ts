@@ -8,7 +8,7 @@ import {
   type SlideAnimation,
 } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
-import { keyframeTarget, positionInSpan } from '../src';
+import { keyframeTarget, keyframeTargets, positionInSpan } from '../src';
 import { canvasKit, pointer, scene } from './helpers';
 
 let ck: CanvasKit;
@@ -232,5 +232,69 @@ describe('在画布上看某个时刻、拖对象记关键帧（#199）', () => 
     expect(positionInSpan(span, 850)).toBe(0.5);
     expect(positionInSpan(span, 1100)).toBe(1);
     expect(positionInSpan(span, 50)).toBeNull();
+  });
+});
+
+describe('选了几个对象时一起记关键帧（#205）', () => {
+  /** 两个矩形各有一条关键帧动画，同时开始，1 秒 */
+  function two() {
+    const s = scene(ck, [
+      [100, 100, 100, 100],
+      [400, 100, 100, 100],
+    ]);
+    const [a, b] = s.rects as [string, string];
+    const animations: SlideAnimation[] = [a, b].map((target, i) => ({
+      id: `k${i}`,
+      target,
+      effect: KEYFRAMES_EFFECT,
+      start: 'withPrevious',
+      duration: 1000,
+      delay: 0,
+      tracks: {},
+    }));
+    s.store.transact('animations', (tx) => {
+      const board = s.store.get(s.board) as ArtboardNode;
+      tx.update(s.board, { deck: { ...board.deck!, animations } });
+    });
+    s.store.sealHistory();
+    const tracksOfAnimation = (id: string): KeyframeTracks =>
+      (s.store.get(s.board) as ArtboardNode).deck!.animations!.find((x) => x.id === id)!.tracks ?? {};
+    return { ...s, a, b, tracksOfAnimation };
+  }
+
+  it('拖动、方向键给每个对象各记一帧，整个拖动一步撤销；有一个记不了时都不记', () => {
+    const s = two();
+    s.editor.setAnimationTime({ slideId: s.board, time: 500 });
+    s.editor.select([s.a, s.b]);
+    expect(keyframeTargets(s.editor).map((t) => t.animation.id)).toEqual(['k0', 'k1']);
+    expect(keyframeTarget(s.editor)).toBeNull();
+    const select = s.editor.tools.get('select')!;
+    select.onPointerDown!(pointer({ x: 150, y: 150 }), s.editor);
+    select.onPointerMove!(pointer({ x: 170, y: 160 }), s.editor);
+    select.onPointerMove!(pointer({ x: 180, y: 170 }), s.editor);
+    select.onPointerUp!(pointer({ x: 180, y: 170 }, { down: false }), s.editor);
+    for (const id of ['k0', 'k1']) {
+      expect(s.tracksOfAnimation(id).x!.map((k) => [k.at, k.value])).toEqual([
+        [0, 0],
+        [0.5, 30],
+      ]);
+    }
+    // 对象本身没动
+    expect(s.store.get(s.b)!.transform[4]).toBe(400);
+    s.store.undo();
+    expect(s.tracksOfAnimation('k0').x).toBeUndefined();
+    expect(s.tracksOfAnimation('k1').x).toBeUndefined();
+
+    s.editor.commands.run('edit.nudge', { dx: 0, dy: 10 });
+    expect(s.tracksOfAnimation('k0').y!.at(-1)).toEqual({ at: 0.5, value: 10 });
+    expect(s.tracksOfAnimation('k1').y!.at(-1)).toEqual({ at: 0.5, value: 10 });
+
+    // 第二个对象的动画还没开始（晚 800 毫秒）：两个都不记
+    s.store.transact('later', (tx) => {
+      const board = s.store.get(s.board) as ArtboardNode;
+      const animations = board.deck!.animations!.map((x) => (x.id === 'k1' ? { ...x, delay: 800 } : x));
+      tx.update(s.board, { deck: { ...board.deck!, animations } });
+    });
+    expect(keyframeTargets(s.editor)).toEqual([]);
   });
 });

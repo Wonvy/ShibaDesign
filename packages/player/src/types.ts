@@ -116,6 +116,11 @@ export interface PlayerPart {
    * 它飞出画框时裁剪留在原处）。整个图层的动画照样带着它走
    */
   clip?: { path: string; evenOdd?: boolean };
+  /**
+   * 胶片（#205，编组、画框里单独加了动画的对象改了宽高、圆角、颜色）：同 PlayerLayer.strip，位置都按这一部分的盒子算，
+   * 第 0 格是这一部分本来的内容
+   */
+  strip?: PlayerStrip;
 }
 
 export interface PlayerAnimation {

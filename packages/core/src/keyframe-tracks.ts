@@ -35,10 +35,10 @@ export const MAX_BEZIER_OVERSHOOT = 4;
 export const TRANSFORM_PROPERTIES = ['x', 'y', 'scaleX', 'scaleY', 'rotate', 'opacity'] as const;
 export type TransformProperty = (typeof TRANSFORM_PROPERTIES)[number];
 /**
- * 形状的属性（#203）：宽、高、圆角各加多少（宽高以中心为准往两边长，圆角、描边不跟着放大）。
+ * 形状的属性（#203）：宽、高、圆角各加多少（宽高以中心为准往两边长，圆角、描边不跟着放大），描边的粗细加多少（#205）。
  * 改的是图层里面画的东西，播放时是一格格的胶片（见 keyframe-paint.ts）
  */
-export const SHAPE_PROPERTIES = ['width', 'height', 'cornerRadius'] as const;
+export const SHAPE_PROPERTIES = ['width', 'height', 'cornerRadius', 'strokeWidth'] as const;
 export type ShapeProperty = (typeof SHAPE_PROPERTIES)[number];
 
 export const TRACK_PROPERTIES = [...TRANSFORM_PROPERTIES, ...SHAPE_PROPERTIES] as const;
@@ -56,6 +56,7 @@ export const TRACK_REST: Readonly<Record<TrackProperty, number>> = {
   width: 0,
   height: 0,
   cornerRadius: 0,
+  strokeWidth: 0,
 };
 
 /** 每个属性能取的范围（文件校验和界面输入都按它） */
@@ -69,6 +70,7 @@ export const TRACK_LIMITS: Readonly<Record<TrackProperty, readonly [number, numb
   width: [-1e5, 1e5],
   height: [-1e5, 1e5],
   cornerRadius: [-1e5, 1e5],
+  strokeWidth: [-1e4, 1e4],
 };
 
 /** 轨道上的一个关键帧 */

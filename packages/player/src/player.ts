@@ -12,6 +12,7 @@ import type {
   PlayerSlide,
   PlayerSound,
   PlayerState,
+  PlayerStrip,
   PlayerTransition,
   PresentationData,
 } from './types';
@@ -65,6 +66,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     mover: HTMLElement;
     fx: HTMLElement;
     backdrop?: HTMLElement;
+    /** 胶片的那一列格子（PlayerPart.strip）；没有胶片时没有 */
+    cells?: HTMLElement;
   }
   interface SlideView {
     data: PlayerSlide;
@@ -351,8 +354,10 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
    * 胶片：一个只露出一格的窗口，里面一列格子，第 0 格是图层本来的内容，往下依次是每一刻的样子。
    * 格子的位置都按窗口算；data-index 是第几格，录视频时按那一列挪了几个窗口高找到露出来的那一格
    */
-  function makeStrip(layerData: PlayerLayer): { window: HTMLElement; cells: HTMLElement } | null {
-    const strip = layerData.strip;
+  function makeStrip(
+    strip: PlayerStrip | undefined,
+    base: { id: string; svg?: string; src?: string; width: number; height: number },
+  ): { window: HTMLElement; cells: HTMLElement } | null {
     if (!strip) return null;
     const win = doc.createElement('div');
     win.style.cssText = `position:absolute;left:${strip.x}px;top:${strip.y}px;width:${strip.width}px;height:${strip.height}px;overflow:hidden;`;
@@ -361,15 +366,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     cells.style.cssText = `position:absolute;left:0;top:0;width:${strip.width}px;height:${strip.height * (strip.cells.length + 1)}px;`;
     cells.dataset.shiba = 'cells';
     const pieces = [
-      {
-        id: layerData.id,
-        svg: layerData.svg,
-        src: layerData.src,
-        x: 0,
-        y: 0,
-        width: layerData.width,
-        height: layerData.height,
-      },
+      { id: base.id, svg: base.svg, src: base.src, x: 0, y: 0, width: base.width, height: base.height },
       ...strip.cells,
     ];
     pieces.forEach((piece, i) => {
@@ -488,7 +485,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       const fx = doc.createElement('div');
       fx.style.cssText = `position:absolute;left:0;top:0;width:${part.width}px;height:${part.height}px;transform-origin:50% 50%;`;
       fx.dataset.shiba = 'pfx';
-      fx.appendChild(makeSingle(part.id, part.svg, part.src));
+      // 改了宽高、圆角、颜色的（编组、画框里单独加了动画的对象）：内容是一列胶片，第 0 格是本来的样子
+      const strip = makeStrip(part.strip, part);
+      fx.appendChild(strip ? strip.window : makeSingle(part.id, part.svg, part.src));
       // 文字的背景模糊：每一部分一块，放在内容下面，跟着这一部分动（和整个图层的一样，不放进 pfx：
       // pfx 在动画里会有透明度、裁剪，那样的元素里取不到下面的画面）
       const backdrop = part.backdrop ? makeBackdrop(part.backdrop, part.width, part.height) : undefined;
@@ -505,7 +504,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         clip.appendChild(mover);
         root.appendChild(clip);
       } else root.appendChild(mover);
-      views.set(part.id, { mover, fx, backdrop });
+      views.set(part.id, { mover, fx, backdrop, ...(strip ? { cells: strip.cells } : {}) });
     }
     return { root, views };
   }
@@ -538,7 +537,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       fx.style.cssText = 'position:absolute;inset:0;transform-origin:50% 50%;';
       fx.dataset.shiba = 'fx';
       const built = layerData.parts ? buildParts(layerData.parts) : null;
-      const strip = built ? null : makeStrip(layerData);
+      const strip = built ? null : makeStrip(layerData.strip, layerData);
       const image = built ? built.root : strip ? strip.window : makeContent(layerData);
       fx.appendChild(image);
       const backdrop =
@@ -700,9 +699,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         // 热区跟着动作路径走
         if (hot) out.push(animate(hot, animation.move as Keyframe[], timing));
       }
-      // 宽高、圆角、颜色：胶片一格一格地换
-      if (animation.cells && !part && target.cells)
-        out.push(animate(target.cells, animation.cells as Keyframe[], timing));
+      // 宽高、圆角、颜色：胶片一格一格地换（编组、画框里单独加了动画的对象换的是它那一部分的胶片）
+      const cells = part ? part.cells : target.cells;
+      if (animation.cells && cells) out.push(animate(cells, animation.cells as Keyframe[], timing));
     }
     return out;
   }
@@ -864,7 +863,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
           ghost.querySelector('[data-layer]');
         if (copied && copied.getAttribute('data-shiba') === 'strip') {
           // 胶片：换一份新的，停在原来露出的那一格（动画停在了某个样子上）
-          const fresh = makeStrip(view.data);
+          const fresh = makeStrip(view.data.strip, view.data);
           if (fresh) {
             if (view.cells) fresh.cells.style.translate = getComputedStyle(view.cells).translate;
             copied.replaceWith(fresh.window);

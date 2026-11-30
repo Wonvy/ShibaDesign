@@ -1,7 +1,7 @@
 import { Clapperboard } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { restFill, tracksOf, type KeyframeTracks, type NodeId, type SlideAnimation } from '@shiba/core';
+import { tracksOf, type KeyframeTracks, type NodeId, type SlideAnimation } from '@shiba/core';
 import { expressionContextOf, patchAnimation, positionInSpan, writeTracks } from '@shiba/editor';
 import { showPanel } from '../dock/store';
 import { layerNamesOf } from './ExpressionField';
@@ -10,6 +10,7 @@ import {
   FULL_TRACK,
   KeyEditor,
   TrackRows,
+  restColorsFor,
   tidyColorTracks,
   trackPropertiesFor,
   type KeySelection,
@@ -60,7 +61,7 @@ export function KeyframeTimeline(props: { slideId: NodeId; animation: SlideAnima
         properties={trackPropertiesFor(target)}
         colorTracks={animation.colorTracks}
         onColorTracks={setColors}
-        restColor={restFill(target)}
+        restColors={restColorsFor(target)}
       />
       <div className="kf-scale" aria-hidden="true">
         <span>0s</span>

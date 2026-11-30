@@ -315,36 +315,20 @@ function drawLayer(
     ctx.restore();
   }
 
-  // 胶片（关键帧改了宽高、圆角、颜色）：按那一列挪了几个窗口高找到露出来的那一格，画它的图片
+  // 胶片（关键帧改了宽高、圆角、颜色）：露出来的那一格
   const strip = fx.querySelector<HTMLElement>(':scope > [data-shiba="strip"]');
-  const cells = strip?.querySelector<HTMLElement>(':scope > [data-shiba="cells"]');
-  if (strip && cells) {
-    const sx = parseFloat(strip.style.left) || 0;
-    const sy = parseFloat(strip.style.top) || 0;
-    const sw = parseFloat(strip.style.width) || 0;
-    const sh = parseFloat(strip.style.height) || 0;
-    const shift = translateY(getComputedStyle(cells));
-    const index = sh > 0 ? Math.max(0, Math.round(-shift / sh)) : 0;
-    const cell = cells.querySelector<HTMLElement>(`:scope > [data-index="${index}"]`);
-    const image = cell ? images.get(cell.dataset.layer ?? '') : undefined;
-    if (cell && image && alpha > 0) {
-      ctx.save();
-      setTransform(ctx, matrix);
-      if (clip) {
-        ctx.beginPath();
-        ctx.rect(clip.x, clip.y, clip.w, clip.h);
-        ctx.clip();
-      }
+  if (strip && alpha > 0) {
+    ctx.save();
+    setTransform(ctx, matrix);
+    if (clip) {
       ctx.beginPath();
-      ctx.rect(sx, sy, sw, sh);
+      ctx.rect(clip.x, clip.y, clip.w, clip.h);
       ctx.clip();
-      ctx.globalAlpha = alpha;
-      ctx.globalCompositeOperation = blend;
-      const left = sx + (parseFloat(cell.style.left) || 0);
-      const top = sy + (parseFloat(cell.style.top) || 0) - index * sh;
-      ctx.drawImage(image, left, top, parseFloat(cell.style.width) || 0, parseFloat(cell.style.height) || 0);
-      ctx.restore();
     }
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = blend;
+    drawStrip(ctx, strip, images);
+    ctx.restore();
   }
 
   // 拆开播放的文字：每部分在图层的变换之上再乘自己的位置、平移（part）和效果（pfx），
@@ -362,7 +346,9 @@ function drawLayer(
     const pfx = part.querySelector<HTMLElement>(':scope > [data-shiba="pfx"]');
     const content = pfx?.querySelector<HTMLElement>(':scope > [data-layer]');
     const image = content ? images.get(content.dataset.layer ?? '') : undefined;
-    if (!pfx || !content || !image) continue;
+    // 编组、画框里单独加了动画的对象改了宽高、圆角、颜色（#205）：这一部分的内容是一列胶片
+    const partStrip = pfx?.querySelector<HTMLElement>(':scope > [data-shiba="strip"]') ?? null;
+    if (!pfx || (!(content && image) && !partStrip)) continue;
     const pfxStyle = getComputedStyle(pfx);
     const pw = parseFloat(pfxStyle.width) || 0;
     const ph = parseFloat(pfxStyle.height) || 0;
@@ -370,7 +356,10 @@ function drawLayer(
     const partClip = insetRect(pfxStyle.clipPath, pw, ph);
     if (partClip && (partClip.w <= 0 || partClip.h <= 0)) continue;
     const opacity =
-      partsAlpha * unit(partStyle.opacity) * unit(pfxStyle.opacity) * unit(getComputedStyle(content).opacity);
+      partsAlpha *
+      unit(partStyle.opacity) *
+      unit(pfxStyle.opacity) *
+      (content ? unit(getComputedStyle(content).opacity) : 1);
     if (opacity <= 0) continue;
     // 文字的背景模糊：这一部分自己的一块，先模糊下面的画面再画字
     const partBackdrop = part.querySelector<HTMLElement>(':scope > [data-shiba="backdrop"]');
@@ -403,9 +392,36 @@ function drawLayer(
     }
     ctx.globalAlpha = opacity;
     ctx.globalCompositeOperation = blend;
-    ctx.drawImage(image, 0, 0, pw, ph);
+    if (image) ctx.drawImage(image, 0, 0, pw, ph);
+    else if (partStrip) drawStrip(ctx, partStrip, images);
     ctx.restore();
   }
+}
+
+/**
+ * 胶片露出来的那一格：按那一列挪了几个窗口高找到它，按窗口裁着画。变换、透明度、混合模式由调用方设好，
+ * 坐标是窗口所在的盒子（图层或者那一部分）
+ */
+function drawStrip(ctx: Context2D, strip: HTMLElement, images: ReadonlyMap<string, CanvasImageSource>): void {
+  const cells = strip.querySelector<HTMLElement>(':scope > [data-shiba="cells"]');
+  if (!cells) return;
+  const sx = parseFloat(strip.style.left) || 0;
+  const sy = parseFloat(strip.style.top) || 0;
+  const sw = parseFloat(strip.style.width) || 0;
+  const sh = parseFloat(strip.style.height) || 0;
+  const shift = translateY(getComputedStyle(cells));
+  const index = sh > 0 ? Math.max(0, Math.round(-shift / sh)) : 0;
+  const cell = cells.querySelector<HTMLElement>(`:scope > [data-index="${index}"]`);
+  const image = cell ? images.get(cell.dataset.layer ?? '') : undefined;
+  if (!cell || !image) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(sx, sy, sw, sh);
+  ctx.clip();
+  const left = sx + (parseFloat(cell.style.left) || 0);
+  const top = sy + (parseFloat(cell.style.top) || 0) - index * sh;
+  ctx.drawImage(image, left, top, parseFloat(cell.style.width) || 0, parseFloat(cell.style.height) || 0);
+  ctx.restore();
 }
 
 function reset(ctx: Context2D): void {

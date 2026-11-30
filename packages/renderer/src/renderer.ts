@@ -516,12 +516,20 @@ export class Renderer {
     scale: number,
     area: Rect,
     filter: (node: SceneNode) => PaintPart,
+    overrides?: ReadonlyMap<NodeId, SceneNode>,
   ): Uint8Array | null {
     this.paintFilter = filter;
+    // 换成给的样子画的节点（编组里的对象按关键帧改了宽高、颜色，#205）：借画布上"某个时刻的样子"那一套
+    if (overrides && overrides.size > 0) {
+      this.poses = new Map(
+        [...overrides].map(([key, node]) => [key, { transform: node.transform, opacity: 1, hidden: false, node }]),
+      );
+    }
     try {
       return this.renderToPng(id, scale, area);
     } finally {
       this.paintFilter = null;
+      this.poses = null;
     }
   }
 

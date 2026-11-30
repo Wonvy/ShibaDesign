@@ -161,7 +161,7 @@ export function expressionContextOf(editor: Editor, slide: ArtboardNode, animati
         let poser = posers.get(id);
         if (!poser) posers.set(id, (poser = layerPoser(timed.schedule, timed.timeline, id)));
         const pose = poser((span?.start ?? 0) + time * 1000);
-        if (property === 'width' || property === 'height' || property === 'cornerRadius')
+        if (property === 'width' || property === 'height' || property === 'cornerRadius' || property === 'strokeWidth')
           return pose.paint?.[property] ?? TRACK_REST[property];
         return pose[property];
       },
@@ -322,12 +322,30 @@ export function positionInSpan(span: AnimationSpan, time: number): number | null
  * 这个时刻在那条动画的时间里（几条都在时用列表里靠后的，播放时它盖住前面的）。不是时返回 null
  */
 export function keyframeTarget(editor: Editor): KeyframeTarget | null {
+  if (editor.selection.length !== 1) return null;
+  return keyframeTargetOf(editor, editor.selection[0]!);
+}
+
+/**
+ * 选中了几个对象时（#205）：每个对象各自要记关键帧的那条动画。有一个记不了（不是关键帧动画的目标、时刻不在它的时间里）
+ * 就返回空的：混着记会让人搞不清哪些记上了。挪动、方向键几个一起记，转、缩放还是只能一个一个来（转的中心不好定）
+ */
+export function keyframeTargets(editor: Editor): KeyframeTarget[] {
+  const out: KeyframeTarget[] = [];
+  for (const id of editor.selection) {
+    const target = keyframeTargetOf(editor, id);
+    if (!target) return [];
+    out.push(target);
+  }
+  return out;
+}
+
+function keyframeTargetOf(editor: Editor, id: NodeId): KeyframeTarget | null {
   const at = editor.animationTime;
-  if (!at || editor.selection.length !== 1) return null;
+  if (!at) return null;
   const scene = editor.animationScene();
   const slide = editor.store.get(at.slideId);
   if (!scene || slide?.type !== 'artboard' || !slide.deck) return null;
-  const id = editor.selection[0]!;
   const found = animationTargetOf(editor.store, id);
   if (!found || found.slide.id !== slide.id || found.target.id !== id) return null;
   let result: KeyframeTarget | null = null;
@@ -511,13 +529,16 @@ export function updatePoseDrag(editor: Editor, drag: PoseDrag, world: Point, shi
   writeTracks(editor, target.slideId, target.animation.id, tracks, mergeKey);
 }
 
-/** 方向键：看着某个时刻、选中的是关键帧动画的对象时，挪动记成这个时刻的关键帧。记了返回 true */
+/** 方向键：看着某个时刻、选中的是关键帧动画的对象时（几个也行），挪动记成这个时刻的关键帧。记了返回 true */
 export function nudgePose(editor: Editor, dx: number, dy: number): boolean {
-  const target = keyframeTarget(editor);
-  if (!target) return false;
-  const value = tracksValueAt(target.tracks, target.at);
-  let tracks = recordKey(target.tracks, 'x', target.at, round2(value.x + dx));
-  tracks = recordKey(tracks, 'y', target.at, round2(value.y + dy));
-  writeTracks(editor, target.slideId, target.animation.id, tracks, `nudge-key:${target.animation.id}`);
+  const targets = keyframeTargets(editor);
+  if (targets.length === 0) return false;
+  const key = `nudge-key:${targets.map((target) => target.animation.id).join(',')}`;
+  for (const target of targets) {
+    const value = tracksValueAt(target.tracks, target.at);
+    let tracks = recordKey(target.tracks, 'x', target.at, round2(value.x + dx));
+    tracks = recordKey(tracks, 'y', target.at, round2(value.y + dy));
+    writeTracks(editor, target.slideId, target.animation.id, tracks, key);
+  }
   return true;
 }

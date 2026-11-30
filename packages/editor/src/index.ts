@@ -39,6 +39,7 @@ export { MAX_TEXT_PARTS, textAnimationParts, textAnimationSplittable, type TextP
 export {
   expressionContextOf,
   keyframeTarget,
+  keyframeTargets,
   patchAnimation,
   positionInSpan,
   slideAnimationTimeline,

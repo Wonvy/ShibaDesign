@@ -1503,11 +1503,12 @@ export class Editor {
     scale: number,
     area: Rect,
     filter: (node: SceneNode) => PaintPart,
+    overrides?: ReadonlyMap<NodeId, SceneNode>,
   ): Promise<Uint8Array | null> {
     await this.fontsReady(id);
     if (!this.renderer || area.w <= 0 || area.h <= 0) return null;
     const limited = Math.min(scale, 4096 / Math.max(area.w, area.h, 1));
-    return this.renderer.renderFilteredToPng(id, limited, area, filter);
+    return this.renderer.renderFilteredToPng(id, limited, area, filter, overrides);
   }
 
   /**

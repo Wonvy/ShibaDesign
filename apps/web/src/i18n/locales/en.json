@@ -2146,7 +2146,9 @@
         "width": "Width (added)",
         "height": "Height (added)",
         "cornerRadius": "Corner radius (added)",
+        "strokeWidth": "Stroke width (added)",
         "fill": "Color",
+        "stroke": "Stroke color",
         "position": "Position (X, Y)",
         "scale": "Scale (width, height)",
         "size": "Size (width, height added)"
@@ -2161,7 +2163,9 @@
         "width": "W+",
         "height": "H+",
         "cornerRadius": "Radius+",
-        "fill": "Color"
+        "strokeWidth": "Stroke+",
+        "fill": "Color",
+        "stroke": "Stroke"
       },
       "easing": "Easing",
       "easingHint": "How it eases from this keyframe to the next",
@@ -2191,6 +2195,8 @@
       "rulerHint": "Click or drag on the ruler to pick a moment; the canvas shows how the slide looks then",
       "viewingHint": "The canvas shows this moment. Select an object with a Keyframes animation that covers it to record keyframes by dragging",
       "recording": "Recording keyframes for “{{name}}”",
+      "recordingMany_one": "Recording keyframes for {{count}} object",
+      "recordingMany": "Recording keyframes for {{count}} objects (moving and arrow keys record all of them; select one to rotate or scale)",
       "recordingHint": "Dragging, rotating or scaling this object on the canvas (or nudging it with the arrow keys) records keyframes at this moment without changing the object itself",
       "click": "Click {{n}}",
       "expand": "Show a track for each property",

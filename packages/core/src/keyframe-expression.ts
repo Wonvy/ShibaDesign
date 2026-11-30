@@ -60,7 +60,7 @@ export type ExpressionValue = number | ExpressionVector;
 
 /** 能引用的属性：和轨道的属性一样（keyframe-tracks.ts 的 TrackProperty），都相对对象原来的样子 */
 export type LayerProperty =
-  'x' | 'y' | 'scaleX' | 'scaleY' | 'rotate' | 'opacity' | 'width' | 'height' | 'cornerRadius';
+  'x' | 'y' | 'scaleX' | 'scaleY' | 'rotate' | 'opacity' | 'width' | 'height' | 'cornerRadius' | 'strokeWidth';
 
 /** 表达式里看到的一个对象 */
 export interface ExpressionLayer {
@@ -798,7 +798,8 @@ function prop(layer: ExpressionLayer, label: string, properties: readonly LayerP
 
 /**
  * 表达式里的一个对象：名字、层序、大小，transform 下的 position（[x, y]）、xPosition、yPosition、scale（[宽, 高] 的倍数）、
- * rotation、opacity（0–1），也能直接写在对象上（thisLayer.rotation）；size（宽高加多少）、cornerRadius（圆角加多少）
+ * rotation、opacity（0–1），也能直接写在对象上（thisLayer.rotation）；size（宽高加多少）、cornerRadius（圆角加多少）、
+ * strokeWidth（描边粗细加多少）
  */
 function layerObject(layer: ExpressionLayer): Obj {
   const position = prop(layer, 'position', ['x', 'y']);
@@ -825,6 +826,7 @@ function layerObject(layer: ExpressionLayer): Obj {
     opacity,
     size: prop(layer, 'size', ['width', 'height']),
     cornerRadius: prop(layer, 'cornerRadius', ['cornerRadius']),
+    strokeWidth: prop(layer, 'strokeWidth', ['strokeWidth']),
   });
 }
 

@@ -12,7 +12,9 @@ import {
   multiply,
   paintNode,
   paintOfFrame,
+  IDENTITY,
   restFill,
+  restStroke,
   samePaint,
   scheduleAnimations,
   gradientCss,
@@ -55,6 +57,7 @@ import type {
   PlayerSlide,
   PlayerSlideSound,
   PlayerSound,
+  PlayerStrip,
   PlayerSwap,
   PresentationData,
 } from '@shiba/player';
@@ -398,6 +401,8 @@ export async function compilePresentation(
     const pieces = new Map<NodeId, NodeId[]>();
     /** 编组、画框里单独加了动画的对象 → 放它的图层（它是图层里唯一的一部分，部分的 id 是它自己的 id） */
     const nestedPieces = new Map<NodeId, string>();
+    /** 编组、画框里单独加了动画的对象那一部分怎么画（胶片用） */
+    const nestedRenders = new Map<NodeId, NestedRender>();
     const nested = nestedTargets(editor, slide, animations);
     for (const node of store.children(slide.id)) {
       if (!node.visible) continue;
@@ -416,6 +421,7 @@ export async function compilePresentation(
             boxes.set(piece.target, piece.slideBox);
             // 它自己的动画作用在图层里的那一部分上：平移要换到最外层的本地坐标里
             nestedPieces.set(piece.target, piece.layer.id);
+            if (piece.render) nestedRenders.set(piece.target, piece.render);
             if (inverse) inverses.set(piece.layer.id, inverse);
           }
         }
@@ -508,7 +514,11 @@ export async function compilePresentation(
       for (const part of layer.parts ?? []) part.hidden = hiddenParts.has(part.id);
     }
     // 关键帧改了宽高、圆角、颜色：每一刻的样子各画一格，排成胶片
-    const cells = await buildStrips(editor, schedule.steps.flat(), layers, layerBoxes, scale, toSrc, svg);
+    const cells = await buildStrips(editor, schedule.steps.flat(), layers, layerBoxes, scale, toSrc, svg, {
+      nested: nestedRenders,
+      nestedLayers: nestedPieces,
+      split: new Set(pieces.keys()),
+    });
 
     const swaps: SwapRequest[] = [];
     const links = prototypeLinks(editor, slide.id, slideIndex, {
@@ -558,7 +568,8 @@ export async function compilePresentation(
               ...(part ? { part } : {}),
               ...(move ? { move: inverse ? localMove(move, inverse) : move } : {}),
               ...(fx ? { fx: box ? partFx(fx, box, groupBox) : fx } : {}),
-              ...(!part && cells.has(source) ? { cells: cells.get(source) } : {}),
+              // 胶片：整个图层的，或者编组、画框里单独加了动画的对象那一部分的（拆开的文字没有）
+              ...(cells.has(source) && (!part || nestedPieces.has(part)) ? { cells: cells.get(source) } : {}),
               ...soundOf(source),
               ...rest,
               // 几遍连着编成一段的：播放时一段一段地播（见 ScheduledAnimation.cycles）
@@ -776,6 +787,17 @@ interface Piece {
   /** 这一块是一个加了动画的对象：它的 id 和在幻灯片上的外框（排动画用）。它是图层里唯一的一部分 */
   target?: NodeId;
   slideBox: Rect;
+  /** 加了动画的对象那一部分是怎么画的（胶片的每一格照这样画、换上改过的节点，见 buildStrips） */
+  render?: NestedRender;
+}
+
+/** 编组、画框里单独加了动画的对象那一部分怎么画：从最外层开始、按 filter 画，范围 box（最外层本地坐标） */
+interface NestedRender {
+  root: SceneNode;
+  filter: (node: SceneNode) => PaintPart;
+  box: Rect;
+  /** 它的父节点到最外层的变换（改过宽高的节点按它算范围） */
+  parentToRoot: Matrix;
 }
 
 /**
@@ -873,9 +895,11 @@ async function splitLayer(
     const body = await content(box, filter);
     if (!body) return null;
     const clip = fixedClip(editor, root, node, whole);
+    const parentToRoot = multiply(toRoot, invert(node.transform) ?? IDENTITY);
     out.push({
       box: whole,
       target: unit.target,
+      render: { root, filter, box, parentToRoot },
       slideBox: transformRect(multiply(root.transform, toRoot), editor.geometry.localBounds(node)),
       layer: {
         id: `${unit.target}~piece`,
@@ -964,10 +988,11 @@ function relativeTransform(store: Editor['store'], node: SceneNode, rootId: Node
  * 不是一个单独的图层
  */
 /**
- * 胶片（#203）：关键帧改了宽高、圆角、颜色的对象，按胶片的每一帧（ScheduledAnimation.paint，每秒 30 帧）把它那一刻的样子
+ * 胶片（#203）：关键帧改了宽高、圆角、颜色、描边的对象，按胶片的每一帧（ScheduledAnimation.paint）把它那一刻的样子
  * 画一格（core 的 paintNode 改出来的节点，写成 SVG，写不成或者导出视频时画成图片），竖着排成一列放进图层（PlayerLayer.strip），
  * 这条动画按时刻一格格地换（返回的 cells 关键帧，按动画的 id）。连着一样的帧只画一张，和原来一样的用第 0 格（图层本来的内容）。
- * 只管幻灯片的直接子对象（拆开的文字、编组画框里单独加了动画的对象、会滚动的画框不做，画布上照样看得到）
+ * 编组、画框里单独加了动画的对象（#205）：胶片放在它那一部分上（PlayerPart.strip），每一格照那一部分的画法从最外层开始画、
+ * 换上改过的节点（外面几层的变换、透明度还在）。拆开的文字、会滚动的画框、里面拆成了几块的最外层自己不做，画布上照样看得到
  */
 async function buildStrips(
   editor: Editor,
@@ -977,39 +1002,58 @@ async function buildStrips(
   scale: number,
   toSrc: (png: Uint8Array) => string,
   svg: SvgLayers | null,
+  nesting: {
+    nested: ReadonlyMap<NodeId, NestedRender>;
+    nestedLayers: ReadonlyMap<NodeId, string>;
+    split: ReadonlySet<NodeId>;
+  },
 ): Promise<Map<string, PlayerKeyframe[]>> {
   const out = new Map<string, PlayerKeyframe[]>();
   const strips = new Map<
     NodeId,
     {
-      layer: PlayerLayer;
+      /** 胶片放在哪：整个图层，或者图层里的那一部分 */
+      owner: { width: number; height: number; strip?: PlayerStrip };
       cells: PlayerPiece[];
       uses: { source: string; frames: { offset: number; index: number }[] }[];
     }
   >();
   for (const item of scheduled) {
     if (!item.paint || item.paint.length === 0 || item.part) continue;
-    const layer = layers.find((l) => l.id === item.target);
     const node = editor.store.get(item.target);
-    const box = layerBoxes.get(item.target);
-    if (!layer || !node || !box || layer.parts || layer.scroll) continue;
-    let strip = strips.get(node.id);
-    if (!strip) {
-      strip = { layer, cells: [], uses: [] };
-      strips.set(node.id, strip);
-    }
-    // 原来的样子（第 0 格）：颜色是对象自己的颜色。和它一样的帧直接用第 0 格
-    const restColor = restFill(node);
-    const rest: LayerPaint = { width: 0, height: 0, cornerRadius: 0, ...(restColor ? { fill: restColor } : {}) };
-    let previous: { paint: LayerPaint; index: number } = { paint: rest, index: 0 };
-    const frames: { offset: number; index: number }[] = [];
-    for (const frame of item.paint) {
-      const raw = paintOfFrame(frame);
-      const paint: LayerPaint = raw.fill || !restColor ? raw : { ...raw, fill: restColor };
-      let index = previous.index;
-      if (samePaint(paint, rest)) index = 0;
-      else if (!samePaint(paint, previous.paint)) {
-        const painted = paintNode(node, paint);
+    if (!node || nesting.split.has(item.target)) continue;
+    const nested = nesting.nested.get(item.target);
+    let owner: { width: number; height: number; strip?: PlayerStrip };
+    /** 画一格：改过的节点 → 内容和它在胶片所在的盒子里的范围 */
+    let draw: (painted: SceneNode) => Promise<{ svg?: string; src?: string; box: Rect } | null>;
+    if (nested) {
+      const layer = layers.find((l) => l.id === nesting.nestedLayers.get(item.target));
+      const part = layer?.parts?.find((p) => p.id === item.target);
+      if (!part) continue;
+      owner = part;
+      draw = async (painted) => {
+        const drawn = editor.geometry.drawnBounds(painted);
+        const area = transformRect(multiply(nested.parentToRoot, painted.transform), drawn);
+        const box = { x: area.x - 1, y: area.y - 1, w: area.w + 2, h: area.h + 2 };
+        const overrides = new Map([[painted.id, painted]]);
+        let markup: string | null = null;
+        try {
+          markup = svg?.piece(nested.root.id, box, nested.filter, overrides) ?? null;
+        } catch (error) {
+          console.warn('[shiba] 胶片的一格写不成 SVG，改用图片', error);
+        }
+        // 位置换到那一部分的盒子里
+        const local = { x: box.x - nested.box.x, y: box.y - nested.box.y, w: box.w, h: box.h };
+        if (markup) return { svg: markup, box: local };
+        const png = await editor.snapshotPart(nested.root.id, scale, box, nested.filter, overrides);
+        return png ? { src: toSrc(png), box: local } : null;
+      };
+    } else {
+      const layer = layers.find((l) => l.id === item.target);
+      const box = layerBoxes.get(item.target);
+      if (!layer || !box || layer.parts || layer.scroll) continue;
+      owner = layer;
+      draw = async (painted) => {
         let content: { svg?: string; src?: string; box: Rect } | null = null;
         try {
           content = svg?.layerOf(painted) ?? null;
@@ -1020,15 +1064,50 @@ async function buildStrips(
           const snapshot = await editor.snapshotNode(painted, scale);
           if (snapshot) content = { src: toSrc(snapshot.png), box: snapshot.box };
         }
+        if (!content) return null;
+        // 改过的节点的本地坐标原点挪过（宽高以中心为准往两边长）：换回原来的本地坐标，再按图层盒子算
+        const dx = (node.size[0] - painted.size[0]) / 2;
+        const dy = (node.size[1] - painted.size[1]) / 2;
+        return {
+          ...content,
+          box: { x: content.box.x + dx - box.x, y: content.box.y + dy - box.y, w: content.box.w, h: content.box.h },
+        };
+      };
+    }
+    let strip = strips.get(node.id);
+    if (!strip) {
+      strip = { owner, cells: [], uses: [] };
+      strips.set(node.id, strip);
+    }
+    // 原来的样子（第 0 格）：颜色是对象自己的颜色。和它一样的帧直接用第 0 格
+    const restColor = restFill(node);
+    const restLine = restStroke(node);
+    const rest: LayerPaint = {
+      width: 0,
+      height: 0,
+      cornerRadius: 0,
+      ...(restColor ? { fill: restColor } : {}),
+      ...(restLine ? { stroke: restLine } : {}),
+    };
+    let previous: { paint: LayerPaint; index: number } = { paint: rest, index: 0 };
+    const frames: { offset: number; index: number }[] = [];
+    for (const frame of item.paint) {
+      const raw = paintOfFrame(frame);
+      const paint: LayerPaint = {
+        ...raw,
+        ...(!raw.fill && restColor ? { fill: restColor } : {}),
+        ...(!raw.stroke && restLine ? { stroke: restLine } : {}),
+      };
+      let index = previous.index;
+      if (samePaint(paint, rest)) index = 0;
+      else if (!samePaint(paint, previous.paint)) {
+        const content = await draw(paintNode(node, paint));
         if (content) {
-          // 改过的节点的本地坐标原点挪过（宽高以中心为准往两边长）：换回原来的本地坐标，再按图层盒子算
-          const dx = (node.size[0] - painted.size[0]) / 2;
-          const dy = (node.size[1] - painted.size[1]) / 2;
           strip.cells.push({
             id: `${node.id}~f${strip.cells.length + 1}`,
             ...(content.svg ? { svg: content.svg } : { src: content.src }),
-            x: content.box.x + dx - box.x,
-            y: content.box.y + dy - box.y,
+            x: content.box.x,
+            y: content.box.y,
             width: content.box.w,
             height: content.box.h,
           });
@@ -1042,14 +1121,14 @@ async function buildStrips(
   }
   for (const strip of strips.values()) {
     if (strip.cells.length === 0) continue;
-    const { layer } = strip;
-    // 窗口：图层盒子和所有格子的范围合起来
+    const { owner } = strip;
+    // 窗口：图层（那一部分）的盒子和所有格子的范围合起来
     const area = unionRects([
-      { x: 0, y: 0, w: layer.width, h: layer.height },
+      { x: 0, y: 0, w: owner.width, h: owner.height },
       ...strip.cells.map((c) => ({ x: c.x, y: c.y, w: c.width, h: c.height })),
     ]);
     if (!area) continue;
-    layer.strip = { x: area.x, y: area.y, width: area.w, height: area.h, cells: strip.cells };
+    owner.strip = { x: area.x, y: area.y, width: area.w, height: area.h, cells: strip.cells };
     for (const use of strip.uses) {
       out.set(
         use.source,

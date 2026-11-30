@@ -52,7 +52,14 @@ export async function renderVideo(
     for (const slide of compiled.data.slides) {
       for (const layer of slide.layers) {
         // 文本动画拆开的各部分也是图片（写成轮廓的 SVG），关键帧改了宽高、圆角、颜色时胶片的每一格也是
-        for (const item of [layer, ...(layer.parts ?? []), ...(layer.strip?.cells ?? [])]) {
+        // （编组、画框里单独加了动画的对象，胶片在它那一部分上）
+        const parts = layer.parts ?? [];
+        for (const item of [
+          layer,
+          ...parts,
+          ...(layer.strip?.cells ?? []),
+          ...parts.flatMap((part) => part.strip?.cells ?? []),
+        ]) {
           if (!item.src || images.has(item.id)) continue;
           images.set(item.id, await loadImage(item.src));
         }

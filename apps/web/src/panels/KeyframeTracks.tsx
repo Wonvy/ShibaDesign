@@ -13,6 +13,7 @@ import {
   isBezierEasing,
   paintSupport,
   removeColorKey,
+  restColorOf,
   removeTrackKey,
   setColorKey,
   setTrackKey,
@@ -63,14 +64,25 @@ export interface TrackMap {
   at: (fraction: number) => number;
 }
 
-/** 一个对象显示哪几条数的轨道：变换的六个，加上它能动的宽高、圆角 */
+/** 一个对象显示哪几条数的轨道：变换的六个，加上它能动的宽高、圆角、描边粗细 */
 export function trackPropertiesFor(node: SceneNode | undefined): TrackProperty[] {
   const support = paintSupport(node);
   return [
     ...TRANSFORM_PROPERTIES,
     ...(support.size ? (['width', 'height'] as const) : []),
     ...(support.cornerRadius ? (['cornerRadius'] as const) : []),
+    ...(support.stroke ? (['strokeWidth'] as const) : []),
   ];
+}
+
+/** 一个对象有哪几行颜色、各自原来的颜色：纯色填充的有"颜色"，纯色描边的有"描边颜色" */
+export function restColorsFor(node: SceneNode | undefined): Partial<Record<ColorProperty, Color>> {
+  const out: Partial<Record<ColorProperty, Color>> = {};
+  for (const property of COLOR_PROPERTIES) {
+    const color = restColorOf(node, property);
+    if (color) out[property] = color;
+  }
+  return out;
 }
 
 /** 颜色关键帧改了以后存回去：没有关键帧了就去掉这个字段 */
@@ -103,6 +115,7 @@ const SUFFIX: Record<TrackProperty, string> = {
   width: '',
   height: '',
   cornerRadius: '',
+  strokeWidth: '',
 };
 
 /** 轨道上一行的关键帧（数的轨道、颜色的轨道都按这个样子画） */
@@ -140,15 +153,15 @@ export function TrackRows(props: {
   context?: ExpressionContext;
   /** 这一页上的对象名字（表达式里 thisComp.layer("…") 的提示） */
   layerNames?: readonly string[];
-  /** 颜色的关键帧；给了 onColorTracks 和 restColor（对象原来的颜色）时多一行颜色 */
+  /** 颜色的关键帧；给了 onColorTracks 和 restColors（对象原来的颜色，见 restColorsFor）时每种颜色多一行 */
   colorTracks?: ColorTracks;
   onColorTracks?: (colorTracks: ColorTracks) => void;
-  restColor?: Color | null;
+  restColors?: Partial<Record<ColorProperty, Color>>;
 }): ReactNode {
   const { tracks, map, selected, onSelect, onChange, playhead, duration, onExpressions, onColorTracks } = props;
   const expressions = props.expressions ?? {};
   const colorTracks = props.colorTracks ?? {};
-  const restColor = props.restColor ?? null;
+  const restColors = props.restColors ?? {};
   const context = props.context ?? {
     seed: '',
     index: 1,
@@ -203,6 +216,7 @@ export function TrackRows(props: {
   const add = (property: KeyProperty, at: number): void => {
     let index = -1;
     if (isColorProperty(property)) {
+      const restColor = restColors[property];
       if (!onColorTracks || !restColor) return;
       const next = setColorKey(
         colorTracks,
@@ -232,7 +246,7 @@ export function TrackRows(props: {
 
   const rows: KeyProperty[] = [
     ...(props.properties ?? TRANSFORM_PROPERTIES),
-    ...(onColorTracks && restColor ? (['fill'] as const) : []),
+    ...(onColorTracks ? COLOR_PROPERTIES.filter((property) => restColors[property]) : []),
   ];
 
   return (
