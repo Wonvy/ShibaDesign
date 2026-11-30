@@ -155,6 +155,6 @@ describe('表达式输入框的上色和提示（#204）', () => {
     expect(at('value.')).toEqual([]);
     // 已经写全了的名字不再提示它自己，能接着写长的照样提示
     expect(at('duration')).toEqual([]);
-    expect(at('time').map((c) => c.label)).toEqual(['timeToFrames', 'valueAtTime', 'framesToTime']);
+    expect(at('time').map((c) => c.label)).toEqual(['timeToFrames', 'valueAtTime', 'framesToTime', 'sourceRectAtTime']);
   });
 });

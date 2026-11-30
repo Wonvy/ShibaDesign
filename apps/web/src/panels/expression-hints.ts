@@ -64,6 +64,10 @@ const TOP_NAMES: Record<string, string | null> = {
   length: 'vec',
   normalize: 'vec',
   dot: 'a, b',
+  lookAt: 'from, to',
+  toComp: '[x, y]',
+  fromComp: '[x, y]',
+  sourceRectAtTime: 't',
 };
 
 const MATH_MEMBERS: Record<string, string | null> = {
@@ -137,6 +141,9 @@ const LAYER_MEMBERS: Record<string, string | null> = {
   index: null,
   width: null,
   height: null,
+  toComp: '[x, y]',
+  fromComp: '[x, y]',
+  sourceRectAtTime: 't',
 };
 const KEY_MEMBERS: Record<string, string | null> = { time: null, value: null, index: null };
 

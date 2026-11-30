@@ -358,3 +358,78 @@ describe('表达式的补充（#204）', () => {
     expect(() => validateDocument(store.toJSON())).not.toThrow();
   });
 });
+
+describe('表达式的再补充（#208）：坐标和朝向', () => {
+  /** 外框在 (50, 20)、100 × 100 的对象 */
+  const PLACED: ExpressionContext = { ...CONTEXT, layer: { width: 100, height: 100, x: 50, y: 20 } };
+  const constant = (v: number) => [
+    { at: 0, value: v, easing: 'linear' as const },
+    { at: 1, value: v },
+  ];
+
+  it('toComp：对象里的一点换到这一页上，算上位移、绕中心的缩放和旋转；fromComp 换回来', () => {
+    // 往右挪 10、横向放大一倍、顺时针转 90°：右边中点 (100, 50) 离中心 (50, 0) → 放大 (100, 0) → 转成 (0, 100)
+    const tracks: KeyframeTracks = { x: constant(10), scaleX: constant(2), rotate: constant(90) };
+    const at = (expression: string) =>
+      trackPropertyValue(tracks, { cornerRadius: expression }, 'cornerRadius', 0.5, 1000, PLACED);
+    expect(at('toComp([100, 50])[0]')).toBeCloseTo(110, 6);
+    expect(at('toComp([100, 50])[1]')).toBeCloseTo(170, 6);
+    // 写在最外面和 thisLayer.toComp 一样
+    expect(at('thisLayer.toComp([0, 0])[0]')).toBeCloseTo(at('toComp([0, 0])[0]'), 6);
+    expect(at('fromComp(toComp([30, 40]))[0]')).toBeCloseTo(30, 6);
+    expect(at('fromComp(toComp([30, 40]))[1]')).toBeCloseTo(40, 6);
+    // 没有动画、没给位置时就是外框里的点
+    expect(trackPropertyValue({}, { cornerRadius: 'toComp([5, 6])[1]' }, 'cornerRadius', 0, 1000, CONTEXT)).toBe(6);
+  });
+
+  it('sourceRectAtTime：左上角 0、宽高算上大小的动画；lookAt：从一点看向另一点的角度', () => {
+    const tracks: KeyframeTracks = { width: linearKeys(0, 100) };
+    const at = (expression: string) =>
+      trackPropertyValue(tracks, { cornerRadius: expression }, 'cornerRadius', 0.5, 1000, PLACED);
+    expect(at('sourceRectAtTime().width')).toBe(150);
+    expect(at('sourceRectAtTime(time).height + sourceRectAtTime().left')).toBe(100);
+    expect(at('sourceRectAtTime(1).width')).toBe(200);
+    expect(run('lookAt([0, 0], [10, 10])', scalar())).toBe(45);
+    expect(run('lookAt([0, 0], [-5, 0])', scalar())).toBe(180);
+    expect(run('lookAt(1, [1, 2])', scalar())).toBe('badArgument:lookAt');
+  });
+
+  it('别的对象的 toComp：按它在这一页上的位置算（指针转向另一个对象这类）', () => {
+    const input: ScheduleInput = {
+      slide: { width: 1000, height: 600 },
+      boxes: new Map([
+        ['a', { x: 0, y: 0, w: 100, h: 100 }],
+        ['b', { x: 200, y: 50, w: 50, h: 50 }],
+      ]),
+      layers: {
+        index: new Map([
+          ['b', 1],
+          ['a', 2],
+        ]),
+        count: 2,
+      },
+      names: new Map([
+        ['a', 'Arrow'],
+        ['b', 'Ball'],
+      ]),
+    };
+    const point: SlideAnimation = {
+      id: 'ka',
+      target: 'a',
+      effect: KEYFRAMES_EFFECT,
+      start: 'withPrevious',
+      duration: 1000,
+      delay: 0,
+      tracks: {},
+      // 箭头的中心看向球的中心：(50, 50) → (225, 75)
+      expressions: {
+        rotate: 'lookAt(toComp([50, 50]), thisComp.layer("Ball").toComp([25, 25]))',
+      },
+    };
+    const fx = scheduleAnimations([point], input)
+      .steps.flat()
+      .find((s) => s.source === 'ka')!.fx!;
+    const expected = (Math.atan2(25, 175) * 180) / Math.PI;
+    expect(rotationOf(fx[0])).toBeCloseTo(expected, 1);
+  });
+});

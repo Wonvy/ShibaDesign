@@ -124,7 +124,9 @@ export type KeyframeExpressions = { readonly [P in ExpressionProperty]?: string 
 /** 这一页上别的对象（thisComp.layer）：怎么找、怎么拿它某个属性在某个时刻的值（排时间时给，见 scheduleAnimations） */
 export interface OtherLayers {
   /** 按名字或层序（1 是最上面）找，找不到返回 null */
-  find(ref: string | number): { id: string; name: string; index: number; width: number; height: number } | null;
+  find(
+    ref: string | number,
+  ): { id: string; name: string; index: number; width: number; height: number; x?: number; y?: number } | null;
   /** time 是这条动画开始以后的秒数（和表达式的 time 同一个基准）；算不了（互相引用）时返回 null */
   value(id: string, property: TrackProperty, time: number): number | null;
 }
@@ -135,7 +137,8 @@ export interface ExpressionContext {
   seed: string;
   /** 对象在这一页上的层序，最上面是 1 */
   index: number;
-  layer: { width: number; height: number };
+  /** 外框大小，x、y 是外框左上角在这一页上的位置（toComp 用，省略是 0） */
+  layer: { width: number; height: number; x?: number; y?: number };
   comp: { width: number; height: number; numLayers: number };
   /** 这个对象（thisLayer.name；thisComp.layer 找到它自己时当成 thisLayer） */
   target?: string;
@@ -228,7 +231,10 @@ export class ExpressionEvaluator {
       index: context.index,
       width: context.layer.width,
       height: context.layer.height,
+      ...(context.layer.x !== undefined ? { x: context.layer.x } : {}),
+      ...(context.layer.y !== undefined ? { y: context.layer.y } : {}),
       value: (property, time) => this.tryValue(property, time),
+      keyed: (property, time) => this.keyed(property, time),
     };
     this.layers = {
       self,
@@ -241,6 +247,8 @@ export class ExpressionEvaluator {
           index: found.index,
           width: found.width,
           height: found.height,
+          ...(found.x !== undefined ? { x: found.x } : {}),
+          ...(found.y !== undefined ? { y: found.y } : {}),
           value: (property, time) => others.value(found.id, property, time),
         };
       },

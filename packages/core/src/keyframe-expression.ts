@@ -17,6 +17,10 @@
  * - 对象的属性（#204）：`thisComp.layer("名字").transform.rotation` 这样拿到的是一个"属性"，参与运算时是这一刻的值，
  *   也可以 `.valueAtTime(t)`、`.velocity`、`.speed`。值和轨道的一样都是相对对象原来的样子（挪了多少、缩放的倍数、
  *   转了多少度、不透明度 0–1），按同一时刻算（见 keyframe-tracks.ts、animation.ts 的 scheduleAnimations）。
+ * - 坐标（#208）：对象的 `toComp([x, y])` 把对象里的一点（相对它外框的左上角）换到这一页上（算上这一刻的位移、
+ *   绕中心的缩放和旋转；在自己的旋转、位置这些表达式里用到正在算的那个属性时按关键帧的值），`fromComp` 反过来；
+ *   `sourceRectAtTime(t)` 是 {left, top, width, height}（宽高算上大小的动画）；
+ *   `lookAt(from, to)` 是从 from 看向 to 的角度（度，0 是朝右、顺时针为正；我们是平面的，只给一个角度）。
  * 没有循环、没有自定义函数，算一次的步数有上限，不会卡死。
  *
  * 内核不产生给人看的文字：出错时只给错误的种类（code）和相关的那段文字（detail），界面按语言包翻译
@@ -70,8 +74,16 @@ export interface ExpressionLayer {
   /** 外框大小（幻灯片坐标） */
   width: number;
   height: number;
+  /** 外框左上角在这一页上的位置（没动画时）；省略是 0（toComp 用） */
+  x?: number;
+  y?: number;
   /** 某个属性在某个时刻（秒，和 time 同一个基准）的值；正在算它（互相引用）时返回 null */
   value(property: LayerProperty, time: number): number | null;
+  /**
+   * 关键帧的值（不管表达式）：toComp 在旋转自己的表达式里用到旋转时拿它（和 After Effects 一样是表达式之前的值）。
+   * 省略时只能按 value
+   */
+  keyed?(property: LayerProperty, time: number): number;
 }
 
 /** 这一页上的对象：thisLayer 的属性、thisComp.layer(...) */
@@ -96,7 +108,7 @@ export interface ExpressionEnv {
   /** 对象在这一页上的层序，最上面是 1 */
   index: number;
   /** 对象的外框大小（幻灯片坐标） */
-  layer: { width: number; height: number };
+  layer: { width: number; height: number; x?: number; y?: number };
   /** 这一页 */
   comp: { width: number; height: number; numLayers: number };
   /** 随机数、抖动的种子：每条动画的每个属性不一样，同一份文件每次算出来一样 */
@@ -667,7 +679,10 @@ class Run {
       case 'position':
       case 'scale':
       case 'rotation':
-      case 'opacity': {
+      case 'opacity':
+      case 'toComp':
+      case 'fromComp':
+      case 'sourceRectAtTime': {
         // 这个对象自己的属性（和 After Effects 一样可以直接写 rotation、transform.position）
         if (!env.layers) break;
         const self = layerObject(env.layers.self);
@@ -796,10 +811,52 @@ function prop(layer: ExpressionLayer, label: string, properties: readonly LayerP
   };
 }
 
+/** 二维的点：两位的数组；别的报 badArgument */
+function point2(v: Value | undefined, name: string): [number, number] {
+  if (!isVec(v) || v.length < 2) throw new EvalFail('badArgument', name);
+  return [v[0]!, v[1]!];
+}
+
+/**
+ * 对象在某一刻的样子怎么从它里面的点换到这一页上：外框左上角 + 位移（外层），缩放、旋转绕外框中心（先缩放后旋转），
+ * 和播放器、导出的网页一样（见 keyframe-tracks.ts 的 trackFrames）
+ */
+function layerPose(layer: ExpressionLayer, time: number) {
+  // 正在算的属性（比如在旋转的表达式里用 toComp）用它关键帧的值，不算互相引用
+  const read = (property: LayerProperty): number => {
+    const value = layer.value(property, time) ?? layer.keyed?.(property, time) ?? null;
+    if (value === null) throw new EvalFail('cycle', property);
+    return value;
+  };
+  const sx = read('scaleX');
+  const sy = read('scaleY');
+  const angle = (read('rotate') * Math.PI) / 180;
+  const cx = layer.width / 2;
+  const cy = layer.height / 2;
+  const ox = (layer.x ?? 0) + read('x');
+  const oy = (layer.y ?? 0) + read('y');
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return {
+    toComp([px, py]: [number, number]): number[] {
+      const dx = (px - cx) * sx;
+      const dy = (py - cy) * sy;
+      return [ox + cx + dx * cos - dy * sin, oy + cy + dx * sin + dy * cos];
+    },
+    fromComp([qx, qy]: [number, number]): number[] {
+      const rx = qx - ox - cx;
+      const ry = qy - oy - cy;
+      const dx = rx * cos + ry * sin;
+      const dy = -rx * sin + ry * cos;
+      return [cx + (sx !== 0 ? dx / sx : 0), cy + (sy !== 0 ? dy / sy : 0)];
+    },
+  };
+}
+
 /**
  * 表达式里的一个对象：名字、层序、大小，transform 下的 position（[x, y]）、xPosition、yPosition、scale（[宽, 高] 的倍数）、
  * rotation、opacity（0–1），也能直接写在对象上（thisLayer.rotation）；size（宽高加多少）、cornerRadius（圆角加多少）、
- * strokeWidth（描边粗细加多少）
+ * strokeWidth（描边粗细加多少）；toComp、fromComp、sourceRectAtTime（见文件开头）
  */
 function layerObject(layer: ExpressionLayer): Obj {
   const position = prop(layer, 'position', ['x', 'y']);
@@ -827,6 +884,28 @@ function layerObject(layer: ExpressionLayer): Obj {
     size: prop(layer, 'size', ['width', 'height']),
     cornerRadius: prop(layer, 'cornerRadius', ['cornerRadius']),
     strokeWidth: prop(layer, 'strokeWidth', ['strokeWidth']),
+    toComp: fn('toComp', (args, run) =>
+      layerPose(layer, args[1] === undefined ? run.env.time : num(args[1], 'toComp')).toComp(point2(args[0], 'toComp')),
+    ),
+    fromComp: fn('fromComp', (args, run) =>
+      layerPose(layer, args[1] === undefined ? run.env.time : num(args[1], 'fromComp')).fromComp(
+        point2(args[0], 'fromComp'),
+      ),
+    ),
+    sourceRectAtTime: fn('sourceRectAtTime', (args, run) => {
+      const time = args[0] === undefined ? run.env.time : num(args[0], 'sourceRectAtTime');
+      const grow = (property: LayerProperty): number => {
+        const value = layer.value(property, time);
+        if (value === null) throw new EvalFail('cycle', 'sourceRectAtTime');
+        return value;
+      };
+      return obj({
+        left: 0,
+        top: 0,
+        width: Math.max(0, layer.width + grow('width')),
+        height: Math.max(0, layer.height + grow('height')),
+      });
+    }),
   });
 }
 
@@ -1048,6 +1127,14 @@ const keyObject = (keys: ExpressionEnv['keys'], i: number): Obj => {
 
 const BUILTINS: ReadonlyMap<string, Value> = new Map<string, Value>([
   ['Math', MATH],
+  [
+    'lookAt',
+    fn('lookAt', (args) => {
+      const [fx, fy] = point2(args[0], 'lookAt');
+      const [tx, ty] = point2(args[1], 'lookAt');
+      return (Math.atan2(ty - fy, tx - fx) * 180) / Math.PI;
+    }),
+  ],
   [
     'wiggle',
     fn('wiggle', (args, run) => {

@@ -477,7 +477,7 @@ registerEffect({
       context: {
         seed: ctx.id ?? '',
         index: ctx.layer?.index ?? 1,
-        layer: { width: ctx.box.w, height: ctx.box.h },
+        layer: { width: ctx.box.w, height: ctx.box.h, x: ctx.box.x, y: ctx.box.y },
         comp: { width: ctx.slide.width, height: ctx.slide.height, numLayers: ctx.layer?.count ?? 1 },
         ...(ctx.target !== undefined ? { target: ctx.target } : {}),
         ...(ctx.name !== undefined ? { name: ctx.name } : {}),
@@ -777,7 +777,15 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
     }
     if (id === undefined) return null;
     const box = input.boxes.get(id)!;
-    return { id, name: input.names?.get(id) ?? '', index: indexOf(id), width: box.w, height: box.h };
+    return {
+      id,
+      name: input.names?.get(id) ?? '',
+      index: indexOf(id),
+      width: box.w,
+      height: box.h,
+      x: box.x,
+      y: box.y,
+    };
   };
   /** 每条动画引用了哪些对象 */
   const references = new Map<string, Set<NodeId>>();
@@ -856,7 +864,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
               context: {
                 seed: animation.id,
                 index: layer.index,
-                layer: { width: shifted.w, height: shifted.h },
+                layer: { width: shifted.w, height: shifted.h, x: shifted.x, y: shifted.y },
                 comp: { width: input.slide.width, height: input.slide.height, numLayers: layer.count },
                 target: animation.target,
                 ...(name !== undefined ? { name } : {}),
