@@ -2,22 +2,31 @@ import { Plus, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  NUMBER_TARGETS,
+  canSwapInstance,
   componentOf,
   componentSetOf,
+  components,
+  exposedInstances,
   isComponent,
   isComponentSet,
+  isInstance,
   isInstanceCopy,
   propOwnerOf,
   propsOf,
+  readNumberTarget,
   variantProperties,
   variantsOf,
   type ComponentProp,
+  type ComponentPropType,
   type GroupNode,
-  type PropRefs,
+  type NodeId,
+  type NumberTarget,
   type SceneNode,
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { displayName } from '../names';
+import { NumberField } from '../ui/controls';
 
 /**
  * 组件面板里变体和组件属性的几块（数据见 core 的 component-props.ts，命令见 editor 的 commands/variants.ts）
@@ -210,8 +219,18 @@ export function VariantValues({ editor, main }: { editor: Editor; main: GroupNod
   );
 }
 
-/** 实例的变体：每个属性一个下拉框，选了就换成对得上的变体 */
-export function InstanceVariants({ editor, instance }: { editor: Editor; instance: GroupNode }): ReactNode {
+/**
+ * 实例的变体：每个属性一个下拉框，选了就换成对得上的变体。ids 给了时改的是它们（外层实例里列出来的嵌套实例）
+ */
+export function InstanceVariants({
+  editor,
+  instance,
+  ids,
+}: {
+  editor: Editor;
+  instance: GroupNode;
+  ids?: readonly NodeId[];
+}): ReactNode {
   const main = instance.instanceOf ? editor.store.get(instance.instanceOf) : undefined;
   const set = componentSetOf(editor.store, main);
   if (!set || main?.type !== 'group') return null;
@@ -226,7 +245,11 @@ export function InstanceVariants({ editor, instance }: { editor: Editor; instanc
               aria-label={property.name}
               value={main.variant?.[property.name] ?? ''}
               onChange={(e) =>
-                editor.commands.run('component.setInstanceVariant', { property: property.name, value: e.target.value })
+                editor.commands.run('component.setInstanceVariant', {
+                  property: property.name,
+                  value: e.target.value,
+                  ...(ids ? { ids } : {}),
+                })
               }
             >
               {property.values.map((value) => (
@@ -242,16 +265,32 @@ export function InstanceVariants({ editor, instance }: { editor: Editor; instanc
   );
 }
 
-/** 实例的组件属性：布尔属性一个勾选框，文字属性一个输入框 */
-export function InstanceProps({ editor, instance }: { editor: Editor; instance: GroupNode }): ReactNode {
+/**
+ * 实例的组件属性：布尔属性一个勾选框，文字属性一个输入框，数字属性一个数字框，换组件属性一个组件的下拉框。
+ * ids 给了时改的是它们（外层实例里列出来的嵌套实例）；heading 是这一块的标题（省略时是"组件属性"）
+ */
+export function InstanceProps({
+  editor,
+  instance,
+  ids,
+  heading,
+}: {
+  editor: Editor;
+  instance: GroupNode;
+  ids?: readonly NodeId[];
+  heading?: string;
+}): ReactNode {
   const { t } = useTranslation();
   if (!instance.instanceOf) return null;
   const props = propsOf(editor.store, instance.instanceOf);
   if (props.length === 0) return null;
   const main = editor.store.get(instance.instanceOf);
+  const set = (propId: string, value: boolean | string | number): void => {
+    editor.commands.run('component.setPropValue', { propId, value, ...(ids ? { ids } : {}) });
+  };
   return (
     <>
-      <p className="field-label">{t('component.props')}</p>
+      <p className="field-label">{heading ?? t('component.props')}</p>
       {props.map((prop) => {
         const value = instance.propValues?.[prop.id];
         if (prop.type === 'boolean') {
@@ -259,13 +298,58 @@ export function InstanceProps({ editor, instance }: { editor: Editor; instance: 
             <label className="check-row" key={prop.id} title={t('component.propValueHint')}>
               <input
                 type="checkbox"
-                checked={typeof value === 'boolean' ? value : (prop.default ?? true)}
-                onChange={(e) =>
-                  editor.commands.run('component.setPropValue', { propId: prop.id, value: e.target.checked })
-                }
+                checked={typeof value === 'boolean' ? value : typeof prop.default === 'boolean' ? prop.default : true}
+                onChange={(e) => set(prop.id, e.target.checked)}
               />
               {prop.name}
             </label>
+          );
+        }
+        if (prop.type === 'number') {
+          const fallback =
+            typeof prop.default === 'number' ? prop.default : main ? (defaultNumber(editor, main.id, prop.id) ?? 0) : 0;
+          return (
+            <div className="prop-row" key={prop.id}>
+              <span className="prop-label">{prop.name}</span>
+              <div className="prop-controls">
+                <NumberField
+                  label=""
+                  value={typeof value === 'number' ? value : fallback}
+                  min={0}
+                  max={10000}
+                  onCommit={(v) => set(prop.id, v)}
+                />
+              </div>
+            </div>
+          );
+        }
+        if (prop.type === 'instance') {
+          const bound = boundCopies(editor, instance.id, prop.id);
+          const current = bound[0] && isInstance(bound[0]) ? bound[0].instanceOf : '';
+          // 能换过去的组件：不会套住自己的（现在的那个也列着）
+          const choices = components(editor.store).filter(
+            (c) =>
+              !c.slideMaster && (c.id === current || bound.every((b) => canSwapInstance(editor.store, b.id, c.id))),
+          );
+          return (
+            <div className="prop-row" key={prop.id}>
+              <span className="prop-label">{prop.name}</span>
+              <div className="prop-controls">
+                <select
+                  className="select"
+                  aria-label={prop.name}
+                  title={t('component.swapPropHint')}
+                  value={current}
+                  onChange={(e) => set(prop.id, e.target.value)}
+                >
+                  {choices.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {displayName(c, t, editor.store)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           );
         }
         const fallback = main ? defaultText(editor, main.id, prop.id) : '';
@@ -277,7 +361,7 @@ export function InstanceProps({ editor, instance }: { editor: Editor; instance: 
                 value={typeof value === 'string' ? value : fallback}
                 label={prop.name}
                 title={t('component.propValueHint')}
-                onCommit={(text) => editor.commands.run('component.setPropValue', { propId: prop.id, value: text })}
+                onCommit={(text) => set(prop.id, text)}
               />
             </div>
           </div>
@@ -285,6 +369,64 @@ export function InstanceProps({ editor, instance }: { editor: Editor; instance: 
       })}
     </>
   );
+}
+
+/**
+ * 外层实例里列出来的嵌套实例（主组件里标了"在实例上列出"的）：每个一小块，它的变体和组件属性，
+ * 不用深选进去就能改
+ */
+export function ExposedInstances({ editor, instance }: { editor: Editor; instance: GroupNode }): ReactNode {
+  const { t } = useTranslation();
+  const { store } = editor;
+  // 没有变体、也没有组件属性的不列（列出来也没东西改）
+  const exposed = exposedInstances(store, instance.id).filter(
+    (copy) =>
+      !!copy.instanceOf &&
+      (propsOf(store, copy.instanceOf).length > 0 || componentSetOf(store, store.get(copy.instanceOf)) !== null),
+  );
+  if (exposed.length === 0) return null;
+  return (
+    <>
+      {exposed.map((copy) => (
+        <div className="exposed-instance" key={copy.id}>
+          <p className="field-label">{displayName(copy, t, editor.store)}</p>
+          <InstanceVariants editor={editor} instance={copy} ids={[copy.id]} />
+          <InstanceProps editor={editor} instance={copy} ids={[copy.id]} heading="" />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** 实例里绑着这个换组件属性的嵌套实例（副本） */
+function boundCopies(editor: Editor, instanceId: NodeId, propId: string): SceneNode[] {
+  const { store } = editor;
+  const out: SceneNode[] = [];
+  const visit = (id: NodeId): void => {
+    for (const child of store.children(id)) {
+      const source = child.source ? store.get(child.source) : undefined;
+      if (isInstance(child) && source?.propRefs?.swap === propId) out.push(child);
+      visit(child.id);
+    }
+  };
+  visit(instanceId);
+  return out;
+}
+
+/** 数字属性在主组件里的默认数值：绑定它的第一项的值 */
+function defaultNumber(editor: Editor, mainId: string, propId: string): number | null {
+  const { store } = editor;
+  const visit = (id: string): number | null => {
+    for (const child of store.children(id)) {
+      for (const [target, ref] of Object.entries(child.propRefs?.numbers ?? {}) as [NumberTarget, string][]) {
+        if (ref === propId) return readNumberTarget(child, target);
+      }
+      const found = visit(child.id);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  return visit(mainId);
 }
 
 /** 文字属性在主组件里的默认文字：绑定它的第一段文本的内容 */
@@ -323,9 +465,7 @@ export function PropDefinitions({ editor, owner }: { editor: Editor; owner: Scen
       {props.length === 0 && <p className="menu-hint">{t('component.propsEmpty')}</p>}
       {props.map((prop) => (
         <div className="prop-row" key={prop.id}>
-          <span className="prop-label">
-            {prop.type === 'boolean' ? t('component.propBoolean') : t('component.propText')}
-          </span>
+          <span className="prop-label">{t(`component.propType.${prop.type}`)}</span>
           <div className="prop-controls">
             <CommitText
               value={prop.name}
@@ -334,12 +474,23 @@ export function PropDefinitions({ editor, owner }: { editor: Editor; owner: Scen
                 editor.commands.run('component.updateProp', { ownerId: owner.id, propId: prop.id, name })
               }
             />
+            {prop.type === 'number' && (
+              <NumberField
+                label=""
+                value={typeof prop.default === 'number' ? prop.default : 0}
+                min={0}
+                max={10000}
+                onCommit={(value) =>
+                  editor.commands.run('component.updateProp', { ownerId: owner.id, propId: prop.id, default: value })
+                }
+              />
+            )}
             {prop.type === 'boolean' && (
               <input
                 type="checkbox"
                 title={t('component.propDefault')}
                 aria-label={t('component.propDefault')}
-                checked={prop.default ?? true}
+                checked={typeof prop.default === 'boolean' ? prop.default : true}
                 onChange={(e) =>
                   editor.commands.run('component.updateProp', {
                     ownerId: owner.id,
@@ -378,33 +529,49 @@ export function layerInMain(editor: Editor, node: SceneNode | null): GroupNode |
   return componentOf(editor.store, node.parent);
 }
 
-/** 主组件里的图层绑到组件属性：显示隐藏绑布尔属性，文本的文字绑文字属性；也可以新建一个属性顺便绑上 */
+/**
+ * 主组件里的图层绑到组件属性：显示隐藏绑布尔属性，文本的文字绑文字属性，嵌套实例换成哪个组件绑换组件属性，
+ * 圆角、字号这些数值绑数字属性；也可以新建一个属性顺便绑上。嵌套实例还能勾"在实例上列出"
+ */
 export function LayerBindings({ editor, layer }: { editor: Editor; layer: SceneNode }): ReactNode {
   const { t } = useTranslation();
   const main = layerInMain(editor, layer);
   if (!main) return null;
   const owner = propOwnerOf(editor.store, main.id);
   const props = propsOf(editor.store, main.id);
-  const row = (key: keyof PropRefs, type: 'boolean' | 'text', label: string): ReactNode => (
-    <div className="prop-row" key={key}>
+  const name = displayName(layer, t, editor.store);
+  const row = (
+    type: ComponentPropType,
+    label: string,
+    current: string | undefined,
+    newName: string,
+    target?: NumberTarget,
+  ): ReactNode => (
+    <div className="prop-row" key={`${type}-${target ?? ''}`}>
       <span className="prop-label">{label}</span>
       <div className="prop-controls">
         <select
           className="select"
           aria-label={label}
           title={t('component.bindHint')}
-          value={layer.propRefs?.[key] ?? ''}
+          value={current ?? ''}
           onChange={(e) => {
             const value = e.target.value;
             if (value === '__new__') {
-              const name = displayName(layer, t, editor.store);
               editor.commands.run('component.addProp', {
                 type,
                 layerId: layer.id,
-                name:
-                  type === 'boolean' ? t('component.newBooleanProp', { name }) : t('component.newTextProp', { name }),
+                name: newName,
+                ...(target ? { target } : {}),
               });
-            } else editor.commands.run('component.bindProp', { layerId: layer.id, key, propId: value || null });
+            } else {
+              editor.commands.run('component.bindProp', {
+                layerId: layer.id,
+                type,
+                propId: value || null,
+                ...(target ? { target } : {}),
+              });
+            }
           }}
         >
           <option value="">{t('component.bindNone')}</option>
@@ -420,11 +587,36 @@ export function LayerBindings({ editor, layer }: { editor: Editor; layer: SceneN
       </div>
     </div>
   );
+  const targets = NUMBER_TARGETS.filter((target) => readNumberTarget(layer, target) !== null);
   return (
     <>
       <p className="field-label">{t('component.props')}</p>
-      {row('visible', 'boolean', t('component.bindVisible'))}
-      {layer.type === 'text' && row('text', 'text', t('component.bindText'))}
+      {row('boolean', t('component.bindVisible'), layer.propRefs?.visible, t('component.newBooleanProp', { name }))}
+      {layer.type === 'text' &&
+        row('text', t('component.bindText'), layer.propRefs?.text, t('component.newTextProp', { name }))}
+      {isInstance(layer) &&
+        row('instance', t('component.bindSwap'), layer.propRefs?.swap, t('component.newSwapProp', { name }))}
+      {targets.map((target) =>
+        row(
+          'number',
+          t(`component.target.${target}`),
+          layer.propRefs?.numbers?.[target],
+          t('component.newNumberProp', { name, target: t(`component.target.${target}`) }),
+          target,
+        ),
+      )}
+      {isInstance(layer) && (
+        <label className="check-row" title={t('component.exposeHint')}>
+          <input
+            type="checkbox"
+            checked={(layer as GroupNode).exposed === true}
+            onChange={(e) =>
+              editor.commands.run('component.setExposed', { layerId: layer.id, exposed: e.target.checked })
+            }
+          />
+          {t('component.expose')}
+        </label>
+      )}
       {owner && <p className="menu-hint">{t('component.bindHint')}</p>}
     </>
   );

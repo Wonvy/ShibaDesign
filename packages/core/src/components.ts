@@ -1,10 +1,19 @@
-import { boundValues, isComponentSet, propScope, variantsOf, type PropScope } from './component-props';
+import {
+  NUMBER_TARGET_FIELD,
+  boundValues,
+  isComponentSet,
+  propScope,
+  variantsOf,
+  type BoundValues,
+  type PropScope,
+} from './component-props';
 import { DEFAULT_CONSTRAINTS, constrainAxis } from './constraints';
 import { multiply, scaling, translation } from './matrix';
 import { createId, type GroupNode, type Matrix, type NodeId, type SceneNode } from './model';
 import { transformRect, unionRects, type Rect } from './rect';
 import type { DocStore, Patch, Transaction } from './store';
 import { descendants, isDescendantOf } from './tree';
+import { NUMBER_TARGETS, numberTargetPatch, readNumberTarget, type NumberTarget } from './variables';
 
 /**
  * 组件与实例。
@@ -154,14 +163,10 @@ function copySubtree(store: DocStore, main: SceneNode, parentId: NodeId, parentL
 /**
  * 按主组件的节点更新一个副本：除了副本自己的字段和覆盖了的属性，其余照抄主组件。
  * 类型变了（比如主组件里的矩形轮廓化成了路径）就不保留覆盖。绑定到组件属性的（bound，见 component-props.ts）
- * 按实例的取值改：显示隐藏、文字（文字和主组件的不一样时，按字的位置记的区间样式、保真外观不能照搬，去掉）。返回是否改了
+ * 按实例的取值改：显示隐藏、文字（文字和主组件的不一样时，按字的位置记的区间样式、保真外观不能照搬，去掉）、
+ * 嵌套实例换成的组件、数值。返回是否改了
  */
-function syncCopy(
-  tx: Transaction,
-  copy: SceneNode,
-  main: SceneNode,
-  bound: { visible?: boolean; text?: string } | null = null,
-): boolean {
+function syncCopy(tx: Transaction, copy: SceneNode, main: SceneNode, bound: BoundValues | null = null): boolean {
   const sameType = copy.type === main.type;
   const overridden = sameType ? expandOverrides(copy.overrides) : new Set<string>();
   const next: Record<string, unknown> = {};
@@ -185,6 +190,16 @@ function syncCopy(
     next.text = bound.text;
     delete next.spans;
     delete next.appearance;
+  }
+  // 换组件属性：嵌套的实例换成取值的那个组件（里面的东西由 syncChildren 照它同步）
+  if (bound?.instanceOf !== undefined && !overridden.has('instanceOf') && tx.get(bound.instanceOf)?.type === 'group') {
+    next.instanceOf = bound.instanceOf;
+  }
+  // 数字属性：那几项数值照取值改（那个字段自己被覆盖了的不动）
+  for (const [target, value] of Object.entries(bound?.numbers ?? {}) as [NumberTarget, number][]) {
+    if (overridden.has(NUMBER_TARGET_FIELD[target])) continue;
+    const patch = numberTargetPatch(next as unknown as SceneNode, target, value);
+    if (patch) Object.assign(next, patch);
   }
   if (sameValue(own, next)) return false;
   tx.replace(next as unknown as SceneNode);
@@ -279,10 +294,17 @@ function resyncInside(tx: Transaction, store: DocStore, id: NodeId): boolean {
   return syncChildren(tx, store, id, swapped?.id ?? node.source, [...scopesAbove(tx, id), ...nestedScopes(tx, id, [])]);
 }
 
-/** 嵌套在实例里、换过主组件的实例（instanceOf 是覆盖）：换上的那个主组件；别的返回 null */
+/**
+ * 嵌套在实例里、换过主组件的实例（instanceOf 是覆盖，或者按换组件属性换的，和主组件里那个嵌套实例的不一样）：
+ * 换上的那个主组件；别的返回 null
+ */
 function swappedComponent(store: Reader, id: NodeId): GroupNode | null {
   const node = store.get(id);
-  if (!isInstance(node) || node.source === undefined || !node.overrides?.includes('instanceOf')) return null;
+  if (!isInstance(node) || node.source === undefined) return null;
+  const source = store.get(node.source);
+  if (!node.overrides?.includes('instanceOf') && isInstance(source) && source.instanceOf === node.instanceOf) {
+    return null;
+  }
   const main = store.get(node.instanceOf);
   return isComponent(main) ? main : null;
 }
@@ -530,7 +552,7 @@ function toPropValues(tx: Transaction, before: SceneNode, after: SceneNode, main
   // 照属性现在的值本来就该是这样（重置、换变体时同步出来的）：不是用户改的属性值，也不算覆盖
   const expected = boundValues(main, scopesAbove(tx, after.id));
   const textGroup = ['text', 'spans', 'paragraphs', 'appearance'];
-  const changes: [string, string, boolean | string][] = [];
+  const changes: [string, string, boolean | string | number][] = [];
   if (refs.visible && before.visible !== after.visible) {
     if (after.visible === (expected?.visible ?? main.visible)) skip.add('visible');
     else changes.push(['visible', refs.visible, after.visible]);
@@ -539,6 +561,23 @@ function toPropValues(tx: Transaction, before: SceneNode, after: SceneNode, main
     if (after.text === (expected?.text ?? (main.type === 'text' ? main.text : undefined))) {
       for (const k of textGroup) skip.add(k);
     } else changes.push(['text', refs.text, after.text]);
+  }
+  // 嵌套的实例换了组件（深选进去换的）：记成换组件属性的值
+  if (refs.swap && isInstance(before) && isInstance(after) && before.instanceOf !== after.instanceOf) {
+    const mainOf = isInstance(main) ? main.instanceOf : undefined;
+    if (after.instanceOf === (expected?.instanceOf ?? mainOf)) skip.add('instanceOf');
+    else changes.push(['instanceOf', refs.swap, after.instanceOf]);
+  }
+  // 改了绑定到数字属性的数值：记成属性的值
+  for (const target of NUMBER_TARGETS) {
+    const propId = refs.numbers?.[target];
+    if (!propId) continue;
+    const was = readNumberTarget(before, target);
+    const now = readNumberTarget(after, target);
+    if (now === null || was === now) continue;
+    const field = NUMBER_TARGET_FIELD[target];
+    if (now === (expected?.numbers?.[target] ?? readNumberTarget(main, target))) skip.add(field);
+    else changes.push([field, propId, now]);
   }
   for (const [key, propId, value] of changes) {
     let up = after.parent ? tx.get(after.parent) : undefined;
@@ -606,7 +645,8 @@ export function syncComponents(tx: Transaction, store: DocStore, userPatches: re
     ) {
       for (const variant of variantsOf(store, after.id)) enqueue(variant.id);
     }
-    if (isInstance(after) && after.source === undefined && patch.before && !sameRef(patch.before, after)) {
+    // 换了主组件的实例；新放的实例也同步一遍（组件属性的默认值和主组件里的不一样时要照默认值显示）
+    if (isInstance(after) && after.source === undefined && (!patch.before || !sameRef(patch.before, after))) {
       retarget.push(after);
     }
     // 按约束改大小的实例换了框的大小（或者刚换成按约束）：重新摆一遍

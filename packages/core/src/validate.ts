@@ -352,6 +352,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.variant !== undefined && !isStringRecord(node.variant)) fail('variant');
       if (node.componentProps !== undefined && !isComponentPropList(node.componentProps)) fail('componentProps');
       if (node.propValues !== undefined && !isPropValues(node.propValues)) fail('propValues');
+      if (node.exposed !== undefined && typeof node.exposed !== 'boolean') fail('exposed');
       break;
     case 'page':
       if (node.effectStyles !== undefined && !isStyleList(node.effectStyles, (s) => isEffectList(s.effects))) {
@@ -600,7 +601,9 @@ function isComponentPropList(value: unknown): boolean {
         typeof p.name === 'string' &&
         p.name.length <= MAX_PROP_NAME &&
         (COMPONENT_PROP_TYPES as readonly unknown[]).includes(p.type) &&
-        (p.default === undefined || typeof p.default === 'boolean'),
+        (p.default === undefined ||
+          (p.type === 'boolean' && typeof p.default === 'boolean') ||
+          (p.type === 'number' && isFiniteNumber(p.default) && Math.abs(p.default) <= MAX_VARIABLE_NUMBER)),
     )
   );
 }
@@ -610,7 +613,12 @@ function isPropValues(value: unknown): boolean {
   const entries = Object.entries(value);
   return (
     entries.length <= MAX_PROPS &&
-    entries.every(([, v]) => typeof v === 'boolean' || (typeof v === 'string' && v.length <= MAX_PROP_TEXT))
+    entries.every(
+      ([, v]) =>
+        typeof v === 'boolean' ||
+        (typeof v === 'string' && v.length <= MAX_PROP_TEXT) ||
+        (isFiniteNumber(v) && Math.abs(v) <= MAX_VARIABLE_NUMBER),
+    )
   );
 }
 
@@ -619,7 +627,13 @@ function isPropRefs(value: unknown): boolean {
     isObject(value) &&
     !Array.isArray(value) &&
     (value.visible === undefined || typeof value.visible === 'string') &&
-    (value.text === undefined || typeof value.text === 'string')
+    (value.text === undefined || typeof value.text === 'string') &&
+    (value.swap === undefined || typeof value.swap === 'string') &&
+    (value.numbers === undefined ||
+      (isObject(value.numbers) &&
+        Object.entries(value.numbers).every(
+          ([key, id]) => (NUMBER_TARGETS as readonly string[]).includes(key) && typeof id === 'string',
+        )))
   );
 }
 

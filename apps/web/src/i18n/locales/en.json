@@ -896,7 +896,26 @@
       "bindNone": "Not bound",
       "bindNew": "New property…",
       "bindHint": "Once bound to a component property, instances can show, hide or retype this layer through the property",
-      "propValueHint": "This instance's value for the property; editing the bound layer inside the instance changes it too"
+      "propValueHint": "This instance's value for the property; editing the bound layer inside the instance changes it too",
+      "propType": {
+        "boolean": "Boolean",
+        "text": "Text",
+        "instance": "Instance swap",
+        "number": "Number"
+      },
+      "bindSwap": "Component",
+      "newSwapProp": "{{name}}",
+      "newNumberProp": "{{name}} {{target}}",
+      "swapPropHint": "Which component this nested instance shows; only components that wouldn’t contain themselves are listed",
+      "expose": "Show its properties on instances",
+      "exposeHint": "Instances of the outer component list this nested instance’s variants and properties, so you can change them without selecting inside",
+      "target": {
+        "cornerRadius": "Corner radius",
+        "strokeWidth": "Stroke width",
+        "gap": "Gap",
+        "padding": "Padding",
+        "fontSize": "Font size"
+      }
     },
     "style": {
       "colors": "Color styles",
@@ -1882,7 +1901,8 @@
       "keyframe": "Keyframe",
       "add_fonts": "Add fonts",
       "remove_font": "Remove font",
-      "replace_font": "Replace font"
+      "replace_font": "Replace font",
+      "expose_nested_instance": "Show nested instance properties"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",

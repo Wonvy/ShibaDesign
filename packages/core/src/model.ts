@@ -353,11 +353,21 @@ export interface BaseNode {
 
 /** 绑定到组件属性：哪一项跟着哪个属性（属性的 id） */
 export interface PropRefs {
+  /** 显示不显示跟着布尔属性 */
   visible?: string;
+  /** 文本的内容跟着文字属性 */
   text?: string;
+  /** 嵌套的实例换成哪个组件跟着"换组件"属性 */
+  swap?: string;
+  /** 数值（圆角、描边粗细、间距、内边距、字号这些，同数字变量能绑的）跟着数字属性：哪一项 → 属性 id */
+  numbers?: Partial<Record<NumberTarget, string>>;
 }
 
-export const COMPONENT_PROP_TYPES = ['boolean', 'text'] as const;
+/**
+ * 组件属性的种类：布尔（管显示隐藏）、文字（管文本的内容）、换组件（管嵌套的实例是哪个组件，Figma 的 instance swap）、
+ * 数字（管圆角、字号这类数值）
+ */
+export const COMPONENT_PROP_TYPES = ['boolean', 'text', 'instance', 'number'] as const;
 export type ComponentPropType = (typeof COMPONENT_PROP_TYPES)[number];
 
 /**
@@ -368,8 +378,11 @@ export interface ComponentProp {
   id: string;
   name: string;
   type: ComponentPropType;
-  /** 布尔属性的默认值：主组件里绑定的图层就按它显示。文字属性的默认值是主组件里那段文本自己的内容 */
-  default?: boolean;
+  /**
+   * 默认值：布尔属性是 true / false（主组件里绑定的图层就按它显示）；数字属性是数（省略时取主组件里绑定的那一项
+   * 自己的值）。文字属性的默认值是主组件里那段文本自己的内容，换组件属性的默认值是主组件里那个嵌套实例自己的组件
+   */
+  default?: boolean | number;
 }
 
 /** 占位提示最长几个字 */
@@ -790,8 +803,13 @@ export interface GroupNode extends BaseNode {
   variant?: Readonly<Record<string, string>>;
   /** 主组件的组件属性（不在变体集里时；在变体集里时定义在集上）。省略表示没有 */
   componentProps?: readonly ComponentProp[];
-  /** 实例的组件属性取值（属性 id → 布尔或文字）。没写的用默认值 */
-  propValues?: Readonly<Record<string, boolean | string>>;
+  /** 实例的组件属性取值（属性 id → 布尔、文字、数字，换组件属性是组件的 id）。没写的用默认值 */
+  propValues?: Readonly<Record<string, boolean | string | number>>;
+  /**
+   * 主组件里嵌套的实例：它的组件属性、变体在外层实例的组件面板里直接列出来改（Figma 的"暴露嵌套实例"），
+   * 不用深选进去。省略表示不列
+   */
+  exposed?: boolean;
 }
 
 /** 节点类型表。其他模块可以通过声明合并扩展它 */

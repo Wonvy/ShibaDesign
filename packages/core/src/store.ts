@@ -225,9 +225,17 @@ export class DocStore {
 
   private indexInstance(node: SceneNode | undefined, add: boolean): void {
     if (!this.instanceIndex || node?.type !== 'group' || typeof node.instanceOf !== 'string') return;
-    // 嵌套在实例里的实例只有换过主组件的（instanceOf 是覆盖）才直接跟着它的主组件
-    if (node.source !== undefined && !node.overrides?.includes('instanceOf')) return;
     let set = this.instanceIndex.get(node.instanceOf);
+    if (!add) {
+      set?.delete(node.id);
+      return;
+    }
+    // 嵌套在实例里的实例只有换过主组件的（instanceOf 是覆盖，或者按换组件属性换的、和主组件里的不一样）
+    // 才直接跟着它的主组件
+    if (node.source !== undefined && !node.overrides?.includes('instanceOf')) {
+      const source = this.nodes.get(node.source);
+      if (source?.type !== 'group' || source.instanceOf === undefined || source.instanceOf === node.instanceOf) return;
+    }
     if (add) {
       if (!set) this.instanceIndex.set(node.instanceOf, (set = new Set()));
       set.add(node.id);

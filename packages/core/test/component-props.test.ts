@@ -5,6 +5,7 @@ import {
   findVariant,
   instanceNodes,
   propsOf,
+  exposedInstances,
   resetOverrides,
   rgba,
   solid,
@@ -195,7 +196,10 @@ describe('组件属性', () => {
     };
     bad((d) => (d.nodes!['B.icon']!.propRefs = { visible: 3 }));
     bad((d) => (d.nodes!['B']!.componentProps = [{ id: 'x', name: 'n', type: 'color' }]));
-    bad((d) => (d.nodes![instance]!.propValues = { pShow: 1 }));
+    bad((d) => (d.nodes![instance]!.propValues = { pShow: [1] }));
+    bad((d) => (d.nodes!['B.icon']!.propRefs = { numbers: { width: 'x' } }));
+    bad((d) => (d.nodes!['B']!.componentProps = [{ id: 'x', name: 'n', type: 'boolean', default: 3 }]));
+    bad((d) => (d.nodes![instance]!.exposed = 'yes'));
     bad((d) => (d.nodes!['B']!.variant = { 类型: 2 }));
   });
 });
@@ -260,5 +264,103 @@ describe('变体', () => {
     expect(newBg.opacity).toBe(0.5);
     expect('fill' in newBg && newBg.fill?.type === 'solid' ? newBg.fill.color : null).toEqual(rgba(0.5, 0.5, 0.5));
     expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+});
+
+describe('换组件属性、数字属性、暴露嵌套实例（#194）', () => {
+  /**
+   * 图标组件 I1（红）、I2（蓝），卡片组件 K：底板（圆角绑"圆角"）、标题（字号绑"字号"）、一个 I1 的实例（绑"图标"，
+   * 标了 exposed）、一个按钮 B 的实例（标了 exposed）
+   */
+  function setup() {
+    const store = DocStore.create();
+    const root = store.root.id;
+    button(store, 'B', root, 'a0', { componentProps: PROPS });
+    store.transact('icons', (tx) => {
+      tx.create(createNode('group', { id: 'I1', parent: root, index: 'a1', seq: 1, component: true }));
+      tx.create(rect('I1.r', 'I1', 'a0', 'Red'));
+      tx.create(createNode('group', { id: 'I2', parent: root, index: 'a2', seq: 1, component: true }));
+      tx.create({ ...rect('I2.r', 'I2', 'a0', 'Blue'), fill: solid(rgba(0, 0, 1)) });
+      tx.create(
+        createNode('group', {
+          id: 'K',
+          parent: root,
+          index: 'a3',
+          seq: 1,
+          component: true,
+          componentProps: [
+            { id: 'pIcon', name: '图标', type: 'instance' },
+            { id: 'pRadius', name: '圆角', type: 'number', default: 4 },
+            { id: 'pSize', name: '字号', type: 'number' },
+          ],
+        }),
+      );
+      tx.create({ ...rect('K.bg', 'K', 'a0', 'Card'), propRefs: { numbers: { cornerRadius: 'pRadius' } } });
+      tx.create({ ...text('K.t', 'K', 'a1', '标题', 'Title'), propRefs: { numbers: { fontSize: 'pSize' } } });
+    });
+    store.sealHistory();
+    const icon = place(store, 'I1', 'K');
+    const btn = place(store, 'B', 'K');
+    store.transact('bind', (tx) => {
+      tx.update(icon, { name: 'Icon', propRefs: { swap: 'pIcon' }, exposed: true });
+      tx.update(btn, { name: 'Btn', exposed: true });
+    });
+    store.sealHistory();
+    return { store, root, card: place(store, 'K', root) };
+  }
+
+  it('换组件属性：实例取值换成另一个组件，里面照它显示、不算覆盖；深选进去换的也记成属性值；重置回到原来的组件', () => {
+    const { store, card } = setup();
+    const nested = byName(store, card, 'Icon') as GroupNode;
+    expect(nested.instanceOf).toBe('I1');
+    store.transact('swap', (tx) => tx.update(card, { propValues: { pIcon: 'I2' } }));
+    const swapped = store.get(nested.id) as GroupNode;
+    expect(swapped.instanceOf).toBe('I2');
+    expect(swapped.overrides).toBeUndefined();
+    expect(store.children(nested.id).map((n) => n.name)).toEqual(['Blue']);
+    // 主组件 I2 改了，换过去的照着变
+    store.transact('blue', (tx) => tx.update('I2.r', { name: 'Navy' }));
+    expect(store.children(nested.id).map((n) => n.name)).toEqual(['Navy']);
+    // 深选进去换回 I1：记成属性的值，不记覆盖
+    store.transact('deep swap', (tx) => swapInstance(tx, store, nested.id, 'I1'));
+    expect((store.get(card) as GroupNode).propValues).toEqual({ pIcon: 'I1' });
+    expect((store.get(nested.id) as GroupNode).overrides ?? []).not.toContain('instanceOf');
+    store.transact('swap again', (tx) => tx.update(card, { propValues: { pIcon: 'I2' } }));
+    store.transact('reset', (tx) => resetOverrides(tx, store, card));
+    expect((store.get(nested.id) as GroupNode).instanceOf).toBe('I1');
+    expect(store.children(nested.id).map((n) => n.name)).toEqual(['Red']);
+  });
+
+  it('数字属性：没写值用默认值（没有默认值时用主组件的），取值改了跟着变；在实例里直接改记成属性值、不算覆盖', () => {
+    const { store, card } = setup();
+    const bg = byName(store, card, 'Card');
+    const title = byName(store, card, 'Title') as TextNode;
+    expect(bg.type === 'rect' && bg.cornerRadius).toBe(4);
+    expect(title.style.fontSize).toBe(16);
+    store.transact('values', (tx) => tx.update(card, { propValues: { pRadius: 12, pSize: 30 } }));
+    expect((store.get(bg.id) as Extract<SceneNode, { type: 'rect' }>).cornerRadius).toBe(12);
+    expect((store.get(title.id) as TextNode).style.fontSize).toBe(30);
+    expect(store.get(bg.id)!.overrides).toBeUndefined();
+    // 在实例里直接拖圆角：改的是属性值
+    store.transact('drag', (tx) => tx.update(bg.id, { cornerRadius: 20 }));
+    expect((store.get(card) as GroupNode).propValues).toEqual({ pRadius: 20, pSize: 30 });
+    expect(store.get(bg.id)!.overrides).toBeUndefined();
+    // 主组件改了标题的字号：实例写了值，照自己的
+    store.transact('main size', (tx) => tx.update('K.t', { style: { ...title.style, fontSize: 18 } }));
+    expect((store.get(title.id) as TextNode).style.fontSize).toBe(30);
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+
+  it('暴露的嵌套实例：外层实例里列出来，改它们的属性记成那一层的值', () => {
+    const { store, card } = setup();
+    const exposed = exposedInstances(store, card);
+    expect(exposed.map((n) => n.name)).toEqual(['Icon', 'Btn']);
+    const btn = exposed[1]!;
+    store.transact('nested value', (tx) => tx.update(btn.id, { propValues: { pLabel: '外层改的' } }));
+    expect((byName(store, btn.id, 'Label') as TextNode).text).toBe('外层改的');
+    expect((store.get(btn.id) as GroupNode).overrides).toContain('propValues');
+    // 没标 exposed 的不列
+    store.transact('unexpose', (tx) => tx.update(store.get(btn.source!)!.id, { exposed: undefined }));
+    expect(exposedInstances(store, card).map((n) => n.name)).toEqual(['Icon']);
   });
 });

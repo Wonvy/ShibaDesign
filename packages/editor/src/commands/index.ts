@@ -42,6 +42,7 @@ import {
   removeVariantProperty,
   renameVariantProperty,
   setComponentPropValue,
+  setExposedInstance,
   setInstanceVariant,
   setVariantValue,
   updateComponentProp,
@@ -231,6 +232,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(removeComponentProp)
     .register(bindComponentProp)
     .register(setComponentPropValue)
+    .register(setExposedInstance)
     .register(addVariableMode)
     .register(setVariableMode)
     .register(renameVariableMode)

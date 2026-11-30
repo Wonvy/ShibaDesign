@@ -1,6 +1,7 @@
 import {
   DocStore,
   assetIdsOf,
+  componentSetOf,
   components,
   createNode,
   descendants,
@@ -22,6 +23,7 @@ import type { Command } from './command';
  * - 主组件放在一个"组件库"画板上（不当幻灯片），用户挪过它们的位置时更新不会挪回去；
  * - 样式按库里的顺序加在后面，值变了时链接它们的对象跟着变（样式的整理器）。
  * 库里已经删掉的主组件、样式留着（这份文档可能还在用），只是不再更新。用到的图片一起带过来。
+ * 变体集整个搬过来（集本身、里面的变体、集上的组件属性），实例照样能换变体。
  */
 
 /** 导进来的东西的 id：库名和它在库里的 id 合起来算一个 12 位的值，和 createId 的格式一样 */
@@ -134,9 +136,14 @@ export function importLibrary(editor: Editor, args: ImportLibraryArgs): ImportLi
       tx.create(board);
       boardId = board.id;
     }
-    // 主组件：新的竖着排在画板里；以前导过的留在原来的位置
-    let y = 40;
+    // 搬过来的单位：变体集（连同里面的变体）、不在集里的主组件。新的竖着排在画板里；以前导过的留在原来的位置
+    const units: SceneNode[] = [];
     for (const main of mains) {
+      const unit = componentSetOf(lib, main) ?? main;
+      if (!units.includes(unit)) units.push(unit);
+    }
+    let y = 40;
+    for (const main of units) {
       const id = mapId(main.id);
       const old = tx.get(id);
       const nodes = [main, ...descendants(lib, main.id)];
@@ -151,7 +158,11 @@ export function importLibrary(editor: Editor, args: ImportLibraryArgs): ImportLi
           copy.parent = old?.parent ?? boardId;
           copy.transform = old?.transform ?? translation(40, y);
           copy.library = args.name;
-        } else copy.parent = mapId(node.parent!);
+        } else {
+          copy.parent = mapId(node.parent!);
+          // 变体集里的变体也记上是哪个库的（资源面板按它分组）
+          if (mainIds.has(node.id)) copy.library = args.name;
+        }
         // 嵌套的实例指向库里的主组件、副本指向库里的节点：换成导进来以后的 id
         if (typeof copy.instanceOf === 'string' && mainIds.has(copy.instanceOf)) {
           copy.instanceOf = mapId(copy.instanceOf);

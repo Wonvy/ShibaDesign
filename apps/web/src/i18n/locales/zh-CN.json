@@ -893,7 +893,26 @@
       "bindNone": "不绑定",
       "bindNew": "新建属性…",
       "bindHint": "绑到组件属性以后，实例里改这个属性就能显示、隐藏它或者换它的文字",
-      "propValueHint": "实例里这个属性的值；在实例里直接改绑定的图层也会改它"
+      "propValueHint": "实例里这个属性的值；在实例里直接改绑定的图层也会改它",
+      "propType": {
+        "boolean": "布尔",
+        "text": "文字",
+        "instance": "换组件",
+        "number": "数字"
+      },
+      "bindSwap": "换成哪个组件",
+      "newSwapProp": "{{name}}",
+      "newNumberProp": "{{name}} {{target}}",
+      "swapPropHint": "这个嵌套实例换成哪个组件；只列不会套住自己的组件",
+      "expose": "在实例上列出它的属性",
+      "exposeHint": "外层组件的实例里直接列出这个嵌套实例的变体和组件属性，不用深选进去改（Figma 的\"暴露嵌套实例\"）",
+      "target": {
+        "cornerRadius": "圆角",
+        "strokeWidth": "描边粗细",
+        "gap": "间距",
+        "padding": "内边距",
+        "fontSize": "字号"
+      }
     },
     "style": {
       "colors": "颜色样式",
@@ -1873,7 +1892,8 @@
       "keyframe": "关键帧",
       "add_fonts": "添加字体",
       "remove_font": "去掉字体",
-      "replace_font": "替换字体"
+      "replace_font": "替换字体",
+      "expose_nested_instance": "列出嵌套实例的属性"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

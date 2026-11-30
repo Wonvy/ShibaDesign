@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DocStore,
   createNode,
+  exposedInstances,
   isComponentSet,
   propsOf,
   rgba,
@@ -19,7 +20,7 @@ import {
   type TextNode,
 } from '@shiba/core';
 import { loadCanvasKit, type CanvasKit } from '@shiba/renderer';
-import { createEditor, type Editor } from '../src';
+import { createEditor, importLibrary, libraryId, type Editor } from '../src';
 
 const require = createRequire(import.meta.url);
 let ck: CanvasKit;
@@ -215,9 +216,9 @@ describe('组件属性', () => {
     expect(propsOf(store, main.id)).toHaveLength(1);
     expect(store.get(label.id)!.propRefs).toBeUndefined();
     // 解绑、再绑
-    editor.commands.run('component.bindProp', { layerId: icon.id, key: 'visible', propId: null });
+    editor.commands.run('component.bindProp', { layerId: icon.id, type: 'boolean', propId: null });
     expect(store.get(icon.id)!.propRefs).toBeUndefined();
-    editor.commands.run('component.bindProp', { layerId: icon.id, key: 'visible', propId: show!.id });
+    editor.commands.run('component.bindProp', { layerId: icon.id, type: 'boolean', propId: show!.id });
     expect(store.get(icon.id)!.propRefs).toEqual({ visible: show!.id });
     expect(() => validateDocument(store.toJSON())).not.toThrow();
   });
@@ -238,12 +239,139 @@ describe('组件属性', () => {
     expect((store.get(setId) as FrameNode).componentProps?.map((p) => p.id)).toEqual([propId]);
     expect((store.get(a.id) as GroupNode).componentProps).toBeUndefined();
     // 第二个变体的文字也绑上集的属性
-    editor.commands.run('component.bindProp', { layerId: child(store, b.id, 'Label').id, key: 'text', propId });
+    editor.commands.run('component.bindProp', { layerId: child(store, b.id, 'Label').id, type: 'text', propId });
     editor.commands.run('component.place', { componentId: a.id, at: { x: 600, y: 400 } });
     const instance = editor.selectedNodes()[0] as GroupNode;
     editor.commands.run('component.setPropValue', { propId, value: 'Go' });
     editor.commands.run('component.setInstanceVariant', { property: 'Type', value: 'Secondary' });
     expect((store.get(instance.id) as GroupNode).instanceOf).toBe(b.id);
     expect((child(store, instance.id, 'Label') as TextNode).text).toBe('Go');
+  });
+});
+
+describe('换组件属性、数字属性、暴露嵌套实例（#194）', () => {
+  /** 按钮组件 A、B；卡片组件 K 里放一个 A 的实例 */
+  function cards() {
+    const env = setup();
+    const { editor, store, page } = env;
+    const a = button(editor, store, page, 0, 'A');
+    const b = button(editor, store, page, 200, 'B');
+    editor.commands.run('component.place', { componentId: a.id, at: { x: 0, y: 300 } });
+    editor.commands.run('component.create');
+    const card = editor.selectedNodes()[0] as GroupNode;
+    const nested = store.children(card.id)[0] as GroupNode;
+    return { ...env, a, b, card, nested };
+  }
+
+  it('换组件属性：绑到主组件里的嵌套实例，实例设值换成另一个组件；会套住自己的组件不换', () => {
+    const { editor, store, a, b, card, nested } = cards();
+    expect(nested.instanceOf).toBe(a.id);
+    editor.commands.run('component.addProp', { type: 'instance', name: 'Button', layerId: nested.id });
+    const prop = propsOf(store, card.id)[0]!;
+    expect(prop.type).toBe('instance');
+    expect(store.get(nested.id)!.propRefs).toEqual({ swap: prop.id });
+    // 文字属性不能绑实例；换组件属性不能绑矩形
+    editor.commands.run('component.addProp', { type: 'instance', name: 'X', layerId: child(store, a.id, 'bg').id });
+    expect(propsOf(store, card.id)).toHaveLength(1);
+
+    editor.commands.run('component.place', { componentId: card.id, at: { x: 600, y: 600 } });
+    const instance = editor.selectedNodes()[0] as GroupNode;
+    const copy = store.children(instance.id)[0] as GroupNode;
+    editor.commands.run('component.setPropValue', { propId: prop.id, value: b.id });
+    expect((store.get(copy.id) as GroupNode).instanceOf).toBe(b.id);
+    // 换成卡片自己：会套住自己，不换
+    editor.commands.run('component.setPropValue', { propId: prop.id, value: card.id });
+    expect((store.get(copy.id) as GroupNode).instanceOf).toBe(b.id);
+    expect((store.get(instance.id) as GroupNode).propValues).toEqual({ [prop.id]: b.id });
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+
+  it('数字属性：绑字号，默认值取现在的值；实例设值；改默认值时主组件一起变；删掉时解绑', () => {
+    const { editor, store, a } = cards();
+    const label = child(store, a.id, 'Label') as TextNode;
+    editor.commands.run('component.addProp', { type: 'number', name: 'Size', layerId: label.id, target: 'fontSize' });
+    const prop = propsOf(store, a.id).find((p) => p.type === 'number')!;
+    expect(prop.default).toBe(16);
+    expect(store.get(label.id)!.propRefs).toEqual({ numbers: { fontSize: prop.id } });
+    editor.commands.run('component.place', { componentId: a.id, at: { x: 600, y: 600 } });
+    const instance = editor.selectedNodes()[0] as GroupNode;
+    editor.commands.run('component.setPropValue', { propId: prop.id, value: 28 });
+    expect((child(store, instance.id, 'Label') as TextNode).style.fontSize).toBe(28);
+    editor.commands.run('component.updateProp', { ownerId: a.id, propId: prop.id, default: 20 });
+    expect((store.get(label.id) as TextNode).style.fontSize).toBe(20);
+    expect((child(store, instance.id, 'Label') as TextNode).style.fontSize).toBe(28);
+    editor.commands.run('component.removeProp', { ownerId: a.id, propId: prop.id });
+    expect(store.get(label.id)!.propRefs).toBeUndefined();
+  });
+
+  it('暴露嵌套实例：外层实例里列出来，按 ids 设它的属性，记成那一层的值', () => {
+    const { editor, store, a, card, nested } = cards();
+    editor.commands.run('component.addProp', {
+      type: 'text',
+      name: 'Label',
+      layerId: child(store, a.id, 'Label').id,
+    });
+    const labelProp = propsOf(store, a.id)[0]!;
+    editor.commands.run('component.setExposed', { layerId: nested.id, exposed: true });
+    expect((store.get(nested.id) as GroupNode).exposed).toBe(true);
+    editor.commands.run('component.place', { componentId: card.id, at: { x: 600, y: 600 } });
+    const instance = editor.selectedNodes()[0] as GroupNode;
+    const [exposed] = exposedInstances(store, instance.id);
+    expect(exposed?.source).toBe(nested.id);
+    editor.commands.run('component.setPropValue', { propId: labelProp.id, value: '外层', ids: [exposed!.id] });
+    expect((child(store, exposed!.id, 'Label') as TextNode).text).toBe('外层');
+    expect((store.get(exposed!.id) as GroupNode).overrides).toContain('propValues');
+    // 不是嵌套实例的不能标
+    editor.commands.run('component.setExposed', { layerId: card.id, exposed: true });
+    expect((store.get(card.id) as GroupNode).exposed).toBeUndefined();
+  });
+});
+
+describe('组件库带上变体集（#194）', () => {
+  it('变体集整个导进来：集、变体、集上的组件属性；导进来的变体放出的实例能换变体；再导一次原地更新', () => {
+    const lib = setup();
+    const a = button(lib.editor, lib.store, lib.page, 0, 'Primary');
+    const b = button(lib.editor, lib.store, lib.page, 200, 'Secondary');
+    lib.editor.select([a.id, b.id]);
+    lib.editor.commands.run('component.combineVariants', {
+      name: 'Button',
+      property: 'Type',
+      values: ['Primary', 'Secondary'],
+    });
+    const setId = lib.editor.selection[0]!;
+    lib.editor.commands.run('component.addProp', { type: 'boolean', name: 'Icon', ownerId: setId });
+
+    const doc = setup();
+    const result = importLibrary(doc.editor, {
+      name: 'Kit',
+      boardName: 'Library',
+      document: lib.store.toJSON(),
+      assets: [],
+    });
+    expect(result.components).toBe(2);
+    const set = doc.store.get(libraryId('Kit', setId)) as FrameNode;
+    expect(isComponentSet(set)).toBe(true);
+    expect(set.library).toBe('Kit');
+    expect(set.componentProps?.map((p) => p.name)).toEqual(['Icon']);
+    const variants = variantsOf(doc.store, set.id);
+    expect(variants.map((v) => v.variant)).toEqual([{ Type: 'Primary' }, { Type: 'Secondary' }]);
+    expect(variants.every((v) => v.library === 'Kit')).toBe(true);
+    // 放一个 Primary 的实例，换成 Secondary
+    doc.editor.commands.run('component.place', { componentId: variants[0]!.id, at: { x: 600, y: 600 } });
+    const instance = doc.editor.selectedNodes()[0] as GroupNode;
+    doc.editor.commands.run('component.setInstanceVariant', { property: 'Type', value: 'Secondary' });
+    expect((doc.store.get(instance.id) as GroupNode).instanceOf).toBe(variants[1]!.id);
+    // 库里改了变体的名字，再导一次：原地更新，集和变体的 id 不变
+    lib.store.transact('rename', (tx) => tx.update(b.id, { name: 'Second' }));
+    const again = importLibrary(doc.editor, {
+      name: 'Kit',
+      boardName: 'Library',
+      document: lib.store.toJSON(),
+      assets: [],
+    });
+    expect(again.updated).toBe(true);
+    expect(variantsOf(doc.store, set.id).map((v) => v.id)).toEqual(variants.map((v) => v.id));
+    expect(doc.store.get(variants[1]!.id)!.name).toBe('Second');
+    expect(() => validateDocument(doc.store.toJSON())).not.toThrow();
   });
 });

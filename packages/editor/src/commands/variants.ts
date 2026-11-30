@@ -1,4 +1,5 @@
 import {
+  canSwapInstance,
   cloneSubtree,
   componentOf,
   componentSetOf,
@@ -11,6 +12,8 @@ import {
   isInstance,
   isInstanceCopy,
   keysBetween,
+  numberTargetPatch,
+  readNumberTarget,
   multiply,
   nextSeq,
   propOwnerOf,
@@ -26,6 +29,7 @@ import {
   type FrameNode,
   type GroupNode,
   type NodeId,
+  type NumberTarget,
   type PropRefs,
   type SceneNode,
   type Transaction,
@@ -253,9 +257,20 @@ export const removeVariantProperty: Command<{ setId: NodeId; name: string }> = {
   },
 };
 
-/** 选中的、主组件是变体的实例 */
-function variantInstances(editor: Editor): { instance: GroupNode; main: GroupNode; set: FrameNode }[] {
-  return editor.selectedNodes().flatMap((n) => {
+/**
+ * 要改的实例：给了 ids 时是它们（外层实例的组件面板里列出来的嵌套实例），否则是选中的
+ */
+function targetNodes(editor: Editor, ids?: readonly NodeId[]): SceneNode[] {
+  if (!ids) return editor.selectedNodes();
+  return ids.map((id) => editor.store.get(id)).filter((n): n is SceneNode => !!n);
+}
+
+/** 选中的（或者 ids 指定的）、主组件是变体的实例 */
+function variantInstances(
+  editor: Editor,
+  ids?: readonly NodeId[],
+): { instance: GroupNode; main: GroupNode; set: FrameNode }[] {
+  return targetNodes(editor, ids).flatMap((n) => {
     if (!isInstance(n)) return [];
     const main = editor.store.get(n.instanceOf);
     const set = componentSetOf(editor.store, main);
@@ -264,11 +279,11 @@ function variantInstances(editor: Editor): { instance: GroupNode; main: GroupNod
 }
 
 /** 实例换一个变体属性的值：换成集里取值对得上（或者最接近）的那个变体，覆盖按图层名保留 */
-export const setInstanceVariant: Command<{ property: string; value: string }> = {
+export const setInstanceVariant: Command<{ property: string; value: string; ids?: readonly NodeId[] }> = {
   id: 'component.setInstanceVariant',
-  enabled: (editor) => variantInstances(editor).length > 0,
-  run(editor, { property, value }) {
-    const pairs = variantInstances(editor).flatMap(({ instance, main, set }) => {
+  enabled: (editor, args) => variantInstances(editor, args?.ids).length > 0,
+  run(editor, { property, value, ids }) {
+    const pairs = variantInstances(editor, ids).flatMap(({ instance, main, set }) => {
       const target = findVariant(editor.store, set.id, main.variant ?? {}, property, value);
       return target && target.id !== main.id ? [[instance, target.id] as const] : [];
     });
@@ -288,10 +303,41 @@ function ownerMain(editor: Editor, node: SceneNode | undefined): GroupNode | nul
 export interface AddPropArgs {
   type: ComponentPropType;
   name: string;
-  /** 顺便绑定的对象（布尔属性绑它的显示隐藏，文字属性绑它的文字）；省略时只加属性。省略时加到选中的主组件或变体集上 */
+  /**
+   * 顺便绑定的对象（布尔属性绑它的显示隐藏，文字属性绑它的文字，换组件属性绑这个嵌套实例换成哪个组件，
+   * 数字属性绑 target 那一项数值）；省略时只加属性。省略时加到选中的主组件或变体集上
+   */
   layerId?: NodeId;
   /** 只加属性时加到哪个主组件或变体集上 */
   ownerId?: NodeId;
+  /** 数字属性绑哪一项（圆角、字号这些）；只加属性时不用给 */
+  target?: NumberTarget;
+}
+
+/** 这个对象能不能绑这种属性（数字属性还要看它有没有这一项） */
+function canBind(layer: SceneNode, type: ComponentPropType, target?: NumberTarget): boolean {
+  if (type === 'text') return layer.type === 'text';
+  if (type === 'instance') return isInstance(layer);
+  if (type === 'number') return !!target && readNumberTarget(layer, target) !== null;
+  return true;
+}
+
+/** 绑定写在 propRefs 的哪里 */
+function withRef(refs: PropRefs | undefined, type: ComponentPropType, propId: string | null, target?: NumberTarget) {
+  const next: PropRefs = { ...refs };
+  if (type === 'number') {
+    if (!target) return refs;
+    const numbers = { ...next.numbers };
+    if (propId) numbers[target] = propId;
+    else delete numbers[target];
+    if (Object.keys(numbers).length > 0) next.numbers = numbers;
+    else delete next.numbers;
+  } else {
+    const key = type === 'boolean' ? 'visible' : type === 'text' ? 'text' : 'swap';
+    if (propId) next[key] = propId;
+    else delete next[key];
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
 }
 
 /** 组件属性定义在哪（主组件或者它所在的变体集） */
@@ -316,20 +362,20 @@ export const addComponentProp: Command<AddPropArgs> = {
     const owner = ownerOf(editor, args);
     if (!owner) return;
     const layer = args.layerId ? editor.store.get(args.layerId) : undefined;
-    if (args.type === 'text' && layer && layer.type !== 'text') return;
+    if (layer && !canBind(layer, args.type, args.target)) return;
+    // 数字属性的默认值取绑定的那一项现在的值（主组件就是默认的样子）
+    const number = layer && args.type === 'number' && args.target ? readNumberTarget(layer, args.target) : null;
     const prop: ComponentProp = {
       id: createId(),
       name: args.name,
       type: args.type,
       ...(args.type === 'boolean' ? { default: layer ? layer.visible : true } : {}),
+      ...(args.type === 'number' ? { default: number ?? 0 } : {}),
     };
     const props = 'componentProps' in owner ? (owner.componentProps ?? []) : [];
     editor.store.transact('add component property', (tx) => {
       tx.update(owner.id, { componentProps: [...props, prop] });
-      if (layer) {
-        const key = args.type === 'boolean' ? 'visible' : 'text';
-        tx.update(layer.id, { propRefs: { ...layer.propRefs, [key]: prop.id } });
-      }
+      if (layer) tx.update(layer.id, { propRefs: withRef(layer.propRefs, args.type, prop.id, args.target) });
     });
     editor.store.sealHistory();
   },
@@ -349,7 +395,8 @@ function boundLayers(editor: Editor, ownerId: NodeId, propId: string, key: keyof
   const out: SceneNode[] = [];
   const visit = (id: NodeId): void => {
     for (const child of store.children(id)) {
-      if (child.propRefs?.[key] === propId) out.push(child);
+      const ref = child.propRefs?.[key];
+      if (ref === propId || (typeof ref === 'object' && Object.values(ref).includes(propId))) out.push(child);
       visit(child.id);
     }
   };
@@ -358,24 +405,45 @@ function boundLayers(editor: Editor, ownerId: NodeId, propId: string, key: keyof
 }
 
 /**
- * 改组件属性：改名；布尔属性改默认值时，主组件里绑定它的对象一起显示或藏起来（主组件就是默认的样子）
+ * 改组件属性：改名；布尔属性改默认值时，主组件里绑定它的对象一起显示或藏起来；数字属性改默认值时，
+ * 主组件里绑定它的那几项数值一起改（主组件就是默认的样子）
  */
-export const updateComponentProp: Command<{ ownerId: NodeId; propId: string; name?: string; default?: boolean }> = {
+export const updateComponentProp: Command<{
+  ownerId: NodeId;
+  propId: string;
+  name?: string;
+  default?: boolean | number;
+}> = {
   id: 'component.updateProp',
   enabled: (editor, args) => !!propList(editor.store.get(args?.ownerId ?? ''))?.some((p) => p.id === args?.propId),
   run(editor, { ownerId, propId, name, default: value }) {
     const list = propList(editor.store.get(ownerId));
     const prop = list?.find((p) => p.id === propId);
     if (!list || !prop) return;
+    const boolean = typeof value === 'boolean' && prop.type === 'boolean';
+    const number = typeof value === 'number' && Number.isFinite(value) && prop.type === 'number';
     const next: ComponentProp = {
       ...prop,
       ...(name !== undefined && name.trim() ? { name: name.trim() } : {}),
-      ...(value !== undefined && prop.type === 'boolean' ? { default: value } : {}),
+      ...(boolean || number ? { default: value } : {}),
     };
     editor.store.transact('edit component property', (tx) => {
       tx.update(ownerId, { componentProps: list.map((p) => (p.id === propId ? next : p)) });
-      if (value !== undefined && prop.type === 'boolean') {
+      if (boolean) {
         for (const layer of boundLayers(editor, ownerId, propId, 'visible')) tx.update(layer.id, { visible: value });
+      }
+      if (number) {
+        for (const layer of boundLayers(editor, ownerId, propId, 'numbers')) {
+          let current = tx.get(layer.id)!;
+          for (const [target, id] of Object.entries(layer.propRefs?.numbers ?? {}) as [NumberTarget, string][]) {
+            if (id !== propId) continue;
+            const patch = numberTargetPatch(current, target, value);
+            if (patch) {
+              tx.update(layer.id, patch);
+              current = tx.get(layer.id)!;
+            }
+          }
+        }
       }
     });
     editor.store.sealHistory();
@@ -392,10 +460,15 @@ export const removeComponentProp: Command<{ ownerId: NodeId; propId: string }> =
     editor.store.transact('remove component property', (tx) => {
       const rest = list.filter((p) => p.id !== propId);
       tx.update(ownerId, { componentProps: rest.length > 0 ? rest : undefined });
-      for (const key of ['visible', 'text'] as const) {
+      for (const key of ['visible', 'text', 'swap', 'numbers'] as const) {
         for (const layer of boundLayers(editor, ownerId, propId, key)) {
-          const refs = { ...layer.propRefs };
-          delete refs[key];
+          const current = tx.get(layer.id)!;
+          const refs: PropRefs = { ...current.propRefs };
+          if (key === 'numbers') {
+            const numbers = Object.fromEntries(Object.entries(refs.numbers ?? {}).filter(([, id]) => id !== propId));
+            if (Object.keys(numbers).length > 0) refs.numbers = numbers;
+            else delete refs.numbers;
+          } else delete refs[key];
           tx.update(layer.id, { propRefs: Object.keys(refs).length > 0 ? refs : undefined });
         }
       }
@@ -404,38 +477,98 @@ export const removeComponentProp: Command<{ ownerId: NodeId; propId: string }> =
   },
 };
 
-/** 把主组件里的一个对象绑到（或者解绑）一个组件属性上 */
-export const bindComponentProp: Command<{ layerId: NodeId; key: keyof PropRefs; propId: string | null }> = {
+/**
+ * 把主组件里的一个对象绑到（或者解绑）一个组件属性上。type 是绑哪种（数字属性再给 target：绑哪一项）；
+ * 绑的属性要是这一种
+ */
+export const bindComponentProp: Command<{
+  layerId: NodeId;
+  type: ComponentPropType;
+  target?: NumberTarget;
+  propId: string | null;
+}> = {
   id: 'component.bindProp',
   enabled: (editor, args) => ownerMain(editor, editor.store.get(args?.layerId ?? '')) !== null,
-  run(editor, { layerId, key, propId }) {
+  run(editor, { layerId, type, target, propId }) {
     const layer = editor.store.get(layerId);
     const main = ownerMain(editor, layer);
-    if (!layer || !main || (key === 'text' && layer.type !== 'text')) return;
-    if (propId && !propsOf(editor.store, main.id).some((p) => p.id === propId)) return;
-    const refs: PropRefs = { ...layer.propRefs };
-    if (propId) refs[key] = propId;
-    else delete refs[key];
+    if (!layer || !main || !canBind(layer, type, target)) return;
+    if (propId && !propsOf(editor.store, main.id).some((p) => p.id === propId && p.type === type)) return;
     editor.store.transact('bind component property', (tx) =>
-      tx.update(layerId, { propRefs: Object.keys(refs).length > 0 ? refs : undefined }),
+      tx.update(layerId, { propRefs: withRef(layer.propRefs, type, propId, target) }),
     );
     editor.store.sealHistory();
   },
 };
 
-/** 选中的实例（最外层的或者嵌套的）里，主组件有这个属性的 */
-function instancesWithProp(editor: Editor, propId: string): GroupNode[] {
-  return editor
-    .selectedNodes()
-    .filter((n): n is GroupNode => isInstance(n) && propsOf(editor.store, n.instanceOf).some((p) => p.id === propId));
+/**
+ * 主组件里的嵌套实例在外层实例的组件面板里列不列出来（Figma 的"暴露嵌套实例"）
+ */
+export const setExposedInstance: Command<{ layerId: NodeId; exposed: boolean }> = {
+  id: 'component.setExposed',
+  enabled: (editor, args) => {
+    const layer = editor.store.get(args?.layerId ?? '');
+    return isInstance(layer) && ownerMain(editor, layer) !== null && ownerMain(editor, layer)?.id !== layer.id;
+  },
+  run(editor, { layerId, exposed }) {
+    const layer = editor.store.get(layerId);
+    if (!isInstance(layer)) return;
+    editor.store.transact('expose nested instance', (tx) =>
+      tx.update(layerId, { exposed: exposed ? true : undefined }),
+    );
+    editor.store.sealHistory();
+  },
+};
+
+/** 实例里绑着这个换组件属性的嵌套实例（副本） */
+function swapTargets(editor: Editor, instanceId: NodeId, propId: string): NodeId[] {
+  const { store } = editor;
+  const out: NodeId[] = [];
+  const visit = (id: NodeId): void => {
+    for (const child of store.children(id)) {
+      const source = child.source ? store.get(child.source) : undefined;
+      if (isInstance(child) && source?.propRefs?.swap === propId) out.push(child.id);
+      visit(child.id);
+    }
+  };
+  visit(instanceId);
+  return out;
 }
 
-/** 实例设组件属性的值（几个实例一起设） */
-export const setComponentPropValue: Command<{ propId: string; value: boolean | string; mergeKey?: string }> = {
+/** 选中的（或者 ids 指定的）实例（最外层的或者嵌套的）里，主组件有这个属性的 */
+function instancesWithProp(editor: Editor, propId: string, ids?: readonly NodeId[]): GroupNode[] {
+  return targetNodes(editor, ids).filter(
+    (n): n is GroupNode => isInstance(n) && propsOf(editor.store, n.instanceOf).some((p) => p.id === propId),
+  );
+}
+
+/**
+ * 实例设组件属性的值（几个实例一起设）。ids 给了时设的是它们（外层实例的组件面板里列出来的嵌套实例，记成那一层的覆盖）。
+ * 换组件属性的值是组件的 id，要是能换过去的组件（不会套住自己）
+ */
+export const setComponentPropValue: Command<{
+  propId: string;
+  value: boolean | string | number;
+  mergeKey?: string;
+  ids?: readonly NodeId[];
+}> = {
   id: 'component.setPropValue',
-  enabled: (editor, args) => instancesWithProp(editor, args?.propId ?? '').length > 0,
-  run(editor, { propId, value, mergeKey }) {
-    const targets = instancesWithProp(editor, propId);
+  enabled: (editor, args) => instancesWithProp(editor, args?.propId ?? '', args?.ids).length > 0,
+  run(editor, { propId, value, mergeKey, ids }) {
+    const targets = instancesWithProp(editor, propId, ids);
+    // 换组件属性：换过去的组件不能套住自己（实例里绑着这个属性的嵌套实例都要能换过去）
+    const first = targets[0];
+    const prop = first?.instanceOf ? propsOf(editor.store, first.instanceOf).find((p) => p.id === propId) : null;
+    if (prop?.type === 'instance') {
+      if (typeof value !== 'string') return;
+      const ok = targets.every((instance) =>
+        swapTargets(editor, instance.id, propId).every((id) => {
+          const node = editor.store.get(id);
+          return (isInstance(node) && node.instanceOf === value) || canSwapInstance(editor.store, id, value);
+        }),
+      );
+      if (!ok) return;
+    }
     if (targets.length === 0) return;
     editor.store.transact(
       'component property value',

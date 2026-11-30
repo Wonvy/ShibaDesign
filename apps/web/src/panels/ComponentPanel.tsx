@@ -18,6 +18,7 @@ import { mainOf, type Editor } from '@shiba/editor';
 import { displayName } from '../names';
 import {
   CombineVariants,
+  ExposedInstances,
   InstanceProps,
   InstanceVariants,
   LayerBindings,
@@ -132,6 +133,9 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
         <InstanceVariants editor={editor} instance={only} />
         <SwapSelect editor={editor} instance={only} />
         <InstanceProps editor={editor} instance={only} />
+        <ExposedInstances editor={editor} instance={only} />
+        {/* 主组件里的嵌套实例：也能绑到组件属性（显示隐藏、换组件），能在外层实例上列出 */}
+        {layerInMain(editor, only) && <LayerBindings editor={editor} layer={only} />}
         <div className="prop-row">
           <span className="prop-label">{t('component.resizeMode')}</span>
           <div className="prop-controls">
@@ -179,6 +183,7 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
         {isInstance(only) && <InstanceVariants editor={editor} instance={only} />}
         {isInstance(only) && <SwapSelect editor={editor} instance={only} />}
         {isInstance(only) && <InstanceProps editor={editor} instance={only} />}
+        {isInstance(only) && <ExposedInstances editor={editor} instance={only} />}
         <div className="action-row">
           <ActionButton disabled={!source} onClick={() => source && editor.reveal(source.id)}>
             <Crosshair size={13} />
