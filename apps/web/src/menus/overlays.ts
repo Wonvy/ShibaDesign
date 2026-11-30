@@ -16,7 +16,7 @@ export interface OpenContextMenu {
   keyboard?: boolean;
 }
 
-export type OverlayKind = 'palette' | 'shortcuts' | 'about';
+export type OverlayKind = 'palette' | 'shortcuts' | 'about' | 'fonts';
 
 let contextMenu: OpenContextMenu | null = null;
 let overlay: OverlayKind | null = null;
@@ -46,7 +46,7 @@ export function useContextMenu(): OpenContextMenu | null {
   return useSyncExternalStore(subscribe, () => contextMenu);
 }
 
-/** 打开命令面板、快捷键表或关于；null 关掉 */
+/** 打开命令面板、快捷键表、关于或文档里的字体；null 关掉 */
 export function openOverlay(kind: OverlayKind | null): void {
   overlay = kind;
   contextMenu = null;

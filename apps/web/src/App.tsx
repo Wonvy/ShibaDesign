@@ -15,6 +15,7 @@ import { AnchorRadiusDialogHost } from './components/AnchorRadiusDialog';
 import { CornerPopover } from './components/CornerPopover';
 import { OffsetPathDialogHost } from './components/OffsetPathDialog';
 import { AboutDialog } from './menus/AboutDialog';
+import { DocumentFontsDialog } from './components/DocumentFontsDialog';
 import { usePencilTolerancePersistence } from './components/PencilOptions';
 import { installMenus } from './menus/install';
 import { useOverlay } from './menus/overlays';
@@ -84,6 +85,7 @@ function Workspace(): ReactNode {
       {overlay === 'palette' && <CommandPalette />}
       {overlay === 'shortcuts' && <ShortcutSheet />}
       {overlay === 'about' && <AboutDialog />}
+      {overlay === 'fonts' && <DocumentFontsDialog />}
       <AnimationPreviewHost />
       {presenting !== null && <Presenter startSlide={presenting} onClose={stop} />}
     </div>

@@ -43,7 +43,15 @@ import {
 } from '@shiba/core';
 import { recoverArrows } from '../pdf/arrows';
 import { ASCENT, DESCENT, gradientFill } from '../pdf/build';
-import { fontCategory, fontItalic, fontWeight, type FontChoices, type FontPair } from '../pdf/fonts';
+import {
+  familyCategory,
+  fontItalic,
+  fontWeight,
+  isCjkFamily,
+  type FontChoices,
+  type FontLookup,
+  type FontPair,
+} from '../pdf/fonts';
 import {
   asEllipse,
   asRectangle,
@@ -141,6 +149,13 @@ export interface SvgImportOptions {
   fonts?: Partial<FontChoices>;
   /** 我们有的字体家族：SVG 里写的字体正好是其中之一时直接用它（比如自己导出的 Inter） */
   families?: readonly string[];
+  /** 宿主看看手里有没有这个字体（本机装的、文档里带的），有就直接用，见 FontLookup */
+  findFont?: FontLookup;
+  /**
+   * 列表里的字体我们都没有时保留原来的名字（宿主显示时换成替代字体，以后装上了这个字体自动换回来）；
+   * 省略时按类别换成 fonts 里的替代字体
+   */
+  keepMissingFonts?: boolean;
   /** 画板的名字（SVG 里没有 <title> 时用，一般是文件名） */
   name?: string;
   /** 用户的语言（<switch> 按 systemLanguage 挑子元素时用），比如 zh-CN。省略是 en */
@@ -365,10 +380,6 @@ function placement(m: Matrix, sx: number, sy: number, x: number, y: number): Mat
 
 function finite(...values: number[]): boolean {
   return values.every((v) => Number.isFinite(v) && Math.abs(v) < MAX_COORDINATE);
-}
-
-function isCjkFamily(name: string): boolean {
-  return /\b(sc|tc|jp|kr|hk|cjk)\b|han|hei|song|kai|ming|gothic|mincho|yahei|pingfang|simsun|[　-鿿]/i.test(name);
 }
 
 // ───────────── 读一份 SVG ─────────────
@@ -2031,19 +2042,20 @@ class SvgReader {
         return this.shared.fonts.sans;
       return null;
     };
+    const own = (name: string): FontPair => {
+      const category = this.shared.fonts[familyCategory(name)];
+      if (isCjkFamily(name)) return { latin: base?.latin ?? category.latin, cjk: name };
+      return { latin: name, cjk: base?.cjk ?? category.cjk };
+    };
     for (const name of names) {
-      const known = this.shared.families.get(name.toLowerCase());
-      if (!known) continue;
-      if (isCjkFamily(known)) {
-        return {
-          latin: base?.latin ?? this.shared.fonts[fontCategory({ name: known } as PdfTextFont)].latin,
-          cjk: known,
-        };
-      }
-      return { latin: known, cjk: base?.cjk ?? this.shared.fonts[fontCategory({ name: known } as PdfTextFont)].cjk };
+      if (generic(name)) break;
+      const known = this.shared.families.get(name.toLowerCase()) ?? this.shared.options.findFont?.(name) ?? null;
+      if (known) return own(known);
     }
     const first = names[0] ?? 'serif';
-    const pair = generic(first) ?? this.shared.fonts[fontCategory({ name: first } as PdfTextFont)];
+    const pair = generic(first) ?? this.shared.fonts[familyCategory(first)];
+    // 写的字体我们都没有：保留原来的名字（不是 sans-serif 这种通用的名字时）
+    if (this.shared.options.keepMissingFonts && !generic(first)) return own(first);
     if (base && isCjkFamily(first)) return { latin: base.latin, cjk: pair.cjk };
     return pair;
   }

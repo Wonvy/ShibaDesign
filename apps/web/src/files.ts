@@ -38,6 +38,7 @@ import {
   packShiba,
   unpackShiba,
   zipFiles,
+  type FontLookup,
   type PdfImportResult,
   type PdfIssues,
 } from '@shiba/io';
@@ -62,6 +63,7 @@ import {
 import { pngSize, writeFilesToFolder, type FolderHandle } from './export-helpers';
 import { busyToast, toast } from './ui/toast';
 import { askPdfPassword } from './components/PasswordDialog';
+import { fontSourcesOf } from './font-sources';
 import { BUNDLED_FAMILIES, PDF_FONTS } from './fonts';
 import { desktopBridge, type DesktopFile } from './desktop/bridge';
 import { desktopHandle, isDesktopHandle } from './desktop/handle';
@@ -436,7 +438,7 @@ async function loadPdf(editor: Editor, file: File): Promise<boolean> {
     let result: PdfImportResult | null = null;
     while (!result) {
       try {
-        result = await importPdfBytes(bytes, onProgress, password);
+        result = await importPdfBytes(bytes, onProgress, password, (await fontOptions(editor)).findFont);
       } catch (error) {
         const reason = error instanceof PdfImportError ? error.reason : null;
         if (reason !== 'password' && reason !== 'wrongPassword') throw error;
@@ -485,9 +487,12 @@ async function loadPptx(editor: Editor, file: File): Promise<boolean> {
   if (file.size > MAX_PPTX_BYTES) return fail('pptxTooLarge');
   const progress = busyToast(t('pptx.opening'));
   try {
-    // 字体按无衬线、衬线、等宽换成我们有的，和打开 PDF 用同一组
+    // 原文件的字体本机有就直接用；没有的保留原名，显示时按无衬线、衬线、等宽换成我们有的（和打开 PDF 用同一组）
     const { importPptx } = await import('./importers');
-    const result = await importPptx(new Uint8Array(await file.arrayBuffer()), { fonts: PDF_FONTS });
+    const result = await importPptx(new Uint8Array(await file.arrayBuffer()), {
+      fonts: PDF_FONTS,
+      ...(await fontOptions(editor)),
+    });
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
@@ -513,8 +518,24 @@ async function loadPptx(editor: Editor, file: File): Promise<boolean> {
 // ───────────── SVG ─────────────
 
 const SVG_OPTIONS = { fonts: PDF_FONTS, families: BUNDLED_FAMILIES };
-/** 打开 SVG 的选项：<switch> 按界面的语言挑子元素 */
-const svgOptions = (name: string) => ({ ...SVG_OPTIONS, name, language: i18n.language });
+/** 打开 SVG 的选项：<switch> 按界面的语言挑子元素；字体按名字找本机的（同 PPTX） */
+const svgOptions = async (editor: Editor, name: string) => ({
+  ...SVG_OPTIONS,
+  ...(await fontOptions(editor)),
+  name,
+  language: i18n.language,
+});
+
+/**
+ * 打开别的文件（PDF、PPTX、SVG）时字体怎么办：等本机字体读好（允许过的话很快），原文件的字体按名字找
+ * 本机、随应用带的、文档里带的（见 font-sources.ts）；PPTX、SVG 里没有的保留原名，显示时换成替代字体
+ */
+async function fontOptions(editor: Editor): Promise<{ findFont?: FontLookup; keepMissingFonts: boolean }> {
+  const sources = fontSourcesOf(editor);
+  if (!sources) return { keepMissingFonts: false };
+  await sources.local.settled;
+  return { findFont: sources.lookup, keepMissingFonts: true };
+}
 
 /** 文件名去掉 .svg / .svgz */
 function svgBaseName(name: string): string {
@@ -548,7 +569,7 @@ async function loadSvg(editor: Editor, file: File): Promise<boolean> {
   try {
     const name = svgBaseName(file.name);
     const { importSvg } = await import('./importers');
-    const result = await importSvg(new Uint8Array(await file.arrayBuffer()), svgOptions(name));
+    const result = await importSvg(new Uint8Array(await file.arrayBuffer()), await svgOptions(editor, name));
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
@@ -575,7 +596,7 @@ export async function insertSvg(
 ): Promise<boolean> {
   try {
     const { importSvg } = await import('./importers');
-    const result = await importSvg(source, svgOptions(name));
+    const result = await importSvg(source, await svgOptions(editor, name));
     const fragment = documentFragment(result.document, result.assets, result.board, name);
     if (!fragment) throw new SvgImportError('empty');
     await pasteFragment(editor, fragment, at ? { kind: 'at', point: at } : { kind: 'auto' });

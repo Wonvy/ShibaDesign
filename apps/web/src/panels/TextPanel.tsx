@@ -56,6 +56,7 @@ import { ColorStyleField, TextStyleRow } from './StylePickers';
 import { toast } from '../ui/toast';
 import { GradientEditor } from './GradientEditor';
 import { NumberVarPicker } from './NumberVarPicker';
+import { FontPicker, useFontList } from '../components/FontPicker';
 
 const ALIGN: { align: TextAlign; icon: LucideIcon; labelKey: string }[] = [
   { align: 'left', icon: TextAlignStart, labelKey: 'text.alignLeft' },
@@ -116,6 +117,8 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const editing = useEditorState((s) => s.textEditing);
   const sealHistory = useCallback(() => editor.store.sealHistory(), [editor]);
+  // 本机字体读到了、文档里加了字体时重画（字重的选项跟着变）
+  useFontList(editor);
   const first = nodes.find((n): n is TextNode => n.type === 'text');
   if (!first) return null;
 
@@ -127,7 +130,6 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
       : target
         ? rangeStyle(first, target.start, target.end)
         : selectionStyle(nodes.filter((n): n is TextNode => n.type === 'text'));
-  const families = editor.fonts.familyNames();
   const paragraph = target
     ? rangeParagraphStyle(first, target.start, target.end)
     : rangeParagraphStyle(first, 0, first.text.length);
@@ -206,28 +208,28 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
     <div className="prop-row">
       <span className="prop-label">{label}</span>
       <div className="prop-controls">
-        <select
-          className="select"
-          aria-label={label}
-          value={mixed.has('fontFamily') ? MIXED : style.fontFamily[slot]}
-          onChange={(e) => {
-            if (e.target.value) setChars({ fontFamily: { ...style.fontFamily, [slot]: e.target.value } });
-          }}
-        >
-          {mixed.has('fontFamily') && <option value={MIXED}>—</option>}
-          {/* 文档里自带的字体（打开 PDF 时带来的内嵌字体）不在列表里：单独列出来，显示字体自己的名字 */}
-          {!mixed.has('fontFamily') && !families.includes(style.fontFamily[slot]) && (
-            <option value={style.fontFamily[slot]}>{editor.fonts.label(style.fontFamily[slot])}</option>
-          )}
-          {families.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
+        <FontPicker
+          label={label}
+          slot={slot}
+          value={mixed.has('fontFamily') ? null : style.fontFamily[slot]}
+          onPick={(name) => setChars({ fontFamily: { ...style.fontFamily, [slot]: name } }, { refocus: true })}
+        />
       </div>
     </div>
   );
+
+  // 字重：两个字体实际有的粗细合在一起（缺的字体按替代它的字体算），加上常规、粗体和现在的值
+  const weights = new Set<number>([400, 700]);
+  if (!mixed.has('fontFamily')) {
+    for (const slot of ['latin', 'cjk'] as const) {
+      const name = style.fontFamily[slot];
+      const actual = editor.fonts.isMissing(name) ? editor.fonts.substituteOf(name, slot) : name;
+      for (const w of actual ? editor.fonts.weightsOf(actual) : []) weights.add(w);
+    }
+  }
+  if (!mixed.has('fontWeight')) weights.add(style.fontWeight);
+  const weightLabel = (w: number): string =>
+    w % 100 === 0 && w >= 100 && w <= 900 ? `${t(`text.weightName.${w}`)} ${w}` : String(w);
 
   return (
     <div className="appearance">
@@ -240,6 +242,29 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
       <TextStyleRow editor={editor} node={first} />
       {fontSelect('latin', t('text.fontLatin'))}
       {fontSelect('cjk', t('text.fontCjk'))}
+
+      <div className="prop-row">
+        <span className="prop-label">{t('text.weight')}</span>
+        <div className="prop-controls">
+          <select
+            className="select"
+            aria-label={t('text.weight')}
+            value={mixed.has('fontWeight') ? MIXED : String(style.fontWeight)}
+            onChange={(e) => {
+              if (e.target.value !== MIXED) setChars({ fontWeight: Number(e.target.value) }, { refocus: true });
+            }}
+          >
+            {mixed.has('fontWeight') && <option value={MIXED}>—</option>}
+            {[...weights]
+              .sort((a, b) => a - b)
+              .map((w) => (
+                <option key={w} value={String(w)}>
+                  {weightLabel(w)}
+                </option>
+              ))}
+          </select>
+        </div>
+      </div>
 
       <div className="prop-row">
         <span className="prop-label">{t('text.size')}</span>

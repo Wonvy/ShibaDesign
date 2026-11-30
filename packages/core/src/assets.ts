@@ -88,6 +88,8 @@ export class AssetStore {
 export function assetIdsOf(node: SceneNode): string[] {
   const ids: string[] = [];
   if (node.type === 'page' && node.soundtrack) ids.push(node.soundtrack.assetId);
+  // 文档里带的字体文件
+  if (node.type === 'page') for (const font of node.fonts ?? []) ids.push(font.assetId);
   if (node.type === 'artboard' && node.deck?.sound) ids.push(node.deck.sound.assetId);
   // 动画开始时放的声音
   if (node.type === 'artboard') for (const a of node.deck?.animations ?? []) if (a.sound) ids.push(a.sound.assetId);

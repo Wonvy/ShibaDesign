@@ -19,10 +19,35 @@ function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
-/** 在屏幕底部显示一条几秒后自动消失的提示 */
-export function toast(message: string, kind: Toast['kind'] = 'info'): void {
+/**
+ * 在屏幕底部显示一条几秒后自动消失的提示
+ * @param action 提示后面的按钮（比如"查看"），点了以后提示关掉
+ */
+export function toast(message: string, kind: Toast['kind'] = 'info', action?: { label: string; run(): void }): void {
   const id = nextId++;
-  toasts = [...toasts, { id, message, kind }];
+  const close = (): void => {
+    toasts = toasts.filter((t) => t.id !== id);
+    emit();
+  };
+  toasts = [
+    ...toasts,
+    {
+      id,
+      message,
+      kind,
+      ...(action
+        ? {
+            action: {
+              label: action.label,
+              run: () => {
+                close();
+                action.run();
+              },
+            },
+          }
+        : {}),
+    },
+  ];
   emit();
   setTimeout(
     () => {

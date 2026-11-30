@@ -400,7 +400,19 @@
       "linkPlaceholder": "网址，比如 example.com",
       "linkMixed": "选中的字链到了不同的网址",
       "unlink": "去掉链接",
-      "tcy": "纵中横：竖排时这几个字横着排成一个字（三个字以上会缩小）"
+      "tcy": "纵中横：竖排时这几个字横着排成一个字（三个字以上会缩小）",
+      "weight": "字重",
+      "weightName": {
+        "100": "极细",
+        "200": "特细",
+        "300": "细",
+        "400": "常规",
+        "500": "中等",
+        "600": "半粗",
+        "700": "粗",
+        "800": "特粗",
+        "900": "黑"
+      }
     },
     "file": {
       "menu": "文件",
@@ -1858,7 +1870,10 @@
       "bind_number_variable": "绑定数字变量",
       "slide_sound": "改这一页的声音",
       "soundtrack": "改背景音乐",
-      "keyframe": "关键帧"
+      "keyframe": "关键帧",
+      "add_fonts": "添加字体",
+      "remove_font": "去掉字体",
+      "replace_font": "替换字体"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",
@@ -2267,6 +2282,53 @@
       "updateAuto": "自动检查",
       "updateCheckNow": "现在检查",
       "updateManual": "macOS 版查到新版本时带你去下载（还没有正式签名，不能自己替换自己）"
+    },
+    "fonts": {
+      "search": "搜索字体",
+      "noMatch": "没有这个名字的字体",
+      "originDocument": "文档里带的字体",
+      "originBundled": "随应用带的字体",
+      "originLocal": "本机字体",
+      "originMissing": "缺少的字体",
+      "origin": {
+        "document": "文档里带的",
+        "bundled": "随应用带的",
+        "local": "本机装的"
+      },
+      "missingHint": "本机没有「{{name}}」，暂时用 {{substitute}} 代替显示。装上这个字体或者把字体文件加进文档后自动换回来",
+      "substitutedBy": "缺少，用 {{substitute}} 代替显示",
+      "aliasOf": "（{{name}}）",
+      "usage": "{{count}} 处用到",
+      "faces": "{{count}} 个字体文件",
+      "allowLocal": "使用本机字体",
+      "local": {
+        "unsupported": "这个浏览器读不了本机字体（Chrome、Edge 和桌面版可以），可以把字体文件加进文档",
+        "denied": "读本机字体被拒绝了，可以在浏览器的网站设置里允许「字体」",
+        "loading": "正在读本机字体…",
+        "failed": "读本机字体失败了",
+        "ready": "本机字体 {{count}} 种"
+      },
+      "addFiles": "添加字体文件…",
+      "addFilesMenu": "添加字体文件…",
+      "documentFonts": "文档里的字体",
+      "documentFontsMenu": "文档里的字体…",
+      "used": "用到的字体",
+      "noneUsed": "文档里还没有文字。",
+      "embedded": "文档里带的字体文件",
+      "replace": "替换为…",
+      "remove": "去掉",
+      "done": "好",
+      "review": "查看",
+      "missingToast": "本机没有这份文档用的字体：{{names}}，暂时用替代字体显示",
+      "added": "已把字体加进文档：{{names}}",
+      "addFailed": "加不了字体文件「{{name}}」：{{reason}}",
+      "reason": {
+        "tooLarge": "文件太大（最大 64 MB）",
+        "woff2": "还不支持 WOFF2，请用 TTF、OTF 或 WOFF",
+        "invalid": "不是能用的字体文件",
+        "tooMany": "文档里的字体文件太多了（最多 256 个）"
+      },
+      "unsupportedLocal": "本机的「{{name}}」是排版引擎还画不了的字体格式，暂时用 {{substitute}} 代替显示"
     }
   }
 }

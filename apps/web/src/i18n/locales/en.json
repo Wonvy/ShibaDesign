@@ -401,7 +401,19 @@
       "linkPlaceholder": "Address, e.g. example.com",
       "linkMixed": "The selection links to different addresses",
       "unlink": "Remove link",
-      "tcy": "Tate-chu-yoko: set these characters horizontally as one character in vertical text (3 or more are scaled down)"
+      "tcy": "Tate-chu-yoko: set these characters horizontally as one character in vertical text (3 or more are scaled down)",
+      "weight": "Weight",
+      "weightName": {
+        "100": "Thin",
+        "200": "Extra Light",
+        "300": "Light",
+        "400": "Regular",
+        "500": "Medium",
+        "600": "Semibold",
+        "700": "Bold",
+        "800": "Extra Bold",
+        "900": "Black"
+      }
     },
     "file": {
       "menu": "File",
@@ -1867,7 +1879,10 @@
       "bind_number_variable": "Bind number variable",
       "slide_sound": "Change slide sound",
       "soundtrack": "Change background music",
-      "keyframe": "Keyframe"
+      "keyframe": "Keyframe",
+      "add_fonts": "Add fonts",
+      "remove_font": "Remove font",
+      "replace_font": "Replace font"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
@@ -2299,6 +2314,58 @@
       "updateAuto": "Check automatically",
       "updateCheckNow": "Check now",
       "updateManual": "On macOS, new versions open in your browser to download (the app isn’t signed yet, so it can’t replace itself)"
+    },
+    "fonts": {
+      "search": "Search fonts",
+      "noMatch": "No font with that name",
+      "originDocument": "In this document",
+      "originBundled": "Built in",
+      "originLocal": "On this computer",
+      "originMissing": "Missing",
+      "origin": {
+        "document": "In this document",
+        "bundled": "Built in",
+        "local": "On this computer"
+      },
+      "missingHint": "“{{name}}” isn’t on this computer, so {{substitute}} is shown instead. It switches back once the font is installed or added to the document",
+      "substitutedBy": "Missing, shown as {{substitute}}",
+      "aliasOf": " ({{name}})",
+      "usage_one": "Used in {{count}} place",
+      "usage": "Used in {{count}} places",
+      "faces_one": "{{count}} font file",
+      "faces": "{{count}} font files",
+      "allowLocal": "Use fonts on this computer",
+      "local": {
+        "unsupported": "This browser can’t read the fonts on your computer (Chrome, Edge and the desktop app can). You can add font files to the document",
+        "denied": "Access to local fonts was blocked. Allow “Fonts” in the browser’s site settings",
+        "loading": "Reading the fonts on this computer…",
+        "failed": "Couldn’t read the fonts on this computer",
+        "ready_one": "{{count}} font on this computer",
+        "ready": "{{count}} fonts on this computer"
+      },
+      "addFiles": "Add font files…",
+      "addFilesMenu": "Add Font Files…",
+      "documentFonts": "Fonts in this document",
+      "documentFontsMenu": "Fonts in This Document…",
+      "used": "Fonts used",
+      "noneUsed": "There’s no text in this document yet.",
+      "embedded": "Font files in this document",
+      "replace": "Replace with…",
+      "remove": "Remove",
+      "done": "Done",
+      "review": "Review",
+      "missingToast_one": "{{names}} isn’t on this computer, so a substitute font is shown",
+      "missingToast": "{{count}} fonts used here aren’t on this computer ({{names}}), so substitutes are shown",
+      "added_one": "Added {{names}} to the document",
+      "added": "Added {{count}} fonts to the document: {{names}}",
+      "addFailed": "Couldn’t add the font file “{{name}}”: {{reason}}",
+      "reason": {
+        "tooLarge": "the file is too large (64 MB at most)",
+        "woff2": "WOFF2 isn’t supported yet; use TTF, OTF or WOFF",
+        "invalid": "it isn’t a usable font file",
+        "tooMany": "the document has too many font files (256 at most)"
+      },
+      "unsupportedLocal": "“{{name}}” on this computer is in a font format the renderer can’t draw yet, so {{substitute}} is shown instead"
     }
   }
 }

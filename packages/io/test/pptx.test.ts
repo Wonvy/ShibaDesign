@@ -211,6 +211,18 @@ describe('打开 PPTX', () => {
     expect(centered.transform[5]).toBeGreaterThan(100 + 4.8 + 100);
   });
 
+  it('原文件的字体：宿主说有的直接用，没有的保留原名（显示时由宿主换成替代字体）', async () => {
+    const findFont = (name: string): string | null => (name.toLowerCase() === 'courier new' ? 'Courier New' : null);
+    const { document } = await importPptx(samplePptx(), { fonts: FONTS, findFont, keepMissingFonts: true });
+    const texts = Object.values(document.nodes).filter((n): n is TextNode => n.type === 'text');
+    const byText = (prefix: string) => texts.find((n) => n.text.startsWith(prefix))!;
+    // 标题字体 Calibri Light 没有：保留；中文字体主题里是空的，按西文字体的类别用替代的
+    expect(byText('季度汇报').style.fontFamily).toEqual({ latin: 'Calibri Light', cjk: 'Noto Sans SC' });
+    // 正文：Calibri 和宋体都保留原名
+    expect(byText('增长').style.fontFamily).toEqual({ latin: 'Calibri', cjk: '宋体' });
+    expect(texts.find((n) => n.name === 'Centered')!.style.fontFamily.latin).toBe('Courier New');
+  });
+
   it('有密码的、不是 PPTX 的、没有幻灯片的：说清楚为什么打不开', async () => {
     const reason = async (bytes: Uint8Array) => {
       try {

@@ -37,7 +37,7 @@ import {
   type TextNode,
   type TextStyle,
 } from '@shiba/core';
-import { fontCategory, type FontChoices, type FontPair } from '../pdf/fonts';
+import { familyCategory, isCjkFamily, type FontChoices, type FontLookup, type FontPair } from '../pdf/fonts';
 import type { PdfTextFont } from '../pdf/ir';
 import { PptxImportError } from './errors';
 import { allText, child, children, intAttr, parseXml, path, type XmlElement } from '../xml';
@@ -87,6 +87,13 @@ export interface PptxImportResult {
 export interface PptxImportOptions {
   /** 文字换用的字体，按无衬线、衬线、等宽分类（同打开 PDF）。省略的类别用无衬线那组 */
   fonts?: Partial<FontChoices>;
+  /** 宿主看看手里有没有原文件用的字体（本机装的、文档里带的），有就直接用，见 FontLookup */
+  findFont?: FontLookup;
+  /**
+   * 原文件的字体我们没有时保留原来的名字（宿主显示时换成替代字体，以后装上了这个字体自动换回来）；
+   * 省略时按类别换成 fonts 里的替代字体
+   */
+  keepMissingFonts?: boolean;
   /** 画板之间的间距 */
   gap?: number;
 }
@@ -1583,12 +1590,20 @@ class PptxReader {
     return theme[name] ?? name;
   }
 
-  /** 原文件的字体名换成我们有的字体（按无衬线、衬线、等宽分类，同打开 PDF） */
+  /**
+   * 原文件的字体名 → 文本样式的西文、中文字体：宿主手里有的直接用；没有的保留原名（keepMissingFonts）
+   * 或者换成我们有的字体（按无衬线、衬线、等宽分类，同打开 PDF）。中文字体没写、西文字体是中文字体
+   * （中文的演示文稿常常只写一个"微软雅黑"）时中文也用它
+   */
   private pair(latin: string, ea: string): FontPair {
-    const category = (name: string) => fontCategory({ name } as PdfTextFont);
-    const latinPair = this.fonts[latin ? category(latin) : 'sans'];
-    const cjkPair = this.fonts[ea ? category(ea) : latin ? category(latin) : 'sans'];
-    return { latin: latinPair.latin, cjk: cjkPair.cjk };
+    const latinPair = this.fonts[latin ? familyCategory(latin) : 'sans'];
+    const cjkPair = this.fonts[ea ? familyCategory(ea) : latin ? familyCategory(latin) : 'sans'];
+    const pick = (name: string, fallback: string): string => {
+      if (!name) return fallback;
+      return this.options.findFont?.(name) ?? (this.options.keepMissingFonts ? name : fallback);
+    };
+    const cjkName = ea || (isCjkFamily(latin) ? latin : '');
+    return { latin: pick(latin, latinPair.latin), cjk: pick(cjkName, cjkPair.cjk) };
   }
 }
 

@@ -7,5 +7,6 @@ export { PdfDocumentBuilder } from './build';
 export type { PdfBuildOptions } from './build';
 export { encodePng } from './png';
 export { fontCategory, fontItalic, fontWeight } from './fonts';
-export type { FontCategory, FontChoices, FontPair } from './fonts';
+export type { FontCategory, FontChoices, FontLookup, FontPair } from './fonts';
+export { familyCategory, isCjkFamily } from './fonts';
 export type * from './ir';

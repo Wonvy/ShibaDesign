@@ -226,3 +226,29 @@ describe('打开 SVG 的补充（#200）', () => {
     expect(texts(en.nodes).map((n) => n.text)).toEqual(['English']);
   });
 });
+
+describe('打开 SVG 时的字体', () => {
+  const family = async (fontFamily: string, options: Parameters<typeof importSvg>[1] = {}) => {
+    const { nodes } = await load(
+      `<text x="10" y="30" font-family="${fontFamily}" font-size="20">Hi 你好</text>`,
+      options,
+    );
+    return texts(nodes)[0]!.style.fontFamily;
+  };
+  const findFont = (name: string): string | null =>
+    ({ arial: 'Arial', 'pingfang sc': 'PingFang SC' })[name.toLowerCase()] ?? null;
+
+  it('列表里第一个宿主有的字体直接用；中文字体放进中文那一格', async () => {
+    expect(await family("'Helvetica Neue', Arial, sans-serif", { findFont })).toEqual({
+      latin: 'Arial',
+      cjk: 'Noto Sans SC',
+    });
+    expect((await family("'PingFang SC', sans-serif", { findFont })).cjk).toBe('PingFang SC');
+  });
+
+  it('都没有时：保留第一个字体名（keepMissingFonts），或者照旧换成替代字体；只写通用名字的用替代字体', async () => {
+    expect((await family("'Bebas Neue', sans-serif", { findFont, keepMissingFonts: true })).latin).toBe('Bebas Neue');
+    expect((await family("'Bebas Neue', sans-serif", { findFont })).latin).toBe('Inter');
+    expect((await family('sans-serif', { findFont, keepMissingFonts: true })).latin).toBe('Inter');
+  });
+});

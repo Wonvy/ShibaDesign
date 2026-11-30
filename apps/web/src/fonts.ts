@@ -7,9 +7,10 @@ import emojiRanges from '@fontsource/noto-emoji/unicode.json';
 import symbolsRanges from '@fontsource/noto-sans-symbols-2/unicode.json';
 import tinosRanges from '@fontsource/tinos/unicode.json';
 import { documentFontAsset, type AssetStore } from '@shiba/core';
-import { parseSfnt, type FontChoices } from '@shiba/io';
+import { familyCategory, isCjkFamily, parseSfnt, type FontChoices } from '@shiba/io';
 import { parseUnicodeRange, type FontFaceSource, type FontManager } from '@shiba/renderer';
 import { browserColorEmoji } from './emoji';
+import { FONT_ALIASES } from './font-names';
 
 /**
  * 内置字体。字体文件来自 fontsource 的 npm 包，随应用一起发布，不依赖任何外部字体服务。
@@ -132,6 +133,11 @@ export function registerFonts(fonts: FontManager): void {
   });
   fonts.addFamily({ name: 'Noto Emoji', faces: buildFaces('noto-emoji', emojiRanges, emojiFiles) });
   fonts.setFallbacks(FALLBACK_FONTS);
+  // 文档里写的字体名的别的写法（"微软雅黑"、"Source Han Sans SC"），见 font-names.ts
+  fonts.setAliases(FONT_ALIASES);
+  // 文档里写的字体我们没有（别人电脑上的字体、打开的 PPTX 用的字体）：按无衬线、衬线、等宽换成我们有的显示，
+  // 字体名不变，装上了或者加进文档以后自动换回来
+  fonts.setSubstitute(substituteFont);
   // 表情画成彩色的（用浏览器自带的彩色表情字体画的位图，见 emoji.ts）；排版还是按单色的 Noto Emoji
   const emoji = browserColorEmoji();
   if (emoji) fonts.setColorEmoji(emoji);
@@ -165,6 +171,15 @@ export function registerDocumentFonts(fonts: FontManager, assets: AssetStore): v
       faces: [{ chunk: 'all', weight, italic, load: async () => bytes.slice().buffer as ArrayBuffer }],
     };
   });
+}
+
+/**
+ * 缺的字体换成哪个显示：按名字猜无衬线、衬线还是等宽，西文那一格用和常见字体等宽的替代字体（同打开 PDF），
+ * 中文那一格、名字看起来是中文字体的用思源黑体或思源宋体
+ */
+export function substituteFont(name: string, slot: 'latin' | 'cjk'): string {
+  const pair = PDF_FONTS[familyCategory(name)];
+  return slot === 'cjk' || isCjkFamily(name) ? pair.cjk : pair.latin;
 }
 
 /** 后备字体的家族名，见 FontManager.setFallbacks */

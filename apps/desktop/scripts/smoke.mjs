@@ -164,6 +164,16 @@ async function run() {
     (await page(`navigator.serviceWorker.getRegistrations().then((r) => r.length, () => 0)`)) === 0,
   );
   check('本地草稿用的 OPFS 能用', await page(`navigator.storage.getDirectory().then(() => true, () => false)`));
+  // 本机字体：主进程给了权限，不用问就能读（字体菜单里列出系统装的字体）
+  const localFonts = await page(`navigator.permissions.query({ name: 'local-fonts' }).then(
+    (p) => p.state === 'granted' ? window.queryLocalFonts().then((list) => ({ state: p.state, count: list.length }), (e) => ({ state: p.state, error: String(e) })) : { state: p.state },
+    (e) => ({ error: String(e) }),
+  )`);
+  check(
+    '本机字体：有权限，读得到',
+    localFonts.state === 'granted' && !localFonts.error && localFonts.count >= 0,
+    `${localFonts.state ?? ''} ${localFonts.count ?? localFonts.error ?? ''}`,
+  );
   const canvas = await page(
     `(() => { const c = document.querySelector('canvas'); const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`,
   );

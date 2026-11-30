@@ -4,6 +4,7 @@ import { createEditor, type Editor } from '@shiba/editor';
 import { loadCanvasKit } from '@shiba/renderer';
 import { createStarterDocument, supportsRecentFiles, trackChanges } from '../files';
 import { loadRecentFiles } from '../storage/recent';
+import { attachFontSources } from '../font-sources';
 import { DEFAULT_FONTS, registerDocumentFonts, registerFonts } from '../fonts';
 import { i18n } from '../i18n';
 import { displayName } from '../names';
@@ -29,6 +30,8 @@ export async function createApp(): Promise<AppInstance> {
   registerFonts(editor.fonts);
   // 文档里自带的字体（打开 PDF 时带来的内嵌字体）从资源库里取
   registerDocumentFonts(editor.fonts, assets);
+  // 本机装的字体、文档里带的字体文件（见 font-sources.ts）
+  const fontSources = attachFontSources(editor);
   // 大图的代理图在 Worker 里解码，不卡界面
   editor.images.decoder = createImageDecoder();
   // 用户在快捷键表里改过的快捷键
@@ -47,6 +50,7 @@ export async function createApp(): Promise<AppInstance> {
   return {
     editor,
     dispose() {
+      fontSources.dispose();
       stopDraft();
       offChanges();
       offTheme();

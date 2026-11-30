@@ -20,6 +20,7 @@ import type { SlideAnimation, SlideTransition } from './animation';
 import type { ParagraphOverride } from './paragraphs';
 import type { StrokeAlign, StrokeCap, StrokeJoin } from './stroke';
 import type { ColorStyleDef, EffectStyleDef, GradientStyleDef, GridStyleDef, TextStyleDef } from './styles';
+import type { DocumentFont } from './fonts';
 import type { NumberTarget, NumberVariable, VariableMode } from './variables';
 
 export type NodeId = string;
@@ -417,7 +418,8 @@ export interface PageNode extends BaseNode {
   /** 数字变量，按显示顺序，见 variables.ts */
   numberVariables?: readonly NumberVariable[];
   /** 背景音乐：演示、导出的网页和视频里从头放到尾，放完了从头再来。省略表示没有 */
-  soundtrack?: SoundRef;
+  soundtrack?: SoundRef; /** 文档里带的字体文件（用户加进文档的），见 fonts.ts。省略表示没有 */
+  fonts?: readonly DocumentFont[];
 }
 
 /** 一段声音：资源库里的一个音频文件，按这个音量放，可以剪掉头尾、淡入淡出（见 sound.ts） */

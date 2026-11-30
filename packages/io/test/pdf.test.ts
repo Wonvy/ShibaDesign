@@ -555,6 +555,19 @@ const FONTS = {
 };
 
 describe('PDF 导入：文字', () => {
+  it('没有内嵌的字体，宿主说本机有（Mac 上的 Helvetica）：改字时用它；没有的照旧换成替代字体', async () => {
+    const asked: string[] = [];
+    const findFont = (name: string): string | null => {
+      asked.push(name);
+      return name === 'Helvetica' ? 'Helvetica' : null;
+    };
+    const found = await convert('BT /F1 18 Tf 20 60 Td (Hello) Tj ET', {}, { fonts: FONTS, findFont });
+    expect(asked).toContain('Helvetica');
+    expect(asText(found.on()[0]).style.fontFamily).toEqual({ latin: 'Helvetica', cjk: FONTS.sans.cjk });
+    const missing = await convert('BT /F1 18 Tf 20 60 Td (Hello) Tj ET', {}, { fonts: FONTS, findFont: () => null });
+    expect(asText(missing.on()[0]).style.fontFamily).toEqual(FONTS.sans);
+  });
+
   it('一行字变成可以编辑的文本，带着原文件的字形', async () => {
     const result = await convert('BT /F1 18 Tf 20 60 Td (Hello) Tj ( PDF) Tj ET', {}, { fonts: FONTS });
     expect(result.on()).toHaveLength(1);

@@ -68,6 +68,8 @@ const ALLOWED_PERMISSIONS = new Set<string>([
   'persistent-storage',
   // 录音（声音面板）：只给麦克风，下面另外挡掉摄像头
   'media',
+  // 本机字体（Local Font Access）：字体菜单里列出系统装的字体，打开的文件里写着它们时直接用
+  'local-fonts',
 ]);
 
 /** 关窗口时等界面把草稿写完，最多等多久（毫秒）。文档很大时写一次草稿要一两秒 */

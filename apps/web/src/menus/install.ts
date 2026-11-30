@@ -1,11 +1,26 @@
 import type { Editor } from '@shiba/editor';
+import { addFontsWithReport } from '../components/FontPicker';
 import { showPanel, toggleHidden, togglePanel } from '../dock/store';
+import { FONT_FILE_ACCEPT } from '../font-sources';
 import { onRenameRequest, requestRename } from '../ui/rename';
 import { selectionContext } from './context';
 import { contextMenuId, registerBuiltinMenus } from './definitions';
 import { openContextMenu, openOverlay } from './overlays';
 
 let registered = false;
+
+/** 选字体文件加进文档（文字菜单的"添加字体文件"） */
+function pickFontFiles(editor: Editor): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  input.accept = FONT_FILE_ACCEPT;
+  input.addEventListener('change', () => {
+    const files = [...(input.files ?? [])];
+    if (files.length > 0) void addFontsWithReport(editor, files);
+  });
+  input.click();
+}
 
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -32,7 +47,9 @@ export function installMenus(editor: Editor): () => void {
     .register({ id: 'dock.toggleHidden', run: () => toggleHidden() })
     .register({ id: 'help.commandPalette', run: () => openOverlay('palette') })
     .register({ id: 'help.shortcuts', run: () => openOverlay('shortcuts') })
-    .register({ id: 'help.about', run: () => openOverlay('about') });
+    .register({ id: 'help.about', run: () => openOverlay('about') })
+    .register({ id: 'text.documentFonts', run: () => openOverlay('fonts') })
+    .register({ id: 'text.addFonts', run: (e) => pickFontFiles(e) });
 
   editor.contextMenuHandler = (info) => {
     openContextMenu({

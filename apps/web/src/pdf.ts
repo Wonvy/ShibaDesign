@@ -1,6 +1,6 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { importPdf, type PdfImportResult } from '@shiba/io';
+import { importPdf, type FontLookup, type PdfImportResult } from '@shiba/io';
 import { PDF_FONTS } from './fonts';
 
 /**
@@ -21,6 +21,7 @@ export function importPdfBytes(
   bytes: Uint8Array,
   onProgress: (done: number, total: number) => void,
   password?: string,
+  findFont?: FontLookup,
 ): Promise<PdfImportResult> {
   return importPdf(
     {
@@ -31,6 +32,11 @@ export function importPdfBytes(
       iccUrl: assetUrl('iccs'),
     },
     bytes,
-    { fonts: PDF_FONTS, onProgress, ...(password !== undefined ? { password } : {}) },
+    {
+      fonts: PDF_FONTS,
+      onProgress,
+      ...(password !== undefined ? { password } : {}),
+      ...(findFont ? { findFont } : {}),
+    },
   );
 }

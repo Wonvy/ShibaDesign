@@ -40,11 +40,36 @@ export interface LoadedFace {
   embeddable(): Promise<ArrayBuffer>;
 }
 
+/**
+ * 字体从哪来：随应用带的、本机装的（系统的字体）、文档里带的（用户加进文档的字体文件）。
+ * 字体菜单按它分组；按名字找字体时同名的先登记的优先（宿主先登记随应用带的）
+ */
+export type FontOrigin = 'bundled' | 'local' | 'document';
+
 export interface FontFamilySource {
   /** 家族名，文本样式里引用的就是它 */
   name: string;
   faces: readonly FontFaceSource[];
+  /** 省略是随应用带的 */
+  origin?: FontOrigin;
+  /** 家族名的别的写法（中文名"微软雅黑"这种），文档里写的是它们时也认这个家族 */
+  aliases?: readonly string[];
 }
+
+/** 字体菜单里的一项 */
+export interface FontFamilyInfo {
+  name: string;
+  origin: FontOrigin;
+  /** 有哪些字重（正体、斜体合起来），从细到粗 */
+  weights: number[];
+  italic: boolean;
+}
+
+/**
+ * 文档里写的字体这里没有时换成哪个来显示：slot 是它在文本样式里的位置（西文字体、中文字体），
+ * 返回替代的家族名（必须是登记过的），null 表示不替代（这些字交给后面的字体和后备字体）
+ */
+export type FontSubstitute = (name: string, slot: 'latin' | 'cjk') => string | null;
 
 interface Face {
   source: FontFaceSource;
@@ -68,6 +93,8 @@ function faceKey(weight: number, italic: boolean): string {
 
 interface Family {
   name: string;
+  origin: FontOrigin;
+  aliases: readonly string[];
   /** 交给排版引擎的内部家族名 → 分片 */
   bySkFamily: Map<string, Chunk>;
   chunks: Chunk[];
@@ -99,6 +126,16 @@ export class FontManager {
   private _epoch = 0;
 
   private fallbacks: string[] = [];
+  /** 同一个名字登记过几次：去掉再登记时交给排版引擎的内部名字要换一个，引擎里登记过的字体去不掉 */
+  private generations = new Map<string, number>();
+  /** 小写的家族名和别名 → 家族名；增删家族后重建 */
+  private nameIndex: Map<string, string> | null = null;
+  /** 宿主给的别名表（小写）：文档里写的名字 → 可能对应的家族名，见 setAliases */
+  private aliasTable = new Map<string, readonly string[]>();
+  private substitute: FontSubstitute | null = null;
+  private _revision = 0;
+  /** 排版用过的名字当时排成了哪个家族；refresh 时比一比，换了着落才通知重排 */
+  private used = new Map<string, { slot: 'latin' | 'cjk'; actual: string | null }>();
   /** 文档里自带的字体：按名字现找（见 setResolver），找到过的和它显示的名字 */
   private resolver: ((name: string) => (FontFamilySource & { label?: string }) | null) | null = null;
   private readonly resolved = new Map<string, string | null>();
@@ -115,12 +152,23 @@ export class FontManager {
     return this._epoch;
   }
 
+  /** 登记一个字体家族。同名的已经有了就替换掉（本机字体重新读了、文档换了字体文件） */
   addFamily(source: FontFamilySource): void {
+    this.register(source);
+    this._revision += 1;
+  }
+
+  private register(source: FontFamilySource): void {
+    if (this.families.has(source.name)) this.removeFamily(source.name);
+    const generation = this.generations.get(source.name) ?? 0;
+    this.generations.set(source.name, generation + 1);
+    // 第一次登记的内部名字是 "Inter#latin"；再登记的加上次数，免得和引擎里登记过的旧文件混在一起
+    const prefix = generation === 0 ? source.name : `${source.name}~${generation}`;
     const chunks = new Map<string, Chunk>();
     for (const face of source.faces) {
       let chunk = chunks.get(face.chunk);
       if (!chunk) {
-        chunk = { skFamily: `${source.name}#${face.chunk}`, ranges: face.ranges ?? null, faces: new Map() };
+        chunk = { skFamily: `${prefix}#${face.chunk}`, ranges: face.ranges ?? null, faces: new Map() };
         chunks.set(face.chunk, chunk);
       }
       chunk.faces.set(faceKey(face.weight, !!face.italic), {
@@ -144,19 +192,129 @@ export class FontManager {
     for (const skFamily of bySkFamily.keys()) this.chunkFamilies.set(skFamily, source.name);
     this.families.set(source.name, {
       name: source.name,
+      origin: source.origin ?? 'bundled',
+      aliases: source.aliases ?? [],
       bySkFamily,
       chunks: [...chunks.values()],
       starts: spans.map((s) => s.start),
       ends: spans.map((s) => s.end),
       owners: spans.map((s) => s.owner),
       catchAll,
-      weights: [...new Set(source.faces.filter((f) => !f.italic).map((f) => f.weight))].sort((a, b) => a - b),
+      weights: [...new Set(source.faces.map((f) => f.weight))].sort((a, b) => a - b),
       italic: source.faces.some((f) => f.italic),
     });
+    this.nameIndex = null;
   }
 
+  /**
+   * 去掉一个家族（本机字体重新读、文档里带的字体换了）。已经交给排版引擎的字体文件去不掉，
+   * 只是以后不再用；再登记同名的家族时换一个内部名字
+   */
+  removeFamily(name: string): void {
+    const family = this.families.get(name);
+    if (!family) return;
+    this.families.delete(name);
+    for (const skFamily of family.bySkFamily.keys()) this.chunkFamilies.delete(skFamily);
+    this.nameIndex = null;
+    this._revision += 1;
+  }
+
+  /** 登记过这个家族（不算别名、不问 resolver） */
+  has(name: string): boolean {
+    return this.families.has(name);
+  }
+
+  /** 字体菜单里列的家族名（不含后备字体和文档里按名字现找的字体），按登记的先后 */
   familyNames(): string[] {
-    return [...this.families.keys()].filter((name) => !this.fallbacks.includes(name) && !this.resolved.has(name));
+    return this.families_().map((f) => f.name);
+  }
+
+  /** 字体菜单里列的家族，按登记的先后 */
+  familyInfos(): FontFamilyInfo[] {
+    return this.families_().map((f) => ({ name: f.name, origin: f.origin, weights: f.weights, italic: f.italic }));
+  }
+
+  private families_(): Family[] {
+    return [...this.families.values()].filter((f) => !this.fallbacks.includes(f.name) && !this.resolved.has(f.name));
+  }
+
+  /**
+   * 别名表：文档里常写的另一种名字 → 它可能是哪个家族（按先后试），比如 "微软雅黑" → ["Microsoft YaHei"]。
+   * 系统给的本机字体只有一种名字，中文的写法要靠这张表认。大小写不论
+   */
+  setAliases(table: Readonly<Record<string, readonly string[]>>): void {
+    this.aliasTable = new Map(Object.entries(table).map(([key, names]) => [key.toLowerCase(), names]));
+    this.nameIndex = null;
+  }
+
+  /**
+   * 文档里写的这个字体名对应我们这里的哪个家族：名字一样的、大小写不同的、别名（字体文件里的其他写法、别名表）。
+   * 没有时 null（文档里自带的字体按名字现找，见 setResolver）
+   */
+  canonical(name: string): string | null {
+    return this.family(name)?.name ?? null;
+  }
+
+  /**
+   * 文档里写的字体我们没有时换成哪个显示（见 FontSubstitute）。换了的文字照样能改、能导出（导出的是替代的字体），
+   * 字体名不变：以后装上了这个字体（或者加进文档），自动换回来
+   */
+  setSubstitute(substitute: FontSubstitute | null): void {
+    this.substitute = substitute;
+  }
+
+  /** 这个字体我们没有（会换成替代的字体显示） */
+  isMissing(name: string): boolean {
+    return !this.family(name);
+  }
+
+  /** 缺的字体在这个位置换成了哪个；不缺时 null */
+  substituteOf(name: string, slot: 'latin' | 'cjk'): string | null {
+    return this.family(name) ? null : (this.substitute?.(name, slot) ?? null);
+  }
+
+  /**
+   * 增删了家族（本机字体读到了、用户加了字体文件）以后调用：以前没找到的名字重新找；排版用过的名字换了着落的
+   * （缺的找到了、用的被去掉了），排版结果的缓存作废、通知重画。没有换着落的不通知：字体还没加载完时重排，
+   * 自动布局、版式的排法会按没排好的文字把东西推开。
+   * 文档里自带的字体找到过的不用重找：名字里的资源 id 是内容的指纹，同一个名字总是同一个文件
+   */
+  refresh(): void {
+    for (const [name, label] of [...this.resolved]) if (label === null) this.resolved.delete(name);
+    this.nameIndex = null;
+    this._revision += 1;
+    const changed = [...this.used].some(([name, was]) => this.actualName(name, was.slot) !== was.actual);
+    // 没换着落的不通知：通知会让编辑器重排所有文字（见上面）。字体菜单另外听字体来源的变化
+    if (!changed) return;
+    this.used.clear();
+    this._epoch += 1;
+    this.notify();
+  }
+
+  /** 登记的家族增删过几次。字体菜单按它判断要不要重新列（排版结果的缓存看 epoch） */
+  get revision(): number {
+    return this._revision;
+  }
+
+  /** 文档里写的名字实际用哪个家族排：有的用它，缺的用替代的 */
+  private actualName(name: string, slot: 'latin' | 'cjk'): string | null {
+    return this.family(name)?.name ?? this.substitute?.(name, slot) ?? null;
+  }
+
+  /** 小写的名字 → 家族名：家族名自己、登记时带的别名 */
+  private index(): Map<string, string> {
+    if (this.nameIndex) return this.nameIndex;
+    const index = new Map<string, string>();
+    // 先放家族名，再放别名：别的家族的别名正好和某个家族名一样时，家族名优先；同名的先登记的优先
+    for (const family of this.families.values()) {
+      const key = family.name.toLowerCase();
+      if (!index.has(key)) index.set(key, family.name);
+    }
+    for (const family of this.families.values()) {
+      for (const alias of family.aliases)
+        if (!index.has(alias.toLowerCase())) index.set(alias.toLowerCase(), family.name);
+    }
+    return (this.nameIndex = index);
   }
 
   /**
@@ -174,15 +332,29 @@ export class FontManager {
     return this.resolved.get(name) ?? name;
   }
 
-  /** 按名字找家族，没登记过的问 resolver（每个名字只问一次） */
+  /** 按名字找家族：登记过的（含大小写不同、别名），没有的问 resolver（每个名字只问一次） */
   private family(name: string): Family | undefined {
-    const known = this.families.get(name);
+    const known = this.families.get(name) ?? this.byAlias(name);
     if (known || !this.resolver || this.resolved.has(name)) return known;
     const source = this.resolver(name);
     this.resolved.set(name, source ? (source.label ?? name) : null);
     if (!source) return undefined;
-    this.addFamily({ name, faces: source.faces });
+    // 排版中途现找到的：不算字体变了（不作废缓存），用到的字体文件加载完时自然会通知
+    this.register({ name, faces: source.faces, origin: 'document' });
     return this.families.get(name);
+  }
+
+  private byAlias(name: string): Family | undefined {
+    const key = name.trim().toLowerCase();
+    if (!key) return undefined;
+    const index = this.index();
+    const direct = index.get(key);
+    if (direct) return this.families.get(direct);
+    for (const candidate of this.aliasTable.get(key) ?? []) {
+      const found = index.get(candidate.toLowerCase());
+      if (found) return this.families.get(found);
+    }
+    return undefined;
   }
 
   /**
@@ -224,12 +396,23 @@ export class FontManager {
     return png;
   }
 
-  /** 一串家族接上后备字体（已经在里面的不重复） */
-  private withFallbacks(families: readonly string[]): string[] {
-    return [...families, ...this.fallbacks.filter((name) => !families.includes(name))];
+  /**
+   * 文本样式里的 [西文字体, 中文字体] → 实际排版用的家族：名字换成我们登记的家族名（大小写、别名），
+   * 没有的换成替代的字体，最后接上后备字体（已经在里面的不重复）
+   */
+  private expand(families: readonly string[]): string[] {
+    const out: string[] = [];
+    families.forEach((name, i) => {
+      const slot = i === 0 ? 'latin' : 'cjk';
+      const actual = this.actualName(name, slot);
+      if (!this.used.has(name)) this.used.set(name, { slot, actual });
+      if (actual && !out.includes(actual)) out.push(actual);
+    });
+    for (const name of this.fallbacks) if (!out.includes(name)) out.push(name);
+    return out;
   }
 
-  /** 某个家族有哪些字重可选 */
+  /** 某个家族有哪些字重可选（正体、斜体合起来） */
   weightsOf(family: string): number[] {
     return this.family(family)?.weights ?? [];
   }
@@ -241,7 +424,8 @@ export class FontManager {
 
   /**
    * 算出排版一段文字需要哪些字体文件，并开始加载还没加载的。
-   * 每个字符由 families 里第一个包含它的家族负责，所以排在前面的家族优先。
+   * families 是文本样式里的 [西文字体, 中文字体]（没有的字体换成替代的，见 setSubstitute）。
+   * 每个字符由第一个包含它的家族负责，所以排在前面的家族优先。
    */
   resolve(families: readonly string[], text: string, weight: number, italic = false): FontResolution {
     const { chunks } = this.plan(families, text);
@@ -301,7 +485,7 @@ export class FontManager {
    */
   loadedFaces(families: readonly string[], weight: number, italic = false): LoadedFace[] {
     const out: LoadedFace[] = [];
-    for (const name of this.withFallbacks(families)) {
+    for (const name of this.expand(families)) {
       for (const chunk of this.family(name)?.chunks ?? []) {
         const face = this.loadedFace(chunk.skFamily, weight, italic);
         if (face) out.push(face);
@@ -333,7 +517,7 @@ export class FontManager {
       chunks.push(chunk);
     };
 
-    for (const name of this.withFallbacks(families)) {
+    for (const name of this.expand(families)) {
       const family = this.family(name);
       if (!family) continue;
       // 没声明区间的字体文件不知道到底覆盖哪些字符：总是带上它，但不把任何字符算作"已解决"，

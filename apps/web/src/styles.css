@@ -121,6 +121,158 @@ button {
   box-shadow: var(--shadow);
 }
 
+/* ───────── 字体选择（FontPicker）、文档里的字体 ───────── */
+
+.font-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+}
+
+.font-picker-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.font-missing-icon {
+  flex: none;
+  color: var(--danger);
+}
+
+.font-list {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.font-list .font-list-search {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+.font-list-rows {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.font-list-header,
+.font-list-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.font-list-header {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.font-list-row {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 14px;
+  text-align: left;
+}
+
+.font-list-row:hover,
+.font-list-row.is-active {
+  background: var(--panel-2);
+}
+
+.font-list-row.is-selected {
+  color: var(--accent);
+}
+
+.font-list-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.font-list-footer .menu-hint {
+  margin: 2px 4px;
+}
+
+.font-list-footer > .text-btn {
+  align-self: flex-start;
+}
+
+.font-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.document-fonts {
+  width: min(480px, 100%);
+}
+
+.document-fonts-heading {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.document-fonts-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.document-font {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.document-font-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.document-font-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.document-fonts .font-list-footer {
+  margin-top: 12px;
+}
+
 .effect-style-sample {
   flex: none;
   width: 14px;

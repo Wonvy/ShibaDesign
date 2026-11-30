@@ -28,7 +28,7 @@
 ## What you can do
 
 - **Design** — a free canvas and slides in the same document. Pen, pencil, shapes with per-corner and smooth corners, boolean operations, outline stroke and offset path. Frames, constraints, auto layout, components with variants, color and text styles, variables with light and dark modes. Snapping, smart guides, rulers and layout grids.
-- **Text** — mixed Chinese and English typesetting, paragraph styles and lists, vertical text, text on a path, color emoji.
+- **Text** — mixed Chinese and English typesetting, paragraph styles and lists, vertical text, text on a path, color emoji. Use the fonts installed on your computer (in the desktop app, or in Chrome and Edge once you allow it) or add font files to the document; fonts a file uses that you don’t have are shown in a substitute until you install or add them.
 - **Photos** — adjustments, curves, sharpen and blur, filter presets, `.cube` color lookup tables, and background removal that runs on your computer, with a brush to touch up the mask.
 - **Animation and presenting** — entrance, emphasis and exit effects, motion paths, keyframes with a curve editor and After Effects–style expressions, Smart transitions between slides, background music and sound effects. Present full screen with a presenter view.
 - **Open and export** — open and edit PDFs; open SVG, PowerPoint (PPTX) and Photoshop (PSD) files; export PNG, JPEG, SVG and PDF (links, bookmarks, accessibility tags, PDF/A, PDF/X), or a self-contained web page, MP4 or GIF of your presentation.

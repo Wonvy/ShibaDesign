@@ -926,6 +926,9 @@ export function registerBuiltinMenus(): void {
     cmd('text.flipPath'),
     'separator',
     cmd('text.outline'),
+    'separator',
+    cmd('text.addFonts'),
+    cmd('text.documentFonts'),
   ]);
 
   registerMenu('bar.view', (ctx) => [

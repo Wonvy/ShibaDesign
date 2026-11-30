@@ -38,7 +38,15 @@ import {
   type TextSpan,
 } from '@shiba/core';
 import { recoverArrows } from './arrows';
-import { fontCategory, fontItalic, fontWeight, type FontChoices, type FontPair } from './fonts';
+import {
+  fontCategory,
+  fontItalic,
+  fontWeight,
+  isCjkFamily,
+  type FontChoices,
+  type FontLookup,
+  type FontPair,
+} from './fonts';
 import { addSpaceGlyphs } from '../font/blank-glyph';
 import { addUnicodeMappings } from '../font/cmap';
 import { appendTransformed } from './geometry';
@@ -92,6 +100,11 @@ import { encodePng } from './png';
 export interface PdfBuildOptions {
   /** 文字换用的字体，按无衬线、衬线、等宽分类。省略的类别用无衬线那组 */
   fonts?: Partial<FontChoices>;
+  /**
+   * 没有内嵌的字体，宿主看看手里有没有（本机装的，比如 Mac 上的 Helvetica），有就改字时用它，见 FontLookup。
+   * 问的是 PDF 里的字体名（"Helvetica-Bold"、"ArialMT" 这种 PostScript 名，已经去掉子集前缀）
+   */
+  findFont?: FontLookup;
   /** 画板之间的间距 */
   gap?: number;
   /** 图片长边超过这个值就缩小 */
@@ -368,6 +381,7 @@ export class PdfDocumentBuilder {
   private readonly encoded = new WeakMap<PdfImageSource, Map<string, Promise<string | null>>>();
   private readonly seq = new Map<string, number>();
   private readonly fonts: FontChoices;
+  private readonly findFont: FontLookup | null;
   /** 内嵌字体的家族名占位（"embedded:字体标识"）→ 换不成文档字体时用的西文替代字体，见 familyFor */
   private readonly embeddedFamilies = new Map<string, string>();
   /** 按字体分的字形库，键是解析库给字体的标识 */
@@ -392,6 +406,7 @@ export class PdfDocumentBuilder {
   constructor(options: PdfBuildOptions = {}) {
     const sans = options.fonts?.sans ?? DEFAULT_PAIR;
     this.fonts = { sans, serif: options.fonts?.serif ?? sans, mono: options.fonts?.mono ?? sans };
+    this.findFont = options.findFont ?? null;
     this.gap = options.gap ?? 80;
     this.maxImageSide = options.maxImageSide ?? 4096;
     const root = createNode('page', { parent: null, index: 'a0', seq: 1 });
@@ -1076,7 +1091,12 @@ export class PdfDocumentBuilder {
    */
   private familyFor(font: PdfTextFont): FontPair {
     const fallback = this.fonts[fontCategory(font)];
-    if (!font.embedded) return fallback;
+    if (!font.embedded) {
+      const name = font.name.replace(/^[A-Z]{6}\+/, '');
+      const found = name ? this.findFont?.(name) : null;
+      if (!found) return fallback;
+      return isCjkFamily(found) ? { latin: fallback.latin, cjk: found } : { latin: found, cjk: fallback.cjk };
+    }
     const key = `embedded:${font.embedded}`;
     this.embeddedFamilies.set(key, fallback.latin);
     return { latin: key, cjk: fallback.cjk };

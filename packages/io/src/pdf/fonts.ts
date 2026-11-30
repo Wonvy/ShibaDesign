@@ -15,6 +15,19 @@ export interface FontPair {
 
 export type FontChoices = Record<FontCategory, FontPair>;
 
+/**
+ * 打开文件时原文件里写的字体名，宿主（网页）看看手里有没有：本机装了、随应用带了、文档里带了。
+ * 有就返回它在我们这边的家族名（大小写、写法以我们这边为准），原样用这个字体；没有时 null
+ */
+export type FontLookup = (name: string) => string | null;
+
+/** 字体名看起来是中文、日文、韩文字体（放进文本样式的中文字体那一格） */
+export function isCjkFamily(name: string): boolean {
+  return /\b(sc|tc|jp|kr|hk|cjk|gb)\b|han|hei|song|kai|ming|gothic|mincho|yahei|pingfang|simsun|fangsong|dengxian|hiragino|[　-鿿가-힯]/i.test(
+    name,
+  );
+}
+
 /** 去掉子集前缀（"ABCDEF+"），转成小写，去掉分隔符 */
 function normalize(name: string): string {
   return name
@@ -30,6 +43,11 @@ const SANS =
   /sans|gothic|hei|yahei|pingfang|arial|helvetica|verdana|tahoma|segoe|roboto|inter|grotesk|futura|avenir|gill|myriad|frutiger|univers|dengxian|calibri|lato|opensans|sfpro|^cmss|^sfss|lmsans|nimbussan|黑/;
 const SERIF =
   /serif|times|roman|georgia|garamond|baskerville|cambria|palatino|minion|caslon|bodoni|didot|antiqua|century|song|ming|mincho|fangsong|kai|simsun|^cm[a-z]*\d|^sf[a-z]{2}\d|lmroman|nimbusrom|utopia|charter|stix|libertine|宋|楷|明朝|仿宋/;
+
+/** 只看字体名猜类别（打开 PPTX、SVG 时只有名字），同 fontCategory */
+export function familyCategory(name: string): FontCategory {
+  return fontCategory({ name, serif: false, monospace: false } as PdfTextFont);
+}
 
 export function fontCategory(font: PdfTextFont): FontCategory {
   const name = normalize(font.name);

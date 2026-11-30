@@ -12,3 +12,12 @@ export { toWoff } from './woff';
 export { addUnicodeMappings, buildCmap, readCmap } from './cmap';
 export { GlyphOutlines } from './glyf';
 export { CffOutlines } from './cff';
+export {
+  extractFace,
+  findFaceIndex,
+  outlineFormat,
+  parseFontStyle,
+  readFontFaces,
+  type FontFaceInfo,
+  type FontStyle,
+} from './info';

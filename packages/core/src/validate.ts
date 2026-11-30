@@ -41,6 +41,7 @@ import {
   STROKE_JOINS,
 } from './stroke';
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
+import { isDocumentFontList } from './fonts';
 import { MAX_KEYFRAMES, MAX_REPEAT, UNTIL_CLICK } from './animation';
 import { MAX_EXPRESSION_LENGTH } from './keyframe-expression';
 import { COLOR_PROPERTIES } from './keyframe-paint';
@@ -390,6 +391,7 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       if (node.loop !== undefined && typeof node.loop !== 'boolean') fail('loop');
       if (node.variableModes !== undefined && !isModeList(node.variableModes)) fail('variableModes');
       if (node.soundtrack !== undefined && !isSoundRef(node.soundtrack)) fail('soundtrack');
+      if (node.fonts !== undefined && !isDocumentFontList(node.fonts)) fail('fonts');
       if (node.activeMode !== undefined && typeof node.activeMode !== 'string') fail('activeMode');
       if (
         node.numberVariables !== undefined &&
