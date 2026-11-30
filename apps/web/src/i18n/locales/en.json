@@ -2156,7 +2156,7 @@
       "zoomIn": "Zoom in on the waveform",
       "zoomOut": "Zoom out on the waveform",
       "zoomHint": "Whole waveform. Click + to see detail",
-      "zoomRange": "{{from}}–{{to}} s ({{zoom}}×, scroll to move)",
+      "zoomRange": "{{from}}–{{to}} s ({{zoom}}×, scroll or Alt-drag to move)",
       "pan": "Part of the waveform to show"
     },
     "pptx": {

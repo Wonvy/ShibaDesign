@@ -2146,7 +2146,7 @@
       "zoomIn": "放大波形",
       "zoomOut": "缩小波形",
       "zoomHint": "整段的波形，点 + 放大看细节",
-      "zoomRange": "{{from}}–{{to}} 秒（放大 {{zoom}} 倍，滚轮左右挪）",
+      "zoomRange": "{{from}}–{{to}} 秒（放大 {{zoom}} 倍，滚轮或者按住 Alt 拖着挪）",
       "pan": "看波形的哪一段"
     },
     "pptx": {

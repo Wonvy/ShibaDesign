@@ -77,6 +77,8 @@ export function SoundRow(props: {
   const audio = useRef<HTMLAudioElement | null>(null);
   /** 试听时管淡入淡出、循环、到终点停的计时器 */
   const ticker = useRef(0);
+  /** 试听时先等"晚几秒放"的计时器 */
+  const waiting = useRef(0);
   const [mergeKey] = useState(() => editor.newMergeKey('sound-volume'));
   const meta = sound ? editor.assets.meta(sound.assetId) : undefined;
 
@@ -90,6 +92,7 @@ export function SoundRow(props: {
     () => () => {
       audio.current?.pause();
       window.clearInterval(ticker.current);
+      window.clearTimeout(waiting.current);
       recording?.handle.cancel();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,14 +135,17 @@ export function SoundRow(props: {
 
   const stopPreview = (): void => {
     window.clearInterval(ticker.current);
+    window.clearTimeout(waiting.current);
     ticker.current = 0;
+    waiting.current = 0;
     audio.current?.pause();
     setPlaying(false);
   };
 
   /**
    * 试听：按剪辑的那一段放，淡入淡出、循环和演示时一样（#206 以前试听不淡）。一个每 40 毫秒走一次的计时器管音量、
-   * 到终点时停或者回到起点（循环的只在第一遍淡入、不淡出，同播放器）
+   * 到终点时停或者回到起点（循环的只在第一遍淡入、不淡出，同播放器）。一页的声音写了"晚几秒放"的，先等这么久再放
+   * （等的时候按钮已经是停止，点了就不放了）
    */
   const togglePlay = (): void => {
     if (playing) {
@@ -190,14 +196,26 @@ export function SoundRow(props: {
     };
     audio.current?.pause();
     window.clearInterval(ticker.current);
+    window.clearTimeout(waiting.current);
     audio.current = player;
-    void player.play().then(
-      () => {
-        setPlaying(true);
-        ticker.current = window.setInterval(tick, 40);
-      },
-      () => URL.revokeObjectURL(url),
-    );
+    const begin = (): void => {
+      waiting.current = 0;
+      void player.play().then(
+        () => {
+          setPlaying(true);
+          ticker.current = window.setInterval(tick, 40);
+        },
+        () => {
+          setPlaying(false);
+          URL.revokeObjectURL(url);
+        },
+      );
+    };
+    const delay = Math.max(0, slideSound?.delay ?? 0);
+    if (delay > 0) {
+      setPlaying(true);
+      waiting.current = window.setTimeout(begin, delay);
+    } else begin();
   };
 
   return (

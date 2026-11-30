@@ -31,6 +31,8 @@ export function SoundTrim(props: {
   const [viewStart, setViewStart] = useState(0);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ edge: 'start' | 'end'; key: string } | null>(null);
+  /** 放大时按住 Alt（或者鼠标中键）拖着挪：按下的位置、那时看着的那一段从哪开始 */
+  const pan = useRef<{ x: number; view: number } | null>(null);
   useEffect(() => {
     let alive = true;
     void soundWave(editor, sound.assetId).then((result) => {
@@ -69,8 +71,14 @@ export function SoundTrim(props: {
     return Math.min(duration, Math.max(0, view + ((clientX - box.left) / box.width) * span));
   };
 
-  /** 拖竖线：起点不越过终点（至少隔 0.1 秒） */
+  /** 拖竖线：起点不越过终点（至少隔 0.1 秒）；挪着看的时候换成挪看着的那一段（往右拖看前面的） */
   const move = (clientX: number): void => {
+    const panning = pan.current;
+    if (panning) {
+      const box = svg.current?.getBoundingClientRect();
+      if (box && box.width > 0) setViewStart(clampView(panning.view - ((clientX - panning.x) / box.width) * span));
+      return;
+    }
     const held = drag.current;
     const at = timeAt(clientX);
     if (!held || at === null) return;
@@ -79,6 +87,7 @@ export function SoundTrim(props: {
     else onChange({ ...sound, end: Math.max(rounded, start + 100) }, held.key);
   };
   const finish = (): void => {
+    pan.current = null;
     if (!drag.current) return;
     drag.current = null;
     editor.store.sealHistory();
@@ -125,16 +134,22 @@ export function SoundTrim(props: {
             role="img"
             aria-label={t('sound.trimWave')}
             // 在波形上哪里按下都行：抓离得近的那根竖线，挪到按下的地方（细线不好点中）
+            // 放大以后按住 Alt、或者用鼠标中键按下：拖着挪看着的那一段，不动竖线
             onPointerDown={(e) => {
               const at = timeAt(e.clientX);
               if (at === null) return;
-              const edge = Math.abs(at - start) <= Math.abs(at - end) ? 'start' : 'end';
-              drag.current = { edge, key: editor.newMergeKey('sound-trim') };
               try {
                 e.currentTarget.setPointerCapture(e.pointerId);
               } catch {
                 // 抓不住就只在波形上收
               }
+              if (zoom > 1 && (e.altKey || e.button === 1)) {
+                e.preventDefault();
+                pan.current = { x: e.clientX, view };
+                return;
+              }
+              const edge = Math.abs(at - start) <= Math.abs(at - end) ? 'start' : 'end';
+              drag.current = { edge, key: editor.newMergeKey('sound-trim') };
               move(e.clientX);
             }}
             onPointerMove={(e) => move(e.clientX)}
