@@ -143,6 +143,8 @@ interface Family {
   /** 没有声明区间的分片，任何文字都会用到 */
   catchAll: Chunk[];
   weights: number[];
+  /** 可变字体的粗细轴范围（几个文件的合起来）；不是可变字体时 null */
+  weightRange: readonly [number, number] | null;
   /** 有斜体文件 */
   italic: boolean;
 }
@@ -243,6 +245,7 @@ export class FontManager {
       owners: spans.map((s) => s.owner),
       catchAll,
       weights: [...new Set(faces.map((f) => f.weight))].sort((a, b) => a - b),
+      weightRange: unionRange(faces),
       italic: faces.some((f) => f.italic),
     });
     this.nameIndex = null;
@@ -467,6 +470,13 @@ export class FontManager {
     return this.family(family)?.weights ?? [];
   }
 
+  /**
+   * 可变字体的粗细轴范围：这个范围里的任何字重都排得出来（不只是 weightsOf 列的 100 一档）。不是可变字体时 null
+   */
+  weightRangeOf(family: string): readonly [number, number] | null {
+    return this.family(family)?.weightRange ?? null;
+  }
+
   /** 某个家族有没有斜体。没有时设成斜体也按正体显示（中文字体通常都没有斜体） */
   hasItalic(family: string): boolean {
     return this.family(family)?.italic ?? false;
@@ -679,6 +689,17 @@ export class FontManager {
       for (const listener of [...this.listeners]) listener();
     });
   }
+}
+
+/** 几个字体文件的粗细轴范围合起来；都不是可变字体时 null */
+function unionRange(faces: readonly FontFaceSource[]): readonly [number, number] | null {
+  let range: [number, number] | null = null;
+  for (const face of faces) {
+    if (!face.weightRange) continue;
+    const [min, max] = face.weightRange;
+    range = range ? [Math.min(range[0], min), Math.max(range[1], max)] : [min, max];
+  }
+  return range && range[1] > range[0] ? range : null;
 }
 
 /** 可变字体按粗细轴的范围展开成 100 一档的几个字重（加上范围的两头），都读同一个文件 */

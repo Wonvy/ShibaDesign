@@ -218,13 +218,20 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
     </div>
   );
 
-  // 字重：两个字体实际有的粗细合在一起（缺的字体按替代它的字体算），加上常规、粗体和现在的值
+  // 字重：两个字体实际有的粗细合在一起（缺的字体按替代它的字体算），加上常规、粗体和现在的值。
+  // 可变字体的粗细轴范围里任何字重都排得出来：下拉框只列 100 一档，旁边多一个数值框可以输 650 这种
   const weights = new Set<number>([400, 700]);
+  let weightRange: [number, number] | null = null;
   if (!mixed.has('fontFamily')) {
     for (const slot of ['latin', 'cjk'] as const) {
       const name = style.fontFamily[slot];
       const actual = editor.fonts.isMissing(name) ? editor.fonts.substituteOf(name, slot) : name;
       for (const w of actual ? editor.fonts.weightsOf(actual) : []) weights.add(w);
+      const range = actual ? editor.fonts.weightRangeOf(actual) : null;
+      if (range)
+        weightRange = weightRange
+          ? [Math.min(weightRange[0], range[0]), Math.max(weightRange[1], range[1])]
+          : [range[0], range[1]];
     }
   }
   if (!mixed.has('fontWeight')) weights.add(style.fontWeight);
@@ -263,6 +270,18 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
                 </option>
               ))}
           </select>
+          {weightRange && (
+            <span className="weight-exact" title={t('text.weightExact', { min: weightRange[0], max: weightRange[1] })}>
+              <NumberField
+                label=""
+                value={style.fontWeight}
+                mixed={mixed.has('fontWeight')}
+                min={weightRange[0]}
+                max={weightRange[1]}
+                onCommit={(value) => setChars({ fontWeight: Math.round(value) }, { refocus: true })}
+              />
+            </span>
+          )}
         </div>
       </div>
 

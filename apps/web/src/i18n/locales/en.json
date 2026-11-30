@@ -404,6 +404,7 @@
       "unlink": "Remove link",
       "tcy": "Tate-chu-yoko: set these characters horizontally as one character in vertical text (3 or more are scaled down)",
       "weight": "Weight",
+      "weightExact": "Variable font: any weight from {{min}} to {{max}}, such as 650",
       "weightName": {
         "100": "Thin",
         "200": "Extra Light",

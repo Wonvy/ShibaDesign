@@ -2470,6 +2470,11 @@ button {
   padding-block: 2px;
 }
 
+.weight-exact {
+  flex: 0 0 64px;
+  min-width: 0;
+}
+
 .number-var-extra {
   display: flex;
   flex: 1 1 100%;

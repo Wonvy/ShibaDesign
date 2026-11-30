@@ -235,6 +235,10 @@ describe('可变字体', () => {
   it('按粗细轴的范围展开成 100 一档的几个字重，用到哪档只加载那一档（都是同一个文件）', async () => {
     const { store, fonts, layouts, loads } = variableSetup();
     expect(fonts.familyInfos().find((f) => f.name === 'Inter Variable')?.weights).toEqual([400, 500, 600, 700]);
+    // 粗细轴的范围：文字面板据此让人输 650 这种（#215）；普通字体没有
+    expect(fonts.weightRangeOf('Inter Variable')).toEqual([400, 700]);
+    expect(fonts.weightRangeOf('Inter')).toBeNull();
+    expect(fonts.weightRangeOf('没有这个字体')).toBeNull();
     const node = addText(store, 'Hello', 'Inter Variable');
     await width(layouts, fonts, node);
     expect(loads()).toBe(1);
