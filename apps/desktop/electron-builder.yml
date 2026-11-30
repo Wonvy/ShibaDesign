@@ -1,0 +1,107 @@
+# 桌面版的打包配置（electron-builder）。
+# 本机打当前系统的安装包：npm run dist -w @shiba/desktop（先要 npm run build 构建出界面）。
+# 各个系统、各种芯片的安装包由 .github/workflows/release.yml 在对应的系统上打。
+appId: com.wonvy.shibadesign
+productName: ShibaDesign
+copyright: Copyright © 2026 Wonvy
+
+directories:
+  output: release
+  buildResources: build
+
+# 安装包里的程序只有打好的主进程和预加载脚本（dist，见 scripts/build.mjs），不带 node_modules
+files:
+  - dist/**
+  - package.json
+asar: true
+npmRebuild: false
+# 工作区里的包名是 @shiba/desktop，带着 @ 和 / 不能当 Linux 的软件包名：安装包里的名字改成 shibadesign
+extraMetadata:
+  name: shibadesign
+
+# 界面（apps/web 构建出来的那一份）原样放进安装包的 resources/web，主进程从那里发（src/serve.ts）
+extraResources:
+  - from: ../web/dist
+    to: web
+    filter:
+      - '**/*'
+      # 预先压缩的副本是给网站的服务器用的；桌面版不注册 Service Worker，也不用它的清单
+      - '!**/*.br'
+      - '!sw.js'
+      - '!asset-manifest.json'
+
+# 文件名带上系统和芯片：ShibaDesign-0.2.0-mac-arm64.dmg
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+# 不让 electron-builder 自己往外发：发布由 GitHub Actions 的流程统一做
+publish: null
+
+# 双击 .shiba 文件用我们打开。只登记自己的格式：PDF、SVG 这些登记了的话，Windows 上会把别人的默认程序抢过来
+fileAssociations:
+  - ext: shiba
+    name: ShibaDesign Document
+    description: ShibaDesign Document
+    mimeType: application/vnd.shibadesign
+    role: Editor
+    rank: Owner
+
+# 关掉 Electron 里用不到、又能被人拿来借我们的名义跑别的代码的几个开关
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+
+mac:
+  category: public.app-category.graphics-design
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  # 没有苹果的开发者证书，只做临时签名：完全不签的话 Apple 芯片的 Mac 上打不开。
+  # 临时签名过不了系统的检查，用户第一次打开要到"系统设置 → 隐私与安全性"里点"仍要打开"（见 README）。
+  # 有了证书以后把下面两行去掉，在流程里配上证书和公证用的密钥（见 docs/backlog.md）
+  identity: '-'
+  hardenedRuntime: false
+  darkModeSupport: true
+  extendInfo:
+    NSMicrophoneUsageDescription: 录制声音时要用麦克风。ShibaDesign uses the microphone when you record audio.
+  # macOS 上别的格式另外登记成"也能打开"（不改默认程序）：这样才能把 PDF、PPTX 拖到程序坞的图标上打开。
+  # 这里写的是在上面那一条之外多加的
+  fileAssociations:
+    - ext: [pdf, pptx, psd, psb, svg]
+      name: Document
+      role: Viewer
+      rank: Alternate
+
+dmg:
+  sign: false
+
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+    # 免安装的压缩包
+    - target: zip
+      arch: [x64]
+
+nsis:
+  # 每种芯片一个安装程序，不合成一个大的
+  buildUniversalInstaller: false
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  # 卸载时留着本地草稿
+  deleteAppDataOnUninstall: false
+
+linux:
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+  category: Graphics
+  executableName: shibadesign
+  # 桌面入口的文件名和窗口报给桌面环境的名字（package.json 的 desktopName）对上，任务栏里才认得出是同一个程序
+  syncDesktopName: true
+  synopsis: Vector graphics, presentations, animation and photo editing
+  maintainer: Wonvy <9721882+Wonvy@users.noreply.github.com>

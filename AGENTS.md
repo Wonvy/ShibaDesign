@@ -19,7 +19,13 @@ npm run dev          # 开发服务器，http://localhost:5173
 npm test             # 全部单元测试（vitest，在 Node 里跑）
 npm run typecheck
 npm run build
-npx prettier --check apps/web/src apps/web/test packages/*/src packages/*/test docs README.md
+npx prettier --check apps/web/src apps/web/test apps/desktop/src apps/desktop/test apps/desktop/scripts packages/*/src packages/*/test docs README.md
+
+# 桌面版（apps/desktop，Electron）
+npm run dev -w @shiba/desktop             # 界面来自开发服务器（先开着 npm run dev）
+npm run smoke -w @shiba/desktop           # 冒烟测试：真的开起来走一遍（先 npm run build）
+npm run dist -w @shiba/desktop            # 打当前系统的安装包（先 npm run build）
+npm run check-packaged -w @shiba/desktop  # 把打好的包启动一下
 ```
 
 一项改动做完之前，类型检查、全部测试、格式检查都要通过。
@@ -29,10 +35,12 @@ npx prettier --check apps/web/src apps/web/test packages/*/src packages/*/test d
 - 单元测试在 Node 里跑（`packages/*/test`，以及 `apps/web/test` 里不依赖浏览器的部分），CanvasKit（`canvaskit-wasm`）和 fontsource 的字体文件直接从 `node_modules` 读，可以真的排版、渲染、导出。导出类的功能尽量和画布逐像素比较，写明差异有多大、差在哪。
 - 能在浏览器里看到的改动要实际打开看。开发版里 `window.shiba` 是编辑器实例，可以在控制台里造数据、调命令、导出。
 - 只在 Chromium 内核的浏览器里验证过的，在文档里写明。
+- 改了桌面版（`apps/desktop`，或者 `apps/web/src/desktop`、`files.ts` 里打开保存的部分）要跑冒烟测试；改了打包配置要打一次包、跑 `check-packaged`。本机只能验证当前这个系统，别的系统靠 `.github/workflows/release.yml`（改了桌面版推到 `main` 时会跑，只打包不发布）。
 
 ## 代码约定（详见 README 的"几条约定"）
 
-- 依赖方向：`web → editor → renderer → core`，`renderer` 导出时用 `io`，`io` 只依赖 `core`，`player` 不依赖任何包。除了 `web`，其他包都不依赖 React。
+- 依赖方向：`web → editor → renderer → core`，`renderer` 导出时用 `io`，`io` 只依赖 `core`，`player` 不依赖任何包。除了 `web`，其他包都不依赖 React。`desktop` 不依赖别的包，只引用它和界面之间的约定 `apps/web/src/desktop/bridge.ts`；界面不依赖 `desktop`。
+- 桌面版的界面跑在沙箱里，拿不到文件路径，只有主进程发的令牌；主进程对界面发来的每条消息都先检查来源和参数。主进程要显示的文字由界面按当前语言译好交过去（语言包的 `desktop` 一组），主进程里不写给人看的文字。主进程里不依赖 Electron 的逻辑单独放一个文件，在 Node 里单测。
 - 所有文档修改都走 `store.transact(label, fn)`，一次事务是一步撤销；拖动这类连续操作传同一个 `mergeKey`，结束时 `store.sealHistory()`。节点是不可变的。
 - CanvasKit 的对象（`Path`、`Paint`、`Paragraph`、`Image`、`Surface`、`Typeface` 等）用完要 `delete()`。
 - 打开的文件（.shiba、PDF、字体、图片）一律按不可信输入处理：`core/src/validate.ts` 校验文档结构，限制大小，越界时报错而不是崩溃。
@@ -53,4 +61,4 @@ npx prettier --check apps/web/src apps/web/test packages/*/src packages/*/test d
 - 每个功能一个分支，从 `main` 拉出，命名 `feature/xxx`；做完快进合并回 `main`。
 - 提交信息第一行写"新增……：……"这样一句概括，正文按模块分组列要点，最后写测试数量。看 `git log` 里的例子。
 - 作者名是 Wonvy，仓库的 git 配置已经设好，不要改。
-- 提交、合并、推送都要先得到用户的同意。
+- 提交、合并、推送都要先得到用户的同意。打版本标签（`v0.2.0` 这样的）会触发发布流程、对外发安装包，同样要先得到同意。

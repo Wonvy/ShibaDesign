@@ -1,0 +1,42 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import {
+  DESKTOP_CHANNELS as CHANNELS,
+  type DesktopBridge,
+  type DesktopCloseMode,
+  type DesktopFile,
+  type DesktopMenuCommand,
+} from '../../web/src/desktop/bridge';
+
+/**
+ * 预加载脚本：在界面的脚本之前跑，往 window 上放 shibaDesktop（约定见 apps/web/src/desktop/bridge.ts）。
+ * 界面跑在沙箱里，碰不到 Node 和 Electron，只能调这里给的几个函数；每个函数只转发一条固定的消息，
+ * 主进程那边再检查一遍是谁发的、参数对不对（main.ts）。
+ *
+ * 沙箱里的预加载脚本只能是一个 CommonJS 文件，除了 electron 不能引用别的模块：构建时打成一个文件（scripts/build.mjs）。
+ */
+
+function listen<T>(channel: string): (listener: (value: T) => void) => () => void {
+  return (listener) => {
+    const handler = (_event: IpcRendererEvent, value: T): void => listener(value);
+    ipcRenderer.on(channel, handler);
+    return () => ipcRenderer.removeListener(channel, handler);
+  };
+}
+
+const bridge: DesktopBridge = {
+  platform: process.platform as DesktopBridge['platform'],
+  takePendingFiles: () => ipcRenderer.invoke(CHANNELS.takePendingFiles) as Promise<DesktopFile[]>,
+  onOpenFile: listen<DesktopFile>(CHANNELS.openFile),
+  pickOpenFile: () => ipcRenderer.invoke(CHANNELS.pickOpenFile) as Promise<DesktopFile | null>,
+  pickSaveFile: (name) => ipcRenderer.invoke(CHANNELS.pickSaveFile, name) as Promise<DesktopFile | null>,
+  writeFile: (token, bytes) => ipcRenderer.invoke(CHANNELS.writeFile, token, bytes) as Promise<void>,
+  setDocumentState: (state) => ipcRenderer.send(CHANNELS.setDocumentState, state),
+  setStrings: (strings) => ipcRenderer.send(CHANNELS.setStrings, strings),
+  onCloseRequest: listen<DesktopCloseMode>(CHANNELS.closeRequest),
+  confirmClose: () => ipcRenderer.send(CHANNELS.confirmClose),
+  cancelClose: () => ipcRenderer.send(CHANNELS.cancelClose),
+  onMenuCommand: listen<DesktopMenuCommand>(CHANNELS.menuCommand),
+};
+
+// 只给主窗口的界面：演讲者视图这类弹出的空白窗口（about:blank）不需要
+if (location.protocol !== 'about:') contextBridge.exposeInMainWorld('shibaDesktop', bridge);

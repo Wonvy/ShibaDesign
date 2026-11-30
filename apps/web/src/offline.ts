@@ -1,3 +1,4 @@
+import { desktopBridge } from './desktop/bridge';
 import { i18n } from './i18n';
 import { flushDraft } from './storage/draft';
 import { busyToast } from './ui/toast';
@@ -5,6 +6,7 @@ import { busyToast } from './ui/toast';
 /**
  * 断网也能用：生产构建里注册 public/sw.js（Service Worker），用过的文件存在浏览器里，
  * 打开过一次以后断网也能打开。开发服务器里不注册（会和热更新打架）。浏览器不支持、注册失败时什么都不做。
+ * 桌面版里也不注册：文件本来就在安装包里，新版本是换安装包，不是刷新。
  *
  * 有新版本时提示刷新：构建时生成一张全部文件的清单（asset-manifest.json，见 vite.config.ts），
  * 网页打开一阵以后、切回来时、每隔半小时取一次（不走缓存），自己这个脚本的文件不在清单里了，就是服务器上换了新版本。
@@ -19,6 +21,7 @@ const MIN_CHECK_GAP = 60 * 1000;
 
 export function registerOffline(): void {
   if (!import.meta.env.PROD || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  if (desktopBridge()) return;
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`)

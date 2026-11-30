@@ -9,6 +9,8 @@
  * 不在显示的时候去读文件：浏览器重启以后读文件要重新问权限，只能在用户点了的那一下里问。
  */
 
+import { fromStoredHandle, toStoredHandle } from '../desktop/handle';
+
 export interface RecentHandle {
   readonly name: string;
   getFile(): Promise<File>;
@@ -81,12 +83,19 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
+/** 读出来的一条：桌面版的记录变回句柄（存坏了的变成没有句柄，loadRecentFiles 会把这一条去掉） */
+function revive(item: unknown): RecentFile {
+  if (!item || typeof item !== 'object') return item as RecentFile;
+  const file = item as RecentFile;
+  return { ...file, handle: fromStoredHandle(file.handle) as RecentHandle };
+}
+
 async function readAll(): Promise<RecentFile[]> {
   const db = await open();
   try {
     return await new Promise<RecentFile[]>((resolve, reject) => {
       const request = db.transaction(STORE).objectStore(STORE).get(KEY);
-      request.onsuccess = () => resolve(Array.isArray(request.result) ? (request.result as RecentFile[]) : []);
+      request.onsuccess = () => resolve(Array.isArray(request.result) ? (request.result as unknown[]).map(revive) : []);
       request.onerror = () => reject(request.error ?? new Error('读不出最近文件'));
     });
   } finally {
@@ -99,7 +108,9 @@ async function writeAll(files: readonly RecentFile[]): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(files, KEY);
+      // 桌面版里系统交来的文件的句柄带着函数，存不进去：换成一条记录（见 desktop/handle.ts）
+      const stored = files.map((file) => ({ ...file, handle: toStoredHandle(file.handle) }));
+      tx.objectStore(STORE).put(stored, KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('存不了最近文件'));
     });

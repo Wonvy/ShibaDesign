@@ -2267,6 +2267,23 @@
         "noLayer": "There's no object called “{{detail}}” on this slide",
         "cycle": "{{detail}} and this property refer to each other, so neither can be worked out"
       }
+    },
+    "desktop": {
+      "services": "Services",
+      "hide": "Hide ShibaDesign",
+      "hideOthers": "Hide Others",
+      "showAll": "Show All",
+      "quit": "Quit ShibaDesign",
+      "minimize": "Minimize",
+      "zoom": "Zoom",
+      "fullScreen": "Toggle Full Screen",
+      "bringAllToFront": "Bring All to Front",
+      "closeMessage": "Do you want to save the changes to “{{name}}”?",
+      "closeDetail": "If you don’t save, the file stays as it was. Your changes remain in the local draft and will still be there next time.",
+      "dontSave": "Don’t Save",
+      "tagline": "A design tool for vector graphics, presentations, animation and photo editing.",
+      "storagePersisted": "Stored in this app’s data on this computer",
+      "storageUsed": "{{size}} in total"
     }
   }
 }

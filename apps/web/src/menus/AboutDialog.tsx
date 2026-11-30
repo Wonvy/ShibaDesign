@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import pkg from '../../package.json';
+import { desktopBridge } from '../desktop/bridge';
 import { formatBytes } from '../export-helpers';
 import { persistState, requestPersist, type PersistState } from '../storage/persist';
 import { openOverlay } from './overlays';
@@ -25,10 +26,12 @@ async function storageUsage(): Promise<number | null> {
 
 /**
  * 帮助菜单的"关于"：名字、版本、一句话介绍、作者和仓库地址，以及本地草稿会不会被浏览器清掉（可以在这里申请保留，
- * 见 storage/persist.ts）。按 Esc、点背景、点"好"关掉
+ * 见 storage/persist.ts）。按 Esc、点背景、点"好"关掉。
+ * 桌面版里（macOS 系统菜单的"关于"也是打开这个）介绍和草稿那两句不说"浏览器""网站"
  */
 export function AboutDialog(): ReactNode {
   const { t } = useTranslation();
+  const desktop = desktopBridge() !== null;
   const close = (): void => openOverlay(null);
   const [persist, setPersist] = useState<PersistState | null>(null);
   const [usage, setUsage] = useState<number | null>(null);
@@ -65,7 +68,7 @@ export function AboutDialog(): ReactNode {
       >
         <h2 className="dialog-title about-name">ShibaDesign</h2>
         <p className="about-version">{t('about.version', { version: pkg.version })}</p>
-        <p>{t('about.tagline')}</p>
+        <p>{t(desktop ? 'desktop.tagline' : 'about.tagline')}</p>
         <dl className="about-facts">
           <dt>{t('about.author')}</dt>
           <dd>Wonvy</dd>
@@ -80,8 +83,11 @@ export function AboutDialog(): ReactNode {
           <dt>{t('about.storage')}</dt>
           <dd className="about-storage">
             <span>
-              {persist ? t(STORAGE_TEXT[persist]) : '…'}
-              {usage !== null && ` · ${t('about.storageUsed', { size: formatBytes(usage) })}`}
+              {persist
+                ? t(desktop && persist === 'persisted' ? 'desktop.storagePersisted' : STORAGE_TEXT[persist])
+                : '…'}
+              {usage !== null &&
+                ` · ${t(desktop ? 'desktop.storageUsed' : 'about.storageUsed', { size: formatBytes(usage) })}`}
             </span>
             {persist === 'transient' && (
               <button type="button" className="text-btn text-btn-small" onClick={() => void ask()}>

@@ -2235,6 +2235,23 @@
         "noLayer": "这一页上没有叫“{{detail}}”的对象",
         "cycle": "{{detail}} 和这个属性互相引用，算不出来"
       }
+    },
+    "desktop": {
+      "services": "服务",
+      "hide": "隐藏 ShibaDesign",
+      "hideOthers": "隐藏其他",
+      "showAll": "全部显示",
+      "quit": "退出 ShibaDesign",
+      "minimize": "最小化",
+      "zoom": "缩放",
+      "fullScreen": "切换全屏",
+      "bringAllToFront": "前置全部窗口",
+      "closeMessage": "要保存对“{{name}}”的修改吗？",
+      "closeDetail": "不保存的话文件不会更新。这些修改还留在本地草稿里，下次打开时还在。",
+      "dontSave": "不保存",
+      "tagline": "画矢量图、做演示和动画、修图的设计工具。",
+      "storagePersisted": "存在这台电脑上这个应用的数据里",
+      "storageUsed": "一共占了 {{size}}"
     }
   }
 }

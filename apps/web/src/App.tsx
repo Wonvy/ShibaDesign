@@ -6,6 +6,7 @@ import { DockHost } from './dock/DockHost';
 import { pickAndPlaceImages } from './files';
 import { TopBar } from './components/TopBar';
 import { installClipboard } from './clipboard';
+import { installDesktop } from './desktop/install';
 import { GuideDialog } from './components/GuideDialog';
 import { persistViewOptions } from './storage/view';
 import { CommandPalette } from './menus/CommandPalette';
@@ -46,6 +47,8 @@ function Workspace(): ReactNode {
 
   useEffect(() => installClipboard(editor), [editor]);
   useEffect(() => installMenus(editor), [editor]);
+  // 桌面版里接上系统交来的文件、窗口标题、关窗口前的保存；在浏览器里什么都不做
+  useEffect(() => installDesktop(editor), [editor]);
   useEffect(() => persistViewOptions(editor), [editor]);
   usePencilTolerancePersistence(editor);
   const overlay = useOverlay();

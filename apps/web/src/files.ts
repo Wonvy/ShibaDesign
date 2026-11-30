@@ -63,12 +63,15 @@ import { pngSize, writeFilesToFolder, type FolderHandle } from './export-helpers
 import { busyToast, toast } from './ui/toast';
 import { askPdfPassword } from './components/PasswordDialog';
 import { BUNDLED_FAMILIES, PDF_FONTS } from './fonts';
+import { desktopBridge, type DesktopFile } from './desktop/bridge';
+import { desktopHandle, isDesktopHandle } from './desktop/handle';
 
 /**
  * 文件操作：新建、打开、保存 .shiba 文件，打开 PDF，导出图片、PDF、SVG、网页和视频，导入图片。
  *
  * 浏览器支持"文件系统访问"接口时（Chrome、Edge），保存会直接写回用户选的那个文件；
  * 不支持时（Safari、Firefox）退回成下载一个文件。
+ * 桌面版里打开、另存为文档用系统的对话框（desktop/handle.ts 的句柄，也是直接写回文件），导出和在 Chrome 里一样。
  */
 
 // ───────────── 当前文件的状态 ─────────────
@@ -110,13 +113,23 @@ function setState(patch: Partial<FileState>): void {
 }
 
 export function useFileState(): FileState {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => state,
-  );
+  return useSyncExternalStore(onFileStateChange, fileState);
+}
+
+/** 当前文件的状态，不在组件里用的时候取这个（桌面版拿它写窗口标题） */
+export function fileState(): FileState {
+  return state;
+}
+
+/** 文件名、有没有修改变了的时候通知。返回取消监听的函数 */
+export function onFileStateChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** 当前文件是桌面版里按令牌读写的那种时，它的令牌；不是（没保存过、在浏览器里）时是 null */
+export function currentDesktopToken(): string | null {
+  return isDesktopHandle(handle) ? handle.desktopToken : null;
 }
 
 /** 文档一有修改就标记为"未保存" */
@@ -655,9 +668,9 @@ function pngBlob(bytes: Uint8Array): Blob {
   return new Blob([toBuffer(bytes)], { type: 'image/png' });
 }
 
-/** 浏览器能不能记住最近打开的文件（有文件系统访问接口才行） */
+/** 能不能记住最近打开的文件（浏览器要有文件系统访问接口；桌面版总是能） */
 export function supportsRecentFiles(): boolean {
-  return !!picker.showOpenFilePicker;
+  return !!picker.showOpenFilePicker || desktopBridge() !== null;
 }
 
 /**
@@ -682,9 +695,33 @@ export async function openRecentFile(editor: Editor, recent: RecentFile): Promis
   return loadFile(editor, file, recent.handle as SaveHandle);
 }
 
+/**
+ * 打开桌面版里的一个文件：系统交过来的（双击 .shiba、拖到图标上），或者在系统的"打开"对话框里选的。
+ * ask 为 false 时不再问要不要丢掉没保存的修改（调用的地方问过了）
+ */
+export async function openDesktopFile(editor: Editor, picked: DesktopFile, ask = true): Promise<void> {
+  if (ask && !confirmDiscard()) return;
+  const from = desktopHandle(picked);
+  let file: File;
+  try {
+    file = await from.getFile();
+  } catch (error) {
+    console.warn(error);
+    toast(t('file.recentMissing', { name: picked.name }), 'error');
+    return;
+  }
+  await loadFile(editor, file, from);
+}
+
 export async function openDocument(editor: Editor): Promise<void> {
   if (!confirmDiscard()) return;
   try {
+    const desktop = desktopBridge();
+    if (desktop) {
+      const picked = await desktop.pickOpenFile();
+      if (picked) await openDesktopFile(editor, picked, false);
+      return;
+    }
     if (picker.showOpenFilePicker) {
       const [picked] = await picker.showOpenFilePicker({ types: OPEN_TYPES, multiple: false });
       if (picked) await loadFile(editor, await picked.getFile(), picked);
@@ -740,12 +777,27 @@ async function writeTo(target: SaveHandle, bytes: Uint8Array): Promise<void> {
   await writable.close();
 }
 
+/**
+ * 选 .shiba 文件存到哪：桌面版用系统的存储对话框，浏览器用文件系统访问接口。
+ * 两样都没有时是 null（退回成下载）；用户取消了抛 AbortError
+ */
+async function pickSaveTarget(suggested: string): Promise<SaveHandle | null> {
+  const desktop = desktopBridge();
+  if (desktop) {
+    const picked = await desktop.pickSaveFile(suggested);
+    if (!picked) throw new DOMException('cancelled', 'AbortError');
+    return desktopHandle(picked);
+  }
+  if (!picker.showSaveFilePicker) return null;
+  return picker.showSaveFilePicker({ suggestedName: suggested, types: SHIBA_TYPES });
+}
+
 export async function saveDocumentAs(editor: Editor): Promise<void> {
   const suggested = state.name ?? `${t('file.untitled')}${SHIBA_EXTENSION}`;
   try {
-    if (picker.showSaveFilePicker) {
-      // 先弹保存框（要在用户点击的那一下里弹），选好了再打包
-      const target = await picker.showSaveFilePicker({ suggestedName: suggested, types: SHIBA_TYPES });
+    // 先弹保存框（浏览器里要在用户点击的那一下里弹），选好了再打包
+    const target = await pickSaveTarget(suggested);
+    if (target) {
       const built = await buildFile(editor);
       await writeTo(target, built.bytes);
       handle = target;

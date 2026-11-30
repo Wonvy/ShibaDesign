@@ -1,0 +1,169 @@
+# 桌面版的打包和发布。
+#
+# 什么时候跑：
+# - 推一个 v 开头的标签（比如 v0.2.0）：在三个系统上打安装包，建一个 GitHub Release 把它们挂上去。
+#   标签要和 package.json 里的版本号对得上（v0.2.0 对 0.2.0），对不上直接失败，不会打出版本号不对的包
+# - main 上改了桌面版（apps/desktop）或者这个流程：只打包、不发布，用来确认没弄坏
+# - 在 Actions 页面手动点 Run workflow：同上，只打包
+# 不发布的时候，安装包在这次运行页面最下面的 Artifacts 里，留 14 天。
+#
+# 打出来的安装包（文件名里带着版本、系统和芯片）：
+#   macOS    .dmg：Apple 芯片（arm64）、Intel（x64）
+#   Windows  .exe 安装程序：x64、arm64；.zip 免安装：x64
+#   Linux    .AppImage：x64、arm64；.deb：x64、arm64
+# 打哪些、叫什么名字在 apps/desktop/electron-builder.yml 里。
+#
+# 安装包没有代码签名（没有苹果和微软的证书），用户第一次打开时系统会拦一下，发布说明里写了怎么过。
+name: 桌面版安装包
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一个分支、同一个标签上又推了一次：前一次不用跑完了
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 类型检查和测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: 标签和版本号对得上
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::标签是 $GITHUB_REF_NAME，package.json 里的版本是 $version：先改版本号（和 CHANGELOG.md）再打标签"
+            exit 1
+          fi
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx prettier --check apps/web/src apps/web/test apps/desktop/src apps/desktop/test apps/desktop/scripts packages/*/src packages/*/test docs README.md
+
+  build:
+    name: 打包（${{ matrix.name }}）
+    needs: check
+    strategy:
+      # 一个系统打不出来，别的照样打完，好一次看全哪里有问题
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            target: --mac
+          - name: Windows
+            os: windows-latest
+            target: --win
+          - name: Linux
+            os: ubuntu-latest
+            target: --linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      # 去背景的模型 44 MB，不在仓库里：下一次、存着，脚本改了（换了模型）才重新下
+      - name: 去背景的模型
+        uses: actions/cache@v6
+        with:
+          path: apps/web/public/models
+          key: models-${{ hashFiles('scripts/fetch-models.mjs') }}
+      - run: npm run fetch-models
+
+      - name: 构建界面
+        run: npm run build
+
+      # Linux 的运行器没有屏幕，用虚拟的（xvfb）；新的 Ubuntu 默认不许普通程序建沙箱用的命名空间，Electron 起不来，先放开
+      - name: 准备虚拟屏幕（Linux）
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo "RUN_WITH_DISPLAY=xvfb-run --auto-servernum" >> "$GITHUB_ENV"
+
+      # 真的把桌面版开起来走一遍：画图、保存、让系统交来一个文件、关窗口（apps/desktop/scripts/smoke.mjs）
+      - name: 冒烟测试
+        shell: bash
+        run: $RUN_WITH_DISPLAY npm run smoke -w @shiba/desktop
+
+      - name: 打安装包
+        run: npm run dist -w @shiba/desktop -- ${{ matrix.target }}
+
+      # 打好的包启动一下：界面有没有放进去、程序起不起得来（apps/desktop/scripts/check-packaged.mjs）
+      - name: 把打好的包启动一下
+        shell: bash
+        run: $RUN_WITH_DISPLAY npm run check-packaged -w @shiba/desktop
+
+      - name: 存下安装包
+        uses: actions/upload-artifact@v7
+        with:
+          name: ShibaDesign-${{ matrix.name }}
+          path: |
+            apps/desktop/release/ShibaDesign-*.dmg
+            apps/desktop/release/ShibaDesign-*.exe
+            apps/desktop/release/ShibaDesign-*.zip
+            apps/desktop/release/ShibaDesign-*.AppImage
+            apps/desktop/release/ShibaDesign-*.deb
+          if-no-files-found: error
+          # 安装包本身就是压过的，再压一遍只是费时间
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: 发布
+    # 只有推标签的时候才发布；三个系统都打出来了才发，不发缺了一个系统的版本
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: 取回三个系统的安装包
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ShibaDesign-*
+          path: installers
+          merge-multiple: true
+      - name: 校验和、发布说明
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          (cd installers && sha256sum ShibaDesign-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          node apps/desktop/scripts/release-notes.mjs "$version" installers > notes.md
+          cat notes.md
+      - name: 建 Release，挂上安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 这个标签已经有 Release 了（重跑了一次）：换掉上面的文件和说明
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" installers/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" installers/* \
+              --title "ShibaDesign ${GITHUB_REF_NAME#v}" \
+              --notes-file notes.md \
+              --verify-tag
+          fi

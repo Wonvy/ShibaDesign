@@ -7,3 +7,6 @@ dist/
 
 # 去背景的模型文件太大，不进仓库：npm run fetch-models 下载
 apps/web/public/models/
+
+# 桌面版打出来的安装包（npm run dist -w @shiba/desktop）
+apps/desktop/release/

@@ -1,0 +1,262 @@
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { app, BrowserWindow, dialog } from 'electron';
+
+/**
+ * 冒烟测试：真的把桌面版开起来走一遍，检查主进程和界面接得上。用 `npm run smoke -w @shiba/desktop` 跑
+ * （先要 `npm run build` 构建出界面）。发布流程里每个系统打包之前也跑一遍。
+ *
+ * 做法：这个脚本自己当 Electron 的入口，把用户数据目录换到临时文件夹、把系统的对话框换成假的（直接回答），
+ * 再加载真的主进程（dist/main.js），然后像用户一样操作：按键、拖鼠标、让系统"交来"一个文件、关窗口。
+ * 检查的事项见下面每一步的 check。有一项不对就以非零的状态退出。
+ *
+ * 环境变量 SHIBA_SMOKE_SHOT 是一个路径时，把最后的窗口截一张图存到那里。
+ */
+
+const work = mkdtempSync(path.join(os.tmpdir(), 'shiba-smoke-'));
+app.setPath('userData', path.join(work, 'user-data'));
+
+const saved = path.join(work, 'smoke.shiba');
+const second = path.join(work, '第二个 文件.shiba');
+/** 假的对话框被问到了什么、怎么答的 */
+const asked = { save: 0, open: 0, message: [] };
+/** 询问框下一次答第几个按钮：0 保存，1 不保存，2 取消 */
+let answer = 2;
+dialog.showSaveDialog = async () => {
+  asked.save += 1;
+  return { canceled: false, filePath: saved };
+};
+dialog.showOpenDialog = async () => {
+  asked.open += 1;
+  return { canceled: false, filePaths: [second] };
+};
+dialog.showMessageBox = async (_window, options) => {
+  asked.message.push({ message: options.message, buttons: options.buttons });
+  return { response: answer };
+};
+
+const failures = [];
+function check(name, ok, detail = '') {
+  console.log(`${ok ? '✓' : '✗'} ${name}${detail ? `  (${detail})` : ''}`);
+  if (!ok) failures.push(name);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** 发布流程的运行器慢（没有显卡，渲染引擎用处理器画）：等的时间放宽 */
+const SLOW = process.env.CI ? 4 : 1;
+async function until(what, test, timeout = 30000) {
+  timeout *= SLOW;
+  const start = Date.now();
+  for (;;) {
+    try {
+      const value = await test();
+      if (value) return value;
+    } catch {
+      // 页面还在加载时执行不了脚本：接着等
+    }
+    if (Date.now() - start > timeout) throw new Error(`等不到：${what}`);
+    await sleep(100);
+  }
+}
+
+async function run() {
+  await app.whenReady();
+  const window = await until('主窗口', () => BrowserWindow.getAllWindows()[0]);
+  const contents = window.webContents;
+  const page = (code) => contents.executeJavaScript(code, true);
+  const consoleErrors = [];
+  contents.on('console-message', (event) => {
+    if (event.level === 'error') consoleErrors.push(event.message);
+  });
+  const mod = process.platform === 'darwin' ? 'meta' : 'control';
+  const key = (keyCode, modifiers = []) => {
+    contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+  };
+
+  // 1. 界面加载好
+  await until('界面加载好', () => page(`performance.getEntriesByName('shiba:ready').length > 0`), 60000);
+  // 带 --dev 跑的时候（npm run smoke -w @shiba/desktop -- --dev，要先开着 npm run dev）界面来自开发服务器
+  const home = process.argv.includes('--dev') ? 'http://localhost:5173/' : 'app://shiba/';
+  check(`界面从 ${home} 加载`, contents.getURL() === home, contents.getURL());
+  check('界面里有 shibaDesktop', await page(`typeof window.shibaDesktop === 'object'`));
+  check('界面碰不到 Node', await page(`typeof require === 'undefined' && typeof process === 'undefined'`));
+  check('跨源隔离（去背景可以多线程）', await page(`crossOriginIsolated === true`));
+  // 自己的协议上本来就不许注册（getRegistrations 会拒绝），两种都算没有
+  check(
+    '没有注册 Service Worker',
+    (await page(`navigator.serviceWorker.getRegistrations().then((r) => r.length, () => 0)`)) === 0,
+  );
+  check('本地草稿用的 OPFS 能用', await page(`navigator.storage.getDirectory().then(() => true, () => false)`));
+  const canvas = await page(
+    `(() => { const c = document.querySelector('canvas'); const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`,
+  );
+  check('画布出来了', canvas.w > 200 && canvas.h > 200, `${canvas.w} × ${canvas.h}`);
+  await until('窗口标题', () => window.getTitle().includes('ShibaDesign') && window.getTitle() !== 'ShibaDesign');
+  const untitled = window.getTitle();
+  check('标题是"未命名"加应用名', / — ShibaDesign$/.test(untitled), untitled);
+
+  // 2. 画一个矩形：文档有了没保存的修改
+  key('R');
+  const cx = Math.round(canvas.x + canvas.w / 2);
+  const cy = Math.round(canvas.y + canvas.h / 2);
+  contents.sendInputEvent({ type: 'mouseDown', x: cx - 60, y: cy - 40, button: 'left', clickCount: 1 });
+  for (let step = 1; step <= 6; step += 1) {
+    contents.sendInputEvent({ type: 'mouseMove', x: cx - 60 + step * 20, y: cy - 40 + step * 14, button: 'left' });
+    await sleep(16);
+  }
+  contents.sendInputEvent({ type: 'mouseUp', x: cx + 60, y: cy + 44, button: 'left', clickCount: 1 });
+  const dirty = () => (process.platform === 'darwin' ? window.isDocumentEdited() : window.getTitle().startsWith('●'));
+  await until('画完以后标成有修改', dirty, 5000).then(
+    () => check('画了一个矩形，窗口标成有没保存的修改', true),
+    () => check('画了一个矩形，窗口标成有没保存的修改', false, window.getTitle()),
+  );
+
+  // 3. 关窗口时问要不要保存，选"取消"：不关
+  answer = 2;
+  window.close();
+  await until('关窗口前的询问', () => asked.message.length > 0, 5000).catch(() => undefined);
+  await sleep(300);
+  check('有修改时关窗口会问', asked.message.length === 1, JSON.stringify(asked.message[0] ?? null));
+  check('选"取消"以后窗口还在', !window.isDestroyed() && window.isVisible());
+
+  // 4. 保存（⌘S / Ctrl+S）：没存过，弹存储对话框，写到选的路径
+  key('S', [mod]);
+  await until('保存到文件', () => existsSync(saved) && statSync(saved).size > 0, 15000).then(
+    () => check('⌘S 弹了存储对话框，文件写出来了', asked.save === 1, `${statSync(saved).size} 字节`),
+    () => check('⌘S 弹了存储对话框，文件写出来了', false, `问了 ${asked.save} 次`),
+  );
+  await until('存完不再是有修改', () => !dirty(), 5000).catch(() => undefined);
+  check('存完以后标题是文件名、没有修改了', window.getTitle().startsWith('smoke.shiba') && !dirty(), window.getTitle());
+  if (process.platform === 'darwin') {
+    check('标题栏知道是哪个文件', window.getRepresentedFilename() === saved, window.getRepresentedFilename());
+  }
+
+  // 5. 系统交来一个文件（macOS 的 open-file；别的系统是再启动一次带着路径，走 second-instance）
+  copyFileSync(saved, second);
+  if (process.platform === 'darwin') app.emit('open-file', { preventDefault() {} }, second);
+  else app.emit('second-instance', {}, ['shibadesign', second], work);
+  await until('打开交来的文件', () => window.getTitle().startsWith('第二个 文件.shiba'), 15000).then(
+    () => check('系统交来的文件在窗口里打开了', true, window.getTitle()),
+    () => check('系统交来的文件在窗口里打开了', false, window.getTitle()),
+  );
+
+  // 6. 改一下再存：直接写回那个文件，不再弹对话框
+  const before = statSync(second).mtimeMs;
+  await sleep(50);
+  key('A', [mod]);
+  key('Delete');
+  await until('删掉以后标成有修改', dirty, 5000).catch(() => undefined);
+  key('S', [mod]);
+  await until('写回原文件', () => statSync(second).mtimeMs > before && !dirty(), 15000).then(
+    () => check('改了以后 ⌘S 直接写回原文件', asked.save === 1, `${statSync(second).size} 字节`),
+    () => check('改了以后 ⌘S 直接写回原文件', false, `修改时间没变，问了 ${asked.save} 次`),
+  );
+  check('旁边没有留下临时文件', !existsSync(`${second}.${process.pid}.tmp`));
+
+  // 7. "打开最近"里记着这两个文件（存在界面的 IndexedDB 里，记的是令牌不是路径）
+  const recent = await page(`new Promise((resolve) => {
+    const open = indexedDB.open('shibadesign-recent');
+    open.onerror = () => resolve(null);
+    open.onsuccess = () => {
+      const request = open.result.transaction('recent').objectStore('recent').get('files');
+      request.onsuccess = () => resolve((request.result ?? []).map((f) => ({ name: f.name, kind: f.handle && f.handle.kind, token: typeof (f.handle && f.handle.token) })));
+      request.onerror = () => resolve(null);
+    };
+  })`);
+  check(
+    '"打开最近"里有这两个文件',
+    Array.isArray(recent) &&
+      recent.length === 2 &&
+      recent.every((f) => f.kind === 'shiba-desktop-file' && f.token === 'string'),
+    JSON.stringify(recent),
+  );
+  const table = JSON.parse(readFileSync(path.join(app.getPath('userData'), 'opened-files.json'), 'utf8'));
+  check(
+    '主进程记着这两个令牌对应的路径',
+    table.length === 2 && table.some((e) => e.path === saved) && table.some((e) => e.path === second),
+  );
+  check(
+    '界面拿不到没发过令牌的文件',
+    (await page(`fetch('app://shiba/.file/00000000-0000-0000-0000-000000000000').then((r) => r.status)`)) === 404,
+  );
+  check(
+    '界面跳不出自己的文件夹',
+    (await page(`fetch('app://shiba/%2e%2e/%2e%2e/package.json').then((r) => r.status)`)) === 404,
+  );
+
+  // 8. 从文件菜单的"打开…"打开（系统的打开对话框）
+  key('O', [mod]);
+  await until('打开对话框', () => asked.open === 1, 5000).then(
+    () => check('⌘O 弹了系统的打开对话框', true),
+    () => check('⌘O 弹了系统的打开对话框', false),
+  );
+
+  // 9. 关于：系统菜单里的"关于"让界面打开自己的关于对话框
+  contents.send('desktop:menu-command', 'about');
+  const about = await until(
+    '关于对话框',
+    () => page(`document.querySelector('.dialog.about')?.innerText ?? ''`),
+    5000,
+  ).catch(() => '');
+  check('"关于"对话框打开了，写着版本号', /\d+\.\d+\.\d+/.test(about), about.replace(/\s+/g, ' ').slice(0, 120));
+
+  if (process.env.SHIBA_SMOKE_SHOT) {
+    await sleep(300);
+    writeFileSync(process.env.SHIBA_SMOKE_SHOT, (await contents.capturePage()).toPNG());
+  }
+  await page(`document.querySelector('.dialog.about .text-btn.is-primary')?.click()`);
+
+  // 10. 再画一个，关窗口，选"不保存"：窗口关掉、应用退出
+  key('R');
+  contents.sendInputEvent({ type: 'mouseDown', x: cx - 30, y: cy - 30, button: 'left', clickCount: 1 });
+  contents.sendInputEvent({ type: 'mouseMove', x: cx + 30, y: cy + 30, button: 'left' });
+  contents.sendInputEvent({ type: 'mouseUp', x: cx + 30, y: cy + 30, button: 'left', clickCount: 1 });
+  await until('又有了修改', dirty, 5000).catch(() => undefined);
+  answer = 1;
+  const closed = new Promise((resolve) => window.once('closed', resolve));
+  const state = path.join(app.getPath('userData'), 'window-state.json');
+  window.close();
+  await Promise.race([closed, sleep(8000 * SLOW)]);
+  check('选"不保存"以后窗口关了', window.isDestroyed());
+  check('记下了窗口的位置', existsSync(state), existsSync(state) ? readFileSync(state, 'utf8') : '');
+  // 运行器上没有显卡时浏览器自己会报几条建不了 WebGL 的错（界面会改用处理器画），那里只列出来、不算没通过
+  if (process.env.CI) console.log(`界面的报错 ${consoleErrors.length} 条：${consoleErrors.slice(0, 5).join(' | ')}`);
+  else check('界面没有报错', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+}
+
+// 关了窗口主进程会退出应用：在它真的退出之前把结果报出来
+app.on('will-quit', (event) => {
+  event.preventDefault();
+  setTimeout(() => finish(), 300);
+});
+
+let finished = false;
+function finish(error) {
+  if (finished) return;
+  finished = true;
+  if (error) {
+    const text = error instanceof Error ? (error.stack ?? error.message) : JSON.stringify(error);
+    console.error(text);
+    failures.push(text);
+  }
+  console.log(failures.length === 0 ? '\n全部通过' : `\n${failures.length} 项没通过：${failures.join('；')}`);
+  // 在发布流程里，把没通过的几项标到这次运行上（GitHub Actions 的注解）
+  if (failures.length > 0 && process.env.GITHUB_ACTIONS) {
+    console.log(`::error title=smoke (${process.platform})::${failures.join('；').replace(/\r?\n/g, ' ')}`);
+  }
+  try {
+    rmSync(work, { recursive: true, force: true });
+  } catch {
+    // Windows 上程序还开着的时候有的文件删不掉：临时文件夹留着也没关系
+  }
+  app.exit(failures.length === 0 ? 0 : 1);
+}
+
+await import('../dist/main.js');
+run().then(
+  () => finish(),
+  (error) => finish(error),
+);
+setTimeout(() => finish(new Error('太久没跑完')), 120000 * SLOW);
