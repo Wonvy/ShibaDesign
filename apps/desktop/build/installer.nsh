@@ -6,7 +6,7 @@
   !insertmacro MUI_PAGE_WELCOME
 !macroend
 
-; PDF、PPTX、PSD、SVG 登记进"打开方式"（#214）：写在每个扩展名的 OpenWithProgids 里，不碰扩展名本身的默认值，
+; PDF、AI、PPTX、PSD、SVG 登记进"打开方式"（#214）：写在每个扩展名的 OpenWithProgids 里，不碰扩展名本身的默认值，
 ; 原来用什么程序打开还是什么程序。卸载时去掉。.shiba 由 electron-builder.yml 的 fileAssociations 登记（那个是默认程序）
 !macro shibaOpenWith EXT
   WriteRegStr SHELL_CONTEXT "Software\Classes\${EXT}\OpenWithProgids" "ShibaDesign.Import" ""
@@ -20,6 +20,7 @@
   WriteRegStr SHELL_CONTEXT "Software\Classes\ShibaDesign.Import\DefaultIcon" "" "$appExe,0"
   WriteRegStr SHELL_CONTEXT "Software\Classes\ShibaDesign.Import\shell\open\command" "" '"$appExe" "%1"'
   !insertmacro shibaOpenWith ".pdf"
+  !insertmacro shibaOpenWith ".ai"
   !insertmacro shibaOpenWith ".pptx"
   !insertmacro shibaOpenWith ".psd"
   !insertmacro shibaOpenWith ".psb"
@@ -29,6 +30,7 @@
 
 !macro customUnInstall
   !insertmacro shibaNoOpenWith ".pdf"
+  !insertmacro shibaNoOpenWith ".ai"
   !insertmacro shibaNoOpenWith ".pptx"
   !insertmacro shibaNoOpenWith ".psd"
   !insertmacro shibaNoOpenWith ".psb"

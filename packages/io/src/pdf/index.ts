@@ -1,5 +1,6 @@
 export { importPdf } from './load';
 export { PdfImportError, type PdfImportErrorReason } from './errors';
+export { isAiPlaceholder, sniffAiFile, type AiFileKind } from './ai';
 export type { PdfEnvironment, PdfImportOptions, PdfImportReport, PdfImportResult, PdfJsLike } from './load';
 export { interpretPage } from './interpret';
 export type { PdfFont, PdfOperatorList, PdfResources, PdfViewport } from './interpret';

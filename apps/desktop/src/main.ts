@@ -153,7 +153,7 @@ function rememberWindows(): void {
 // ───────────── 打开和保存的文件 ─────────────
 
 /** 文件对话框里的类型。名字是格式的名字，不用翻译 */
-const OPEN_FILTERS = [{ name: 'ShibaDesign / PDF / PPTX / PSD / SVG', extensions: OPENABLE_EXTENSIONS.map(bare) }];
+const OPEN_FILTERS = [{ name: 'ShibaDesign / PDF / AI / PPTX / PSD / SVG', extensions: OPENABLE_EXTENSIONS.map(bare) }];
 const SAVE_FILTERS = [{ name: APP_NAME, extensions: WRITABLE_EXTENSIONS.map(bare) }];
 
 function bare(extension: string): string {

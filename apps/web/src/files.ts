@@ -27,6 +27,8 @@ import {
 } from '@shiba/editor';
 import {
   PdfImportError,
+  isAiPlaceholder,
+  sniffAiFile,
   PptxImportError,
   PsdImportError,
   MAX_SVG_BYTES,
@@ -151,13 +153,17 @@ const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.
 const PSD_EXTENSIONS = ['.psd', '.psb'];
 const PSD_MIME = 'image/vnd.adobe.photoshop';
 const SVG_EXTENSIONS = ['.svg', '.svgz'];
-/** "打开"能打开的文件：自己的格式，以及可以转换成文档的 PDF、PPTX、PSD、SVG */
+/** Illustrator 的文件。系统报的类型五花八门（application/postscript 也是 .eps、.ps 的），主要按扩展名认 */
+const AI_EXTENSION = '.ai';
+const AI_MIME = 'application/illustrator';
+/** "打开"能打开的文件：自己的格式，以及可以转换成文档的 PDF、Illustrator、PPTX、PSD、SVG */
 const OPEN_TYPES: PickerType[] = [
   {
-    description: 'ShibaDesign / PDF / PPTX / PSD / SVG',
+    description: 'ShibaDesign / PDF / AI / PPTX / PSD / SVG',
     accept: {
       [SHIBA_MIME]: [SHIBA_EXTENSION],
       [PDF_MIME]: [PDF_EXTENSION],
+      [AI_MIME]: [AI_EXTENSION],
       [PPTX_MIME]: [PPTX_EXTENSION],
       [PSD_MIME]: PSD_EXTENSIONS,
       'image/svg+xml': SVG_EXTENSIONS,
@@ -420,19 +426,32 @@ async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): P
 /**
  * 把一个 PDF 转成文档装进编辑器：每页一个画板，页面上的内容变成可以编辑的对象。
  * 转换出来的是一份还没保存的新文档——原来的 PDF 不会被改动，保存时另存为 .shiba。
+ *
+ * Illustrator 的 .ai（kind 是 'ai'）也走这里：存的时候勾着"创建 PDF 兼容文件"（默认就勾着）的 .ai 本身就是 PDF，
+ * 每个画板一页（见 io 的 pdf/ai.ts）。打不开的两种——老的 PostScript 格式、没勾"PDF 兼容"存的——
+ * 先看文件头、转完再看一眼认出来，提示用户在 Illustrator 里怎么重存，而不是打开一页说明或者报"不是 PDF"
  */
-async function loadPdf(editor: Editor, file: File): Promise<boolean> {
+async function loadPdf(editor: Editor, file: File, kind: 'pdf' | 'ai' = 'pdf'): Promise<boolean> {
+  // reason 是 io 给的原因（invalid、empty……）或者 .ai 自己的两种，提示按格式分开写（file.reason.pdfInvalid、aiInvalid）
   const fail = (reason: string): false => {
-    toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
+    const key = `${kind}${reason[0]!.toUpperCase()}${reason.slice(1)}`;
+    toast(t('file.openFailed', { reason: t(`file.reason.${key}`) }), 'error');
     return false;
   };
-  if (file.size > MAX_PDF_BYTES) return fail('pdfTooLarge');
-  const progress = busyToast(t('pdf.opening'));
+  if (file.size > MAX_PDF_BYTES) return fail('tooLarge');
+  const progress = busyToast(t(`${kind}.opening`));
   try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (kind === 'ai') {
+      const sniffed = sniffAiFile(bytes);
+      if (sniffed !== 'pdf') {
+        progress.close();
+        return fail(sniffed === 'postscript' ? 'postscript' : 'invalid');
+      }
+    }
     // 解析库体积不小，用到时才加载
     const { importPdfBytes } = await import('./pdf');
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const onProgress = (page: number, total: number): void => progress.update(t('pdf.progress', { page, total }));
+    const onProgress = (page: number, total: number): void => progress.update(t(`${kind}.progress`, { page, total }));
     // 有密码保护的：问密码，输错了再问，取消就不打开了
     let password: string | undefined;
     let result: PdfImportResult | null = null;
@@ -450,18 +469,24 @@ async function loadPdf(editor: Editor, file: File): Promise<boolean> {
         password = typed;
       }
     }
+    if (kind === 'ai' && isAiPlaceholder(result.document)) {
+      progress.close();
+      return fail('noPdfContent');
+    }
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
     editor.zoomToFit();
     handle = null;
-    const name = file.name.replace(/\.pdf$/i, '');
+    const name = file.name.replace(kind === 'ai' ? /\.ai$/i : /\.pdf$/i, '');
     setState({ name: `${name}${SHIBA_EXTENSION}`, dirty: true });
     progress.close();
 
     const { report } = result;
-    toast(t('pdf.opened', { name: file.name, pages: report.pages, objects: report.objects }));
-    if (report.pages < report.totalPages) toast(t('pdf.truncated', { pages: report.pages, total: report.totalPages }));
+    toast(t(`${kind}.opened`, { name: file.name, pages: report.pages, objects: report.objects }));
+    if (report.pages < report.totalPages) {
+      toast(t(`${kind}.truncated`, { pages: report.pages, total: report.totalPages }));
+    }
     const issues = (Object.keys(report.issues) as (keyof PdfIssues)[])
       .filter((key) => report.issues[key] > 0)
       .map((key) => t(`pdf.issue.${key}`, { count: report.issues[key] }));
@@ -471,7 +496,7 @@ async function loadPdf(editor: Editor, file: File): Promise<boolean> {
     progress.close();
     const reason = error instanceof PdfImportError ? error.reason : 'failed';
     if (reason === 'failed') console.error(error);
-    return fail(`pdf${reason[0]!.toUpperCase()}${reason.slice(1)}`);
+    return fail(reason);
   }
 }
 
@@ -663,14 +688,17 @@ async function loadPsd(editor: Editor, file: File): Promise<boolean> {
  * 有句柄、打开成功时记进"打开最近"（PDF 也记：再打开时重新转换一次）。返回打开成功没有
  */
 async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Promise<boolean> {
-  if (isPdfFile(file) || isPptxFile(file) || isPsdFile(file) || isSvgFile(file)) {
-    const ok = isPdfFile(file)
-      ? await loadPdf(editor, file)
-      : isPptxFile(file)
-        ? await loadPptx(editor, file)
-        : isPsdFile(file)
-          ? await loadPsd(editor, file)
-          : await loadSvg(editor, file);
+  // .ai 先认：有的系统把它报成 PDF 类型，按 .ai 走才有对得上的提示
+  if (isAiFile(file) || isPdfFile(file) || isPptxFile(file) || isPsdFile(file) || isSvgFile(file)) {
+    const ok = isAiFile(file)
+      ? await loadPdf(editor, file, 'ai')
+      : isPdfFile(file)
+        ? await loadPdf(editor, file)
+        : isPptxFile(file)
+          ? await loadPptx(editor, file)
+          : isPsdFile(file)
+            ? await loadPsd(editor, file)
+            : await loadSvg(editor, file);
     if (ok && from) void rememberOpened(editor, from, null);
     return ok;
   }
@@ -681,7 +709,7 @@ async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Pr
 
 /**
  * 打开的文件记进"打开最近"，带上封面的缩略图：.shiba 文件里带着的直接用；
- * PDF、PPTX、PSD 和以前存的 .shiba 文件没有，先记下来（沿用这个文件上次的缩略图），画好封面再补上
+ * PDF、.ai、PPTX、PSD 和以前存的 .shiba 文件没有，先记下来（沿用这个文件上次的缩略图），画好封面再补上
  */
 async function rememberOpened(editor: Editor, from: RecentHandle, embedded: Uint8Array | null): Promise<void> {
   if (embedded) return rememberRecentFile(from, pngBlob(embedded));
@@ -754,7 +782,7 @@ export async function openDocument(editor: Editor): Promise<void> {
       return;
     }
     const [file] = await pickFiles(
-      [SHIBA_EXTENSION, PDF_EXTENSION, PPTX_EXTENSION, ...PSD_EXTENSIONS, ...SVG_EXTENSIONS].join(','),
+      [SHIBA_EXTENSION, PDF_EXTENSION, AI_EXTENSION, PPTX_EXTENSION, ...PSD_EXTENSIONS, ...SVG_EXTENSIONS].join(','),
       false,
     );
     if (file) await loadFile(editor, file, null);
@@ -763,7 +791,7 @@ export async function openDocument(editor: Editor): Promise<void> {
   }
 }
 
-/** 打开一个拖进窗口的 .shiba 或 PDF 文件 */
+/** 打开一个拖进窗口的文档：.shiba，或者转换成新文档的 PDF、.ai、PPTX、PSD */
 export async function openDroppedDocument(editor: Editor, file: File): Promise<void> {
   if (!confirmDiscard()) return;
   await loadFile(editor, file, null);
@@ -1606,6 +1634,11 @@ export function isPdfFile(file: File): boolean {
   return file.type === PDF_MIME || file.name.toLowerCase().endsWith(PDF_EXTENSION);
 }
 
+/** Illustrator 的 .ai。是不是真能打开（PDF 兼容的才行）要看文件头，在 loadPdf 里判断 */
+export function isAiFile(file: File): boolean {
+  return file.type === AI_MIME || file.name.toLowerCase().endsWith(AI_EXTENSION);
+}
+
 export function isPptxFile(file: File): boolean {
   return file.type === PPTX_MIME || file.name.toLowerCase().endsWith(PPTX_EXTENSION);
 }
@@ -1622,7 +1655,7 @@ export function isSvgFile(file: File): boolean {
 
 /** 可以整个打开的文件（而不是插入到当前文档里的素材）。SVG 拖进来、粘贴时插进当前文档，用"打开"才是新文档 */
 export function isDocumentFile(file: File): boolean {
-  return isShibaFile(file) || isPdfFile(file) || isPptxFile(file) || isPsdFile(file);
+  return isShibaFile(file) || isPdfFile(file) || isAiFile(file) || isPptxFile(file) || isPsdFile(file);
 }
 
 export function isImageFile(file: File): boolean {

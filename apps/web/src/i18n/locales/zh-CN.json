@@ -461,6 +461,12 @@
         "pdfFailed": "PDF 解析失败",
         "pdfTooLarge": "文件过大",
         "pdfWrongPassword": "密码不对",
+        "aiInvalid": "这不是有效的 Illustrator 文件",
+        "aiEmpty": "这个文件里没有画板",
+        "aiFailed": "转换 Illustrator 文件时出错了",
+        "aiTooLarge": "文件过大",
+        "aiPostscript": "这是老版本 Illustrator 的格式，打不开。请在 Illustrator 里另存为新版本的 .ai（勾上“创建 PDF 兼容文件”），或者存成 PDF、SVG",
+        "aiNoPdfContent": "这个文件存的时候没勾“创建 PDF 兼容文件”，别的软件读不了。请在 Illustrator 里另存一次，在“Illustrator 选项”里勾上这一项，或者存成 PDF、SVG",
         "pptxInvalid": "不是有效的 PPTX 文件",
         "pptxEmpty": "这个 PPTX 里没有幻灯片",
         "pptxEncrypted": "这个 PPTX 有密码保护，先在 PowerPoint 里去掉密码再打开",
@@ -755,6 +761,12 @@
         "cancel": "取消",
         "wrong": "密码不对，再试一次"
       }
+    },
+    "ai": {
+      "opening": "正在打开 Illustrator 文件…",
+      "progress": "正在转换：第 {{page}} / {{total}} 个画板",
+      "opened": "已打开「{{name}}」：{{pages}} 个画板，{{objects}} 个对象",
+      "truncated": "这个文件共 {{total}} 个画板，内容较多，只转换了前 {{pages}} 个"
     },
     "gradient": {
       "kind": "渐变类型",

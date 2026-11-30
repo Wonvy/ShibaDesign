@@ -6,8 +6,8 @@ import path from 'node:path';
  */
 
 /** 能打开的扩展名，和网页"打开"能选的一样（apps/web/src/files.ts 的 OPEN_TYPES） */
-export const OPENABLE_EXTENSIONS = ['.shiba', '.pdf', '.pptx', '.psd', '.psb', '.svg', '.svgz'] as const;
-/** 保存时能写回去的只有自己的格式：PDF、PPTX 这些是转换成一份新文档打开的，原文件不动 */
+export const OPENABLE_EXTENSIONS = ['.shiba', '.pdf', '.ai', '.pptx', '.psd', '.psb', '.svg', '.svgz'] as const;
+/** 保存时能写回去的只有自己的格式：PDF、.ai、PPTX 这些是转换成一份新文档打开的，原文件不动 */
 export const WRITABLE_EXTENSIONS = ['.shiba'] as const;
 
 function hasExtension(file: string, extensions: readonly string[]): boolean {

@@ -44,7 +44,7 @@ export interface PageSpec {
   resources?: string;
   /** 页面大小，默认 200 × 100 */
   size?: [number, number];
-  /** 写进页面字典的其他条目，比如 /Rotate 90 */
+  /** 写进页面字典的其他条目，比如 /Rotate 90；和 resources 一样可以用 {名字} 引用 objects 里的对象 */
   extra?: string;
 }
 
@@ -76,7 +76,7 @@ export function makePdf(
     const [width, height] = page.size ?? [200, 100];
     bodies.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents ${4 + i * 2} 0 R ` +
-        `/Resources << ${resolve(page.resources ?? '')} >> ${page.extra ?? ''} >>`,
+        `/Resources << ${resolve(page.resources ?? '')} >> ${resolve(page.extra ?? '')} >>`,
     );
     bodies.push(stream('', page.content));
   });

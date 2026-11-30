@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * 打开网页时只下载要用的：打开 PPTX、PSD、SVG 的转换器不进主脚本（见 architecture.md 的"加载和体积"）。
- * 主脚本里只引用它们的错误类和判断 SVG 的小函数，这些放在单独的小文件里、不引用别的东西；
+ * 主脚本里只引用它们的错误类和判断 SVG、.ai 的小函数，这些放在单独的小文件里、不引用别的东西（只引用类型的可以，编译后就没了）；
  * 转换器本身由 importers.ts 按需加载。有人在主脚本的文件里直接 import 转换器，主脚本就又变大了，这里拦一下
  */
 
@@ -20,15 +20,16 @@ function sources(dir: string): string[] {
 }
 
 describe('主脚本不带转换器', () => {
-  it('错误类、判断 SVG 的小文件不引用别的模块', () => {
+  it('错误类、判断 SVG 和 .ai 的小文件不引用别的模块', () => {
     for (const file of [
       'packages/io/src/pdf/errors.ts',
       'packages/io/src/pptx/errors.ts',
       'packages/io/src/psd/errors.ts',
       'packages/io/src/svg-import/errors.ts',
       'packages/io/src/svg-import/sniff.ts',
+      'packages/io/src/pdf/ai.ts',
     ]) {
-      expect(read(file), file).not.toMatch(/^import /m);
+      expect(read(file), file).not.toMatch(/^import (?!type )/m);
     }
   });
 

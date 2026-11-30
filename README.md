@@ -31,7 +31,7 @@
 - **Text** — mixed Chinese and English typesetting, paragraph styles and lists, vertical text, text on a path, color emoji. Use the fonts installed on your computer (in the desktop app, or in Chrome and Edge once you allow it) or add font files to the document, variable fonts included; fonts a file uses that you don’t have are shown in a substitute until you install or add them.
 - **Photos** — adjustments, curves, sharpen and blur, filter presets, `.cube` color lookup tables, and background removal that runs on your computer, with a brush to touch up the mask.
 - **Animation and presenting** — entrance, emphasis and exit effects, motion paths, keyframes with a curve editor and After Effects–style expressions, Smart transitions between slides, background music and sound effects. Present full screen with a presenter view.
-- **Open and export** — open and edit PDFs; open SVG, PowerPoint (PPTX) and Photoshop (PSD) files; export PNG, JPEG, SVG and PDF (links, bookmarks, accessibility tags, PDF/A, PDF/X), or a self-contained web page, MP4 or GIF of your presentation.
+- **Open and export** — open and edit PDFs; open SVG, Illustrator (AI), PowerPoint (PPTX) and Photoshop (PSD) files; export PNG, JPEG, SVG and PDF (links, bookmarks, accessibility tags, PDF/A, PDF/X), or a self-contained web page, MP4 or GIF of your presentation.
 - **Make it yours** — English and Chinese interface (export a language pack, translate it, import it back), light and dark themes, panels you can dock or float, a command palette and your own keyboard shortcuts.
 
 ## Download

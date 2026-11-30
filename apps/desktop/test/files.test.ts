@@ -33,13 +33,14 @@ describe('命令行里要打开的文件', () => {
   });
 
   it('能打开的和能写回去的', () => {
-    for (const name of ['a.shiba', 'A.SHIBA', 'b.pdf', 'c.pptx', 'd.psd', 'e.psb', 'f.svg', 'g.svgz']) {
+    for (const name of ['a.shiba', 'A.SHIBA', 'b.pdf', 'c.pptx', 'd.psd', 'e.psb', 'f.svg', 'g.svgz', 'h.ai', 'I.AI']) {
       expect(isOpenable(name), name).toBe(true);
     }
     for (const name of ['a.txt', 'shiba', 'a.shiba.exe', '.shiba/x', '']) expect(isOpenable(name), name).toBe(false);
     expect(isWritable('a.shiba')).toBe(true);
     // PDF、PPTX 是转换成新文档打开的，原文件不许写
-    for (const name of ['a.pdf', 'a.pptx', 'a.psd', 'a.svg', 'a.txt']) expect(isWritable(name), name).toBe(false);
+    for (const name of ['a.pdf', 'a.ai', 'a.pptx', 'a.psd', 'a.svg', 'a.txt'])
+      expect(isWritable(name), name).toBe(false);
   });
 });
 
