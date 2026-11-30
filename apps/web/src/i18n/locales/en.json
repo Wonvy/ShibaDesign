@@ -2142,20 +2142,20 @@
       "opened_one": "Opened “{{name}}”: {{slides}} slide, {{objects}} objects",
       "opened": "Opened “{{name}}”: {{slides}} slides, {{objects}} objects",
       "issue": {
-        "charts_one": "{{count}} chart wasn't imported",
-        "charts": "{{count}} charts weren't imported",
-        "diagrams_one": "{{count}} SmartArt graphic wasn't imported",
-        "diagrams": "{{count}} SmartArt graphics weren't imported",
+        "charts_one": "{{count}} chart wasn't imported or was only partly drawn (scatter, bubble and radar charts aren't supported)",
+        "charts": "{{count}} charts weren't imported or were only partly drawn (scatter, bubble and radar charts aren't supported)",
+        "diagrams_one": "{{count}} SmartArt graphic wasn't imported (the file has no saved drawing of it)",
+        "diagrams": "{{count}} SmartArt graphics weren't imported (the file has no saved drawing of them)",
         "media_one": "{{count}} video or audio clip kept only its poster image",
         "media": "{{count}} video or audio clips kept only their poster images",
         "shapes_one": "{{count}} uncommon shape was drawn as a rectangle",
         "shapes": "{{count}} uncommon shapes were drawn as rectangles",
-        "images_one": "{{count}} image is in a format that can't be read (EMF, WMF…)",
-        "images": "{{count}} images are in formats that can't be read (EMF, WMF…)",
-        "animations_one": "Animations on {{count}} slide weren't imported",
-        "animations": "Animations on {{count}} slides weren't imported",
-        "effects_one": "{{count}} effect couldn't be read (glow, soft edges, reflections; shadows can)",
-        "effects": "{{count}} effects couldn't be read (glow, soft edges, reflections; shadows can)"
+        "images_one": "{{count}} image is in a format that can't be read (WMF, TIFF, EMF+ only…)",
+        "images": "{{count}} images are in formats that can't be read (WMF, TIFF, EMF+ only…)",
+        "animations_one": "{{count}} animation wasn't imported or was replaced with a similar effect",
+        "animations": "{{count}} animations weren't imported or were replaced with similar effects",
+        "effects_one": "{{count}} effect couldn't be read (soft edges, reflections, WordArt warps and outlines; shadows and glow can)",
+        "effects": "{{count}} effects couldn't be read (soft edges, reflections, WordArt warps and outlines; shadows and glow can)"
       }
     },
     "svg": {

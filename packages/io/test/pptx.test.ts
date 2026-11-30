@@ -127,7 +127,7 @@ describe('打开 PPTX', () => {
       [1280, 720],
     ]);
     expect(boards[1]!.transform[4]).toBe(1360);
-    expect(report).toMatchObject({ slides: 2, issues: { charts: 1, animations: 1 } });
+    expect(report).toMatchObject({ slides: 2, issues: { charts: 1, animations: 0 } });
     const [first, second] = boards;
     expect(first!.fill).toEqual({ type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } });
     expect(first!.deck).toMatchObject({ notes: '讲一下增长', transition: { effect: 'fade', duration: 750 } });
@@ -313,7 +313,7 @@ function carouselPptx(): Uint8Array {
 }
 
 describe('打开 PPTX：拿真文件测出来的（#197）', () => {
-  it('用背景填充的形状变成按形状遮的蒙版组，里面是按页摆着的背景图；投影换成我们的，发光记一笔', async () => {
+  it('用背景填充的形状变成按形状遮的蒙版组，里面是按页摆着的背景图；投影换成我们的，发光换成不偏移的投影', async () => {
     const { document, report } = await importPptx(carouselPptx(), { fonts: FONTS });
     const nodes = Object.values(document.nodes) as SceneNode[];
     const kids = (id: string) => nodes.filter((n) => n.parent === id).sort((a, b) => (a.index < b.index ? -1 : 1));
@@ -338,7 +338,16 @@ describe('打开 PPTX：拿真文件测出来的（#197）', () => {
     const [sx, sy] = [(shadow as { x: number }).x, (shadow as { y: number }).y];
     expect(Math.round(sx * 100) / 100).toBe(5);
     expect(Math.round(sy * 100) / 100).toBe(8.66);
-    expect(report.issues.effects).toBe(2);
+    // 发光（半径 10000 EMU，1.05 像素）：不偏移，模糊六成、扩展四成
+    expect(lens.effects![1]).toEqual({
+      type: 'dropShadow',
+      color: { r: 1, g: 0, b: 0, a: 1 },
+      x: 0,
+      y: 0,
+      blur: 0.63,
+      spread: 0.42,
+    });
+    expect(report.issues.effects).toBe(0);
   });
 
   it('空心圆是外圈加反着走的里圈；主题效果样式的投影（phClr 换成 effectRef 的颜色）', async () => {

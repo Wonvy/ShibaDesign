@@ -6,3 +6,4 @@ export {
   type PptxImportReport,
   type PptxImportResult,
 } from './import';
+export { formatValue } from './chart';

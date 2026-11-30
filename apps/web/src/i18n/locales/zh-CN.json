@@ -2131,13 +2131,13 @@
       "opening": "正在打开 PPTX…",
       "opened": "打开了「{{name}}」：{{slides}} 页，{{objects}} 个对象",
       "issue": {
-        "charts": "{{count}} 个图表没有导入",
-        "diagrams": "{{count}} 个 SmartArt 没有导入",
+        "charts": "{{count}} 个图表没有导入或者只画了一部分（散点图、气泡图、雷达图这些画不了）",
+        "diagrams": "{{count}} 个 SmartArt 没有导入（文件里没存排好的样子）",
         "media": "{{count}} 个视频、音频只留了封面",
         "shapes": "{{count}} 个少见的形状画成了矩形",
-        "images": "{{count}} 张图片的格式读不了（EMF、WMF 这类）",
-        "animations": "{{count}} 页的动画没有导入",
-        "effects": "{{count}} 个效果认不了（发光、柔化边缘、倒影这些；投影、内阴影能认）"
+        "images": "{{count}} 张图片的格式读不了（WMF、TIFF、只有 EMF+ 的 EMF 这类）",
+        "animations": "{{count}} 个动画没有导入或者换成了相近的效果",
+        "effects": "{{count}} 个效果认不了（柔化边缘、倒影、艺术字的变形和轮廓这些；投影、内阴影、发光能认）"
       }
     },
     "svg": {
