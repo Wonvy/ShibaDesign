@@ -7,7 +7,8 @@ import { child, children, path, type XmlElement } from '../xml';
  * 图表的数据缓存在 XML 里（c:numCache、c:strCache，PowerPoint 存文件时写好的），不用读嵌着的 Excel。
  * 能画的：柱形图和条形图（簇状、堆积、百分比堆积）、折线图（数据点标记、平滑线）、面积图、饼图和圆环图，
  * 一张图里几种叠在一起（柱形加折线）也行，次坐标轴单独算刻度。标题、图例、坐标轴的刻度和标签、网格线、数据标签都画。
- * 散点图、气泡图、雷达图、股价图、曲面图、新式图表（瀑布图这些）画不了，返回 unsupported。
+ * 散点图、气泡图（两根值坐标轴，drawXY）、雷达图（极坐标，drawRadar）单独画，不和别的类型叠在一起。
+ * 股价图、曲面图、新式图表（瀑布图这些）画不了，返回 unsupported。
  *
  * 版面按 PowerPoint 自动排的样子近似：标题在上、图例按位置放、剩下的是绘图区，坐标轴的标签从绘图区里让出来；
  * 写了手动布局（c:manualLayout）的按它。没有字体的度量，文字宽度按字号估。
@@ -73,14 +74,10 @@ const BAR_TYPES = new Set(['c:barChart', 'c:bar3DChart']);
 const LINE_TYPES = new Set(['c:lineChart', 'c:line3DChart']);
 const AREA_TYPES = new Set(['c:areaChart', 'c:area3DChart']);
 const PIE_TYPES = new Set(['c:pieChart', 'c:pie3DChart', 'c:doughnutChart', 'c:ofPieChart']);
-const UNSUPPORTED_TYPES = new Set([
-  'c:scatterChart',
-  'c:bubbleChart',
-  'c:radarChart',
-  'c:stockChart',
-  'c:surfaceChart',
-  'c:surface3DChart',
-]);
+/** 两根值坐标轴的：散点图、气泡图 */
+const XY_TYPES = new Set(['c:scatterChart', 'c:bubbleChart']);
+const RADAR_TYPES = new Set(['c:radarChart']);
+const UNSUPPORTED_TYPES = new Set(['c:stockChart', 'c:surfaceChart', 'c:surface3DChart']);
 
 function el(name: string, attrs: Record<string, string> = {}, kids: XmlElement[] = []): XmlElement {
   return { name, attrs, children: kids, text: '', content: kids };
@@ -142,8 +139,13 @@ interface Series {
   idx: number;
   order: number;
   name: string;
+  /** 值（散点图、气泡图是 y） */
   values: (number | null)[];
   categories: string[];
+  /** 散点图、气泡图的 x；写的不是数时是 null（这时按第几个点算 1、2、3……） */
+  xValues: (number | null)[];
+  /** 气泡的大小 */
+  sizes: (number | null)[];
   formatCode: string;
   spPr: XmlElement | null;
   /** 单独设了样子的点（c:dPt） */
@@ -153,19 +155,25 @@ interface Series {
   dLbls: XmlElement | null;
 }
 
+const numbers = (values: string[]): (number | null)[] =>
+  values.map((v) => (v.trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v)));
+
 function readSeries(ser: XmlElement): Series {
   const tx = child(ser, 'c:tx');
   const name = child(tx, 'c:v')?.text ?? cacheOf(tx).values[0] ?? '';
-  const valCache = cacheOf(child(ser, 'c:val'));
+  const valCache = cacheOf(child(ser, 'c:val') ?? child(ser, 'c:yVal'));
   const catCache = cacheOf(child(ser, 'c:cat'));
+  const xCache = cacheOf(child(ser, 'c:xVal'));
   const points = new Map<number, XmlElement | null>();
   for (const dPt of children(ser, 'c:dPt')) points.set(num(child(dPt, 'c:idx'), -1), child(dPt, 'c:spPr'));
   return {
     idx: num(child(ser, 'c:idx'), 0),
     order: num(child(ser, 'c:order'), 0),
     name,
-    values: valCache.values.map((v) => (v.trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v))),
+    values: numbers(valCache.values),
     categories: catCache.values,
+    xValues: numbers(xCache.values),
+    sizes: numbers(cacheOf(child(ser, 'c:bubbleSize')).values),
     formatCode: valCache.formatCode,
     spPr: child(ser, 'c:spPr'),
     points,
@@ -278,13 +286,17 @@ function niceStep(range: number, target: number): number {
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * power;
 }
 
-/** 值坐标轴的范围和刻度：数据的范围往外取整，写了最大最小值、主要单位的照写的 */
-function valueScale(lo: number, hi: number, axis: XmlElement | null, formatCode: string): Scale {
+/**
+ * 值坐标轴的范围和刻度：数据的范围往外取整，写了最大最小值、主要单位的照写的。
+ * 一般从 0 起；awayFromZero 时照 Excel 的规矩：数据都是正的、而且最小的比最大的的六分之五还大（2010～2020 这种），不从 0 起
+ */
+function valueScale(lo: number, hi: number, axis: XmlElement | null, formatCode: string, awayFromZero = false): Scale {
   const scaling = child(axis, 'c:scaling');
   const fixedMin = child(scaling, 'c:min') ? num(child(scaling, 'c:min'), 0) : null;
   const fixedMax = child(scaling, 'c:max') ? num(child(scaling, 'c:max'), 1) : null;
-  let min = fixedMin ?? Math.min(0, lo);
-  let max = fixedMax ?? Math.max(0, hi);
+  const skipZero = awayFromZero && ((lo > 0 && lo > hi * (5 / 6)) || (hi < 0 && hi < lo * (5 / 6)));
+  let min = fixedMin ?? (skipZero && lo > 0 ? lo : Math.min(0, lo));
+  let max = fixedMax ?? (skipZero && hi < 0 ? hi : Math.max(0, hi));
   if (max <= min) max = min + 1;
   const unit = num(child(axis, 'c:majorUnit'), 0);
   const step = unit > 0 ? unit : niceStep(max - min, 5);
@@ -510,6 +522,8 @@ interface Plot {
   grouping: string;
   catAx: XmlElement | null;
   valAx: XmlElement | null;
+  /** 散点图、气泡图的 x 坐标轴 */
+  xAx: XmlElement | null;
 }
 
 /** 排一张图表。W、H 是图表框的宽高（像素） */
@@ -533,7 +547,14 @@ export function layoutChart(space: XmlElement, W: number, H: number): ChartLayou
       unsupported = true;
       continue;
     }
-    if (!BAR_TYPES.has(c.name) && !LINE_TYPES.has(c.name) && !AREA_TYPES.has(c.name) && !PIE_TYPES.has(c.name))
+    if (
+      !BAR_TYPES.has(c.name) &&
+      !LINE_TYPES.has(c.name) &&
+      !AREA_TYPES.has(c.name) &&
+      !PIE_TYPES.has(c.name) &&
+      !XY_TYPES.has(c.name) &&
+      !RADAR_TYPES.has(c.name)
+    )
       continue;
     const ids = children(c, 'c:axId').map((a) => val(a));
     const linked = ids.map((id) => axes.get(id)).filter((a): a is XmlElement => !!a);
@@ -546,7 +567,13 @@ export function layoutChart(space: XmlElement, W: number, H: number): ChartLayou
       horizontal: BAR_TYPES.has(c.name) && val(child(c, 'c:barDir'), 'col') === 'bar',
       grouping: val(child(c, 'c:grouping'), BAR_TYPES.has(c.name) ? 'clustered' : 'standard'),
       catAx: linked.find((a) => a.name === 'c:catAx' || a.name === 'c:dateAx') ?? null,
-      valAx: linked.find((a) => a.name === 'c:valAx') ?? null,
+      // 散点图、气泡图两根都是值坐标轴：横着的（axPos 是 b、t）是 x，另一根是 y
+      valAx: XY_TYPES.has(c.name)
+        ? (linked.find((a) => a.name === 'c:valAx' && !/^[bt]$/.test(val(child(a, 'c:axPos')))) ?? linked[1] ?? null)
+        : (linked.find((a) => a.name === 'c:valAx') ?? null),
+      xAx: XY_TYPES.has(c.name)
+        ? (linked.find((a) => a.name === 'c:valAx' && /^[bt]$/.test(val(child(a, 'c:axPos')))) ?? linked[0] ?? null)
+        : null,
     });
   }
   const allSeries = plots.flatMap((p) => p.series);
@@ -622,7 +649,9 @@ export function layoutChart(space: XmlElement, W: number, H: number): ChartLayou
     } else {
       for (const p of plots) {
         for (const s of p.series) {
-          entries.push({ text: s.name, spPr: s.spPr, color: autoColor(s.idx), line: LINE_TYPES.has(p.type) });
+          const line =
+            LINE_TYPES.has(p.type) || (XY_TYPES.has(p.type) || RADAR_TYPES.has(p.type) ? hasLine(p, s) : false);
+          entries.push({ text: s.name, spPr: s.spPr, color: autoColor(s.idx), line });
         }
       }
     }
@@ -701,7 +730,21 @@ export function layoutChart(space: XmlElement, W: number, H: number): ChartLayou
     for (const p of plots) drawPie(p, outer, marks, baseText);
     return { marks, unsupported };
   }
-  const axisPlots = plots.filter((p) => !PIE_TYPES.has(p.type));
+  // 散点图、气泡图、雷达图：一张图里只有这一种时单独画；和别的叠在一起时不画它们
+  const xyPlots = plots.filter((p) => XY_TYPES.has(p.type));
+  const radarPlots = plots.filter((p) => RADAR_TYPES.has(p.type));
+  if (xyPlots.length > 0 && xyPlots.length === plots.length) {
+    if (plotSpPr) marks.push(rectShape(outer, plotSpPr, null, null));
+    drawXY(xyPlots, outer, marks, baseText);
+    return { marks, unsupported };
+  }
+  if (radarPlots.length > 0 && radarPlots.length === plots.length) {
+    if (plotSpPr) marks.push(rectShape(outer, plotSpPr, null, null));
+    drawRadar(radarPlots, outer, marks, baseText);
+    return { marks, unsupported };
+  }
+  if (xyPlots.length > 0 || radarPlots.length > 0) unsupported = true;
+  const axisPlots = plots.filter((p) => !PIE_TYPES.has(p.type) && !XY_TYPES.has(p.type) && !RADAR_TYPES.has(p.type));
   if (axisPlots.length === 0) return { marks, unsupported: unsupported || plots.length === 0 };
 
   // 值坐标轴：每根轴按用它的系列算范围（堆积的按每个类别加起来）
@@ -1152,4 +1195,305 @@ function drawPie(p: Plot, region: Region, marks: ChartMark[], baseText: TextForm
       marks.push(label(text, { x: x - tw / 2, y: y - th / 2, w: tw, h: th }, f, 'ctr', 'ctr'));
     }
   });
+}
+
+// ───────────── 散点图、气泡图、雷达图 ─────────────
+
+/** 坐标轴的刻度标签画不画 */
+function axisShown(axis: XmlElement | null): boolean {
+  return !!axis && !on(child(axis, 'c:delete')) && val(child(axis, 'c:tickLblPos'), 'nextTo') !== 'none';
+}
+
+/** 散点图、雷达图的系列画不画线（图例的样例也按它） */
+function hasLine(p: Plot, s: Series): boolean {
+  if (lineOff(s.spPr)) return false;
+  if (RADAR_TYPES.has(p.type)) return val(child(p.el, 'c:radarStyle'), 'marker') !== 'filled';
+  if (p.type === 'c:bubbleChart') return false;
+  const style = val(child(p.el, 'c:scatterStyle'), 'marker');
+  // 只画点的写法（marker）不画线，除非系列自己写了线的颜色
+  return (style !== 'marker' && style !== 'none') || !!path(s.spPr, 'a:ln', 'a:solidFill');
+}
+
+/** 系列的数据点标记：自己写了的照写的，不然按图表的样式（带点的样式轮着用几种符号） */
+function markerSymbol(p: Plot, s: Series): string {
+  const own = path(s.marker, 'c:symbol');
+  if (own) return val(own, 'none');
+  const auto = RADAR_TYPES.has(p.type)
+    ? val(child(p.el, 'c:radarStyle'), 'marker') === 'marker'
+    : /marker/i.test(val(child(p.el, 'c:scatterStyle'), 'marker'));
+  return auto ? AUTO_MARKERS[s.idx % AUTO_MARKERS.length]! : 'none';
+}
+
+/**
+ * 散点图、气泡图：x、y 两根值坐标轴（范围照 Excel 的规矩，数据离 0 远时不从 0 起）。散点图按样式画线、标记，
+ * 平滑的样式画平滑线；气泡图每个点一个圆，面积（或者写了 w 时直径）按气泡大小，最大的直径是绘图区短边的四分之一
+ * （乘上 bubbleScale）。x 写的不是数时按第几个点算 1、2、3……
+ */
+function drawXY(plots: Plot[], outer: Region, marks: ChartMark[], baseText: TextFormat): void {
+  const xAxis = plots[0]!.xAx;
+  const yAxis = plots[0]!.valAx;
+  const xOf = (s: Series, i: number): number => s.xValues[i] ?? i + 1;
+  let xlo = Infinity;
+  let xhi = -Infinity;
+  let ylo = Infinity;
+  let yhi = -Infinity;
+  let maxSize = 0;
+  for (const p of plots) {
+    for (const s of p.series) {
+      s.values.forEach((y, i) => {
+        if (y === null) return;
+        const x = xOf(s, i);
+        xlo = Math.min(xlo, x);
+        xhi = Math.max(xhi, x);
+        ylo = Math.min(ylo, y);
+        yhi = Math.max(yhi, y);
+        maxSize = Math.max(maxSize, Math.abs(s.sizes[i] ?? 0));
+      });
+    }
+  }
+  if (!Number.isFinite(xlo)) return;
+  const first = plots[0]!.series[0];
+  const xScale = valueScale(xlo, xhi, xAxis, 'General', true);
+  const yScale = valueScale(ylo, yhi, yAxis, first?.formatCode ?? 'General', true);
+  const xf = format(child(xAxis, 'c:txPr'), baseText);
+  const yf = format(child(yAxis, 'c:txPr'), baseText);
+  const yRight = val(child(yAxis, 'c:axPos'), 'l') === 'r';
+  const xTop = val(child(xAxis, 'c:axPos'), 'b') === 't';
+  const plot: Region = { ...outer };
+  if (axisShown(yAxis)) {
+    const widest = Math.max(...ticks(yScale).map((t) => textWidth(formatValue(t, yScale.formatCode), sizePx(yf))));
+    if (!yRight) plot.x += widest + 6;
+    plot.w -= widest + 6;
+  }
+  if (axisShown(xAxis)) {
+    const h = sizePx(xf) * 1.4;
+    if (xTop) plot.y += h;
+    plot.h -= h;
+  }
+  plot.w = Math.max(1, plot.w);
+  plot.h = Math.max(1, plot.h);
+  const flipped = (axis: XmlElement | null): boolean =>
+    val(path(axis, 'c:scaling', 'c:orientation'), 'minMax') === 'maxMin';
+  const X = (v: number): number => {
+    const t = (Math.max(xScale.min, Math.min(xScale.max, v)) - xScale.min) / (xScale.max - xScale.min);
+    return plot.x + (flipped(xAxis) ? 1 - t : t) * plot.w;
+  };
+  const Y = (v: number): number => {
+    const t = (Math.max(yScale.min, Math.min(yScale.max, v)) - yScale.min) / (yScale.max - yScale.min);
+    return plot.y + plot.h - (flipped(yAxis) ? 1 - t : t) * plot.h;
+  };
+
+  // 网格线：y 轴的是横线，x 轴的是竖线
+  const yGrid = child(yAxis, 'c:majorGridlines');
+  if (yGrid && !lineOff(child(yGrid, 'c:spPr'))) {
+    for (const t of ticks(yScale))
+      marks.push(line(plot.x, Y(t), plot.x + plot.w, Y(t), child(yGrid, 'c:spPr'), GRID_GRAY));
+  }
+  const xGrid = child(xAxis, 'c:majorGridlines');
+  if (xGrid && !lineOff(child(xGrid, 'c:spPr'))) {
+    for (const t of ticks(xScale))
+      marks.push(line(X(t), plot.y, X(t), plot.y + plot.h, child(xGrid, 'c:spPr'), GRID_GRAY));
+  }
+  // 坐标轴的线：x 轴（横的）默认画，在 y = 0 的地方（不在范围里时在边上）；y 轴写了线才画
+  if (xAxis && !on(child(xAxis, 'c:delete')) && !lineOff(child(xAxis, 'c:spPr'))) {
+    const y = Y(0);
+    marks.push(line(plot.x, y, plot.x + plot.w, y, child(xAxis, 'c:spPr'), AXIS_GRAY));
+  }
+  if (yAxis && path(child(yAxis, 'c:spPr'), 'a:ln', 'a:solidFill')) {
+    const x = X(0);
+    marks.push(line(x, plot.y, x, plot.y + plot.h, child(yAxis, 'c:spPr'), AXIS_GRAY));
+  }
+
+  const dataLabels: ChartMark[] = [];
+  for (const p of plots) {
+    const bubble = p.type === 'c:bubbleChart';
+    const smoothStyle = /smooth/i.test(val(child(p.el, 'c:scatterStyle'), 'marker'));
+    const varied = on(child(p.el, 'c:varyColors')) && p.series.length === 1;
+    const scaleBy = Math.max(0, Math.min(300, num(child(p.el, 'c:bubbleScale'), 100))) / 100;
+    const byWidth = val(child(p.el, 'c:sizeRepresents'), 'area') === 'w';
+    const maxD = Math.min(plot.w, plot.h) * 0.25 * scaleBy;
+    for (const s of p.series) {
+      const color = autoColor(s.idx);
+      const pts: [number, number, number][] = [];
+      s.values.forEach((y, i) => {
+        if (y !== null) pts.push([X(xOf(s, i)), Y(y), i]);
+      });
+      if (bubble) {
+        for (const [x, y, i] of pts) {
+          const size = s.sizes[i] ?? 0;
+          if (!(size > 0) || !(maxSize > 0)) continue;
+          const d = maxD * (byWidth ? size / maxSize : Math.sqrt(size / maxSize));
+          marks.push({
+            kind: 'shape',
+            geometry: { kind: 'ellipse' },
+            box: { x: x - d / 2, y: y - d / 2, w: d, h: d },
+            spPr: s.points.get(i) ?? s.spPr,
+            autoFill: autoColor(varied ? i : s.idx),
+            autoLine: null,
+            name: s.name,
+          });
+        }
+      } else {
+        if (hasLine(p, s) && pts.length > 1) {
+          const data: number[] = [];
+          polyline(
+            data,
+            pts.map(([x, y]) => [x, y] as [number, number]),
+            s.smooth || smoothStyle,
+          );
+          const shape = pathShape(data, true, s.spPr, null, color, { lineWidth: 28575, name: s.name });
+          if (shape) marks.push(shape);
+        }
+        const symbol = markerSymbol(p, s);
+        const sizePt = num(path(s.marker, 'c:size'), 5);
+        for (const [x, y, i] of pts) {
+          const m = marker(symbol, sizePt, x, y, child(s.marker, 'c:spPr') ?? s.points.get(i) ?? null, color, s.name);
+          if (m) marks.push(m);
+        }
+      }
+      const lbl = s.dLbls ?? child(p.el, 'c:dLbls');
+      const showSize = bubble && on(child(lbl, 'c:showBubbleSize'));
+      if (!lbl || !(on(child(lbl, 'c:showVal')) || showSize)) continue;
+      const f = format(child(lbl, 'c:txPr'), baseText);
+      for (const [x, y, i] of pts) {
+        const text = showSize ? formatValue(s.sizes[i] ?? 0, 'General') : formatValue(s.values[i]!, labelCode(lbl, s));
+        const tw = textWidth(text, sizePx(f)) + 2;
+        const th = sizePx(f) * 1.3;
+        const centered = val(child(lbl, 'c:dLblPos'), bubble ? 'ctr' : 'r') === 'ctr';
+        dataLabels.push(
+          label(
+            text,
+            centered ? { x: x - tw / 2, y: y - th / 2, w: tw, h: th } : { x: x + 6, y: y - th / 2, w: tw, h: th },
+            f,
+            'ctr',
+            'ctr',
+          ),
+        );
+      }
+    }
+  }
+
+  // 刻度标签
+  if (axisShown(xAxis)) {
+    const th = sizePx(xf) * 1.3;
+    for (const t of ticks(xScale)) {
+      const text = formatValue(t, xScale.formatCode);
+      const tw = textWidth(text, sizePx(xf)) + 2;
+      const y = xTop ? plot.y - th - 3 : plot.y + plot.h + 3;
+      marks.push(label(text, { x: X(t) - tw / 2, y, w: tw, h: th }, xf, 'ctr', 't'));
+    }
+  }
+  if (axisShown(yAxis)) {
+    const th = sizePx(yf) * 1.3;
+    for (const t of ticks(yScale)) {
+      const text = formatValue(t, yScale.formatCode);
+      const tw = textWidth(text, sizePx(yf)) + 2;
+      const box = yRight
+        ? { x: plot.x + plot.w + 4, y: Y(t) - th / 2, w: tw, h: th }
+        : { x: plot.x - tw - 4, y: Y(t) - th / 2, w: tw, h: th };
+      marks.push(label(text, box, yf, yRight ? 'l' : 'r', 'ctr'));
+    }
+  }
+  marks.push(...dataLabels);
+}
+
+/**
+ * 雷达图：每个类别一根辐条，从 12 点方向顺时针均分；值从圆心往外（从 0 起），值坐标轴的网格线是一圈圈的多边形，
+ * 刻度标签写在 12 点方向那根辐条的左边，类别名写在辐条外头。样式是 filled 的填满（不画线），别的画闭合的线，
+ * marker 样式（默认）加数据点标记
+ */
+function drawRadar(plots: Plot[], outer: Region, marks: ChartMark[], baseText: TextFormat): void {
+  const p = plots[0]!;
+  const series = plots.flatMap((plot) => plot.series.map((s) => ({ plot, s })));
+  const n = Math.max(1, ...series.map(({ s }) => Math.max(s.values.length, s.categories.length)));
+  const catNames =
+    series.find(({ s }) => s.categories.some((c) => c))?.s.categories ??
+    Array.from({ length: n }, (_, i) => String(i + 1));
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const { s } of series)
+    for (const v of s.values) if (v !== null) ((lo = Math.min(lo, v)), (hi = Math.max(hi, v)));
+  if (!Number.isFinite(lo)) return;
+  const scale = valueScale(lo, hi, p.valAx, series[0]?.s.formatCode ?? 'General');
+  const cf = format(child(p.catAx, 'c:txPr'), baseText);
+  const vf = format(child(p.valAx, 'c:txPr'), baseText);
+  const catShown = axisShown(p.catAx);
+  const lineH = sizePx(cf) * 1.3;
+  const widest = catShown ? Math.max(...catNames.map((c) => textWidth(c, sizePx(cf)))) + 6 : 0;
+  const R = Math.max(8, Math.min((outer.w - 2 * widest) / 2, (outer.h - 2 * (catShown ? lineH + 4 : 0)) / 2));
+  const cx = outer.x + outer.w / 2;
+  const cy = outer.y + outer.h / 2;
+  const angle = (i: number): number => (i * Math.PI * 2) / n;
+  const radius = (v: number): number =>
+    ((Math.max(scale.min, Math.min(scale.max, v)) - scale.min) / (scale.max - scale.min)) * R;
+  const at = (i: number, r: number): [number, number] => [cx + r * Math.sin(angle(i)), cy - r * Math.cos(angle(i))];
+  const ring = (r: number): number[] => {
+    const data: number[] = [];
+    for (let i = 0; i < n; i++) data.push(i === 0 ? PATH_MOVE : PATH_LINE, ...at(i, r));
+    data.push(PATH_CLOSE);
+    return data;
+  };
+
+  // 网格：一圈圈的多边形，辐条
+  const grid = child(p.valAx, 'c:majorGridlines');
+  if (grid && !lineOff(child(grid, 'c:spPr'))) {
+    for (const t of ticks(scale)) {
+      if (radius(t) <= 0.5) continue;
+      const shape = pathShape(ring(radius(t)), false, child(grid, 'c:spPr'), null, GRID_GRAY, { lineWidth: 9525 });
+      if (shape) marks.push(shape);
+    }
+  }
+  const catLine = child(p.catAx, 'c:spPr');
+  if (!(p.catAx && on(child(p.catAx, 'c:delete'))) && !lineOff(catLine)) {
+    for (let i = 0; i < n; i++) {
+      const [x, y] = at(i, R);
+      marks.push(line(cx, cy, x, y, catLine, AXIS_GRAY));
+    }
+  }
+
+  for (const { plot, s } of series) {
+    const color = autoColor(s.idx);
+    const filled = val(child(plot.el, 'c:radarStyle'), 'marker') === 'filled';
+    const pts = Array.from({ length: n }, (_, i) => at(i, radius(s.values[i] ?? 0)));
+    const data: number[] = [];
+    pts.forEach(([x, y], i) => data.push(i === 0 ? PATH_MOVE : PATH_LINE, x, y));
+    data.push(PATH_CLOSE);
+    const shape = filled
+      ? pathShape(data, false, s.spPr, color, null, { name: s.name })
+      : hasLine(plot, s)
+        ? pathShape(data, false, s.spPr, null, color, { lineWidth: 28575, name: s.name })
+        : null;
+    if (shape) marks.push(shape);
+    if (filled) continue;
+    const symbol = markerSymbol(plot, s);
+    const sizePt = num(path(s.marker, 'c:size'), 5);
+    for (const [x, y] of pts) {
+      const m = marker(symbol, sizePt, x, y, child(s.marker, 'c:spPr'), color, s.name);
+      if (m) marks.push(m);
+    }
+  }
+
+  // 类别名：在辐条外头，左半边的靠右对齐、右半边的靠左
+  if (catShown) {
+    for (let i = 0; i < n; i++) {
+      const text = catNames[i] ?? '';
+      if (!text) continue;
+      const [x, y] = at(i, R + 6);
+      const sin = Math.sin(angle(i));
+      const cos = Math.cos(angle(i));
+      const tw = textWidth(text, sizePx(cf)) + 2;
+      const bx = sin > 0.1 ? x : sin < -0.1 ? x - tw : x - tw / 2;
+      const by = cos > 0.1 ? y - lineH : cos < -0.1 ? y : y - lineH / 2;
+      marks.push(label(text, { x: bx, y: by, w: tw, h: lineH }, cf, sin > 0.1 ? 'l' : sin < -0.1 ? 'r' : 'ctr', 'ctr'));
+    }
+  }
+  // 值的刻度：12 点方向那根辐条的左边
+  if (axisShown(p.valAx)) {
+    const th = sizePx(vf) * 1.3;
+    for (const t of ticks(scale)) {
+      const text = formatValue(t, scale.formatCode);
+      const tw = textWidth(text, sizePx(vf)) + 2;
+      marks.push(label(text, { x: cx - tw - 4, y: cy - radius(t) - th / 2, w: tw, h: th }, vf, 'r', 'ctr'));
+    }
+  }
 }

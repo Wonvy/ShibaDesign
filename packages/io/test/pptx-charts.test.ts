@@ -89,7 +89,65 @@ ${series(0, '份额', ['甲', '乙', '丙'], [50, 30, 20], '<c:dPt><c:idx val="2
 <c:dLbls><c:showPercent val="1"/></c:dLbls><c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>
 </c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
 
-const scatterChart = `${XML}<c:chartSpace ${C_NS} ${NS}><c:chart><c:plotArea><c:scatterChart/></c:plotArea></c:chart></c:chartSpace>`;
+const stockChart = `${XML}<c:chartSpace ${C_NS} ${NS}><c:chart><c:plotArea><c:stockChart/></c:plotArea></c:chart></c:chartSpace>`;
+
+/** 散点图、气泡图、雷达图（#197 的补充）用的数据 */
+const xyPoint = (values: number[]) => numCache(values);
+const xySeries = (idx: number, name: string, xs: number[], ys: number[], extra = '', sizes?: number[]) =>
+  `<c:ser><c:idx val="${idx}"/><c:order val="${idx}"/><c:tx>${strCache([name])}</c:tx>${extra}<c:xVal>${xyPoint(xs)}</c:xVal><c:yVal>${xyPoint(ys)}</c:yVal>${
+    sizes ? `<c:bubbleSize>${xyPoint(sizes)}</c:bubbleSize>` : ''
+  }</c:ser>`;
+const xyAxes = `<c:axId val="1"/><c:axId val="2"/></PLOT>
+<c:valAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:valAx>
+<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="1"/></c:valAx>`;
+const NO_LINE = '<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>';
+const scatterChart = `${XML}<c:chartSpace ${C_NS} ${NS}><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>
+${xySeries(0, '只有点', [1, 2, 3, 4], [2, 4, 3, 5], NO_LINE)}
+${xySeries(1, '平滑线', [1, 2, 3, 4], [1, 3, 2, 4], '<c:smooth val="1"/>')}
+${xyAxes.replace('</PLOT>', '</c:scatterChart>')}
+</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
+const yearsChart = `${XML}<c:chartSpace ${C_NS} ${NS}><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+<c:scatterChart><c:scatterStyle val="lineMarker"/>
+${xySeries(0, '人口', [2010, 2015, 2020], [100, 120, 130])}
+${xyAxes.replace('</PLOT>', '</c:scatterChart>')}
+</c:plotArea></c:chart></c:chartSpace>`;
+const bubbleChart = `${XML}<c:chartSpace ${C_NS} ${NS}><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+<c:bubbleChart><c:varyColors val="0"/>
+${xySeries(0, '市场', [1, 2, 3], [10, 20, 30], '', [1, 4, 9])}
+<c:dLbls><c:showBubbleSize val="1"/></c:dLbls><c:bubbleScale val="100"/>
+${xyAxes.replace('</PLOT>', '</c:bubbleChart>')}
+</c:plotArea></c:chart></c:chartSpace>`;
+const radar = (style: string) => `${XML}<c:chartSpace ${C_NS} ${NS}><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+<c:radarChart><c:radarStyle val="${style}"/><c:varyColors val="0"/>
+${series(0, '甲', ['速度', '力量', '耐力', '技巧'], [4, 2, 3, 5])}
+${series(1, '乙', ['速度', '力量', '耐力', '技巧'], [2, 5, 4, 1])}
+<c:axId val="1"/><c:axId val="2"/></c:radarChart>
+<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorGridlines/><c:crossAx val="2"/></c:catAx>
+<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="1"/></c:valAx>
+</c:plotArea><c:legend><c:legendPos val="r"/></c:legend></c:chart></c:chartSpace>`;
+
+/** 一页上五张图：散点、x 是年份的散点、气泡、雷达（带点）、雷达（填满） */
+function xyPptx(): Uint8Array {
+  const charts = [scatterChart, yearsChart, bubbleChart, radar('marker'), radar('filled')];
+  return onePagePptx(
+    charts
+      .map((_, i) =>
+        frame(
+          10 + i,
+          `XY ${i + 1}`,
+          (i % 3) * 4000000,
+          Math.floor(i / 3) * 3400000,
+          3800000,
+          3200000,
+          chartData(`rId${20 + i}`),
+        ),
+      )
+      .join(''),
+    charts.map((_, i) => [`rId${20 + i}`, 'chart', `../charts/xy${i + 1}.xml`] as [string, string, string]),
+    Object.fromEntries(charts.map((c, i) => [`ppt/charts/xy${i + 1}.xml`, c])),
+  );
+}
 
 const chartData = (rId: string) =>
   `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart ${C_NS} r:id="${rId}"/></a:graphicData>`;
@@ -119,7 +177,7 @@ function chartsPptx(): Uint8Array {
     {
       'ppt/charts/chart1.xml': columnChart,
       'ppt/charts/chart2.xml': pieChart,
-      'ppt/charts/chart3.xml': scatterChart,
+      'ppt/charts/chart3.xml': stockChart,
       'ppt/diagrams/data1.xml': dataModel,
       'ppt/diagrams/drawing1.xml': drawing,
     },
@@ -153,7 +211,7 @@ describe('打开 PPTX：图表、SmartArt（#197）', () => {
     const title = kids.find((n): n is TextNode => n.type === 'text' && n.text === '销售额')!;
     expect(title.style.fontSize).toBeCloseTo(24, 5);
     expect(title.style.fontWeight).toBe(700);
-    // 散点图画不了，记一笔
+    // 股价图画不了，记一笔
     expect(report.issues.charts).toBe(1);
     expect(nodes.some((n) => n.name === 'Scatter')).toBe(false);
   });
@@ -171,6 +229,94 @@ describe('打开 PPTX：图表、SmartArt（#197）', () => {
     expect(slices[0]!.subpaths[0]!.anchors.length).toBeGreaterThan(4);
     const texts = kids.filter((n): n is TextNode => n.type === 'text').map((t) => t.text);
     expect(texts).toEqual(expect.arrayContaining(['50%', '30%', '20%', '甲', '乙', '丙', '份额']));
+  });
+
+  it('散点图：只有点的系列画标记不画线，平滑线的系列是一条曲线加标记；点按 x、y 两根值坐标轴摆；图例、刻度都在', async () => {
+    const { document, report } = await importPptx(xyPptx());
+    expect(report.issues.charts).toBe(0);
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const kidsOf = (name: string) => {
+      const group = nodes.find((n) => n.name === name)!;
+      return nodes.filter((n) => n.parent === group.id);
+    };
+    const kids = kidsOf('XY 1');
+    const dots = kids.filter((n) => n.name === '只有点');
+    // 四个菱形的标记（自动的第一种符号），加图例的一个小方块，没有线
+    const diamonds = dots.filter((n): n is PathNode => n.type === 'path');
+    expect(diamonds).toHaveLength(4);
+    expect(diamonds.every((d) => d.subpaths[0]!.closed)).toBe(true);
+    // 点按 x 从左往右，(4, 5) 在最右、最高
+    const xs = diamonds.map((d) => d.transform[4] + d.size[0] / 2);
+    const ys = diamonds.map((d) => d.transform[5] + d.size[1] / 2);
+    expect(xs.every((x, i) => i === 0 || x > xs[i - 1]!)).toBe(true);
+    expect(Math.min(...ys)).toBe(ys[3]);
+    const smooth = kids.filter(
+      (n): n is PathNode => n.type === 'path' && n.name === '平滑线' && !n.subpaths[0]!.closed,
+    );
+    // 一条曲线（四个点），加图例里的一小段线
+    expect(smooth.map((p) => p.subpaths[0]!.anchors.length).sort()).toEqual([2, 4]);
+    smooth.sort((a, b) => b.subpaths[0]!.anchors.length - a.subpaths[0]!.anchors.length);
+    expect(smooth[0]!.subpaths[0]!.anchors.some((a) => a.outX !== a.x || a.outY !== a.y)).toBe(true);
+    expect(kids.filter((n) => n.type === 'rect' && n.name === '平滑线').length).toBeGreaterThanOrEqual(4);
+    const texts = kids.filter((n): n is TextNode => n.type === 'text').map((t) => t.text);
+    expect(texts).toEqual(expect.arrayContaining(['只有点', '平滑线', '0', '5', '6']));
+    // x 是年份：不从 0 起（Excel 的规矩），刻度从 2010 开始
+    const years = kidsOf('XY 2')
+      .filter((n): n is TextNode => n.type === 'text')
+      .map((t) => t.text);
+    expect(years).toEqual(expect.arrayContaining(['2010', '2020']));
+    expect(years).not.toContain('2000');
+  });
+
+  it('气泡图：每个点一个圆，面积按气泡大小（1、4、9 的直径是 1：2：3），标签写大小', async () => {
+    const { document } = await importPptx(xyPptx());
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const group = nodes.find((n) => n.name === 'XY 3')!;
+    const kids = nodes.filter((n) => n.parent === group.id);
+    const bubbles = kids.filter((n) => n.type === 'ellipse' && n.name === '市场').sort((a, b) => a.size[0] - b.size[0]);
+    expect(bubbles).toHaveLength(3);
+    expect(bubbles[1]!.size[0] / bubbles[0]!.size[0]).toBeCloseTo(2, 3);
+    expect(bubbles[2]!.size[0] / bubbles[0]!.size[0]).toBeCloseTo(3, 3);
+    expect(bubbles[2]!.size[0]).toBeGreaterThan(30);
+    const texts = kids.filter((n): n is TextNode => n.type === 'text').map((t) => t.text);
+    expect(texts).toEqual(expect.arrayContaining(['1', '4', '9']));
+  });
+
+  it('雷达图：每个系列一个闭合的多边形（第一个类别在 12 点方向），网格是一圈圈的多边形，类别名在外头；filled 的填满不画线', async () => {
+    const { document } = await importPptx(xyPptx());
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const kidsOf = (name: string) => {
+      const group = nodes.find((n) => n.name === name)!;
+      return nodes.filter((n) => n.parent === group.id);
+    };
+    const kids = kidsOf('XY 4');
+    const shapes = kids.filter(
+      (n): n is PathNode =>
+        n.type === 'path' && n.name === '甲' && n.subpaths[0]!.anchors.length === 4 && n.size[0] > 30,
+    );
+    expect(shapes).toHaveLength(1);
+    const poly = shapes[0]!;
+    expect(poly.subpaths[0]!.closed).toBe(true);
+    expect(poly.fill).toBeNull();
+    expect(poly.stroke).not.toBeNull();
+    // 第一个点（速度 4）在正上方：和第三个点（耐力，正下方）横坐标一样
+    const [top, , bottom] = poly.subpaths[0]!.anchors;
+    expect(top!.x).toBeCloseTo(bottom!.x, 3);
+    expect(top!.y).toBeLessThan(bottom!.y);
+    // 带点的样式：每个点一个标记
+    expect(kids.filter((n) => n.name === '甲' && n !== poly).length).toBeGreaterThanOrEqual(4);
+    // 网格：几圈没有名字的多边形
+    expect(
+      kids.filter((n) => n.type === 'path' && n.name !== '甲' && n.name !== '乙' && n.size[0] > 30).length,
+    ).toBeGreaterThanOrEqual(3);
+    const texts = kids.filter((n): n is TextNode => n.type === 'text').map((t) => t.text);
+    expect(texts).toEqual(expect.arrayContaining(['速度', '力量', '耐力', '技巧', '甲', '乙', '0', '5']));
+    const filled = kidsOf('XY 5').find(
+      (n): n is PathNode =>
+        n.type === 'path' && n.name === '乙' && n.subpaths[0]!.anchors.length === 4 && n.size[0] > 30,
+    )!;
+    expect(filled.fill).toMatchObject({ type: 'solid', color: { r: 0xed / 255 } });
+    expect(filled.stroke).toBeNull();
   });
 
   it('SmartArt 用存着的绘图：形状照普通形状导入，txXfrm 里的字另起一个文本框', async () => {
