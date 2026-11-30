@@ -1,6 +1,6 @@
 import { unzlibSync, zlibSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import type { ArtboardNode, GroupNode, RectNode, SceneNode } from '@shiba/core';
+import type { ArtboardNode, GroupNode, PathNode, RectNode, SceneNode, TextNode } from '@shiba/core';
 import { PsdImportError, importPsd } from '../src';
 
 /** 写 PSD 用的大端字节流 */
@@ -18,6 +18,11 @@ class Writer {
   }
   u32(v: number): this {
     return this.u16((v >>> 16) & 0xffff).u16(v & 0xffff);
+  }
+  f64(v: number): this {
+    const b = new Uint8Array(8);
+    new DataView(b.buffer).setFloat64(0, v);
+    return this.bytes(b);
   }
   ascii(s: string): this {
     for (const c of s) this.u8(c.charCodeAt(0));
@@ -63,6 +68,9 @@ interface TestLayer {
   hidden?: boolean;
   section?: number;
   keys?: string[];
+  /** 附加信息（键、原始数据） */
+  blocks?: [string, Uint8Array][];
+  clipping?: boolean;
   unicode?: string;
   mask?: { top: number; left: number; bottom: number; right: number; defaultColor: number; plane: Uint8Array };
 }
@@ -105,7 +113,7 @@ function psd(width: number, height: number, layers: TestLayer[], merged: Uint8Ar
       .ascii('8BIM')
       .ascii(layer.blend ?? 'norm')
       .u8(layer.opacity ?? 255)
-      .u8(0)
+      .u8(layer.clipping ? 1 : 0)
       .u8(layer.hidden ? 2 : 0)
       .u8(0);
     const extra = new Writer();
@@ -128,6 +136,7 @@ function psd(width: number, height: number, layers: TestLayer[], merged: Uint8Ar
     }
     if (layer.section !== undefined) extra.ascii('8BIM').ascii('lsct').u32(4).u32(layer.section);
     for (const key of layer.keys ?? []) extra.ascii('8BIM').ascii(key).u32(4).u32(0);
+    for (const [key, data] of layer.blocks ?? []) extra.ascii('8BIM').ascii(key).u32(data.length).bytes(data);
     records.u32(extra.length).bytes(extra.done());
     for (const c of channels) data.bytes(c.bytes);
   }
@@ -300,5 +309,306 @@ describe('打开 PSD', () => {
       new Writer().ascii('8BPS').u16(1).bytes(new Uint8Array(6)).u16(3).u32(height).u32(width).u16(depth).u16(3).done();
     expect(await reason(header(10, 10, 32))).toBe('unsupported');
     expect(await reason(header(29_000, 29_000, 8))).toBe('tooLarge');
+  });
+});
+
+// ───────────── #198：文字图层、形状图层、剪贴蒙版、图层样式 ─────────────
+
+/** 描述符里的值：[类型, …] */
+type Dv =
+  | ['doub', number]
+  | ['UntF', string, number]
+  | ['TEXT', string]
+  | ['enum', string, string]
+  | ['long', number]
+  | ['bool', boolean]
+  | ['Objc', string, Record<string, Dv>]
+  | ['VlLs', Dv[]]
+  | ['tdta', Uint8Array];
+
+function key(w: Writer, k: string): void {
+  if (k.length === 4) w.u32(0).ascii(k);
+  else w.u32(k.length).ascii(k);
+}
+
+function unicodeString(w: Writer, s: string): void {
+  w.u32(s.length + 1);
+  for (const c of s) w.u16(c.charCodeAt(0));
+  w.u16(0);
+}
+
+function writeValue(w: Writer, v: Dv): void {
+  w.ascii(v[0]);
+  switch (v[0]) {
+    case 'doub':
+      w.f64(v[1]);
+      break;
+    case 'UntF':
+      w.ascii(v[1]).f64(v[2]);
+      break;
+    case 'TEXT':
+      unicodeString(w, v[1]);
+      break;
+    case 'enum':
+      key(w, v[1]);
+      key(w, v[2]);
+      break;
+    case 'long':
+      w.u32(v[1]);
+      break;
+    case 'bool':
+      w.u8(v[1] ? 1 : 0);
+      break;
+    case 'Objc':
+      writeDescriptor(w, v[1], v[2]);
+      break;
+    case 'VlLs':
+      w.u32(v[1].length);
+      for (const item of v[1]) writeValue(w, item);
+      break;
+    case 'tdta':
+      w.u32(v[1].length).bytes(v[1]);
+      break;
+  }
+}
+
+function writeDescriptor(w: Writer, cls: string, items: Record<string, Dv>): void {
+  unicodeString(w, '');
+  key(w, cls);
+  w.u32(Object.keys(items).length);
+  for (const [k, v] of Object.entries(items)) {
+    key(w, k);
+    writeValue(w, v);
+  }
+}
+
+const descriptorBlock = (cls: string, items: Record<string, Dv>, prefix: number[] = []): Uint8Array => {
+  const w = new Writer();
+  for (const n of prefix) w.u32(n);
+  w.u32(16);
+  writeDescriptor(w, cls, items);
+  return w.done();
+};
+
+const rgb = (r: number, g: number, b: number): Dv => [
+  'Objc',
+  'RGBC',
+  { 'Rd  ': ['doub', r], 'Grn ': ['doub', g], 'Bl  ': ['doub', b] },
+];
+
+/** EngineData 里的字：FE FF 开头的 UTF-16 大端，括号和反斜杠转义 */
+function engineString(s: string): number[] {
+  const out = [0x28];
+  const raw = [0xfe, 0xff];
+  for (const c of s) raw.push(c.charCodeAt(0) >> 8, c.charCodeAt(0) & 0xff);
+  for (const b of raw) {
+    if (b === 0x28 || b === 0x29 || b === 0x5c) out.push(0x5c);
+    out.push(b);
+  }
+  out.push(0x29);
+  return out;
+}
+
+function engineData(parts: (string | number[])[]): Uint8Array {
+  const out: number[] = [];
+  for (const p of parts) {
+    if (typeof p === 'string') for (const c of p) out.push(c.charCodeAt(0));
+    else out.push(...p);
+  }
+  return Uint8Array.from(out);
+}
+
+/** 文字图层（TySh）：变换、描述符（字、bounds、EngineData） */
+function typeTool(
+  transform: number[],
+  text: string,
+  engine: Uint8Array,
+  bounds: [number, number, number, number],
+): Uint8Array {
+  const w = new Writer().u16(1);
+  for (const n of transform) w.f64(n);
+  w.u16(50).u32(16);
+  writeDescriptor(w, 'TxLr', {
+    'Txt ': ['TEXT', text],
+    bounds: [
+      'Objc',
+      'bounds',
+      {
+        Left: ['UntF', '#Pnt', bounds[0]],
+        'Top ': ['UntF', '#Pnt', bounds[1]],
+        Rght: ['UntF', '#Pnt', bounds[2]],
+        Btom: ['UntF', '#Pnt', bounds[3]],
+      },
+    ],
+    EngineData: ['tdta', engine],
+  });
+  return w.done();
+}
+
+/** 矢量蒙版：一条闭合的子路径（文档坐标的点，按画布宽高换成比例） */
+function vectorMaskBlock(points: [number, number][], width: number, height: number): Uint8Array {
+  const w = new Writer().u32(3).u32(0);
+  const fixed = (v: number) => w.u32(Math.round(v * 16777216) >>> 0);
+  w.u16(6).bytes(new Uint8Array(24));
+  w.u16(0).u16(points.length).bytes(new Uint8Array(22));
+  for (const [x, y] of points) {
+    w.u16(1);
+    for (let k = 0; k < 3; k++) {
+      fixed(y / height);
+      fixed(x / width);
+    }
+  }
+  return w.done();
+}
+
+describe('打开 PSD：文字、形状、剪贴蒙版、图层样式（#198）', () => {
+  const W = 40;
+  const H = 30;
+  const solid = (l: number, t: number, r: number, b: number, rgbValue: [number, number, number]) =>
+    [0, 1, 2].map((id) => ({ id, plane: fill((r - l) * (b - t), rgbValue[id]!) }));
+  const empty = { top: 0, left: 0, bottom: 0, right: 0, channels: [] };
+  const engine = engineData([
+    '<< /EngineDict << /Editor << /Text ',
+    engineString('Hi\r'),
+    ' >> /ParagraphRun << /RunArray [ << /ParagraphSheet << /Properties << /Justification 2 >> >> >> ] /RunLengthArray [ 3 ] >>',
+    ' /StyleRun << /RunArray [ << /StyleSheet << /StyleSheetData << /Font 0 /FontSize 20.0 /FillColor << /Type 1 /Values [ 1.0 1.0 0.0 0.0 ] >> >> >> >>',
+    ' << /StyleSheet << /StyleSheetData << /Font 1 /FontSize 20.0 /Tracking 100 >> >> >> ] /RunLengthArray [ 1 2 ] >> >>',
+    ' /ResourceDict << /FontSet [ << /Name ',
+    engineString('ArialMT'),
+    ' >> << /Name ',
+    engineString('Arial-BoldMT'),
+    ' >> ] /StyleSheetSet [ << /StyleSheetData << /Font 0 /FontSize 12.0 /AutoLeading true /FillColor << /Values [ 1.0 0.0 0.0 0.0 ] >> >> >> ] >> >>',
+  ]);
+  const shadow = descriptorBlock(
+    'null',
+    {
+      masterFXSwitch: ['bool', true],
+      DrSh: [
+        'Objc',
+        'DrSh',
+        {
+          enab: ['bool', true],
+          'Md  ': ['enum', 'BlnM', 'Mltp'],
+          'Clr ': rgb(0, 0, 0),
+          Opct: ['UntF', '#Prc', 50],
+          uglg: ['bool', false],
+          lagl: ['UntF', '#Ang', 90],
+          Dstn: ['UntF', '#Pxl', 4],
+          Ckmt: ['UntF', '#Pxl', 0],
+          blur: ['UntF', '#Pxl', 6],
+        },
+      ],
+      ebbl: ['Objc', 'ebbl', { enab: ['bool', true] }],
+    },
+    [0],
+  );
+
+  async function open() {
+    const bytes = psd(
+      W,
+      H,
+      [
+        // 从下往上：剪贴组（红色的底、剪贴上去的蓝色），形状图层，文字图层
+        { name: 'Base', top: 0, left: 0, bottom: 10, right: 10, channels: solid(0, 0, 10, 10, [255, 0, 0]) },
+        {
+          name: 'Clip',
+          top: 5,
+          left: 5,
+          bottom: 25,
+          right: 25,
+          channels: solid(5, 5, 25, 25, [0, 0, 255]),
+          clipping: true,
+        },
+        {
+          name: 'Shape',
+          ...empty,
+          blocks: [
+            ['SoCo', descriptorBlock('null', { 'Clr ': rgb(0, 128, 255) })],
+            [
+              'vmsk',
+              vectorMaskBlock(
+                [
+                  [10, 10],
+                  [30, 10],
+                  [30, 20],
+                  [10, 20],
+                ],
+                W,
+                H,
+              ),
+            ],
+            [
+              'vstk',
+              descriptorBlock('strokeStyle', {
+                strokeEnabled: ['bool', true],
+                fillEnabled: ['bool', true],
+                strokeStyleLineWidth: ['UntF', '#Pxl', 2],
+                strokeStyleContent: ['Objc', 'solidColorLayer', { 'Clr ': rgb(255, 0, 0) }],
+                strokeStyleOpacity: ['UntF', '#Prc', 100],
+                strokeStyleLineAlignment: ['enum', 'strokeStyleLineAlignment', 'strokeStyleAlignInside'],
+              }),
+            ],
+            ['lfx2', shadow],
+          ],
+        },
+        {
+          name: 'Title',
+          top: 30,
+          left: 70,
+          bottom: 60,
+          right: 130,
+          channels: solid(70, 30, 130, 60, [0, 0, 0]),
+          blocks: [['TySh', typeTool([2, 0, 0, 2, 100, 50], 'Hi\r', engine, [-10, -18, 10, 5])]],
+        },
+      ],
+      [fill(W * H, 0), fill(W * H, 0), fill(W * H, 0)],
+    );
+    return importPsd(bytes, { keepMissingFonts: true });
+  }
+
+  it('文字图层变成能改的文字：字号乘上变换的缩放、居中、每段字的颜色和粗细、字距，字体按 PostScript 名拆出家族名', async () => {
+    const { document, report } = await open();
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const text = nodes.find((n): n is TextNode => n.type === 'text')!;
+    expect(text).toMatchObject({ name: 'Title', text: 'Hi', align: 'center', sizing: 'fixed' });
+    expect(text.style).toMatchObject({ fontSize: 40, fontWeight: 400, fontFamily: { latin: 'Arial' } });
+    expect(text.fill).toMatchObject({ color: { r: 1, g: 0, b: 0, a: 1 } });
+    // 第二个字：黑色、粗体（Arial-BoldMT）、字距 100/1000 个字宽
+    expect(text.spans).toEqual([
+      { start: 1, end: 2, style: { fontWeight: 700, letterSpacing: 4, color: { r: 0, g: 0, b: 0, a: 1 } } },
+    ]);
+    // 原点（100, 50）是基线；居中的点文字：框的中线守在原点（bounds 左右 -10、10 乘上缩放 2，宽 40），框宽 40 × 1.5 + 40
+    expect(text.size[0]).toBe(100);
+    expect(text.transform[4] + text.size[0] / 2).toBeCloseTo(100, 5);
+    expect(text.transform[5]).toBeLessThan(50);
+    expect(report.issues.text).toBe(0);
+  });
+
+  it('形状图层变成路径（填充、描边、投影）；剪贴蒙版变成按透明度遮的蒙版组', async () => {
+    const { document, report } = await open();
+    const nodes = Object.values(document.nodes) as SceneNode[];
+    const shape = nodes.find((n): n is PathNode => n.type === 'path' && n.name === 'Shape')!;
+    expect([shape.transform[4], shape.transform[5], shape.size[0], shape.size[1]]).toEqual([10, 10, 20, 10]);
+    expect(shape.subpaths[0]!.closed).toBe(true);
+    expect(shape.fill).toMatchObject({ type: 'solid', color: { r: 0, g: 128 / 255, b: 1 } });
+    expect(shape.stroke).toMatchObject({ color: { r: 1, g: 0, b: 0 }, width: 2, align: 'inside' });
+    expect(shape.effects).toEqual([
+      { type: 'dropShadow', color: { r: 0, g: 0, b: 0, a: 0.5 }, x: 0, y: 4, blur: 6, spread: 0 },
+    ]);
+    // 斜面浮雕认不了
+    expect(report.issues.styles).toBe(1);
+
+    const wrapper = nodes.find((n): n is GroupNode => n.type === 'group' && n.name === 'Base')!;
+    const kids = (id: string) => nodes.filter((n) => n.parent === id).sort((a, b) => (a.index < b.index ? -1 : 1));
+    const [base, masked] = kids(wrapper.id) as [RectNode, GroupNode];
+    expect(base.type).toBe('rect');
+    expect(masked.mask).toBe('alpha');
+    const [clip, copy] = kids(masked.id) as [RectNode, RectNode];
+    expect(clip.name).toBe('Clip');
+    // 蒙版是底下图层的拷贝：同一张图、同样的位置
+    expect(copy.fill).toEqual(base.fill);
+    expect(copy.transform).toEqual(base.transform);
+    expect(copy.id).not.toBe(base.id);
+    expect(report.issues.clipping).toBe(0);
   });
 });

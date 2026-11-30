@@ -2156,11 +2156,12 @@
       "opening": "正在打开 PSD…",
       "opened": "打开了「{{name}}」：{{count}} 个图层",
       "issue": {
-        "adjustments": "{{count}} 个调整图层、填充图层没有导入",
-        "text": "{{count}} 个文字图层按图片导入（字不能改）",
+        "adjustments": "{{count}} 个调整图层、图案填充图层没有导入",
+        "text": "{{count}} 个文字图层读不了，按图片导入（字不能改）",
         "smartObjects": "{{count}} 个智能对象按图片导入",
-        "clipping": "{{count}} 个图层的剪贴蒙版没有还原",
-        "unreadable": "{{count}} 个图层读不了"
+        "clipping": "{{count}} 个图层的剪贴蒙版没有还原（剪贴到图层组上的）",
+        "unreadable": "{{count}} 个图层读不了",
+        "styles": "{{count}} 个图层样式认不了（渐变叠加、斜面浮雕、光泽，像素图层的描边和颜色叠加这些）"
       }
     },
     "keyframes": {

@@ -1,6 +1,7 @@
 import { unzlibSync } from 'fflate';
 import {
   AssetStore,
+  createId,
   createNode,
   keyBetween,
   translation,
@@ -8,11 +9,24 @@ import {
   type Asset,
   type BlendMode,
   type DocumentData,
+  type Fill,
   type NodeId,
   type SceneNode,
+  type Stroke,
 } from '@shiba/core';
+import type { FontChoices, FontLookup } from '../pdf/fonts';
 import { encodePng } from '../pdf/png';
 import { PsdImportError } from './errors';
+import {
+  fillLayerOf,
+  layerStyleOf,
+  shapeStrokeOf,
+  shiftSubpaths,
+  subpathBounds,
+  textLayer,
+  vectorMask,
+  type LayerStyle,
+} from './layers';
 
 /**
  * 打开 PSD（#70）：一个画板，和画布一样大；每个像素图层一张图片（放在图层的范围上），图层组变成编组，
@@ -22,22 +36,35 @@ import { PsdImportError } from './errors';
  * 图层和蒙版信息（每个图层一条记录：范围、通道、混合模式、不透明度、标志、名字、附加信息；后面是每个通道的像素，
  * 不压缩、PackBits（RLE）或者 ZIP），最后是合并的图像。图层记录从下往上排，图层组用"分隔"记录（lsct）括起来。
  *
- * 认 8 位、16 位（取高字节）的 RGB、灰度、CMYK（粗略换成 RGB）。调整图层、填充图层没有像素，跳过；文字图层、
- * 智能对象按它们的像素当图片，数目记在报告里。剪贴蒙版没有还原（叠在下面的图层上照常画）。
+ * 认 8 位、16 位（取高字节）的 RGB、灰度、CMYK（粗略换成 RGB）。
+ * #198 补上的：文字图层变成能改的文字（TySh 的描述符和 EngineData），纯色、渐变填充图层变成形状（有矢量蒙版的是路径），
+ * 像素图层的矢量蒙版变成按形状遮的蒙版组，剪贴蒙版变成按透明度遮的蒙版组，图层样式的投影、内阴影、外发光变成效果，
+ * 描边、颜色叠加用在形状和文字上。调整图层跳过，智能对象按它的像素当图片，数目记在报告里。
  * 文件是不可信的输入：尺寸、图层数、通道的长度都要先检查，越界时报错
  */
 
 export interface PsdImportIssues {
-  /** 调整图层、填充图层（没有导入） */
+  /** 调整图层、图案填充图层（没有导入） */
   adjustments: number;
-  /** 文字图层（按图片导入，字不能改） */
+  /** 读不了的文字图层（按图片导入，字不能改） */
   text: number;
   /** 智能对象（按图片导入） */
   smartObjects: number;
-  /** 用了剪贴蒙版的图层（没有裁到下面的图层里） */
+  /** 没法还原的剪贴蒙版（剪贴到图层组上的） */
   clipping: number;
   /** 读不了的图层（不认识的压缩方式） */
   unreadable: number;
+  /** 认不了的图层样式（渐变叠加、斜面浮雕、光泽，像素图层的描边、颜色叠加） */
+  styles: number;
+}
+
+export interface PsdImportOptions {
+  /** 文字换用的字体，按无衬线、衬线、等宽分类（同打开 PDF、PPTX）。省略的类别用无衬线那组 */
+  fonts?: Partial<FontChoices>;
+  /** 宿主看看手里有没有文字图层用的字体（按 PostScript 名找） */
+  findFont?: FontLookup;
+  /** 字体我们没有时保留原来的名字（从 PostScript 名拆出家族名），显示时由宿主换成替代字体 */
+  keepMissingFonts?: boolean;
 }
 
 export interface PsdImportReport {
@@ -194,13 +221,24 @@ interface LayerRecord {
   /** lsct：0 普通，1、2 是组（开、关），3 是组的底边（分隔） */
   section: number;
   keys: Set<string>;
+  /** 要细读的附加信息（文字、图层样式、矢量蒙版、填充图层、形状的描边）的原始数据 */
+  blocks: Map<string, Uint8Array>;
   mask: { top: number; left: number; bottom: number; right: number; defaultColor: number; disabled: boolean } | null;
   /** 每个通道解出来的像素（8 位），按 id */
   data: Map<number, Uint8Array>;
   unreadable: boolean;
 }
 
-export async function importPsd(bytes: Uint8Array): Promise<PsdImportResult> {
+/** 要细读的附加信息 */
+const BLOCK_KEYS = new Set(['TySh', 'lfx2', 'lmfx', 'vmsk', 'vsms', 'SoCo', 'GdFl', 'vstk']);
+
+export async function importPsd(bytes: Uint8Array, options: PsdImportOptions = {}): Promise<PsdImportResult> {
+  const sans = options.fonts?.sans ?? { latin: 'Inter', cjk: 'Noto Sans SC' };
+  const fontOptions = {
+    fonts: { sans, serif: options.fonts?.serif ?? sans, mono: options.fonts?.mono ?? sans },
+    ...(options.findFont ? { findFont: options.findFont } : {}),
+    ...(options.keepMissingFonts ? { keepMissingFonts: true } : {}),
+  };
   const r = new Reader(bytes);
   if (bytes.length < 26 || r.ascii(4) !== '8BPS') throw new PsdImportError('invalid');
   const version = r.u16();
@@ -223,7 +261,7 @@ export async function importPsd(bytes: Uint8Array): Promise<PsdImportResult> {
   r.skip(r.u32()); // 图像资源
   const layerSectionLength = big ? r.u64() : r.u32();
   const layerSectionEnd = r.at + layerSectionLength;
-  const issues: PsdImportIssues = { adjustments: 0, text: 0, smartObjects: 0, clipping: 0, unreadable: 0 };
+  const issues: PsdImportIssues = { adjustments: 0, text: 0, smartObjects: 0, clipping: 0, unreadable: 0, styles: 0 };
   let records: LayerRecord[] = [];
   if (layerSectionLength > 0) {
     records = readLayers(r, big, bytesPerSample, issues);
@@ -258,8 +296,13 @@ export async function importPsd(bytes: Uint8Array): Promise<PsdImportResult> {
     return out;
   };
 
-  const imageNode = async (layer: LayerRecord, parent: NodeId, index: string): Promise<SceneNode | null> => {
-    const rgba = pixels(layer);
+  const imageNode = async (
+    layer: LayerRecord,
+    parent: NodeId,
+    index: string,
+    given?: Uint8Array,
+  ): Promise<SceneNode | null> => {
+    const rgba = given ?? pixels(layer);
     if (!rgba) return null;
     const w = layer.right - layer.left;
     const h = layer.bottom - layer.top;
@@ -287,16 +330,188 @@ export async function importPsd(bytes: Uint8Array): Promise<PsdImportResult> {
     });
   };
 
+  /** 名字、不透明度、混合模式、隐藏：每种图层都带 */
+  const common = (layer: LayerRecord) => ({
+    ...(layer.name ? { name: layer.name.slice(0, 80) } : {}),
+    opacity: layer.opacity / 255,
+    blendMode: BLEND[layer.blend] ?? ('normal' as BlendMode),
+    visible: !layer.hidden,
+  });
+
+  /**
+   * 图层样式用到节点上：投影、内阴影、外发光是效果；描边、颜色叠加只能用在形状和文字上（文字没有描边），
+   * 用不上的记一笔
+   */
+  const styled = (node: SceneNode, style: LayerStyle | null): SceneNode => {
+    if (!style) return node;
+    issues.styles += style.unsupported;
+    let out = node;
+    if (style.effects.length > 0) out = { ...out, effects: style.effects.slice(0, 16) } as SceneNode;
+    const vector = out.type === 'path' || (out.type === 'rect' && out.fill?.type !== 'image');
+    if (style.overlay) {
+      if (vector) out = { ...out, fill: { type: 'solid', color: style.overlay } } as SceneNode;
+      else if (out.type === 'text') out = { ...out, fill: { type: 'solid', color: style.overlay } } as SceneNode;
+      else issues.styles++;
+    }
+    if (style.stroke) {
+      if (vector) out = { ...out, stroke: style.stroke } as SceneNode;
+      else issues.styles++;
+    }
+    return out;
+  };
+
+  /** 矢量蒙版（停用的、读不了的是 null） */
+  const vectorOf = (layer: LayerRecord) => {
+    const bytes = layer.blocks.get('vmsk') ?? layer.blocks.get('vsms');
+    if (!bytes) return null;
+    try {
+      return vectorMask(bytes, width, height);
+    } catch {
+      return null;
+    }
+  };
+
+  const pathNode = (
+    subpaths: Parameters<typeof shiftSubpaths>[0],
+    fill: Fill | null,
+    stroke: Stroke | null,
+    layer: LayerRecord | null,
+  ): SceneNode => {
+    const b = subpathBounds(subpaths);
+    return createNode('path', {
+      parent: '',
+      index: '',
+      seq: next('path'),
+      ...(layer ? common(layer) : {}),
+      transform: translation(b.x, b.y),
+      size: [Math.max(1, b.w), Math.max(1, b.h)],
+      subpaths: shiftSubpaths(subpaths, -b.x, -b.y),
+      fillRule: 'nonzero',
+      fill,
+      stroke,
+    });
+  };
+
+  /**
+   * 填充图层（纯色、渐变）：有矢量蒙版的是形状图层，变成路径（描边、要不要填充按 vstk）；没有的铺满整个画布。
+   * 纯色填充带着像素蒙版（没有矢量蒙版）时，按蒙版画成一张图
+   */
+  const fillNode = async (layer: LayerRecord, fill: Fill): Promise<SceneNode | null> => {
+    const vector = vectorOf(layer);
+    const shapeStroke = shapeStrokeOf(layer.blocks.get('vstk'));
+    const paint = shapeStroke && !shapeStroke.fill ? null : fill;
+    const stroke = shapeStroke?.stroke ?? null;
+    if (vector && !vector.invert) {
+      count++;
+      return pathNode(vector.subpaths, paint, stroke, layer);
+    }
+    const mask = layer.mask;
+    const plane = layer.data.get(-2) ?? layer.data.get(-3);
+    if (mask && !mask.disabled && plane && mask.defaultColor === 0 && fill.type === 'solid') {
+      const w = mask.right - mask.left;
+      const h = mask.bottom - mask.top;
+      if (w > 0 && h > 0) {
+        const rgba = new Uint8Array(w * h * 4);
+        const c = fill.color;
+        for (let i = 0; i < w * h; i++) {
+          rgba[i * 4] = Math.round(c.r * 255);
+          rgba[i * 4 + 1] = Math.round(c.g * 255);
+          rgba[i * 4 + 2] = Math.round(c.b * 255);
+          rgba[i * 4 + 3] = Math.round(plane[i]! * c.a);
+        }
+        return imageNode(
+          { ...layer, top: mask.top, left: mask.left, bottom: mask.bottom, right: mask.right, mask: null },
+          '',
+          '',
+          rgba,
+        );
+      }
+    }
+    count++;
+    return createNode('rect', {
+      parent: '',
+      index: '',
+      seq: next('rect'),
+      ...common(layer),
+      size: [width, height],
+      cornerRadius: 0,
+      fill: paint,
+      stroke,
+    });
+  };
+
+  /** 文字图层 → 能改的文字；读不了时 null（调用方按图片导入） */
+  const textNode = (layer: LayerRecord): SceneNode | null => {
+    const bytes = layer.blocks.get('TySh');
+    if (!bytes) return null;
+    try {
+      const { node } = textLayer(bytes, fontOptions);
+      count++;
+      return createNode('text', { parent: '', index: '', seq: next('text'), ...common(layer), ...node });
+    } catch {
+      return null;
+    }
+  };
+
+  /** 一层里的东西（从下往上）：节点，和剪贴到它上面的节点 */
+  interface Entry {
+    node: SceneNode;
+    clipped: SceneNode[];
+  }
+
+  /**
+   * 剪贴蒙版：底下的图层照常画；剪贴到它上面的图层放进一个按透明度遮的蒙版组，蒙版是底下那个图层的一份拷贝
+   * （图片的拷贝用同一个资源文件）。底下图层的不透明度、混合模式、隐藏放在外面那个编组上（剪贴组整体跟着它）
+   */
+  const materialize = (entries: Entry[]): SceneNode[] =>
+    entries.map(({ node, clipped }) => {
+      if (clipped.length === 0) return node;
+      const wrapper = createNode('group', {
+        parent: '',
+        index: '',
+        seq: next('group'),
+        ...(node.name ? { name: node.name } : {}),
+        opacity: node.opacity,
+        blendMode: node.blendMode,
+        visible: node.visible,
+      });
+      const base = { ...node, opacity: 1, blendMode: 'normal', visible: true } as SceneNode;
+      const copy = { ...base, id: createId(), lineageId: createId() } as SceneNode & {
+        effects?: unknown;
+        name?: string;
+      };
+      delete copy.effects;
+      delete copy.name;
+      const masked = createNode('group', { parent: '', index: '', seq: next('group'), mask: 'alpha' });
+      let index: string | null = null;
+      for (const child of [...clipped, copy]) {
+        index = keyBetween(index, null);
+        nodes[child.id] = { ...child, parent: masked.id, index } as SceneNode;
+      }
+      nodes[base.id] = { ...base, parent: wrapper.id, index: 'a0' } as SceneNode;
+      nodes[masked.id] = { ...masked, parent: wrapper.id, index: 'a1' };
+      return wrapper;
+    });
+
+  const push = (level: Entry[], node: SceneNode, clipping: boolean): void => {
+    const base = level[level.length - 1];
+    if (clipping && base && base.node.type !== 'group') base.clipped.push(node);
+    else {
+      if (clipping) issues.clipping++;
+      level.push({ node, clipped: [] });
+    }
+  };
+
   if (records.length > 0) {
     // 从下往上：碰到组的底边（3）开一层，碰到组本身（1、2）收起来变成编组
-    const stack: { nodes: SceneNode[] }[] = [{ nodes: [] }];
+    const stack: Entry[][] = [[]];
     for (const layer of records) {
       if (layer.section === 3) {
-        stack.push({ nodes: [] });
+        stack.push([]);
         continue;
       }
       if (layer.section === 1 || layer.section === 2) {
-        const inner = stack.length > 1 ? stack.pop()! : { nodes: [] };
+        const inner = materialize(stack.length > 1 ? stack.pop()! : []);
         const group = createNode('group', {
           parent: null,
           index: '',
@@ -307,30 +522,61 @@ export async function importPsd(bytes: Uint8Array): Promise<PsdImportResult> {
           visible: !layer.hidden,
         });
         let index: string | null = null;
-        for (const node of inner.nodes) {
+        for (const node of inner) {
           index = keyBetween(index, null);
           nodes[node.id] = { ...node, parent: group.id, index } as SceneNode;
         }
-        if (inner.nodes.length > 0) stack[stack.length - 1]!.nodes.push(group);
+        if (inner.length > 0) push(stack[stack.length - 1]!, styled(group, layerStyleOf(layer.blocks)), layer.clipping);
+        continue;
+      }
+      const style = layerStyleOf(layer.blocks);
+      const fill = fillLayerOf(layer.blocks);
+      if (fill) {
+        const node = await fillNode(layer, fill);
+        if (node) push(stack[stack.length - 1]!, styled(node, style), layer.clipping);
         continue;
       }
       if ([...layer.keys].some((k) => ADJUSTMENT_KEYS.has(k))) {
         issues.adjustments++;
         continue;
       }
-      if (layer.keys.has('TySh') || layer.keys.has('tySh')) issues.text++;
+      if (layer.keys.has('TySh') || layer.keys.has('tySh')) {
+        const text = textNode(layer);
+        if (text) {
+          push(stack[stack.length - 1]!, styled(text, style), layer.clipping);
+          continue;
+        }
+        issues.text++;
+      }
       if (layer.keys.has('SoLd') || layer.keys.has('PlLd') || layer.keys.has('SoLE')) issues.smartObjects++;
-      if (layer.clipping) issues.clipping++;
-      const node = await imageNode(layer, '', '');
-      if (node) stack[stack.length - 1]!.nodes.push(node);
+      let node = await imageNode(layer, '', '');
+      if (!node) continue;
+      // 像素图层的矢量蒙版：按形状遮的蒙版组（图片在下，蒙版的路径在上），名字、不透明度这些放在组上
+      const vector = vectorOf(layer);
+      if (vector && !vector.invert) {
+        const masked = createNode('group', {
+          parent: '',
+          index: '',
+          seq: next('group'),
+          mask: 'shape',
+          ...common(layer),
+        });
+        const image = { ...node, opacity: 1, blendMode: 'normal', visible: true } as SceneNode & { name?: string };
+        delete image.name;
+        const shape = pathNode(vector.subpaths, { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } }, null, null);
+        nodes[image.id] = { ...image, parent: masked.id, index: 'a0' } as SceneNode;
+        nodes[shape.id] = { ...shape, parent: masked.id, index: 'a1' } as SceneNode;
+        node = masked;
+      }
+      push(stack[stack.length - 1]!, styled(node, style), layer.clipping);
     }
     // 没收起来的组（文件不完整）：里面的东西放到外面
     while (stack.length > 1) {
       const inner = stack.pop()!;
-      stack[stack.length - 1]!.nodes.push(...inner.nodes);
+      stack[stack.length - 1]!.push(...inner);
     }
     let index: string | null = null;
-    for (const node of stack[0]!.nodes) {
+    for (const node of materialize(stack[0]!)) {
       index = keyBetween(index, null);
       nodes[node.id] = { ...node, parent: board.id, index } as SceneNode;
     }
@@ -357,6 +603,7 @@ export async function importPsd(bytes: Uint8Array): Promise<PsdImportResult> {
         name: '',
         section: 0,
         keys: new Set(),
+        blocks: new Map(),
         mask: null,
         data,
         unreadable: false,
@@ -425,6 +672,7 @@ function readLayers(r: Reader, big: boolean, bytesPerSample: number, issues: Psd
     r.skip((4 - ((nameLength + 1) % 4)) % 4);
     let section = 0;
     const keys = new Set<string>();
+    const blocks = new Map<string, Uint8Array>();
     while (r.at + 12 <= extraEnd) {
       const sig = r.ascii(4);
       if (sig !== '8BIM' && sig !== '8B64') break;
@@ -449,6 +697,7 @@ function readLayers(r: Reader, big: boolean, bytesPerSample: number, issues: Psd
       const length = wide ? r.u64() : r.u32();
       const start = r.at;
       keys.add(key);
+      if (BLOCK_KEYS.has(key) && start + length <= extraEnd) blocks.set(key, r.bytes.subarray(start, start + length));
       if (key === 'luni' && length >= 4) {
         const chars = r.u32();
         if (chars * 2 + 4 <= length) {
@@ -476,6 +725,7 @@ function readLayers(r: Reader, big: boolean, bytesPerSample: number, issues: Psd
       name,
       section,
       keys,
+      blocks,
       mask,
       data: new Map(),
       unreadable: false,

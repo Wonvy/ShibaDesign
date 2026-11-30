@@ -2182,16 +2182,18 @@
       "opened_one": "Opened “{{name}}”: {{count}} layer",
       "opened": "Opened “{{name}}”: {{count}} layers",
       "issue": {
-        "adjustments_one": "{{count}} adjustment or fill layer wasn't imported",
-        "adjustments": "{{count}} adjustment or fill layers weren't imported",
-        "text_one": "{{count}} text layer was imported as an image (the text can't be edited)",
-        "text": "{{count}} text layers were imported as images (the text can't be edited)",
+        "adjustments_one": "{{count}} adjustment or pattern fill layer wasn't imported",
+        "adjustments": "{{count}} adjustment or pattern fill layers weren't imported",
+        "text_one": "{{count}} text layer couldn't be read and was imported as an image",
+        "text": "{{count}} text layers couldn't be read and were imported as images",
         "smartObjects_one": "{{count}} smart object was imported as an image",
         "smartObjects": "{{count}} smart objects were imported as images",
-        "clipping_one": "Clipping on {{count}} layer wasn't kept",
-        "clipping": "Clipping on {{count}} layers wasn't kept",
+        "clipping_one": "Clipping on {{count}} layer wasn't kept (clipped to a group)",
+        "clipping": "Clipping on {{count}} layers wasn't kept (clipped to groups)",
         "unreadable_one": "{{count}} layer couldn't be read",
-        "unreadable": "{{count}} layers couldn't be read"
+        "unreadable": "{{count}} layers couldn't be read",
+        "styles_one": "{{count}} layer style couldn't be read (gradient overlay, bevel, satin, strokes and color overlays on pixel layers…)",
+        "styles": "{{count}} layer styles couldn't be read (gradient overlay, bevel, satin, strokes and color overlays on pixel layers…)"
       }
     },
     "keyframes": {

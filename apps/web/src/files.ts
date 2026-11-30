@@ -618,7 +618,8 @@ async function insertSvgFile(editor: Editor, file: File, at?: Point): Promise<bo
 }
 
 /**
- * 把一个 PSD 转成文档装进编辑器：一个画板，每个图层一张图片、图层组变成编组（#70，见 io 的 psd/import.ts）。
+ * 把一个 PSD 转成文档装进编辑器：一个画板，像素图层是图片、文字图层是文字、形状图层是路径，图层组变成编组
+ * （#70、#198，见 io 的 psd/import.ts）。
  * 和 PDF 一样是一份还没保存的新文档
  */
 async function loadPsd(editor: Editor, file: File): Promise<boolean> {
@@ -630,7 +631,11 @@ async function loadPsd(editor: Editor, file: File): Promise<boolean> {
   const progress = busyToast(t('psd.opening'));
   try {
     const { importPsd } = await import('./importers');
-    const result = await importPsd(new Uint8Array(await file.arrayBuffer()));
+    // 文字图层的字体本机有就直接用，没有的保留原名（同打开 PPTX）
+    const result = await importPsd(new Uint8Array(await file.arrayBuffer()), {
+      fonts: PDF_FONTS,
+      ...(await fontOptions(editor)),
+    });
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
