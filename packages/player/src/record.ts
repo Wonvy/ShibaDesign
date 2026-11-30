@@ -1,5 +1,5 @@
 import { runPlayer } from './player';
-import type { PresentationData } from './types';
+import type { PlayerSound, PresentationData } from './types';
 
 /**
  * 把演示稿录成一帧帧的画面（导出视频用）。
@@ -39,6 +39,8 @@ export interface RecordOptions {
   onProgress?(time: number, total: number): void;
   /** 录到某一页出现（翻页、切换效果开始）的那一帧时调用：第几页、这一帧的时刻（毫秒）。混进声音时按它放每一页的声音 */
   onSlide?(slide: number, time: number): void;
+  /** 动画开始放它带的声音时调用：哪段声音、时刻（毫秒，和 onSlide 的同一个时钟）。混进声音时按它放 */
+  onSound?(sound: PlayerSound, time: number): void;
   signal?: AbortSignal;
   /** 最长录多久，毫秒，默认 30 分钟 */
   maxDuration?: number;
@@ -87,7 +89,10 @@ export async function recordPresentation(
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText = `position:fixed;left:-100000px;top:0;width:${width}px;height:${height}px;overflow:hidden;pointer-events:none;`;
   document.body.appendChild(host);
-  const player = runPlayer(host, data, { manual: true });
+  const player = runPlayer(host, data, {
+    manual: true,
+    ...(options.onSound ? { onSound: (sound: PlayerSound, time: number) => options.onSound?.(sound, time) } : {}),
+  });
 
   const step = 1000 / fps;
   const total = estimateDuration(data, options);

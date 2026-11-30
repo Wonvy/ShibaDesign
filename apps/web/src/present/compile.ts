@@ -31,6 +31,7 @@ import {
   type ScheduledAnimation,
   type SceneNode,
   type SlideAnimation,
+  type SlideSound,
   type SoundRef,
   type TextNode,
   type TextPartBox,
@@ -45,6 +46,7 @@ import type {
   PlayerPart,
   PlayerPiece,
   PlayerSlide,
+  PlayerSlideSound,
   PlayerSound,
   PlayerSwap,
   PresentationData,
@@ -283,16 +285,47 @@ export async function compilePresentation(
     return url;
   };
   /** 一段声音：资源库里的音频文件换成地址（导出的网页里是 data:，演示时是 blob:）；资源不在、不是音频时没有 */
+  /** 音频的地址：同一个文件只换一次（几条动画用同一段声音时，导出的网页里只嵌一份） */
+  const soundSources = new Map<string, string | null>();
+  const soundSource = (assetId: string): string | null => {
+    const cached = soundSources.get(assetId);
+    if (cached !== undefined) return cached;
+    const bytes = editor.assets.get(assetId);
+    const mime = editor.assets.meta(assetId)?.mime ?? '';
+    let src: string | null = null;
+    if (bytes && mime in AUDIO_ASSET_TYPES) {
+      if (mode === 'export') src = `data:${mime};base64,${base64(bytes)}`;
+      else {
+        src = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
+        urls.push(src);
+      }
+    }
+    soundSources.set(assetId, src);
+    return src;
+  };
+  /** 一段声音给播放器：地址、音量，剪辑和淡入淡出照搬 */
   const toSound = (sound: SoundRef | undefined): PlayerSound | undefined => {
     if (!sound) return undefined;
-    const bytes = editor.assets.get(sound.assetId);
-    const mime = editor.assets.meta(sound.assetId)?.mime ?? '';
-    if (!bytes || !(mime in AUDIO_ASSET_TYPES)) return undefined;
-    const volume = sound.volume ?? 1;
-    if (mode === 'export') return { src: `data:${mime};base64,${base64(bytes)}`, volume };
-    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
-    urls.push(url);
-    return { src: url, volume };
+    const src = soundSource(sound.assetId);
+    if (!src) return undefined;
+    return {
+      src,
+      volume: sound.volume ?? 1,
+      ...(sound.start ? { start: sound.start } : {}),
+      ...(sound.end ? { end: sound.end } : {}),
+      ...(sound.fadeIn ? { fadeIn: sound.fadeIn } : {}),
+      ...(sound.fadeOut ? { fadeOut: sound.fadeOut } : {}),
+    };
+  };
+  /** 一页的声音：另外带上延迟、跨几页 */
+  const toSlideSound = (sound: SlideSound | undefined): PlayerSlideSound | undefined => {
+    const base = toSound(sound);
+    if (!base || !sound) return undefined;
+    return {
+      ...base,
+      ...(sound.delay ? { delay: sound.delay } : {}),
+      ...(sound.across && sound.across > 1 ? { across: sound.across } : {}),
+    };
   };
 
   // 看不见的画板、隐藏的幻灯片都不放
@@ -483,7 +516,17 @@ export async function compilePresentation(
       else failed.add(request.link);
     }
     const usable = failed.size > 0 ? links.filter((link) => !failed.has(link)) : links;
-    const sound = toSound(slide.deck?.sound);
+    const sound = toSlideSound(slide.deck?.sound);
+    // 动画带的声音：放在这条动画编出来的第一项上（拆开的文字只在第一部分开始时放一次）
+    const animationSounds = new Map(animations.flatMap((a) => (a.sound ? [[a.id, a.sound] as const] : [])));
+    const sounded = new Set<string>();
+    const soundOf = (source: string): { sound?: PlayerSound } => {
+      const ref = animationSounds.get(source);
+      if (!ref || sounded.has(source)) return {};
+      sounded.add(source);
+      const sound = toSound(ref);
+      return sound ? { sound } : {};
+    };
     return {
       width,
       height,
@@ -508,6 +551,7 @@ export async function compilePresentation(
               ...(move ? { move: inverse ? localMove(move, inverse) : move } : {}),
               ...(fx ? { fx: box ? partFx(fx, box, groupBox) : fx } : {}),
               ...(!part && cells.has(source) ? { cells: cells.get(source) } : {}),
+              ...soundOf(source),
               ...rest,
             };
           },

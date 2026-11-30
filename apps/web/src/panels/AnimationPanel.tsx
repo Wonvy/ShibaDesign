@@ -44,7 +44,7 @@ import { toggleList, toggleWrap } from '../present/notes-format';
 import { IconButton, NumberField, Section } from '../ui/controls';
 import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
-import { SoundFields } from './SoundFields';
+import { SoundFields, SoundRow } from './SoundFields';
 import { KeyframeTimeline } from './KeyframeTimeline';
 import { SpeedCurveField } from './EasingCurve';
 
@@ -236,6 +236,17 @@ export function AnimationList(props: {
                   animation={animation}
                   onChange={(easing) => patchAnimation(editor, slide.id, animation.id, { easing })}
                 />
+                <div className="anim-sound">
+                  <SoundRow
+                    editor={editor}
+                    label={t('animation.sound')}
+                    hint={t('animation.soundHint')}
+                    sound={animation.sound}
+                    onChange={(sound, mergeKey) =>
+                      patchAnimation(editor, slide.id, animation.id, { sound: sound ?? undefined }, mergeKey)
+                    }
+                  />
+                </div>
                 {def?.directional && (
                   <div className="prop-row">
                     <span className="prop-label">{t('animation.direction')}</span>

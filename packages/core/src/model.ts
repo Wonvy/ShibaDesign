@@ -420,11 +420,26 @@ export interface PageNode extends BaseNode {
   soundtrack?: SoundRef;
 }
 
-/** 一段声音：资源库里的一个音频文件，按这个音量放 */
+/** 一段声音：资源库里的一个音频文件，按这个音量放，可以剪掉头尾、淡入淡出（见 sound.ts） */
 export interface SoundRef {
   assetId: string;
   /** 音量 0–1，省略是 1 */
   volume?: number;
+  /** 剪辑：从音频的第几毫秒开始放，省略是从头 */
+  start?: number;
+  /** 剪辑：放到音频的第几毫秒为止，省略是放到完 */
+  end?: number;
+  /** 开头淡入、结尾淡出各多少毫秒，省略是不淡（背景音乐循环时只在第一遍淡入） */
+  fadeIn?: number;
+  fadeOut?: number;
+}
+
+/** 一页的声音：另外可以晚一点放、连着放几页 */
+export interface SlideSound extends SoundRef {
+  /** 这一页出现以后等多少毫秒再放，省略是马上 */
+  delay?: number;
+  /** 连着放几页（含这一页），省略是 1；翻到后面某一页有自己的声音、或者往回翻时停 */
+  across?: number;
 }
 
 export interface SlideDeck {
@@ -448,8 +463,8 @@ export interface SlideDeck {
    * 不影响播放。省略表示接着上一节；第一个有名字的节前面的几页算"默认节"
    */
   section?: string;
-  /** 这一页的声音（旁白、音效）：这一页出现时从头放一遍，翻走时停。省略表示没有 */
-  sound?: SoundRef;
+  /** 这一页的声音（旁白、音效）：这一页出现时（或者等 delay）放一遍，翻走时停（设了 across 时连着放几页）。省略表示没有 */
+  sound?: SlideSound;
 }
 
 /** 节的名字最长多少个字 */

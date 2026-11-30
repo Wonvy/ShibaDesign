@@ -141,6 +141,8 @@ export interface PlayerAnimation {
    * 第 n 格是往上挪 n 个窗口高
    */
   cells?: PlayerKeyframe[];
+  /** 这条动画开始时放的声音（翻到别的页时停） */
+  sound?: PlayerSound;
   /** 开始时显示图层 */
   show: boolean;
   /** 结束时隐藏图层 */
@@ -222,14 +224,28 @@ export interface PlayerSlide {
   transition: PlayerTransition;
   /** 自动翻页：这一页的步骤都播完以后停这么多毫秒自动前进；省略表示不自动翻页 */
   advance?: number;
-  /** 这一页的声音（旁白、音效）：这一页出现时从头放一遍，翻走时停 */
-  sound?: PlayerSound;
+  /** 这一页的声音（旁白、音效）：这一页出现时（或者等 delay）放一遍，翻走时停（设了 across 时连着放几页） */
+  sound?: PlayerSlideSound;
 }
 
 /** 一段声音：音频的地址（data: 或 blob:）和音量 0–1 */
 export interface PlayerSound {
   src: string;
   volume: number;
+  /** 剪辑：从音频的第几毫秒开始、放到第几毫秒为止（循环时在这一段里循环）。省略是从头、到完 */
+  start?: number;
+  end?: number;
+  /** 开头淡入、结尾淡出各多少毫秒（循环的只在第一遍淡入）。省略是不淡 */
+  fadeIn?: number;
+  fadeOut?: number;
+}
+
+/** 一页的声音：另外可以晚一点放、连着放几页 */
+export interface PlayerSlideSound extends PlayerSound {
+  /** 这一页出现以后等多少毫秒再放 */
+  delay?: number;
+  /** 连着放几页（含这一页）；后面某一页有自己的声音、往回翻时停 */
+  across?: number;
 }
 
 export interface PresentationData {
@@ -261,6 +277,11 @@ export interface PlayerOptions {
   onExit?: () => void;
   /** 页码或步骤变化时 */
   onChange?: (state: PlayerState) => void;
+  /**
+   * 动画开始放它带的声音时（不出声的时候也调用）：录视频时靠它知道什么时刻放了哪段声音。
+   * time 是虚拟时钟的毫秒（manual 时），否则是 Date.now()
+   */
+  onSound?: (sound: PlayerSound, time: number) => void;
 }
 
 export interface PlayerState {

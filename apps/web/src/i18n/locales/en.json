@@ -667,7 +667,9 @@
       "textUnit": "Text",
       "textDelay": "Delay between (s)",
       "repeat": "Repeat",
-      "paragraphClick": "One click per paragraph"
+      "paragraphClick": "One click per paragraph",
+      "sound": "Sound",
+      "soundHint": "A sound played when this animation starts (like a whoosh as it flies in); it stops on another slide"
     },
     "transition": {
       "label": "Transition",
@@ -2060,7 +2062,19 @@
       "tooLarge": "The audio file is too large (64 MB at most)",
       "unsupported": "This audio file can't be played: try MP3, M4A, WAV or OGG",
       "micDenied": "No access to the microphone: allow this page to use it in the browser and try again",
-      "micUnavailable": "This browser can't record audio"
+      "micUnavailable": "This browser can't record audio",
+      "trim": "Trim and fade",
+      "trimSlide": "Trim, fade, delay and span slides",
+      "trimWave": "Waveform: the gray part is trimmed off; press or drag on it to move the nearer of the start and end lines",
+      "trimLoading": "Reading the waveform…",
+      "start": "Start",
+      "end": "End",
+      "fadeIn": "Fade in",
+      "fadeOut": "Fade out",
+      "delay": "Delay",
+      "across": "Span",
+      "slidesUnit": "slides",
+      "trimSummary": "Plays {{length}} s (of {{total}} s). When it spans slides, it stops at a later slide that has its own sound"
     },
     "pptx": {
       "opening": "Opening PPTX…",

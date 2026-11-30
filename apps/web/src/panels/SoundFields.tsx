@@ -1,10 +1,11 @@
-import { Mic, Music, Play, Square, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Mic, Music, Play, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ArtboardNode, SoundRef } from '@shiba/core';
+import type { ArtboardNode, SlideSound, SoundRef } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { SoundImportError, importSoundFile, pickSoundFile, startRecording, type Recording } from '../sound';
 import { toast } from '../ui/toast';
+import { SoundTrim } from './SoundTrim';
 
 /**
  * 幻灯片设置里的"声音"一节：这一页的声音（选文件或者录一段旁白）和整个演示稿的背景音乐（#51）。
@@ -22,6 +23,7 @@ export function SoundFields({ editor, slide }: { editor: Editor; slide: Artboard
         hint={t('sound.slideSoundHint')}
         sound={slide.deck?.sound}
         recordable
+        slide
         onChange={(sound, mergeKey) => editor.commands.run('slide.setSound', { slideId: slide.id, sound, mergeKey })}
       />
       <SoundRow
@@ -35,15 +37,26 @@ export function SoundFields({ editor, slide }: { editor: Editor; slide: Artboard
   );
 }
 
-function SoundRow(props: {
+/**
+ * 一段声音的一行：选文件（或者录音）、试听（按剪辑的那一段）、去掉、音量，展开是剪辑和淡入淡出（一页的声音还有延迟、跨几页）。
+ * 幻灯片的声音、背景音乐、动画带的声音都用它
+ */
+export function SoundRow(props: {
   editor: Editor;
   label: string;
   hint: string;
-  sound: SoundRef | undefined;
+  sound: SoundRef | SlideSound | undefined;
   recordable?: boolean;
-  onChange: (sound: SoundRef | null, mergeKey?: string) => void;
+  /** 一页的声音：剪辑里多出延迟、跨几页 */
+  slide?: boolean;
+  onChange: (sound: SoundRef | SlideSound | null, mergeKey?: string) => void;
 }): ReactNode {
-  const { editor, label, hint, sound, recordable, onChange } = props;
+  const { editor, label, hint, sound, recordable, slide, onChange } = props;
+  const slideSound = sound as SlideSound | undefined;
+  const trimmed =
+    !!sound &&
+    !!(sound.start || sound.end || sound.fadeIn || sound.fadeOut || slideSound?.delay || (slideSound?.across ?? 1) > 1);
+  const [trimOpen, setTrimOpen] = useState(trimmed);
   const { t } = useTranslation();
   const [recording, setRecording] = useState<{ handle: Recording; started: number } | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -112,10 +125,21 @@ function SoundRow(props: {
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: meta?.mime ?? 'audio/mpeg' }));
     const player = new Audio(url);
     player.volume = sound.volume ?? 1;
-    player.addEventListener('ended', () => {
+    const done = (): void => {
       setPlaying(false);
       URL.revokeObjectURL(url);
-    });
+    };
+    player.addEventListener('ended', done);
+    // 按剪辑的那一段试听：从起点放，到终点停
+    if (sound.start)
+      player.addEventListener('loadedmetadata', () => (player.currentTime = sound.start! / 1000), { once: true });
+    if (sound.end) {
+      player.addEventListener('timeupdate', () => {
+        if (player.currentTime < sound.end! / 1000) return;
+        player.pause();
+        done();
+      });
+    }
     audio.current?.pause();
     audio.current = player;
     void player.play().then(
@@ -206,6 +230,20 @@ function SoundRow(props: {
             <span className="field-note">{Math.round((sound.volume ?? 1) * 100)}%</span>
           </div>
         </div>
+      )}
+      {sound && !recording && (
+        <>
+          <button
+            type="button"
+            className="text-btn sound-trim-toggle"
+            aria-expanded={trimOpen}
+            onClick={() => setTrimOpen(!trimOpen)}
+          >
+            {trimOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {slide ? t('sound.trimSlide') : t('sound.trim')}
+          </button>
+          {trimOpen && <SoundTrim editor={editor} sound={sound} slide={slide} onChange={onChange} />}
+        </>
       )}
       <p className="menu-hint smooth-hint">{hint}</p>
     </div>

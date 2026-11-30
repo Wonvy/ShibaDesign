@@ -137,3 +137,49 @@ export async function startRecording(editor: Editor): Promise<Recording> {
     },
   };
 }
+
+/** 音频的波形：时长（毫秒）和均匀分成几段、每段最响的地方（0–1）。剪辑时画给人看 */
+export interface SoundWave {
+  duration: number;
+  peaks: number[];
+}
+
+const waves = new Map<string, Promise<SoundWave | null>>();
+
+/** 解出一段声音的波形（同一个资源只解一次）；解不开时 null */
+export function soundWave(editor: Editor, assetId: string, buckets = 160): Promise<SoundWave | null> {
+  const key = `${assetId}:${buckets}`;
+  let pending = waves.get(key);
+  if (!pending) {
+    const bytes = editor.assets.get(assetId);
+    pending = (async (): Promise<SoundWave | null> => {
+      if (!bytes) return null;
+      const Context =
+        window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Context) return null;
+      const context = new Context();
+      try {
+        const buffer = await context.decodeAudioData(bytes.slice().buffer);
+        const peaks = new Array<number>(buckets).fill(0);
+        const per = Math.max(1, Math.floor(buffer.length / buckets));
+        for (let c = 0; c < buffer.numberOfChannels; c++) {
+          const samples = buffer.getChannelData(c);
+          for (let b = 0; b < buckets; b++) {
+            let peak = peaks[b]!;
+            const end = Math.min(samples.length, (b + 1) * per);
+            // 每段隔几个采样看一次就够了，长音乐也快
+            for (let i = b * per; i < end; i += 16) peak = Math.max(peak, Math.abs(samples[i]!));
+            peaks[b] = Math.min(1, peak);
+          }
+        }
+        return { duration: buffer.duration * 1000, peaks };
+      } catch {
+        return null;
+      } finally {
+        void context.close();
+      }
+    })();
+    waves.set(key, pending);
+  }
+  return pending;
+}

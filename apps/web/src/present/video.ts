@@ -10,7 +10,13 @@ import {
 } from '@shiba/core';
 import { playableSlides, type Editor } from '@shiba/editor';
 import { GifWriter, Mp4Writer } from '@shiba/io';
-import { recordPresentation, type FrameCanvas, type PresentationData, type RecordOptions } from '@shiba/player';
+import {
+  recordPresentation,
+  type FrameCanvas,
+  type PlayerSound,
+  type PresentationData,
+  type RecordOptions,
+} from '@shiba/player';
 import { compilePresentation } from './compile';
 import { VideoUnsupportedError, canEncodeVideo, videoSize, type VideoSettings } from './video-settings';
 
@@ -133,13 +139,15 @@ async function encodeMp4(data: PresentationData, record: Recording): Promise<Uin
       failure = error;
     },
   });
-  /** 每一页出现的时刻（毫秒），混声音用 */
+  /** 每一页出现的时刻（毫秒）、动画开始放声音的时刻，混声音用 */
   const shown: { slide: number; time: number }[] = [];
+  const effects: { sound: PlayerSound; time: number }[] = [];
   try {
     encoder.configure(config);
     const recorded = await recordPresentation(data, {
       ...record,
       onSlide: (slide, time) => shown.push({ slide, time }),
+      onSound: (sound, time) => effects.push({ sound, time }),
       async onFrame(canvas: FrameCanvas, index: number) {
         if (failure) throw failure;
         const frame = new VideoFrame(canvas, {
@@ -155,7 +163,7 @@ async function encodeMp4(data: PresentationData, record: Recording): Promise<Uin
     });
     await encoder.flush();
     if (failure) throw failure;
-    await addSound(data, shown, recorded.duration, writer, record.signal);
+    await addSound(data, shown, effects, recorded.duration, writer, record.signal);
     return writer.finish();
   } finally {
     if (encoder.state !== 'closed') encoder.close();
@@ -171,22 +179,24 @@ const AUDIO_CHANNELS = 2;
 const MUSIC_FADE = 1;
 
 /**
- * 把背景音乐（从头放、循环、最后淡出）和每一页的声音（这一页出现时放，翻到下一页时停）混成一条，编码后放进 MP4。
+ * 把背景音乐（从头放、循环、最后淡出）、每一页的声音（这一页出现时、或者等 delay 放，翻到下一页时停，设了 across 时连着放几页）
+ * 和动画带的声音（动画开始时放，翻页时停）混成一条，编码后放进 MP4。剪辑、淡入淡出和播放器里一样。
  * 没有声音、浏览器没有 AudioEncoder 或者两种编码器都不支持时什么都不做（视频照样有，只是没声音）
  */
 async function addSound(
   data: PresentationData,
   shown: readonly { slide: number; time: number }[],
+  effects: readonly { sound: PlayerSound; time: number }[],
   duration: number,
   writer: Mp4Writer,
   signal?: AbortSignal,
 ): Promise<void> {
-  const hasSound = !!data.soundtrack || shown.some(({ slide }) => data.slides[slide]?.sound);
+  const hasSound = !!data.soundtrack || effects.length > 0 || shown.some(({ slide }) => data.slides[slide]?.sound);
   if (!hasSound || duration <= 0) return;
   if (typeof AudioEncoder === 'undefined' || typeof OfflineAudioContext === 'undefined') return;
   const choice = await chooseAudioConfig();
   if (!choice) return;
-  const mixed = await mixSound(data, shown, duration);
+  const mixed = await mixSound(data, shown, effects, duration);
   if (signal?.aborted) throw new DOMException('Recording aborted', 'AbortError');
 
   let failure: unknown = null;
@@ -279,10 +289,29 @@ async function chooseAudioConfig(): Promise<{ codec: 'aac' | 'opus'; config: Aud
   return null;
 }
 
+/**
+ * 一页的声音放到什么时候停（秒）：往后第一个"不在它连着放的那几页里、或者自己有声音"的页出现时；都没有就放到最后
+ */
+export function slideSoundStop(
+  data: Pick<PresentationData, 'slides'>,
+  shown: readonly { slide: number; time: number }[],
+  index: number,
+  end: number,
+): number {
+  const { slide } = shown[index]!;
+  const across = Math.max(1, data.slides[slide]?.sound?.across ?? 1);
+  for (let j = index + 1; j < shown.length; j++) {
+    const next = shown[j]!;
+    if (data.slides[next.slide]?.sound || next.slide < slide || next.slide >= slide + across) return next.time / 1000;
+  }
+  return end;
+}
+
 /** 按时刻把声音混成一条（时长和视频一样） */
 async function mixSound(
   data: PresentationData,
   shown: readonly { slide: number; time: number }[],
+  effects: readonly { sound: PlayerSound; time: number }[],
   duration: number,
 ): Promise<AudioBuffer> {
   const seconds = duration / 1000;
@@ -302,24 +331,49 @@ async function mixSound(
     }
     return pending;
   };
-  const play = (buffer: AudioBuffer, volume: number, start: number, stop: number, loop: boolean): GainNode => {
+  /**
+   * 在 at 秒开始放一段声音，最晚 stop 秒停：剪辑的那一段（循环时在这一段里循环），开头淡入、结尾淡出。返回音量的节点
+   */
+  const play = (buffer: AudioBuffer, sound: PlayerSound, at: number, stop: number, loop: boolean): GainNode | null => {
+    const from = Math.min(buffer.duration, (sound.start ?? 0) / 1000);
+    const to = Math.min(buffer.duration, sound.end ? sound.end / 1000 : buffer.duration);
+    const length = Math.max(0, to - from);
+    if (length <= 0 || at >= seconds) return null;
+    const until = Math.min(stop, seconds, loop ? Infinity : at + length);
+    if (until <= at) return null;
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.loop = loop;
+    if (loop) {
+      source.loopStart = from;
+      source.loopEnd = to;
+    }
     const gain = context.createGain();
-    gain.gain.value = volume;
+    const volume = sound.volume;
     source.connect(gain).connect(context.destination);
-    source.start(start);
-    if (stop < seconds) source.stop(stop);
+    gain.gain.setValueAtTime(volume, at);
+    const fadeIn = (sound.fadeIn ?? 0) / 1000;
+    if (fadeIn > 0) {
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(volume, Math.min(until, at + fadeIn));
+    }
+    const fadeOut = (sound.fadeOut ?? 0) / 1000;
+    if (fadeOut > 0 && !loop) {
+      const end = at + length;
+      gain.gain.setValueAtTime(volume, Math.max(at + fadeIn, end - fadeOut));
+      gain.gain.linearRampToValueAtTime(0, end);
+    }
+    source.start(at, from, loop ? undefined : length);
+    if (until < seconds) source.stop(until);
     return gain;
   };
   if (data.soundtrack) {
     const buffer = await decode(data.soundtrack.src);
-    if (buffer) {
-      const volume = data.soundtrack.volume;
-      const gain = play(buffer, volume, 0, seconds, true);
+    const gain = buffer ? play(buffer, data.soundtrack, 0, seconds, true) : null;
+    if (gain) {
       // 最后淡出
-      const fadeStart = Math.max(0, seconds - MUSIC_FADE);
+      const volume = data.soundtrack.volume;
+      const fadeStart = Math.max((data.soundtrack.fadeIn ?? 0) / 1000, seconds - MUSIC_FADE);
       gain.gain.setValueAtTime(volume, fadeStart);
       gain.gain.linearRampToValueAtTime(0, seconds);
     }
@@ -330,9 +384,14 @@ async function mixSound(
     if (!sound) continue;
     const buffer = await decode(sound.src);
     if (!buffer) continue;
+    play(buffer, sound, (time + (sound.delay ?? 0)) / 1000, slideSoundStop(data, shown, i, seconds), false);
+  }
+  for (const { sound, time } of effects) {
+    const buffer = await decode(sound.src);
+    if (!buffer) continue;
     // 翻到下一页时停
-    const until = i + 1 < shown.length ? shown[i + 1]!.time / 1000 : seconds;
-    play(buffer, sound.volume, time / 1000, until, false);
+    const next = shown.find((entry) => entry.time > time);
+    play(buffer, sound, time / 1000, next ? next.time / 1000 : seconds, false);
   }
   return context.startRendering();
 }

@@ -4497,6 +4497,77 @@ button.template-card:hover,
   margin-top: 8px;
 }
 
+/* 一段声音：名字、音量两行用两列（名字、控件），按钮、剪辑、说明占满一行（#196） */
+.sound-row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.sound-row > .action-row,
+.sound-row > .menu-hint,
+.sound-row > .sound-trim,
+.sound-row > .sound-trim-toggle {
+  grid-column: 1 / -1;
+}
+
+.anim-sound {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.sound-trim-toggle {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  justify-self: start;
+  padding: 0;
+  font-size: 12px;
+}
+
+.sound-trim {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sound-trim .menu-hint {
+  margin: 0;
+}
+
+.sound-wave {
+  width: 100%;
+  height: 40px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  touch-action: none;
+}
+
+.sound-wave rect {
+  fill: var(--accent);
+}
+
+.sound-wave rect.is-cut {
+  fill: var(--text-dim);
+  opacity: 0.35;
+}
+
+.sound-wave-edge {
+  stroke: var(--text);
+  stroke-width: 2;
+  cursor: ew-resize;
+}
+
+.sound-trim-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
 /* 关键帧的时间轴：一条横轴，菱形是关键帧 */
 .keyframes {
   grid-column: 1 / -1;

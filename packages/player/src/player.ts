@@ -10,6 +10,7 @@ import type {
   PlayerPiece,
   PlayerScroll,
   PlayerSlide,
+  PlayerSound,
   PlayerState,
   PlayerTransition,
   PresentationData,
@@ -112,40 +113,140 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
   root.appendChild(stage);
 
   // ───────────── 声音 ─────────────
-  // 背景音乐从头放到尾、循环；每页的声音在这一页出现时从头放，翻走时停。浏览器不让没点过页面就出声
-  // （导出的网页刚打开时）：放不出来的等第一次点击、按键时再放
+  // 背景音乐从头放到尾、循环；每页的声音在这一页出现时（或者等它的 delay）放，翻走时停，设了 across 时连着放几页；
+  // 动画开始时放它带的声音，翻页时停。声音可以剪掉头尾（start、end，循环时只在这一段里循环）、淡入淡出（fadeIn、fadeOut）：
+  // 一个每 40 毫秒走一次的计时器管放到哪里停、怎么淡。浏览器不让没点过页面就出声（导出的网页刚打开时）：
+  // 放不出来的等第一次点击、按键时再放
   const muted = !!options.manual || !!options.muted;
-  let music: HTMLAudioElement | null = null;
-  let slideSound: HTMLAudioElement | null = null;
+  interface Playing {
+    audio: HTMLAudioElement;
+    spec: PlayerSound;
+    loop: boolean;
+    /** 剪辑的起点、终点，秒 */
+    from: number;
+    to: number;
+    /** 循环过一遍了（只在第一遍淡入） */
+    looped: boolean;
+  }
+  let music: Playing | null = null;
+  let slideSound: Playing | null = null;
+  /** 这一页的声音是从第几页开始放的、连着放几页（还在等 delay 的也算） */
+  let slideSoundFrom = -1;
+  let slideSoundAcross = 1;
+  let slideSoundTimer = 0;
+  /** 动画带的声音 */
+  let effectSounds: Playing[] = [];
+  const active: Playing[] = [];
   /** 等用户点一下再放的声音 */
-  const blocked: HTMLAudioElement[] = [];
-  function playSound(audio: HTMLAudioElement): void {
-    const started = audio.play();
+  const blocked: Playing[] = [];
+  let ticker = 0;
+  const unit = (v: number): number => Math.min(1, Math.max(0, v));
+  function makeSound(spec: PlayerSound, loop: boolean): Playing {
+    const audio = doc.createElement('audio');
+    audio.src = spec.src;
+    audio.preload = 'auto';
+    const from = Math.max(0, (spec.start || 0) / 1000);
+    const to = spec.end && spec.end > (spec.start || 0) ? spec.end / 1000 : Infinity;
+    // 没剪过的循环交给浏览器；剪过的由计时器拉回起点
+    audio.loop = loop && from === 0 && to === Infinity;
+    audio.volume = spec.fadeIn ? 0 : unit(spec.volume);
+    const playing: Playing = { audio, spec, loop, from, to, looped: false };
+    if (from > 0) {
+      if (audio.readyState >= 1) audio.currentTime = from;
+      else audio.addEventListener('loadedmetadata', () => (audio.currentTime = from), { once: true });
+    }
+    return playing;
+  }
+  function tick(): void {
+    for (const p of active.slice()) {
+      const a = p.audio;
+      if (a.paused) continue;
+      const t = a.currentTime;
+      if (t >= p.to - 0.02) {
+        if (p.loop) {
+          a.currentTime = p.from;
+          p.looped = true;
+        } else {
+          stopSound(p);
+          continue;
+        }
+      }
+      const end = p.to !== Infinity ? p.to : isFinite(a.duration) ? a.duration : Infinity;
+      let k = 1;
+      const fadeIn = (p.spec.fadeIn || 0) / 1000;
+      const fadeOut = (p.spec.fadeOut || 0) / 1000;
+      if (fadeIn > 0 && !p.looped) k = Math.min(k, (t - p.from) / fadeIn);
+      if (fadeOut > 0 && !p.loop && end !== Infinity) k = Math.min(k, (end - t) / fadeOut);
+      a.volume = unit(p.spec.volume) * unit(k);
+    }
+  }
+  function playSound(p: Playing): void {
+    if (active.indexOf(p) < 0) active.push(p);
+    if (!ticker) ticker = window.setInterval(tick, 40);
+    const started = p.audio.play();
     if (started && typeof started.catch === 'function') {
       started.catch(() => {
-        if (blocked.indexOf(audio) < 0) blocked.push(audio);
+        if (blocked.indexOf(p) < 0) blocked.push(p);
       });
     }
   }
-  function makeSound(spec: { src: string; volume: number }, loop: boolean): HTMLAudioElement {
-    const audio = doc.createElement('audio');
-    audio.src = spec.src;
-    audio.loop = loop;
-    audio.volume = Math.min(1, Math.max(0, spec.volume));
-    audio.preload = 'auto';
-    return audio;
-  }
-  function stopSound(audio: HTMLAudioElement | null): void {
-    if (!audio) return;
-    audio.pause();
-    const at = blocked.indexOf(audio);
-    if (at >= 0) blocked.splice(at, 1);
+  function stopSound(p: Playing | null): void {
+    if (!p) return;
+    p.audio.pause();
+    const at = active.indexOf(p);
+    if (at >= 0) active.splice(at, 1);
+    const waiting = blocked.indexOf(p);
+    if (waiting >= 0) blocked.splice(waiting, 1);
+    if (active.length === 0 && ticker) {
+      window.clearInterval(ticker);
+      ticker = 0;
+    }
   }
   /** 用户点了、按了键：刚才没放出来的现在放 */
   function unblockSounds(): void {
     if (blocked.length === 0) return;
     const pending = blocked.splice(0, blocked.length);
-    for (const audio of pending) if (audio === music || audio === slideSound) playSound(audio);
+    for (const p of pending) if (active.indexOf(p) >= 0) playSound(p);
+  }
+  /** 动画开始时放它带的声音（录视频时不出声，告诉录像的人什么时候放了什么） */
+  function playEffectSound(spec: PlayerSound): void {
+    if (options.onSound) options.onSound(spec, manual ? clockNow : Date.now());
+    if (muted) return;
+    const p = makeSound(spec, false);
+    effectSounds.push(p);
+    playSound(p);
+  }
+  /** 翻到第 index 页：动画的声音停；这一页的声音还在连着放的范围里就接着放，否则停，放这一页自己的 */
+  function slideSoundsFor(index: number): void {
+    for (const p of effectSounds) stopSound(p);
+    effectSounds = [];
+    const sound = data.slides[index]!.sound;
+    const keep = !sound && slideSoundFrom >= 0 && index >= slideSoundFrom && index < slideSoundFrom + slideSoundAcross;
+    if (keep) return;
+    if (slideSoundTimer) cancelLater(slideSoundTimer);
+    slideSoundTimer = 0;
+    stopSound(slideSound);
+    slideSound = null;
+    slideSoundFrom = -1;
+    if (!sound) return;
+    slideSoundFrom = index;
+    slideSoundAcross = Math.max(1, sound.across || 1);
+    if (muted) return;
+    const start = (): void => {
+      slideSoundTimer = 0;
+      slideSound = makeSound(sound, false);
+      playSound(slideSound);
+    };
+    if (sound.delay && sound.delay > 0) slideSoundTimer = later(start, sound.delay);
+    else start();
+  }
+  function stopAllSounds(): void {
+    if (slideSoundTimer) cancelLater(slideSoundTimer);
+    slideSoundTimer = 0;
+    for (const p of active.slice()) stopSound(p);
+    music = null;
+    slideSound = null;
+    effectSounds = [];
   }
   if (!muted && data.soundtrack) {
     music = makeSound(data.soundtrack, true);
@@ -577,6 +678,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       moverEl.style.visibility = 'visible';
       if (hot) hot.style.visibility = 'visible';
     }
+    // 这条动画带的声音（拆开的文字只在第一部分上带着）
+    if (animation.sound) playEffectSound(animation.sound);
     const loop = !!animation.loop && animation.duration > 0;
     const timing: KeyframeAnimationOptions = {
       duration: Math.max(1, animation.duration),
@@ -1023,14 +1126,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     current = next;
     slideIndex = index;
     stepIndex = 0;
-    // 这一页的声音：上一页的停掉，这一页的从头放
-    stopSound(slideSound);
-    slideSound = null;
-    const sound = data.slides[index]!.sound;
-    if (!muted && sound) {
-      slideSound = makeSound(sound, false);
-      playSound(slideSound);
-    }
+    // 这一页的声音：上一页的停掉（连着放的接着放），这一页的从头放
+    slideSoundsFor(index);
 
     const enter = (): void => {
       if (current !== next) return;
@@ -1280,10 +1377,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       stage.removeEventListener('copy', onCopy);
       stage.removeEventListener('pointerdown', unblockSounds, true);
       stage.removeEventListener('keydown', unblockSounds, true);
-      stopSound(music);
-      stopSound(slideSound);
-      music = null;
-      slideSound = null;
+      stopAllSounds();
       stage.remove();
     },
   };

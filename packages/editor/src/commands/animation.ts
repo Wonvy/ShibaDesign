@@ -8,6 +8,8 @@ import {
   createId,
   getEffect,
   reverseMotionPath,
+  tidySlideSound,
+  tidySoundRef,
   type ArtboardNode,
   type DocStore,
   type Matrix,
@@ -15,6 +17,7 @@ import {
   type SceneNode,
   type SlideAnimation,
   type SlideTransition,
+  type SlideSound,
   type SoundRef,
   type Subpath,
   type Transaction,
@@ -347,13 +350,9 @@ export const setPresentationLoop: Command<{ loop?: boolean } | undefined> = {
 };
 
 /** 声音的音量夹在 0–1 之间，1 的时候不写 */
-function tidySound(sound: SoundRef): SoundRef {
-  const volume = Math.min(1, Math.max(0, sound.volume ?? 1));
-  return volume === 1 ? { assetId: sound.assetId } : { assetId: sound.assetId, volume };
-}
 
 /** 这一页的声音（旁白、音效）：这一页出现时放一遍；sound 为 null 时去掉。一步撤销（拖音量时传 mergeKey） */
-export const setSlideSound: Command<{ slideId: NodeId; sound: SoundRef | null; mergeKey?: string }> = {
+export const setSlideSound: Command<{ slideId: NodeId; sound: SlideSound | null; mergeKey?: string }> = {
   id: 'slide.setSound',
   enabled: (editor, args) => !!args && slideById(editor.store, args.slideId) !== null,
   run(editor, { slideId, sound, mergeKey }) {
@@ -362,7 +361,7 @@ export const setSlideSound: Command<{ slideId: NodeId; sound: SoundRef | null; m
     const { sound: _previous, ...rest } = slide.deck!;
     editor.store.transact(
       'slide sound',
-      (tx) => tx.update(slide.id, { deck: sound ? { ...rest, sound: tidySound(sound) } : rest }),
+      (tx) => tx.update(slide.id, { deck: sound ? { ...rest, sound: tidySlideSound(sound) } : rest }),
       mergeKey ? { mergeKey } : undefined,
     );
     if (!mergeKey) editor.store.sealHistory();
@@ -378,7 +377,7 @@ export const setSoundtrack: Command<{ sound: SoundRef | null; mergeKey?: string 
     const { soundtrack: _previous, ...rest } = root;
     editor.store.transact(
       'soundtrack',
-      (tx) => tx.replace(sound ? { ...rest, soundtrack: tidySound(sound) } : rest),
+      (tx) => tx.replace(sound ? { ...rest, soundtrack: tidySoundRef(sound) } : rest),
       mergeKey ? { mergeKey } : undefined,
     );
     if (!mergeKey) editor.store.sealHistory();

@@ -13,6 +13,7 @@ import {
   TRACK_REST,
   setTrackKey,
   slidePoseAt,
+  tidySoundRef,
   trackKeyTimes,
   slideTimeline,
   tracksOf,
@@ -339,14 +340,18 @@ export function patchAnimation(
   editor: Editor,
   slideId: NodeId,
   animationId: string,
-  patch: Partial<Pick<SlideAnimation, 'expressions' | 'easing' | 'colorTracks' | 'delay' | 'duration'>>,
+  patch: Partial<Pick<SlideAnimation, 'expressions' | 'easing' | 'colorTracks' | 'delay' | 'duration' | 'sound'>>,
   mergeKey?: string,
 ): void {
   const slide = editor.store.get(slideId);
   if (slide?.type !== 'artboard' || !slide.deck?.animations) return;
   const animations = slide.deck.animations.map((a) => {
     if (a.id !== animationId) return a;
-    const next: Record<string, unknown> = { ...a, ...patch };
+    const next: Record<string, unknown> = {
+      ...a,
+      ...patch,
+      ...(patch.sound ? { sound: tidySoundRef(patch.sound) } : {}),
+    };
     for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
     return next as unknown as SlideAnimation;
   });

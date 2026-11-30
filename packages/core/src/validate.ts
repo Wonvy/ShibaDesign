@@ -44,6 +44,7 @@ import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
 import { MAX_KEYFRAMES, MAX_REPEAT, UNTIL_CLICK } from './animation';
 import { MAX_EXPRESSION_LENGTH } from './keyframe-expression';
 import { COLOR_PROPERTIES } from './keyframe-paint';
+import { MAX_SOUND_ACROSS, MAX_SOUND_TIME } from './sound';
 import { KEYFRAME_EASINGS, MAX_TRACK_KEYS, TRACK_LIMITS, TRACK_PROPERTIES, isKeyEasing } from './keyframe-tracks';
 import { TEXT_UNITS } from './text-units';
 import { MAX_VARIABLE_NUMBER, NUMBER_TARGETS } from './variables';
@@ -420,11 +421,28 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
 
 /** 一段声音：资源 id 和 0–1 的音量 */
 function isSoundRef(value: unknown): boolean {
+  const time = (v: unknown): boolean => v === undefined || (isFiniteNumber(v) && v >= 0 && v <= MAX_SOUND_TIME);
   return (
     isObject(value) &&
     typeof value.assetId === 'string' &&
     value.assetId.length <= 64 &&
-    (value.volume === undefined || (isFiniteNumber(value.volume) && value.volume >= 0 && value.volume <= 1))
+    (value.volume === undefined || (isFiniteNumber(value.volume) && value.volume >= 0 && value.volume <= 1)) &&
+    time(value.start) &&
+    time(value.end) &&
+    (value.start === undefined || value.end === undefined || (value.end as number) > (value.start as number)) &&
+    time(value.fadeIn) &&
+    time(value.fadeOut)
+  );
+}
+
+/** 一页的声音：另外有延迟、跨几页（1 到 MAX_SOUND_ACROSS 的整数） */
+function isSlideSound(value: unknown): boolean {
+  return (
+    isSoundRef(value) &&
+    isObject(value) &&
+    (value.delay === undefined || (isFiniteNumber(value.delay) && value.delay >= 0 && value.delay <= MAX_SOUND_TIME)) &&
+    (value.across === undefined ||
+      (Number.isInteger(value.across) && (value.across as number) >= 1 && (value.across as number) <= MAX_SOUND_ACROSS))
   );
 }
 
@@ -697,7 +715,7 @@ function isDeck(value: unknown): boolean {
   }
   // 备注会显示在演讲者视图里：只能是文字，长度有上限
   if (notes !== undefined && (typeof notes !== 'string' || notes.length > MAX_TEXT_LENGTH)) return false;
-  if (value.sound !== undefined && !isSoundRef(value.sound)) return false;
+  if (value.sound !== undefined && !isSlideSound(value.sound)) return false;
   if (transition !== undefined) {
     if (!isObject(transition) || typeof transition.effect !== 'string' || !isFiniteNumber(transition.duration)) {
       return false;
@@ -729,6 +747,7 @@ function isDeck(value: unknown): boolean {
         (a.tracks === undefined || isKeyframeTracks(a.tracks)) &&
         (a.expressions === undefined || isKeyframeExpressions(a.expressions)) &&
         (a.colorTracks === undefined || isColorTracks(a.colorTracks)) &&
+        (a.sound === undefined || isSoundRef(a.sound)) &&
         (a.easing === undefined || isKeyEasing(a.easing)),
     )
   );

@@ -665,7 +665,9 @@
       "textUnit": "文字",
       "textDelay": "间隔（秒）",
       "repeat": "重复",
-      "paragraphClick": "每段单击一次"
+      "paragraphClick": "每段单击一次",
+      "sound": "声音",
+      "soundHint": "这条动画开始时放的声音（比如飞进来时嗖的一声），翻到别的页时停"
     },
     "transition": {
       "label": "切换效果",
@@ -2050,7 +2052,19 @@
       "tooLarge": "音频文件太大（最大 64 MB）",
       "unsupported": "这个音频文件放不出来：换成 MP3、M4A、WAV 或 OGG 试试",
       "micDenied": "没有拿到麦克风：在浏览器里允许这个网页用麦克风再试",
-      "micUnavailable": "这个浏览器不能录音"
+      "micUnavailable": "这个浏览器不能录音",
+      "trim": "剪辑、淡入淡出",
+      "trimSlide": "剪辑、淡入淡出、晚点放、跨页",
+      "trimWave": "波形：灰的是剪掉的。在上面按下、拖动，挪离得近的那根竖线（起点或终点）",
+      "trimLoading": "正在读波形…",
+      "start": "起点",
+      "end": "终点",
+      "fadeIn": "淡入",
+      "fadeOut": "淡出",
+      "delay": "晚几秒放",
+      "across": "连着放",
+      "slidesUnit": "页",
+      "trimSummary": "放 {{length}} 秒（整段 {{total}} 秒）。连着放几页时，后面哪一页有自己的声音就停"
     },
     "pptx": {
       "opening": "正在打开 PPTX…",

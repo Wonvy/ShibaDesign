@@ -84,11 +84,13 @@ export class AssetStore {
   }
 }
 
-/** 一个节点用到的资源 id：图片填充的图片、查找表和去背景的蒙版，文字保真外观的字形库，背景音乐、幻灯片的声音 */
+/** 一个节点用到的资源 id：图片填充的图片、查找表和去背景的蒙版，文字保真外观的字形库，背景音乐、幻灯片的声音、动画的声音 */
 export function assetIdsOf(node: SceneNode): string[] {
   const ids: string[] = [];
   if (node.type === 'page' && node.soundtrack) ids.push(node.soundtrack.assetId);
   if (node.type === 'artboard' && node.deck?.sound) ids.push(node.deck.sound.assetId);
+  // 动画开始时放的声音
+  if (node.type === 'artboard') for (const a of node.deck?.animations ?? []) if (a.sound) ids.push(a.sound.assetId);
   if ('fill' in node && node.fill?.type === 'image') {
     ids.push(node.fill.assetId);
     if (node.fill.lut) ids.push(node.fill.lut.assetId);

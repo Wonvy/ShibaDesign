@@ -8,7 +8,7 @@ import {
   type KeyframeExpressions,
   type KeyframeTracks,
 } from './keyframe-tracks';
-import type { NodeId, Subpath } from './model';
+import type { NodeId, SoundRef, Subpath } from './model';
 import { MOTION_PRESETS, motionPathEnds, sampleMotionPath } from './motion';
 import type { Point, Rect } from './rect';
 import type { TextUnit } from './text-units';
@@ -86,6 +86,11 @@ export interface SlideAnimation {
   expressions?: KeyframeExpressions;
   /** 颜色的关键帧（填充、文字的颜色）："关键帧"效果用，见 keyframe-paint.ts。省略表示没有 */
   colorTracks?: ColorTracks;
+  /**
+   * 这条动画开始时放的声音（PPT 的"效果选项 → 声音"，#196）：飞进来时嗖的一声这类。文字拆开播时只在第一部分开始时放一次，
+   * 翻到别的页时停。省略表示没有
+   */
+  sound?: SoundRef;
   /**
    * 速度曲线：整条动画按这条曲线走（预设的或者贝塞尔曲线），代替效果自带的缓动。关键帧动画是给整串关键帧再套一层
    * （先慢后快地走完所有关键帧）。省略表示用效果自带的
