@@ -132,6 +132,21 @@ async function until(what, test, timeout = 30000) {
   }
 }
 
+/**
+ * 画布在窗口里的位置和大小。"shiba:ready"在编辑器建好时就标了，React 这时还没把画布画进页面，
+ * 发布流程的运行器慢，马上去找会找不到（executeJavaScript 报"Script failed to execute"）：等到画布出来、有了大小
+ */
+function canvasBox(run) {
+  return until(
+    '画布',
+    () =>
+      run(
+        `(() => { const c = document.querySelector('canvas'); if (!c) return null; const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, w: r.width, h: r.height } : null; })()`,
+      ),
+    20000,
+  );
+}
+
 async function run() {
   await app.whenReady();
   const window = await until('主窗口', () => BrowserWindow.getAllWindows()[0]).catch((error) => {
@@ -206,9 +221,7 @@ async function run() {
     localFonts.state === 'granted' && !localFonts.error && localFonts.count >= 0,
     `${localFonts.state ?? ''} ${localFonts.count ?? localFonts.error ?? ''}`,
   );
-  const canvas = await page(
-    `(() => { const c = document.querySelector('canvas'); const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`,
-  );
+  const canvas = await canvasBox(page);
   check('画布出来了', canvas.w > 200 && canvas.h > 200, `${canvas.w} × ${canvas.h}`);
   await until('窗口标题', () => window.getTitle().includes('ShibaDesign') && window.getTitle() !== 'ShibaDesign');
   const untitled = window.getTitle();
@@ -381,9 +394,8 @@ async function run() {
   if (other) {
     const page2 = (code) => other.webContents.executeJavaScript(code, true);
     await until('第二个窗口加载好', () => page2(`performance.getEntriesByName('shiba:ready').length > 0`), 60000);
-    const box = await page2(
-      `(() => { const r = document.querySelector('canvas').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-    );
+    const area = await canvasBox(page2);
+    const box = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
     other.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'R' });
     other.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'R' });
     other.webContents.sendInputEvent({
