@@ -359,8 +359,8 @@ function fitInto(main: SceneNode, box: Rect, target: Rect): Record<string, unkno
   const sy = box.h > 0 ? target.h / box.h : 1;
   const t = main.transform;
   const moved: Matrix = [t[0], t[1], t[2], t[3], target.x + (t[4] - box.x) * sx, target.y + (t[5] - box.y) * sy];
-  if (sx === 1 && sy === 1) return { transform: moved };
   const [w, h] = main.size;
+  // 大小没变时也带上大小：上一次拉宽过、这次改回原样的，要回到主组件里的大小
   switch (main.type) {
     case 'rect':
     case 'ellipse':
@@ -370,9 +370,9 @@ function fitInto(main: SceneNode, box: Rect, target: Rect): Record<string, unkno
     case 'text':
       // 横着拉宽文本框是改折行的宽度，字号不变；高度由排版决定
       if (!main.vertical && !main.onPath && sx !== 1) return { transform: moved, size: [w * sx, h], sizing: 'fixed' };
-      return { transform: moved };
+      return { transform: moved, size: main.size, sizing: main.sizing };
     default:
-      return { transform: multiply(moved, scaling(sx, sy)) };
+      return { transform: sx === 1 && sy === 1 ? moved : multiply(moved, scaling(sx, sy)) };
   }
 }
 
@@ -404,7 +404,8 @@ function nestedInstanceBox(
 /**
  * 按约束摆实例里的东西：主组件内容外框 → 实例的框（左上角对齐），每个直接子副本按主组件里那个节点的约束算出新的位置和大小；
  * 副本是画框、大小变了时，画框里的东西再按它们自己的约束跟着变；副本是也按约束改大小的嵌套实例时，改它的框
- * （instanceBox），里面的东西再按它们的约束摆进去（以前整体缩放）。用户自己挪过的（transform 是覆盖）不动。返回是否改了
+ * （instanceBox），里面的东西再按它们的约束摆进去（以前整体缩放）。整体缩放的嵌套实例要改大小时也一样按约束摆里面的东西
+ * （不写 instanceBox），约束是"按比例"的照旧整体缩放。用户自己挪过的（transform 是覆盖）不动。返回是否改了
  */
 export function relayoutInstance(tx: Transaction, store: DocStore, instanceId: NodeId): boolean {
   const instance = tx.get(instanceId);
@@ -457,6 +458,30 @@ export function relayoutInstance(tx: Transaction, store: DocStore, instanceId: N
       const hx = constrainAxis(c.h, box.x - origin.x, box.w, oldSize[0], newSize[0]);
       const vy = constrainAxis(c.v, box.y - origin.y, box.h, oldSize[1], newSize[1]);
       const target = { x: origin.x + hx.start, y: origin.y + vy.start, w: hx.length, h: vy.length };
+      // 整体缩放的嵌套实例（主组件里那个实例没设按约束）：像画框一样，挪到新的范围、里面的东西按各自的约束摆，
+      // 不再整体拉伸（按钮里的字、图标不变形）；大小没变时也摆一遍（从拉宽了改回原样时，里面的东西要回去）。
+      // 约束是"按比例"的照旧整体缩放（图标这类本来就该跟着缩放）
+      if (isInstance(source) && c.h !== 'scale' && c.v !== 'scale' && !copy.overrides?.includes('instanceOf')) {
+        const inner = unionRects(
+          store
+            .children(source.id)
+            .filter((n) => n.visible)
+            .map((n) => nodeBox(store, n)),
+        );
+        if (inner && inner.w > 0 && inner.h > 0) {
+          const t = source.transform;
+          const sx = Math.hypot(t[0], t[1]) || 1;
+          const sy = Math.hypot(t[2], t[3]) || 1;
+          const [lx, ly] = [t[0] * inner.x + t[2] * inner.y, t[1] * inner.x + t[3] * inner.y];
+          const transform: Matrix = [t[0], t[1], t[2], t[3], target.x - lx, target.y - ly];
+          if (!sameValue(tx.get(copy.id)!.transform, transform)) {
+            tx.update(copy.id, { transform });
+            changed = true;
+          }
+          place(copy.id, [inner.w, inner.h], [target.w / sx, target.h / sy], { x: inner.x, y: inner.y });
+          continue;
+        }
+      }
       const patch = fitInto(source, box, target);
       const current = tx.get(copy.id)!;
       const own = current as unknown as Record<string, unknown>;
@@ -464,13 +489,11 @@ export function relayoutInstance(tx: Transaction, store: DocStore, instanceId: N
         tx.update(copy.id, patch);
         changed = true;
       }
-      // 画框改了大小：里面的东西按它们自己的约束跟着变（画框的坐标原点是它自己的左上角）
+      // 画框：里面的东西按它们自己的约束跟着变（画框的坐标原点是它自己的左上角）。大小和主组件里一样时也摆一遍：
+      // 从拉宽了改回原样时，里面的东西要回到原来的位置（以前不摆，留在拉宽时的样子）
       const after = tx.get(copy.id)!;
       if ((source.type === 'frame' || source.type === 'artboard') && after.type === source.type) {
-        const sizeNow = after.size;
-        if (sizeNow[0] !== source.size[0] || sizeNow[1] !== source.size[1]) {
-          place(copy.id, source.size, sizeNow, { x: 0, y: 0 });
-        }
+        place(copy.id, source.size, after.size, { x: 0, y: 0 });
       }
     }
   };

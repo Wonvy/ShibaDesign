@@ -483,4 +483,47 @@ describe('按约束改大小的实例', () => {
     expect(inner().instanceBox).toEqual([200, 40]);
     expect(inner().transform[5]).toBe(30);
   });
+
+  it('整体缩放的嵌套实例（PROD-1）：外层改框时也按约束摆里面的东西，不拉伸；约束是"按比例"的照旧整体缩放', () => {
+    const { store } = button();
+    const root = store.root.id;
+    store.transact('card', (tx) => {
+      tx.create(component('K', root, 'a1'));
+      tx.create({ ...rect('K.bg', 'K', 'a0'), size: [200, 100], constraints: { h: 'leftRight', v: 'topBottom' } });
+    });
+    // 两个按钮的实例都是整体缩放（没有 instanceBox）：一个左右拉伸、靠上，一个按比例
+    const stretch = instanceNodes(store, 'B', { parent: 'K', index: 'a1', transform: translation(50, 10), seq: 1 });
+    const scaled = instanceNodes(store, 'B', { parent: 'K', index: 'a2', transform: translation(50, 55), seq: 2 });
+    store.transact('nested', (tx) => {
+      [...stretch, ...scaled].forEach((n) => tx.create(n));
+      tx.update(stretch[0]!.id, { constraints: { h: 'leftRight', v: 'top' } });
+      tx.update(scaled[0]!.id, { constraints: { h: 'scale', v: 'top' } });
+    });
+    store.sealHistory();
+    const card = place(store, 'K', root, 400);
+    const patch = instanceResizeModePatch(store, store.get(card) as GroupNode, 'constraints')!;
+    store.transact('mode', (tx) => tx.update(card, patch));
+    const copy = (nested: SceneNode[]) => copyOf(store, card, nested[0]!.id) as GroupNode;
+    const child = (nested: SceneNode[], i: number) =>
+      copyOf(store, copy(nested).id, store.children(nested[0]!.id)[i]!.id);
+    // 卡片拉宽 100：拉伸的按钮里底板变成 200 宽、文字居中不变形，按钮自己没有缩放
+    store.transact('wider', (tx) => tx.update(card, { instanceBox: [300, 100] }));
+    expect(copy(stretch).instanceBox).toBeUndefined();
+    expect(copy(stretch).transform).toEqual([1, 0, 0, 1, 50, 10]);
+    expect(child(stretch, 0).size).toEqual([200, 40]);
+    expect(child(stretch, 0).transform[0]).toBe(1);
+    expect(child(stretch, 1).size).toEqual([40, 20]);
+    expect(child(stretch, 1).transform[4]).toBeCloseTo(80, 6);
+    // 按比例的那个照旧整体缩放：横着放大 1.5 倍，里面不动
+    expect(copy(scaled).transform[0]).toBeCloseTo(1.5, 6);
+    expect(child(scaled, 0).size).toEqual([100, 40]);
+    // 按钮的主组件改了：照样同步，几何还按约束
+    store.transact('main', (tx) => tx.update('B.bg', { fill: solid(GREEN) }));
+    expect(fillColor(child(stretch, 0))).toEqual(GREEN);
+    expect(child(stretch, 0).size).toEqual([200, 40]);
+    // 改回原来的宽：底板回到 100
+    store.transact('back', (tx) => tx.update(card, { instanceBox: [200, 100] }));
+    expect(child(stretch, 0).size).toEqual([100, 40]);
+    expect(copy(stretch).transform).toEqual([1, 0, 0, 1, 50, 10]);
+  });
 });
