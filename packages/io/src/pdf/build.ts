@@ -422,13 +422,19 @@ export class PdfDocumentBuilder {
     // 很多 PDF（演示软件导出的尤其如此）先画一个铺满整页的矩形当底色：把它变成画板的背景色，
     // 而不是一个盖住整页、一点就选中的大矩形。我们自己导出的 PDF 也是这样写画板背景的
     let items = page.items;
+    // 整页只有一个显示的图层（Illustrator 默认的"图层 1"）时不套编组：不然点哪里都先选中整个图层
+    while (items.length === 1 && items[0]!.kind === 'group' && items[0]!.layer && !items[0]!.hidden) {
+      items = items[0]!.items;
+    }
     let background: ArtboardNode['fill'] = solid(rgba(1, 1, 1));
-    const first = items[0];
+    // 底色矩形也可能是第一个图层里最先画的
+    const firstLayer = items[0]?.kind === 'group' && items[0].layer && !items[0].hidden ? items[0] : null;
+    const first = firstLayer ? firstLayer.items[0] : items[0];
     if (first?.kind === 'path' && this.isBackground(first, width, height)) {
       // 铺满整页的渐变也能当背景：画板的背景支持渐变
       const gradient = first.gradient ? gradientFill(first.gradient, IDENTITY, [width, height]) : null;
       background = gradient ?? solid(first.fill!);
-      items = items.slice(1);
+      items = firstLayer ? [{ ...firstLayer, items: firstLayer.items.slice(1) }, ...items.slice(1)] : items.slice(1);
     }
     const board = createNode('artboard', {
       parent: this.rootId,
@@ -1408,9 +1414,11 @@ export class PdfDocumentBuilder {
       name: item.name?.slice(0, MAX_NAME) || undefined,
       opacity: Math.min(1, Math.max(0, item.opacity)),
       blendMode: item.blendMode,
+      ...(item.hidden ? { visible: false } : {}),
     });
     const before = this.objects;
-    const added = await this.addItems(item.items, group.id);
+    // 图层里和整页一样认表格（整页的只看最外面一层）
+    const added = await this.addItems(item.layer ? detectTables(item.items) : item.items, group.id);
     if (added === 0) {
       this.objects = before;
       return null;

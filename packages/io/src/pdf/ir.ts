@@ -233,6 +233,10 @@ export interface PdfGroupItem extends PdfItemBase {
   table?: boolean;
   /** 表格的一行：这一行每一格的范围（页面坐标），里面的字宽度固定成格子的宽度 */
   cells?: Box[];
+  /** PDF 的一个图层（可选内容组，Illustrator 的图层就是这样存的），name 是图层名 */
+  layer?: boolean;
+  /** 图层是关着的：编组照样导进来，设成隐藏 */
+  hidden?: boolean;
 }
 
 export type PdfItem = PdfPathItem | PdfTextItem | PdfImageItem | PdfGroupItem;

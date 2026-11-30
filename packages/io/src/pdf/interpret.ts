@@ -90,6 +90,15 @@ export interface PdfResources {
   shading(id: string): unknown;
   /** 一个可选内容组（PDF 的图层）是否显示 */
   visible(properties: unknown): boolean;
+  /** 一个图层的名字和显示不显示；不是单个图层（几个图层的组合条件）、或者读不到时返回 null */
+  layer(properties: unknown): { name: string; visible: boolean } | null;
+}
+
+/** 正在往里放对象的一个图层：BDC 到 EMC 之间画的东西，收尾时包成一个编组 */
+interface LayerFrame {
+  items: PdfItem[];
+  name: string;
+  hidden: boolean;
 }
 
 export interface PdfViewport {
@@ -399,8 +408,11 @@ class Interpreter {
   private readonly containers: PdfItem[][] = [[]];
   private readonly groups: GroupFrame[] = [];
   private readonly annotations: number[] = [];
-  /** 标记内容的可见性栈，对应 PDF 的图层开关 */
-  private readonly marked: boolean[] = [];
+  /**
+   * 标记内容（BDC 到 EMC）的栈：shown 是这一段显示不显示（PDF 的图层开关）；
+   * 一个有名字的图层单独开一个容器（layer），收尾时包成一个编组，隐藏的图层也导进来，编组设成隐藏
+   */
+  private readonly marked: { shown: boolean; layer?: LayerFrame }[] = [];
   private hidden = 0;
   private pendingClip: 'nonzero' | 'evenodd' | null = null;
   private textClip = false;
@@ -467,8 +479,9 @@ class Interpreter {
   }
 
   finish(): PdfPage {
-    // 文件里的透明组没有正常结束时，把还没收尾的内容都留下，好过丢掉
+    // 文件里的透明组、图层没有正常结束时，把还没收尾的内容都留下，好过丢掉
     while (this.containers.length > 1) {
+      if (this.closeTopLayer()) continue;
       const items = this.containers.pop()!;
       this.current.push(...items);
     }
@@ -617,15 +630,63 @@ class Interpreter {
       if (depth !== undefined) while (this.stack.length > depth) this.restore();
     });
 
-    on('beginMarkedContent', () => this.marked.push(true));
+    on('beginMarkedContent', () => this.marked.push({ shown: true }));
     on('beginMarkedContentProps', (a) => {
+      // 有名字的图层：单独装进一个编组（隐藏的也导进来），见 closeLayer。已经在不显示的内容里时照旧跳过
+      const layer = a[0] === 'OC' && this.visible ? this.resources.layer(a[1]) : null;
+      if (layer) {
+        const frame: LayerFrame = { items: [], name: layer.name, hidden: !layer.visible };
+        this.containers.push(frame.items);
+        this.marked.push({ shown: true, layer: frame });
+        return;
+      }
       const shown = a[0] !== 'OC' || this.resources.visible(a[1]);
-      this.marked.push(shown);
+      this.marked.push({ shown });
       if (!shown) this.hidden++;
     });
     on('endMarkedContent', () => {
-      if (this.marked.pop() === false) this.hidden--;
+      const entry = this.marked.pop();
+      if (entry?.shown === false) this.hidden--;
+      if (entry?.layer) this.closeLayer(entry.layer);
     });
+  }
+
+  // ───────────── 图层 ─────────────
+
+  /**
+   * 一个图层画完了：里面的东西包成一个编组，名字是图层名。
+   * 文件写得不规矩、图层和透明组交叉时（图层开始以后开了一个透明组，没等它结束图层先结束了），不包了：
+   * 显示的图层里的东西原样放回外面一层，隐藏的丢掉（和不认图层时一样）
+   */
+  private closeLayer(frame: LayerFrame): void {
+    const at = this.containers.lastIndexOf(frame.items);
+    if (at < 1) return;
+    if (at === this.containers.length - 1) {
+      this.containers.pop();
+      if (frame.items.length === 0) return;
+      this.current.push({
+        kind: 'group',
+        name: frame.name.trim() || undefined,
+        opacity: 1,
+        blendMode: 'normal',
+        clip: null,
+        items: frame.items,
+        layer: true,
+        ...(frame.hidden ? { hidden: true } : {}),
+      });
+      return;
+    }
+    this.containers.splice(at, 1);
+    if (!frame.hidden) this.containers[at - 1]!.push(...frame.items);
+  }
+
+  /** 最里面的容器是一个还没结束的图层时把它收尾，返回收了没有。透明组、Type3 字形结束前先调它，免得拿错容器 */
+  private closeTopLayer(): boolean {
+    const top = this.current;
+    const frame = this.marked.find((entry) => entry.layer?.items === top)?.layer;
+    if (!frame) return false;
+    this.closeLayer(frame);
+    return true;
   }
 
   // ───────────── 图形状态 ─────────────
@@ -1175,6 +1236,7 @@ class Interpreter {
 
   private endGroup(): void {
     const frame = this.groups.pop();
+    while (this.closeTopLayer());
     if (!frame || this.containers.length < 2) return;
     const items = this.containers.pop()!;
     this.restore();
@@ -1485,6 +1547,7 @@ class Interpreter {
     this.depth++;
     this.run(proc);
     this.depth--;
+    while (this.closeTopLayer());
     const items = this.containers.pop()!;
     while (this.stack.length > depth) this.restore();
     // 探测时记下的问题不算数：真正画的时候会再记一次
@@ -1602,6 +1665,7 @@ class Interpreter {
       this.depth--;
       while (this.stack.length > depth) this.restore();
     }
+    while (this.closeTopLayer());
     const items = this.containers.pop()!;
     if (items.length > 0) {
       this.current.push({ kind: 'group', name: text.trim() || undefined, opacity: 1, blendMode, clip, items });

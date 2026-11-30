@@ -33,7 +33,13 @@ interface PdfJsPage {
 interface PdfJsDocument {
   numPages: number;
   getPage(pageNumber: number): Promise<PdfJsPage>;
-  getOptionalContentConfig(): Promise<{ isVisible(group: unknown): boolean }>;
+  getOptionalContentConfig(): Promise<PdfJsLayers>;
+}
+
+/** pdf.js 的可选内容配置（PDF 的图层）：哪个显示、每个叫什么 */
+interface PdfJsLayers {
+  isVisible(group: unknown): boolean;
+  getGroup?(id: string): { name?: unknown } | null;
 }
 
 export interface PdfEnvironment {
@@ -123,7 +129,7 @@ class DocumentResources {
 
   constructor(
     private readonly pdfjs: PdfJsLike,
-    private readonly layers: { isVisible(group: unknown): boolean } | null,
+    private readonly layers: PdfJsLayers | null,
   ) {}
 
   forPage(page: PdfJsPage): PdfResources {
@@ -180,6 +186,17 @@ class DocumentResources {
           return this.layers ? this.layers.isVisible(properties) : true;
         } catch {
           return true;
+        }
+      },
+      layer: (properties) => {
+        // 只认单个图层（OCG）；几个图层的组合条件（OCMD）没有自己的名字，只管显示不显示
+        const p = properties as { type?: unknown; id?: unknown } | null;
+        if (!this.layers?.getGroup || p?.type !== 'OCG' || typeof p.id !== 'string') return null;
+        try {
+          const name = this.layers.getGroup(p.id)?.name;
+          return typeof name === 'string' ? { name, visible: this.layers.isVisible(properties) } : null;
+        } catch {
+          return null;
         }
       },
     };

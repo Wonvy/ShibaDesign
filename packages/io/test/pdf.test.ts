@@ -282,10 +282,24 @@ describe('PDF 导入：页面', () => {
     expect(result.report).toMatchObject({ pages: 1, totalPages: 3 });
   });
 
-  it('隐藏图层里的内容不导入', async () => {
+  it('关着的图层也导进来，变成一个隐藏的编组', async () => {
     const result = await convert(
       '/OC /Layer BDC 10 10 20 20 re f EMC 50 10 20 20 re f',
       {},
+      {},
+      '/OCProperties << /OCGs [{layer}] /D << /OFF [{layer}] >> >>',
+    );
+    const [hidden, rect] = result.on();
+    expect(hidden).toMatchObject({ type: 'group', name: 'Hidden', visible: false });
+    expect(result.childrenOf(hidden!.id).map(position)).toEqual([[10, 70]]);
+    expect(rect).toMatchObject({ type: 'rect', visible: true });
+    expect(position(rect!)).toEqual([50, 70]);
+  });
+
+  it('几个图层的组合条件（OCMD）关着时照旧不导入', async () => {
+    const result = await convert(
+      [{ content: '/OC /Both BDC 10 10 20 20 re f EMC 50 10 20 20 re f', resources: '/Properties << /Both {both} >>' }],
+      { both: '<< /Type /OCMD /OCGs [{layer}] /P /AllOn >>' },
       {},
       '/OCProperties << /OCGs [{layer}] /D << /OFF [{layer}] >> >>',
     );
@@ -296,6 +310,113 @@ describe('PDF 导入：页面', () => {
     const attempt = importPdf(environment, new TextEncoder().encode('这不是 PDF'));
     await expect(attempt).rejects.toBeInstanceOf(PdfImportError);
     await expect(attempt).rejects.toMatchObject({ reason: 'invalid' });
+  });
+});
+
+describe('PDF 导入：图层', () => {
+  /** 几个图层（Illustrator 的图层在 PDF 里就是这样存的），名字可以是 UTF-16 写的中文 */
+  const LAYERS: Record<string, string> = {
+    bg: '<< /Type /OCG /Name (Background) >>',
+    art: '<< /Type /OCG /Name <FEFF63D2753B> >>',
+    sub: '<< /Type /OCG /Name (Details) >>',
+    off: '<< /Type /OCG /Name (Draft) >>',
+  };
+  const LAYER_RESOURCES = '/Properties << /Bg {bg} /Art {art} /Sub {sub} /Off {off} >> /Font << /F1 {helvetica} >>';
+  const LAYER_CATALOG = '/OCProperties << /OCGs [{bg} {art} {sub} {off}] /D << /OFF [{off}] >> >>';
+
+  async function layered(content: string) {
+    return convert([{ content, resources: LAYER_RESOURCES }], LAYERS, {}, LAYER_CATALOG);
+  }
+
+  it('每个图层变成一个编组，名字是图层名，前后顺序不变', async () => {
+    const result = await layered(
+      '/OC /Bg BDC 1 0 0 rg 10 10 20 20 re f EMC ' +
+        '/OC /Art BDC 0 0 1 rg 50 10 20 20 re f 0 1 0 rg 80 10 20 20 re f EMC ' +
+        '/OC /Off BDC 120 10 20 20 re f EMC',
+    );
+    const groups = result.on();
+    expect(groups.map((g) => [g.type, g.name, g.visible])).toEqual([
+      ['group', 'Background', true],
+      ['group', '插画', true],
+      ['group', 'Draft', false],
+    ]);
+    expect(result.childrenOf(groups[0]!.id).map(position)).toEqual([[10, 70]]);
+    expect(result.childrenOf(groups[1]!.id).map(position)).toEqual([
+      [50, 70],
+      [80, 70],
+    ]);
+    expect(result.childrenOf(groups[2]!.id).map(position)).toEqual([[120, 70]]);
+  });
+
+  it('子图层变成编组里的编组', async () => {
+    const result = await layered(
+      '/OC /Art BDC 10 10 20 20 re f /OC /Sub BDC 50 10 20 20 re f EMC EMC /OC /Bg BDC 90 10 5 5 re f EMC',
+    );
+    const [art, bg] = result.on();
+    expect(art).toMatchObject({ type: 'group', name: '插画' });
+    expect(bg).toMatchObject({ type: 'group', name: 'Background' });
+    const [rect, sub] = result.childrenOf(art!.id);
+    expect(rect!.type).toBe('rect');
+    expect(sub).toMatchObject({ type: 'group', name: 'Details' });
+    expect(result.childrenOf(sub!.id)).toHaveLength(1);
+  });
+
+  it('整页只有一个显示的图层时不套编组', async () => {
+    const result = await layered('/OC /Art BDC 10 10 20 20 re f 50 10 20 20 re f EMC');
+    expect(result.on().map((n) => n.type)).toEqual(['rect', 'rect']);
+    // 套着一层子图层也一样
+    const nested = await layered('/OC /Art BDC /OC /Sub BDC 10 10 20 20 re f EMC EMC');
+    expect(nested.on().map((n) => n.type)).toEqual(['rect']);
+    // 有一个关着的图层时两个都留着
+    const two = await layered('/OC /Art BDC 10 10 20 20 re f EMC /OC /Off BDC 50 10 20 20 re f EMC');
+    expect(two.on().map((n) => n.name)).toEqual(['插画', 'Draft']);
+  });
+
+  it('第一个图层里最先画的铺满整页的矩形还是变成画板的背景色', async () => {
+    const result = await layered(
+      '/OC /Bg BDC 0.2 0.4 0.6 rg 0 0 200 100 re f 1 0 0 rg 10 10 20 20 re f EMC /OC /Art BDC 50 10 20 20 re f EMC',
+    );
+    expect(result.boards[0]).toMatchObject({ fill: { type: 'solid', color: { r: 0.2, g: 0.4, b: 0.6, a: 1 } } });
+    const [bg, art] = result.on();
+    expect(result.childrenOf(bg!.id).map(position)).toEqual([[10, 70]]);
+    expect(result.childrenOf(art!.id)).toHaveLength(1);
+  });
+
+  it('图层里的几行字照样拼成段落', async () => {
+    const result = await layered(
+      '/OC /Art BDC BT /F1 12 Tf 20 70 Td (First line) Tj 0 -14 Td (Second line) Tj ET EMC ' +
+        '/OC /Bg BDC 10 10 5 5 re f EMC',
+    );
+    const [art] = result.on();
+    const texts = result.childrenOf(art!.id);
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toMatchObject({ type: 'text', text: 'First line Second line' });
+  });
+
+  it('图层和透明组交叉、没写 EMC（文件写得不规矩）时东西都在', async () => {
+    // 图层在半透明的透明组（表单）里开始，没等它结束就到了组外面
+    const form = stream(
+      '/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Group << /S /Transparency >> ' +
+        '/Resources << /Properties << /Art {art} >> >>',
+      '/OC /Art BDC 10 10 20 20 re f',
+    );
+    const crossed = await convert(
+      [
+        {
+          content: '/Half gs /Fx Do 1 gs 50 10 20 20 re f EMC 90 10 20 20 re f',
+          resources: `${LAYER_RESOURCES} /XObject << /Fx {form} >> /ExtGState << /Half {half} >>`,
+        },
+      ],
+      { ...LAYERS, form },
+      {},
+      LAYER_CATALOG,
+    );
+    const rects = (result: Converted) => Object.values(result.document.nodes).filter((n) => n.type === 'rect');
+    expect(rects(crossed)).toHaveLength(3);
+    // 没写 EMC 的图层：内容留着，还是包成编组
+    const open = await layered('/OC /Art BDC 10 10 20 20 re f /OC /Bg BDC 50 10 20 20 re f');
+    expect(rects(open)).toHaveLength(2);
+    expect(open.on().map((n) => n.type)).toEqual(['rect', 'group']);
   });
 });
 
