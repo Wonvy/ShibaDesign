@@ -2323,7 +2323,8 @@
       "updateSkip": "跳过这个版本",
       "updatePrerelease": "也接收测试版",
       "updatePrereleaseHint": "测试版先一步有新功能，也可能有没改好的问题；关掉以后等下一个正式版",
-      "updateDownloadFailed": "新版本没下载下来，过一会儿会再试"
+      "updateDownloadFailed": "新版本没下载下来，过一会儿会再试",
+      "newWindow": "新建窗口"
     },
     "fonts": {
       "search": "搜索字体",

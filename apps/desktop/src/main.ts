@@ -18,6 +18,7 @@ import {
   DESKTOP_CHANNELS as CHANNELS,
   DESKTOP_STRING_KEYS,
   type DesktopCloseMode,
+  type DesktopCloseRequest,
   type DesktopDocumentState,
   type DesktopFile,
   type DesktopMenuCommand,
@@ -32,6 +33,7 @@ import { filesFromArgv, isOpenable, isWritable, OPENABLE_EXTENSIONS, WRITABLE_EX
 import { registerAppScheme, serveApp } from './serve';
 import { Updates } from './updates';
 import { MIN_SIZE, parseWindowState, restoreWindow } from './window-bounds';
+import { cascade, MAX_WINDOWS, nextWindowId, openTarget, parseWindowList, windowUrl } from './windows';
 
 /**
  * 桌面版的主进程。界面就是 apps/web 构建出来的那一份，原样放在一个窗口里，通过 app:// 协议加载（serve.ts）。
@@ -42,11 +44,12 @@ import { MIN_SIZE, parseWindowState, restoreWindow } from './window-bounds';
  *   导出图片、PDF 这些还是用 Chromium 自带的文件系统访问接口，和在 Chrome 里一样
  * - 关窗口、退出之前，有没保存的修改时问一下
  * - 窗口标题、记住窗口位置、macOS 的系统菜单（menu.ts）
+ * - 多窗口（#214）：每个窗口一份文档、一份草稿（按窗口的编号分开，见 windows.ts），"新建窗口"开一个空的；
+ *   退出时开着的窗口下次照样开，平时关掉一个（还有别的开着）时它的草稿扔掉
  * - 只开一个实例：再启动一次（比如又双击了一个文件）时把文件交给已经开着的那个
  * - 自动更新（updates.ts）：查到新版本、下载好了告诉界面，用户点"重启"时走一遍关窗口（问保存）再装
  *
- * 界面跑在沙箱里，没有 Node；它发来的每条消息都先检查是不是主窗口里我们自己的页面发的、参数对不对。
- * 现在只有一个窗口、一次一份文档，和网页版一样（多窗口见 backlog）。
+ * 界面跑在沙箱里，没有 Node；它发来的每条消息都先检查是不是哪个文档窗口里我们自己的页面发的、参数对不对。
  */
 
 const APP_NAME = 'ShibaDesign';
@@ -78,21 +81,40 @@ const CLOSE_TIMEOUT = 5000;
 /** 关窗口走到哪一步了：idle 没在关；asking 正在问要不要保存；waiting 等界面存好或者把草稿写完；allowed 可以真的关了 */
 type CloseStep = 'idle' | 'asking' | 'waiting' | 'allowed';
 
-let mainWindow: BrowserWindow | null = null;
-/** 还没交给界面的文件（路径）：界面还没加载好的时候攒着 */
-let pendingFiles: string[] = [];
-/** 界面取过待打开的文件了，之后再来的直接发过去 */
-let rendererReady = false;
+/**
+ * 一个文档窗口（#214 起可以开好几个）：每个窗口自己的界面、草稿（按编号分开）、文档的状态、关窗口走到哪一步、
+ * 还没交给它的文件，和它弹出去的窗口（演讲者视图、拖出去的面板）
+ */
+interface Slot {
+  /** 窗口的编号：界面按它分开存草稿（见 windows.ts） */
+  id: number;
+  window: BrowserWindow;
+  /** 界面取过待打开的文件了，之后再来的直接发过去 */
+  ready: boolean;
+  /** 还没交给界面的文件（路径）：界面还没加载好的时候攒着 */
+  pending: string[];
+  documentState: DesktopDocumentState | null;
+  closeStep: CloseStep;
+  closeTimer: NodeJS.Timeout | null;
+  /** 它弹出去的窗口：它关了跟着关（内容是它写进去的，留着也是空的） */
+  children: Set<BrowserWindow>;
+}
+
+/** 文档窗口，按 webContents 的 id */
+const slots = new Map<number, Slot>();
+/** 最近在前面的文档窗口（菜单的命令、系统交来的文件发给它） */
+let lastFocused: Slot | null = null;
 let strings: DesktopStrings | null = null;
-let documentState: DesktopDocumentState | null = null;
-let closeStep: CloseStep = 'idle';
-let closeTimer: NodeJS.Timeout | null = null;
 let tokens = new FileTokens();
 let updates: Updates | null = null;
-/** 这次关窗口是为了装更新：关好以后装上新版本、重新打开 */
+/** 正在退出（⌘Q、装更新）：窗口一个个关，关完了退出；这时不改 windows.json，下次照样开这几个窗口 */
+let quitting = false;
+/** 这次退出是为了装更新：窗口都关好以后装上新版本、重新打开 */
 let installAfterClose = false;
+/** 启动时还没建窗口之前系统交来的文件：交给第一个窗口 */
+let startupFiles: string[] = [];
 
-// ───────────── 存在用户数据目录里的两个小文件 ─────────────
+// ───────────── 存在用户数据目录里的几个小文件 ─────────────
 
 function dataFile(name: string): string {
   return path.join(app.getPath('userData'), name);
@@ -117,6 +139,16 @@ function writeJson(name: string, value: unknown): void {
 
 const TOKENS_FILE = 'opened-files.json';
 const WINDOW_FILE = 'window-state.json';
+/** 开着的文档窗口的编号（退出时开着的那几个，下次打开时照样开） */
+const WINDOWS_FILE = 'windows.json';
+
+function rememberWindows(): void {
+  if (quitting) return;
+  writeJson(
+    WINDOWS_FILE,
+    [...slots.values()].map((slot) => slot.id),
+  );
+}
 
 // ───────────── 打开和保存的文件 ─────────────
 
@@ -163,35 +195,57 @@ async function pickSaveFile(window: BrowserWindow, suggested: unknown): Promise<
   return describe(isWritable(filePath) ? filePath : `${filePath}${WRITABLE_EXTENSIONS[0]}`);
 }
 
-function focusWindow(): void {
-  if (!mainWindow) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+/** 现在在前面的文档窗口（没有聚焦的窗口时是最近在前面的那个） */
+function currentSlot(): Slot | null {
+  const focused = BrowserWindow.getFocusedWindow();
+  for (const slot of slots.values()) if (slot.window === focused) return slot;
+  if (lastFocused && slots.has(lastFocused.window.webContents.id)) return lastFocused;
+  return [...slots.values()].at(-1) ?? null;
 }
 
+function focusSlot(slot: Slot | null): void {
+  if (!slot) return;
+  const { window } = slot;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+/**
+ * 系统交来的文件（双击、拖到图标上、再启动一次带着路径）：前面的窗口没有没保存的修改就在它里面打开，
+ * 有的话开一个新窗口（windows.ts 的 openTarget）
+ */
 function openFiles(files: readonly string[]): void {
   for (const file of files) {
     if (!isOpenable(file)) continue;
     rememberInSystem(file);
-    if (mainWindow && rendererReady) mainWindow.webContents.send(CHANNELS.openFile, describe(file));
-    else pendingFiles.push(file);
+    if (!app.isReady() || slots.size === 0) {
+      startupFiles.push(file);
+      continue;
+    }
+    const slot = currentSlot();
+    if (slot && openTarget(slot.documentState ? { dirty: slot.documentState.dirty } : null) === 'focused') {
+      if (slot.ready) slot.window.webContents.send(CHANNELS.openFile, describe(file));
+      else slot.pending.push(file);
+      focusSlot(slot);
+    } else {
+      focusSlot(createWindow(nextWindowId(openIds()), [file]));
+    }
   }
-  if (files.length > 0) focusWindow();
+}
+
+function openIds(): number[] {
+  return [...slots.values()].map((slot) => slot.id);
 }
 
 // ───────────── 界面发来的消息 ─────────────
 
-/** 是不是主窗口里我们自己的页面（最外层那一帧）发的 */
-function fromApp(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+/** 是哪个文档窗口里我们自己的页面（最外层那一帧）发的；不是的话 null */
+function slotOf(event: IpcMainEvent | IpcMainInvokeEvent): Slot | null {
+  const slot = slots.get(event.sender.id);
   const frame = event.senderFrame;
-  return (
-    mainWindow !== null &&
-    event.sender === mainWindow.webContents &&
-    frame !== null &&
-    frame.parent === null &&
-    isAppUrl(frame.url, devOrigin)
-  );
+  if (!slot || slot.window.isDestroyed() || frame === null || frame.parent !== null) return null;
+  return isAppUrl(frame.url, devOrigin) ? slot : null;
 }
 
 function parseStrings(value: unknown): DesktopStrings | null {
@@ -213,15 +267,15 @@ function parseDocumentState(value: unknown): DesktopDocumentState | null {
   return { name, dirty, token };
 }
 
-function applyDocumentState(): void {
-  if (!mainWindow || !documentState) return;
-  const { name, dirty, token } = documentState;
+function applyDocumentState(slot: Slot): void {
+  if (!slot.documentState || slot.window.isDestroyed()) return;
+  const { name, dirty, token } = slot.documentState;
   const mac = process.platform === 'darwin';
   // macOS 用关闭按钮里的小圆点表示有没保存的修改，别的系统写在标题前面
-  mainWindow.setTitle(`${dirty && !mac ? '● ' : ''}${name || APP_NAME} — ${APP_NAME}`);
+  slot.window.setTitle(`${dirty && !mac ? '● ' : ''}${name || APP_NAME} — ${APP_NAME}`);
   if (mac) {
-    mainWindow.setDocumentEdited(dirty);
-    mainWindow.setRepresentedFilename((token && tokens.pathOf(token, null)) || '');
+    slot.window.setDocumentEdited(dirty);
+    slot.window.setRepresentedFilename((token && tokens.pathOf(token, null)) || '');
   }
 }
 
@@ -239,25 +293,28 @@ async function writeBack(file: string, bytes: Uint8Array): Promise<void> {
 
 function registerIpc(): void {
   ipcMain.handle(CHANNELS.takePendingFiles, (event): DesktopFile[] => {
-    if (!fromApp(event)) return [];
-    rendererReady = true;
-    // 界面能接消息了，开始按时检查更新
+    const slot = slotOf(event);
+    if (!slot) return [];
+    slot.ready = true;
+    // 界面能接消息了，开始按时检查更新（只开始一次）
     updates?.start();
-    const files = pendingFiles.map(describe);
-    pendingFiles = [];
+    const files = slot.pending.map(describe);
+    slot.pending = [];
     return files;
   });
 
-  ipcMain.handle(CHANNELS.pickOpenFile, (event): Promise<DesktopFile | null> | null =>
-    fromApp(event) && mainWindow ? pickOpenFile(mainWindow) : null,
-  );
+  ipcMain.handle(CHANNELS.pickOpenFile, (event): Promise<DesktopFile | null> | null => {
+    const slot = slotOf(event);
+    return slot ? pickOpenFile(slot.window) : null;
+  });
 
-  ipcMain.handle(CHANNELS.pickSaveFile, (event, suggested: unknown): Promise<DesktopFile | null> | null =>
-    fromApp(event) && mainWindow ? pickSaveFile(mainWindow, suggested) : null,
-  );
+  ipcMain.handle(CHANNELS.pickSaveFile, (event, suggested: unknown): Promise<DesktopFile | null> | null => {
+    const slot = slotOf(event);
+    return slot ? pickSaveFile(slot.window, suggested) : null;
+  });
 
   ipcMain.handle(CHANNELS.writeFile, async (event, token: unknown, bytes: unknown): Promise<void> => {
-    if (!fromApp(event)) throw new Error('forbidden');
+    if (!slotOf(event)) throw new Error('forbidden');
     const file = typeof token === 'string' ? tokens.pathOf(token) : null;
     // 只有发过令牌的 .shiba 文件能写
     if (!file || !isWritable(file) || !(bytes instanceof Uint8Array)) throw new Error('forbidden');
@@ -267,7 +324,7 @@ function registerIpc(): void {
   });
 
   ipcMain.on(CHANNELS.setStrings, (event, value: unknown) => {
-    if (!fromApp(event)) return;
+    if (!slotOf(event)) return;
     const parsed = parseStrings(value);
     if (!parsed) return;
     strings = parsed;
@@ -275,93 +332,123 @@ function registerIpc(): void {
   });
 
   ipcMain.on(CHANNELS.setDocumentState, (event, value: unknown) => {
-    if (!fromApp(event)) return;
+    const slot = slotOf(event);
+    if (!slot) return;
     const parsed = parseDocumentState(value);
     if (!parsed) return;
-    documentState = parsed;
-    applyDocumentState();
+    slot.documentState = parsed;
+    applyDocumentState(slot);
   });
 
   ipcMain.on(CHANNELS.confirmClose, (event) => {
-    if (fromApp(event) && closeStep === 'waiting') finishClose();
+    const slot = slotOf(event);
+    if (slot?.closeStep === 'waiting') finishClose(slot);
   });
 
   ipcMain.on(CHANNELS.cancelClose, (event) => {
-    if (fromApp(event) && closeStep === 'waiting') resetClose();
+    const slot = slotOf(event);
+    if (slot?.closeStep === 'waiting') cancelClose(slot);
+  });
+
+  ipcMain.on(CHANNELS.newWindow, (event) => {
+    if (slotOf(event)) newWindow();
   });
 
   ipcMain.handle(CHANNELS.getUpdateState, (event): DesktopUpdateState => {
     const off: DesktopUpdateState = { autoCheck: false, supported: false, pending: null, prerelease: false };
-    return fromApp(event) && updates ? updates.state() : off;
+    return slotOf(event) && updates ? updates.state() : off;
   });
   ipcMain.on(CHANNELS.setAutoCheckUpdates, (event, on: unknown) => {
-    if (fromApp(event) && typeof on === 'boolean') updates?.setAutoCheck(on);
+    if (slotOf(event) && typeof on === 'boolean') updates?.setAutoCheck(on);
   });
   ipcMain.on(CHANNELS.checkForUpdates, (event) => {
-    if (fromApp(event)) updates?.check(true);
+    if (slotOf(event)) updates?.check(true);
   });
   ipcMain.on(CHANNELS.openUpdateDownload, (event) => {
-    if (fromApp(event)) updates?.openDownload();
+    if (slotOf(event)) updates?.openDownload();
   });
   ipcMain.on(CHANNELS.skipUpdate, (event, version: unknown) => {
-    if (fromApp(event) && typeof version === 'string') updates?.skip(version);
+    if (slotOf(event) && typeof version === 'string') updates?.skip(version);
   });
   ipcMain.on(CHANNELS.setPrereleaseUpdates, (event, on: unknown) => {
-    if (fromApp(event) && typeof on === 'boolean') updates?.setPrerelease(on);
+    if (slotOf(event) && typeof on === 'boolean') updates?.setPrerelease(on);
   });
   ipcMain.on(CHANNELS.installUpdate, (event) => {
-    if (!fromApp(event) || !mainWindow || !updates?.readyToInstall || closeStep !== 'idle') return;
+    if (!slotOf(event) || !updates?.readyToInstall || quitting) return;
+    // 和退出一样：每个窗口问过保存、写完草稿再关，都关好了装上新版本
     installAfterClose = true;
-    void requestClose(mainWindow);
+    app.quit();
   });
 }
 
-/** 把更新的状态告诉界面；界面还没加载好时不发（有新版本、下载好了这两种界面加载好以后会自己来取） */
+/** 把更新的状态告诉界面：发给前面的那个窗口（界面还没加载好时不发，有新版本、下载好了这两种界面加载好以后会自己来取） */
 function sendUpdateStatus(status: DesktopUpdateStatus): void {
-  if (mainWindow && rendererReady && !mainWindow.isDestroyed())
-    mainWindow.webContents.send(CHANNELS.updateStatus, status);
+  const slot = currentSlot();
+  if (slot?.ready && !slot.window.isDestroyed()) slot.window.webContents.send(CHANNELS.updateStatus, status);
 }
 
 function checkForUpdatesFromMenu(): void {
-  focusWindow();
+  focusSlot(currentSlot());
   updates?.check(true);
 }
 
 function sendMenuCommand(command: DesktopMenuCommand): void {
-  focusWindow();
-  mainWindow?.webContents.send(CHANNELS.menuCommand, command);
+  const slot = currentSlot();
+  focusSlot(slot);
+  slot?.window.webContents.send(CHANNELS.menuCommand, command);
+}
+
+function newWindow(): void {
+  if (slots.size >= MAX_WINDOWS) return;
+  const id = nextWindowId(openIds());
+  focusSlot(createWindow(id));
 }
 
 /** 系统菜单里点了要主进程做的事 */
 const menuActions = {
   send: (command: DesktopMenuCommand): void => sendMenuCommand(command),
   checkForUpdates: (): void => checkForUpdatesFromMenu(),
+  newWindow: (): void => newWindow(),
 };
 
 // ───────────── 关窗口 ─────────────
 
-function resetClose(): void {
-  if (closeTimer) clearTimeout(closeTimer);
-  closeTimer = null;
-  closeStep = 'idle';
-  installAfterClose = false;
+function resetClose(slot: Slot): void {
+  if (slot.closeTimer) clearTimeout(slot.closeTimer);
+  slot.closeTimer = null;
+  slot.closeStep = 'idle';
 }
 
-function finishClose(): void {
-  if (closeTimer) clearTimeout(closeTimer);
-  closeTimer = null;
-  closeStep = 'allowed';
-  if (installAfterClose && updates) {
+/** 用户在询问框、存储框里取消了：这个窗口不关；正在退出的话退出也不做了 */
+function cancelClose(slot: Slot): void {
+  resetClose(slot);
+  if (quitting) {
+    quitting = false;
     installAfterClose = false;
-    // 启动安装程序、退出应用（退出时窗口照常关，记下位置），装好以后打开新版本
+    rememberWindows();
+  }
+}
+
+function finishClose(slot: Slot): void {
+  if (slot.closeTimer) clearTimeout(slot.closeTimer);
+  slot.closeTimer = null;
+  slot.closeStep = 'allowed';
+  if (quitting && installAfterClose && updates && slots.size === 1) {
+    installAfterClose = false;
+    // 最后一个窗口：启动安装程序、退出应用（退出时窗口照常关，记下位置），装好以后打开新版本
     updates.quitAndInstall();
     // 安装程序没起来（比如下载的文件被删了）：窗口还在，下次关窗口照常问
     setTimeout(() => {
-      if (mainWindow && !mainWindow.isDestroyed()) resetClose();
+      if (!slot.window.isDestroyed()) {
+        resetClose(slot);
+        quitting = false;
+      }
     }, 10_000);
     return;
   }
-  mainWindow?.close();
+  slot.window.close();
+  // 退出时 Electron 一次只关一个窗口，前一个被我们拦下来问过了：关好以后接着退出，轮到下一个
+  if (quitting) setImmediate(() => app.quit());
 }
 
 /**
@@ -369,13 +456,15 @@ function finishClose(): void {
  * - 保存：让界面去存（没存过的文件会弹保存框），存好了它回话，再关；用户在保存框里取消了就不关
  * - 不保存、本来就没有修改：让界面把还没写完的草稿写完再关（修改留在本地草稿里，下次打开还在）；
  *   界面 CLOSE_TIMEOUT 这么久没回话（卡住了）也关
+ * 还有别的窗口开着、不是在退出时，关掉的这个窗口的草稿扔掉（forget），它的编号空出来给下一个新窗口。
  * 界面还没加载好、已经崩了的时候直接关
  */
-async function requestClose(window: BrowserWindow): Promise<void> {
-  if (!rendererReady || window.webContents.isCrashed()) return finishClose();
+async function requestClose(slot: Slot): Promise<void> {
+  const { window } = slot;
+  if (!slot.ready || window.webContents.isCrashed()) return finishClose(slot);
   let mode: DesktopCloseMode = 'discard';
-  if (documentState?.dirty && strings) {
-    closeStep = 'asking';
+  if (slot.documentState?.dirty && strings) {
+    slot.closeStep = 'asking';
     const { response } = await dialog.showMessageBox(window, {
       type: 'question',
       message: strings.closeMessage,
@@ -386,25 +475,43 @@ async function requestClose(window: BrowserWindow): Promise<void> {
       noLink: true,
     });
     if (window.isDestroyed()) return;
-    if (response === 2) return resetClose();
+    if (response === 2) return cancelClose(slot);
     mode = response === 0 ? 'save' : 'discard';
   }
-  closeStep = 'waiting';
-  window.webContents.send(CHANNELS.closeRequest, mode);
-  if (mode === 'discard') closeTimer = setTimeout(finishClose, CLOSE_TIMEOUT);
+  slot.closeStep = 'waiting';
+  const forget = !quitting && slots.size > 1;
+  const request: DesktopCloseRequest = { mode, forget };
+  window.webContents.send(CHANNELS.closeRequest, request);
+  if (mode === 'discard') slot.closeTimer = setTimeout(() => finishClose(slot), CLOSE_TIMEOUT);
 }
 
 // ───────────── 窗口 ─────────────
 
-function createWindow(): BrowserWindow {
+/** 建一个文档窗口。id 是它的编号，files 是建好以后交给它打开的文件 */
+function createWindow(id: number, files: readonly string[] = []): Slot {
   const displays = screen.getAllDisplays().map((display) => display.workArea);
-  const { bounds, maximized } = restoreWindow(parseWindowState(readJson(WINDOW_FILE)), displays);
+  const saved = restoreWindow(parseWindowState(readJson(WINDOW_FILE)), displays);
+  let bounds = saved.bounds;
+  let maximized = saved.maximized;
+  // 已经有窗口开着：比前面的那个错开一点
+  const front = currentSlot();
+  if (front && !front.window.isDestroyed()) {
+    const area = screen.getDisplayMatching(front.window.getBounds()).workArea;
+    bounds = cascade(front.window.getNormalBounds(), area);
+    maximized = false;
+  }
   const window = new BrowserWindow({
     ...bounds,
     minWidth: MIN_SIZE.width,
     minHeight: MIN_SIZE.height,
     show: false,
     title: APP_NAME,
+    // macOS：标题栏和界面的顶栏合成一条（#214）。红绿灯放进顶栏左边（顶栏 44 像素高，按钮竖着居中），
+    // 顶栏给它们让出位置、空白的地方能拖动窗口（界面的 styles.css 按 html 上的 data-desktop 做）；
+    // 文件名、有没保存的修改顶栏上本来就写着
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
+      : {}),
     // 界面出来之前的底色，跟着系统的亮暗，免得闪一下白
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#f3f3f3',
     webPreferences: {
@@ -415,35 +522,57 @@ function createWindow(): BrowserWindow {
       spellcheck: false,
     },
   });
+  const slot: Slot = {
+    id,
+    window,
+    ready: false,
+    pending: [...files],
+    documentState: null,
+    closeStep: 'idle',
+    closeTimer: null,
+    children: new Set(),
+  };
+  const contentsId = window.webContents.id;
+  slots.set(contentsId, slot);
+  rememberWindows();
   if (maximized) window.maximize();
   window.once('ready-to-show', () => window.show());
+  window.on('focus', () => {
+    lastFocused = slot;
+  });
 
   // 标题由我们按文档的状态写（applyDocumentState），不跟着网页的 <title>
   window.on('page-title-updated', (event) => event.preventDefault());
 
   window.on('close', (event) => {
-    if (closeStep === 'allowed') {
+    if (slot.closeStep === 'allowed') {
       writeJson(WINDOW_FILE, { ...window.getNormalBounds(), maximized: window.isMaximized() });
       return;
     }
     event.preventDefault();
-    if (closeStep === 'idle') void requestClose(window);
+    if (slot.closeStep === 'idle') void requestClose(slot);
   });
   window.on('closed', () => {
-    mainWindow = null;
-    rendererReady = false;
-    resetClose();
-    // 主窗口弹出去的窗口（演讲者视图、拖出去的面板）跟着关：它们的内容是主窗口写进去的，留着也是空的
-    for (const other of BrowserWindow.getAllWindows()) other.destroy();
+    slots.delete(contentsId);
+    if (lastFocused === slot) lastFocused = null;
+    resetClose(slot);
+    // 关的是最后一个窗口（应用跟着退出）：记着的窗口不改，下次照样开它、接着它的草稿
+    if (slots.size > 0) rememberWindows();
+    for (const child of slot.children) if (!child.isDestroyed()) child.destroy();
   });
 
+  // 它弹出去的窗口（演讲者视图、拖出去的面板）记下来，它关了跟着关
+  window.webContents.on('did-create-window', (child) => {
+    slot.children.add(child);
+    child.on('closed', () => slot.children.delete(child));
+  });
   // 页面重新加载（开发时刷新、崩了以后重开）：界面要重新来取待打开的文件、重新报状态
   window.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) rendererReady = false;
+    if (details.isMainFrame && !details.isSameDocument) slot.ready = false;
   });
   window.webContents.on('render-process-gone', () => {
-    rendererReady = false;
-    resetClose();
+    slot.ready = false;
+    resetClose(slot);
   });
   if (dev) {
     window.webContents.on('before-input-event', (_event, input) => {
@@ -451,8 +580,8 @@ function createWindow(): BrowserWindow {
     });
   }
 
-  void window.loadURL(devUrl ?? APP_URL);
-  return window;
+  void window.loadURL(windowUrl(devUrl ?? APP_URL, id));
+  return slot;
 }
 
 /**
@@ -511,7 +640,7 @@ function main(): void {
     return;
   }
   registerAppScheme(dev);
-  pendingFiles = filesFromArgv(process.argv, process.cwd());
+  startupFiles = filesFromArgv(process.argv, process.cwd());
 
   // macOS：双击文件、拖到图标上。应用还没就绪时也会来，先攒着
   app.on('open-file', (event, file) => {
@@ -519,10 +648,17 @@ function main(): void {
     openFiles([file]);
   });
   app.on('second-instance', (_event, argv, cwd) => {
-    openFiles(filesFromArgv(argv, cwd));
-    focusWindow();
+    const files = filesFromArgv(argv, cwd);
+    if (files.length > 0) openFiles(files);
+    else focusSlot(currentSlot());
   });
-  // 关了窗口就退出（只有一个窗口，macOS 上也这样）
+  // 退出：开着哪几个窗口记下来（下次打开时照样开、各自接着做），之后一个个关窗口时不再改它
+  app.on('before-quit', () => {
+    if (quitting) return;
+    rememberWindows();
+    quitting = true;
+  });
+  // 窗口都关了就退出（macOS 上也这样：没有窗口的应用留着没用）
   app.on('window-all-closed', () => app.quit());
 
   guardWebContents();
@@ -539,10 +675,13 @@ function main(): void {
       console.warn('[shiba] 自动更新没开起来', error);
     }
     applyMenu(strings, menuActions, dev);
-    mainWindow = createWindow();
+    // 上次退出时开着的窗口照样开；命令行、系统交来的文件给第一个
+    const files = startupFiles;
+    startupFiles = [];
+    parseWindowList(readJson(WINDOWS_FILE)).forEach((id, i) => createWindow(id, i === 0 ? files : []));
     app.on('activate', () => {
-      if (!mainWindow) mainWindow = createWindow();
-      else focusWindow();
+      if (slots.size === 0) createWindow(nextWindowId([]));
+      else focusSlot(currentSlot());
     });
   });
 }

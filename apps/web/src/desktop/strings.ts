@@ -25,6 +25,7 @@ export function desktopStrings(t: Translate, name: string): DesktopStrings {
     paste: t('menu.paste'),
     selectAll: t('menu.selectAll'),
     window: t('menu.window'),
+    newWindow: t('desktop.newWindow'),
     minimize: t('desktop.minimize'),
     zoom: t('desktop.zoom'),
     fullScreen: t('desktop.fullScreen'),

@@ -157,6 +157,15 @@ async function run() {
   check(`界面从 ${home} 加载`, contents.getURL() === home, contents.getURL());
   check('界面里有 shibaDesktop', await page(`typeof window.shibaDesktop === 'object'`));
   check('界面碰不到 Node', await page(`typeof require === 'undefined' && typeof process === 'undefined'`));
+  if (process.platform === 'darwin') {
+    // 标题栏和顶栏合成一条：顶栏左边给红绿灯让出位置
+    check(
+      '顶栏给红绿灯让出了位置',
+      await page(
+        `document.documentElement.dataset.desktop === 'darwin' && parseFloat(getComputedStyle(document.querySelector('.topbar')).paddingLeft) >= 80`,
+      ),
+    );
+  }
   check('跨源隔离（去背景可以多线程）', await page(`crossOriginIsolated === true`));
   // 自己的协议上本来就不许注册（getRegistrations 会拒绝），两种都算没有
   check(
@@ -359,7 +368,69 @@ async function run() {
     check('点"下载"打开这种芯片的安装包', opened[0] === expected, opened.join(', '));
   }
 
-  // 11. 再画一个，关窗口，选"不保存"：窗口关掉、应用退出
+  // 11. 多窗口：新建窗口有自己的一份草稿；关掉它（还有第一个窗口开着）时窗口关了、它的草稿扔掉
+  const windowsFile = path.join(app.getPath('userData'), 'windows.json');
+  const titleBefore = window.getTitle();
+  await page(`window.shibaDesktop.newWindow()`);
+  const other = await until(
+    '新窗口',
+    () => BrowserWindow.getAllWindows().find((w) => w !== window && w.webContents.getURL().includes('window=2')),
+    10000,
+  ).catch(() => null);
+  check('"新建窗口"开了第二个窗口', !!other, other ? other.webContents.getURL() : '');
+  if (other) {
+    const page2 = (code) => other.webContents.executeJavaScript(code, true);
+    await until('第二个窗口加载好', () => page2(`performance.getEntriesByName('shiba:ready').length > 0`), 60000);
+    const box = await page2(
+      `(() => { const r = document.querySelector('canvas').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    other.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'R' });
+    other.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'R' });
+    other.webContents.sendInputEvent({
+      type: 'mouseDown',
+      x: Math.round(box.x - 40),
+      y: Math.round(box.y - 30),
+      button: 'left',
+      clickCount: 1,
+    });
+    other.webContents.sendInputEvent({
+      type: 'mouseMove',
+      x: Math.round(box.x + 40),
+      y: Math.round(box.y + 30),
+      button: 'left',
+    });
+    other.webContents.sendInputEvent({
+      type: 'mouseUp',
+      x: Math.round(box.x + 40),
+      y: Math.round(box.y + 30),
+      button: 'left',
+      clickCount: 1,
+    });
+    const folders = (run) =>
+      run(
+        `navigator.storage.getDirectory().then(async (root) => { const out = []; for await (const [name] of root.entries()) out.push(name); return out; })`,
+      );
+    await until('第二个窗口的草稿', async () => (await folders(page2)).includes('draft-2'), 10000).catch(
+      () => undefined,
+    );
+    check(
+      '第二个窗口的草稿存在自己的文件夹里',
+      (await folders(page2)).includes('draft-2'),
+      (await folders(page2)).join(', '),
+    );
+    check('第一个窗口的文档没变', window.getTitle() === titleBefore, window.getTitle());
+    check('记着开着的两个窗口', readFileSync(windowsFile, 'utf8') === '[1,2]', readFileSync(windowsFile, 'utf8'));
+    answer = 1;
+    const otherClosed = new Promise((resolve) => other.once('closed', resolve));
+    other.close();
+    await Promise.race([otherClosed, sleep(8000 * SLOW)]);
+    check('关掉第二个窗口，第一个还开着', other.isDestroyed() && !window.isDestroyed());
+    await until('草稿扔掉了', async () => !(await folders(page)).includes('draft-2'), 5000).catch(() => undefined);
+    check('关掉的窗口的草稿扔掉了', !(await folders(page)).includes('draft-2'), (await folders(page)).join(', '));
+    check('只记着第一个窗口', readFileSync(windowsFile, 'utf8') === '[1]', readFileSync(windowsFile, 'utf8'));
+  }
+
+  // 12. 再画一个，关窗口，选"不保存"：窗口关掉、应用退出
   key('R');
   contents.sendInputEvent({ type: 'mouseDown', x: cx - 30, y: cy - 30, button: 'left', clickCount: 1 });
   contents.sendInputEvent({ type: 'mouseMove', x: cx + 30, y: cy + 30, button: 'left' });

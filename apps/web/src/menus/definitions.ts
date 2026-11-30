@@ -862,6 +862,8 @@ export function registerBuiltinMenus(): void {
 
   registerMenu('bar.file', (ctx) => [
     { id: 'file.new', labelKey: 'file.new', run: () => openFileDialog('new') },
+    // 桌面版才有（命令在 desktop/install.ts 里注册）：再开一个窗口，各自一份文档（#214）
+    ...(desktopBridge() ? [{ id: 'file.newWindow', labelKey: 'desktop.newWindow', command: 'file.newWindow' }] : []),
     { id: 'file.open', labelKey: 'file.open', shortcut: 'mod+o', run: (c) => void openDocument(c.editor) },
     ...(supportsRecentFiles() ? [sub('file.recent', 'file.openRecent', recentItems)] : []),
     { id: 'file.placeImage', labelKey: 'image.place', command: 'image.pick' },

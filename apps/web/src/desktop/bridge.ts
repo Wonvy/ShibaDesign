@@ -45,6 +45,7 @@ export interface DesktopStrings {
   paste: string;
   selectAll: string;
   window: string;
+  newWindow: string;
   minimize: string;
   zoom: string;
   fullScreen: string;
@@ -73,6 +74,7 @@ export const DESKTOP_STRING_KEYS = [
   'paste',
   'selectAll',
   'window',
+  'newWindow',
   'minimize',
   'zoom',
   'fullScreen',
@@ -123,6 +125,15 @@ export interface DesktopUpdateState {
 /** 关窗口：save 是用户选了"保存"，存好了再关；discard 是不用存（没有修改，或者选了"不保存"），把草稿写完就关 */
 export type DesktopCloseMode = 'save' | 'discard';
 
+/**
+ * 关窗口的请求。forget：这个窗口关了以后还有别的窗口开着（不是在退出），它的草稿不用留，存好（或者不保存）以后扔掉，
+ * 窗口的编号空出来给下一个新窗口；false 时和以前一样把草稿写完，下次打开接着做
+ */
+export interface DesktopCloseRequest {
+  mode: DesktopCloseMode;
+  forget: boolean;
+}
+
 export interface DesktopBridge {
   readonly platform: 'darwin' | 'win32' | 'linux';
   /** 启动时系统要我们打开的文件（双击文件启动的）。取一次就清掉；之后再来的走 onOpenFile */
@@ -138,7 +149,7 @@ export interface DesktopBridge {
   setDocumentState(state: DesktopDocumentState): void;
   setStrings(strings: DesktopStrings): void;
   /** 用户要关窗口（或者退出），主进程问过以后来通知。处理完调 confirmClose，不关了调 cancelClose */
-  onCloseRequest(listener: (mode: DesktopCloseMode) => void): () => void;
+  onCloseRequest(listener: (request: DesktopCloseRequest) => void): () => void;
   confirmClose(): void;
   cancelClose(): void;
   onMenuCommand(listener: (command: DesktopMenuCommand) => void): () => void;
@@ -155,6 +166,8 @@ export interface DesktopBridge {
   skipUpdate(version: string): void;
   /** 也接收测试版的更新 */
   setPrereleaseUpdates(on: boolean): void;
+  /** 开一个新的空窗口（多窗口，#214） */
+  newWindow(): void;
 }
 
 /** 两边通信用的频道名 */
@@ -176,6 +189,7 @@ export const DESKTOP_CHANNELS = {
   updateStatus: 'desktop:update-status',
   openUpdateDownload: 'desktop:open-update-download',
   installUpdate: 'desktop:install-update',
+  newWindow: 'desktop:new-window',
   skipUpdate: 'desktop:skip-update',
   setPrereleaseUpdates: 'desktop:set-prerelease-updates',
 } as const;

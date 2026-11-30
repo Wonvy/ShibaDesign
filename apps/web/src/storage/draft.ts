@@ -28,11 +28,21 @@ export interface Draft {
   assets: Asset[];
 }
 
+/**
+ * 这个窗口的草稿编号（桌面版的多窗口，#214）：网址上的 ?window=2 这样，第一个窗口（和浏览器里）没有，用以前那一份草稿。
+ * 别的窗口的草稿存在 OPFS 的 draft-2 这些文件夹、IndexedDB 的 document-2 这些键里
+ */
+export function draftSlot(): string {
+  if (typeof location === 'undefined') return '';
+  const value = new URLSearchParams(location.search).get('window') ?? '';
+  return /^[2-9]$|^[1-9]\d{1,2}$/.test(value) ? value : '';
+}
+
 const DB_NAME = 'shibadesign';
 const DB_VERSION = 1;
 const KV = 'kv';
 const ASSETS = 'assets';
-const DOCUMENT_KEY = 'document';
+const DOCUMENT_KEY = draftSlot() ? `document-${draftSlot()}` : 'document';
 const LEGACY_KEY = 'shiba.document';
 const SAVE_DELAY = 500;
 /** 写一次文档花了多久，下次就至少等它的这么多倍再写：保证自动保存最多占用一小部分时间 */
@@ -50,6 +60,27 @@ let flushNow: (() => Promise<void>) | null = null;
 /** 马上把草稿存下来：刷新网页之前调用（比如"有新版本，刷新"），最后几下改动不会丢。没开自动保存时什么都不做 */
 export async function flushDraft(): Promise<void> {
   await flushNow?.();
+}
+
+/** 停下自动保存（forgetDraft 用：扔掉草稿以后别再写回去） */
+let stopAutosave: (() => void) | null = null;
+
+/**
+ * 扔掉这个窗口的草稿（桌面版关掉一个窗口、还有别的窗口开着时，#214）：停下自动保存，删掉 OPFS 里这个窗口的文件夹、
+ * IndexedDB 里它的文档。第一个窗口的草稿也一样扔（它的编号空出来，下一个新窗口从空白开始）
+ */
+export async function forgetDraft(): Promise<void> {
+  stopAutosave?.();
+  stopAutosave = null;
+  journal = null;
+  const folder = draftSlot() ? `draft-${draftSlot()}` : 'draft';
+  try {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry(folder, { recursive: true });
+  } catch {
+    // 没有这个文件夹、浏览器不让用：没什么要扔的
+  }
+  await remove(KV, DOCUMENT_KEY).catch(() => undefined);
 }
 
 function open(): Promise<IDBDatabase> {
@@ -119,7 +150,7 @@ export function takeBrokenDraft(): string | null {
 
 /** 读出上次的草稿。没有草稿、草稿损坏或浏览器不让用存储时返回 null */
 export async function loadDraft(): Promise<Draft | null> {
-  const files = await opfsDraftFiles();
+  const files = await opfsDraftFiles(draftSlot() ? `draft-${draftSlot()}` : 'draft');
   if (files) {
     journal = new DraftJournal(files);
     try {
@@ -168,7 +199,7 @@ export async function loadDraft(): Promise<Draft | null> {
 async function loadFromIndexedDB(): Promise<Draft | null> {
   try {
     let raw = await read<unknown>(KV, DOCUMENT_KEY);
-    if (!raw) {
+    if (!raw && !draftSlot()) {
       // 早期版本把文档存在 localStorage 里，这里顺手迁移过来
       const legacy = localStorage.getItem(LEGACY_KEY);
       if (legacy) raw = JSON.parse(legacy);
@@ -180,6 +211,8 @@ async function loadFromIndexedDB(): Promise<Draft | null> {
     const wanted = wantedAssets(document);
     const assets: Asset[] = [];
     for (const id of await keys(ASSETS)) {
+      // 资源是几个窗口共用的一张表：别的窗口的草稿可能还要用，只有第一个窗口清不用的
+      if (!wanted.has(id) && draftSlot()) continue;
       if (!wanted.has(id)) {
         // 文档已经不再引用的图片，趁启动时清掉
         await remove(ASSETS, id);
@@ -275,10 +308,13 @@ export function enableDraftAutosave(store: DocStore, assets: AssetStore): () => 
     for (const id of [...persisted]) if (!assets.has(id)) persisted.delete(id);
     schedule();
   });
-  return () => {
+  const stop = (): void => {
     clearTimeout(timer);
     offStore();
     offAssets();
     if (flushNow === flushThis) flushNow = null;
+    if (stopAutosave === stop) stopAutosave = null;
   };
+  stopAutosave = stop;
+  return stop;
 }

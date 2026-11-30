@@ -69,7 +69,7 @@ The apps aren't code-signed yet, so your system asks once before opening them:
 
 ### Updates
 
-On **Windows** and **Linux** (AppImage, .deb), ShibaDesign downloads new versions in the background and asks you to restart when one is ready. On **macOS** it lets you know when a new version is out and opens the download for you. You can turn automatic checks off, or check right away, in **Help → About ShibaDesign**. Checking only talks to GitHub and sends nothing about you.
+On **Windows** and **Linux** (AppImage, .deb), ShibaDesign downloads new versions in the background and asks you to restart when one is ready. On **macOS** it lets you know when a new version is out and opens the download for you. The notice shows what's new, and you can skip a version you don't want. In **Help → About ShibaDesign** you can turn automatic checks off, check right away, or opt into beta versions. Checking only talks to GitHub and sends nothing about you.
 
 ## Run from source
 

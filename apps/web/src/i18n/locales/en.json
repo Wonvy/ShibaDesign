@@ -2356,7 +2356,8 @@
       "updateSkip": "Skip this version",
       "updatePrerelease": "Include beta versions",
       "updatePrereleaseHint": "Beta versions get new features first and may have rough edges; turn this off to wait for the next stable release",
-      "updateDownloadFailed": "The new version couldn't be downloaded; it'll try again later"
+      "updateDownloadFailed": "The new version couldn't be downloaded; it'll try again later",
+      "newWindow": "New Window"
     },
     "fonts": {
       "search": "Search fonts",

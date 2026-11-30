@@ -104,8 +104,7 @@
 
 - `#212` **桌面版的代码签名和公证**（桌面版 `#71` 2026-11-29 做完了，见 architecture.md"桌面版"一节）：现在安装包没有签名，用户第一次打开时系统会拦。macOS 要苹果的开发者账号（每年 99 美元）：Developer ID 证书签名加公证；有了以后去掉 `apps/desktop/electron-builder.yml` 里 `mac` 下面的 `identity: '-'` 和 `hardenedRuntime: false`，加上权限文件（麦克风：`com.apple.security.device.audio-input`；V8 要的 `com.apple.security.cs.allow-jit`），在 `.github/workflows/release.yml` 的打包那一步配上 `CSC_LINK`、`CSC_KEY_PASSWORD` 和公证用的 `APPLE_API_KEY` 那三个（存在仓库的 Secrets 里）。有了正式签名以后 macOS 也能自己装更新（`#213` 2026-11-29 做完了，macOS 现在只提示去下载）：`mac.target` 加上 zip（Squirrel 要 zip），`apps/desktop/src/update-policy.ts` 里 macOS 改成 install，"关于"里那句说明去掉。Windows 要代码签名证书（或者 Azure Trusted Signing），配上以后 SmartScreen 才不拦，签名的发布者名字写进 `nsis.publisherName`，自动更新会核对下载的安装程序是不是同一个发布者签的。要不要买是用户的决定。
 - `#214` **桌面版的补充**：
-  - 多窗口：现在只有一个窗口、一次一份文档。草稿（OPFS）是整个应用一份，多窗口要先让草稿按窗口分开。
-  - macOS 的系统菜单现在只有应用、编辑、窗口三组，界面菜单栏的文件、对象、文字、视图、帮助还在窗口里；搬进系统菜单要把菜单的定义（`apps/web/src/menus/definitions.ts`）连同能不能点、有没有打勾同步给主进程。标题栏也可以和顶栏合成一条（`titleBarStyle: 'hiddenInset'`，顶栏给红绿灯让位置、能拖动窗口）。
+  - macOS 的系统菜单现在只有应用、编辑、窗口三组，界面菜单栏的文件、对象、文字、视图、帮助还在窗口里；搬进系统菜单要把菜单的定义（`apps/web/src/menus/definitions.ts`）连同能不能点、有没有打勾同步给主进程。（多窗口、标题栏和顶栏合成一条 2026-11-30 做完了；红绿灯的位置只按尺寸算过，没截到系统画的按钮看过）
   - Windows、Linux 的安装包在发布流程的运行器上冒烟测试、启动检查都过了，但没有人在真的机器上装过、用过（见 QA）；Intel 的 Mac、Windows 和 Linux 的 arm64 上没跑过。Ubuntu 24.04 以后默认不许普通程序建沙箱用的命名空间，AppImage 可能要加 `--no-sandbox` 才起得来（deb 装的有没有这个问题没试），发布流程里是先放开这个限制再跑的。
   - 没有上架应用商店（Mac App Store、Microsoft Store、Flatpak、Snap）。Windows、Linux 上"打开方式"登记了（2026-11-30），没在真的机器上看过。
   - 自动更新的补充：deb 的更新要管理员密码（pkexec），没有图形界面的提权工具时会失败（装的时候应用已经退出了，没法提示）；免安装版查到新版本只能去下载新的压缩包。（跳过版本、发布说明、自动下载的进度、下载出错的提示、测试版通道 2026-11-30 做完了）

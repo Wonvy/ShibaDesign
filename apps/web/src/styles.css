@@ -394,6 +394,24 @@ button {
   border-bottom: 1px solid var(--border);
 }
 
+/*
+ * 桌面版的 macOS：标题栏和顶栏合成一条（#214，主进程的 titleBarStyle: hiddenInset）。左边给红绿灯让出位置；
+ * 顶栏本身能拖动窗口（双击放大），上面的按钮、菜单、输入框不拖
+ */
+:root[data-desktop='darwin'] .topbar {
+  padding-left: 84px;
+  -webkit-app-region: drag;
+}
+
+:root[data-desktop='darwin'] .topbar > * {
+  -webkit-app-region: no-drag;
+}
+
+:root[data-desktop='darwin'] .topbar > .brand,
+:root[data-desktop='darwin'] .topbar > .spacer {
+  -webkit-app-region: drag;
+}
+
 .brand {
   display: flex;
   align-items: center;

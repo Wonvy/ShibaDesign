@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   DESKTOP_CHANNELS as CHANNELS,
   type DesktopBridge,
-  type DesktopCloseMode,
+  type DesktopCloseRequest,
   type DesktopFile,
   type DesktopMenuCommand,
   type DesktopUpdateState,
@@ -34,7 +34,7 @@ const bridge: DesktopBridge = {
   writeFile: (token, bytes) => ipcRenderer.invoke(CHANNELS.writeFile, token, bytes) as Promise<void>,
   setDocumentState: (state) => ipcRenderer.send(CHANNELS.setDocumentState, state),
   setStrings: (strings) => ipcRenderer.send(CHANNELS.setStrings, strings),
-  onCloseRequest: listen<DesktopCloseMode>(CHANNELS.closeRequest),
+  onCloseRequest: listen<DesktopCloseRequest>(CHANNELS.closeRequest),
   confirmClose: () => ipcRenderer.send(CHANNELS.confirmClose),
   cancelClose: () => ipcRenderer.send(CHANNELS.cancelClose),
   onMenuCommand: listen<DesktopMenuCommand>(CHANNELS.menuCommand),
@@ -46,6 +46,7 @@ const bridge: DesktopBridge = {
   installUpdate: () => ipcRenderer.send(CHANNELS.installUpdate),
   skipUpdate: (version) => ipcRenderer.send(CHANNELS.skipUpdate, version),
   setPrereleaseUpdates: (on) => ipcRenderer.send(CHANNELS.setPrereleaseUpdates, on),
+  newWindow: () => ipcRenderer.send(CHANNELS.newWindow),
 };
 
 // 只给主窗口的界面：演讲者视图这类弹出的空白窗口（about:blank）不需要

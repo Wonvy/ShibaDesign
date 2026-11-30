@@ -178,6 +178,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'text.addFonts': 'fonts.addFilesMenu',
   'text.documentFonts': 'fonts.documentFontsMenu',
   'help.checkForUpdates': 'desktop.checkForUpdates',
+  'file.newWindow': 'desktop.newWindow',
   'slide.setSection': 'slide.section',
 };
 
