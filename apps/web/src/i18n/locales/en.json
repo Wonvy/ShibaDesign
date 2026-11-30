@@ -1579,7 +1579,8 @@
       "lang_compose": "Compose",
       "copyCode": "Copy",
       "css": "CSS",
-      "variables": "Variables used (:root is the first mode; other modes are under data-mode)"
+      "variables": "Variables used (:root is the first mode; other modes are under data-mode)",
+      "variablesNative": "Variables used (values from the first mode; other modes are noted in comments)"
     },
     "export": {
       "none": "Nothing has export settings yet. Add some in the Export section of the properties panel.",
@@ -2105,7 +2106,15 @@
       "size": "Size variables",
       "boardMode": "This artboard uses",
       "boardModeHint": "Which mode linked color styles and bound number variables take their values from. Pin artboards to different modes to see light and dark side by side",
-      "followDocument": "Document mode ({{name}})"
+      "followDocument": "Document mode ({{name}})",
+      "alias": "Number variable that “{{name}}” refers to",
+      "aliasHint": "Refer to another number variable: this follows it when it changes; typing a value here breaks the link. With modes, this applies to the current mode",
+      "aliasNone": "No reference",
+      "aliasTo": "= {{name}}",
+      "frameMode": "This frame uses",
+      "frameModeHint": "Which mode linked color styles and bound number variables take their values from. A frame pinned to a mode keeps it for everything inside, whatever the artboard uses",
+      "followOuter": "Inherited ({{name}})",
+      "followOuterMixed": "Inherited"
     },
     "sound": {
       "section": "Sound",

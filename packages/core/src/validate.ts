@@ -302,6 +302,9 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
       }
       if (!isCornerLook(node)) fail('cornerStyle');
       if (typeof node.clip !== 'boolean') fail('clip');
+      if (node.variableMode !== undefined && (typeof node.variableMode !== 'string' || node.variableMode.length > 64)) {
+        fail('variableMode');
+      }
       if (node.scroll !== undefined && !(FRAME_SCROLLS as readonly unknown[]).includes(node.scroll)) fail('scroll');
       if (node.componentSet !== undefined && typeof node.componentSet !== 'boolean') fail('componentSet');
       if (node.componentProps !== undefined && !isComponentPropList(node.componentProps)) fail('componentProps');
@@ -405,7 +408,10 @@ function checkNode(id: string, node: Record<string, unknown>, nodes: Record<stri
         node.numberVariables !== undefined &&
         !isStyleList(
           node.numberVariables,
-          (v) => isVariableNumber(v.value) && (v.values === undefined || isValueRecord(v.values, isVariableNumber)),
+          (v) =>
+            isVariableNumber(v.value) &&
+            (v.values === undefined || isValueRecord(v.values, isVariableNumber)) &&
+            (v.aliases === undefined || isValueRecord(v.aliases, (id) => typeof id === 'string' && id.length <= 64)),
         )
       ) {
         fail('numberVariables');
@@ -558,7 +564,18 @@ function isModeList(value: unknown): boolean {
   return (
     Array.isArray(value) &&
     value.length <= MAX_MODES &&
-    value.every((m) => isObject(m) && typeof m.id === 'string' && typeof m.name === 'string' && m.name.length <= 200)
+    value.every(
+      (m) =>
+        isObject(m) &&
+        typeof m.id === 'string' &&
+        typeof m.name === 'string' &&
+        m.name.length <= 200 &&
+        (m.library === undefined || (typeof m.library === 'string' && m.library.length <= 200)) &&
+        (m.sources === undefined ||
+          (Array.isArray(m.sources) &&
+            m.sources.length <= MAX_MODES &&
+            m.sources.every((k) => typeof k === 'string' && k.length <= 64))),
+    )
   );
 }
 

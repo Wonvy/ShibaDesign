@@ -4,6 +4,8 @@ import {
   cssVariableDefinitions,
   cssVariableNames,
   cssVariablesUsed,
+  nativeVariableDefinitions,
+  nativeVariablesUsed,
   nodeCss,
   swiftUICode,
   topLevelOnly,
@@ -25,17 +27,23 @@ function contextOf(editor: Editor, node: SceneNode): CssContext {
   return { width: bounds.w, height: bounds.h, parentLayout, variables };
 }
 
-/** 一段 CSS 里用到的变量的定义（:root 和每个模式）；没用到变量时是空字符串 */
-export function variableDefinitionsFor(editor: Editor, css: string): string {
+/**
+ * 一段代码里用到的变量的定义：CSS 是 :root 和每个模式，SwiftUI、Compose 是一个 Tokens（别的模式写在注释里）；
+ * 没用到变量时是空字符串
+ */
+export function variableDefinitionsFor(editor: Editor, code: string, language: CodeLanguage = 'css'): string {
   const root = editor.store.root;
   const page = root.type === 'page' ? root : undefined;
-  return cssVariableDefinitions(page, cssVariableNames(page), cssVariablesUsed(css));
+  const names = cssVariableNames(page);
+  return language === 'css'
+    ? cssVariableDefinitions(page, names, cssVariablesUsed(code))
+    : nativeVariableDefinitions(page, names, nativeVariablesUsed(code), language);
 }
 
 /** 后面接上用到的变量的定义，没用到变量时原样返回 */
-function withVariables(editor: Editor, css: string): string {
-  const definitions = variableDefinitionsFor(editor, css);
-  return definitions ? `${css}\n\n${definitions}` : css;
+function withVariables(editor: Editor, code: string, language: CodeLanguage = 'css'): string {
+  const definitions = variableDefinitionsFor(editor, code, language);
+  return definitions ? `${code}\n\n${definitions}` : code;
 }
 
 /** 一个对象的 CSS：在自动布局里时带上 flex 的写法 */
@@ -61,10 +69,14 @@ export function selectionCode(editor: Editor, language: CodeLanguage): string {
   const nodes = topLevelOnly(editor.store, editor.selection)
     .map((id) => editor.store.get(id))
     .filter((n): n is SceneNode => !!n);
-  if (nodes.length === 1) return codeLinesOf(editor, nodes[0]!, language).join('\n');
-  return nodes
-    .map((node) => `// ${displayName(node, t, editor.store)}\n${codeLinesOf(editor, node, language).join('\n')}`)
-    .join('\n\n');
+  if (nodes.length === 1) return withVariables(editor, codeLinesOf(editor, nodes[0]!, language).join('\n'), language);
+  return withVariables(
+    editor,
+    nodes
+      .map((node) => `// ${displayName(node, t, editor.store)}\n${codeLinesOf(editor, node, language).join('\n')}`)
+      .join('\n\n'),
+    language,
+  );
 }
 
 /**

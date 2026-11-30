@@ -2,6 +2,7 @@ import {
   DocStore,
   activeModeOf,
   addModePatch,
+  removeModePatch,
   assetIdsOf,
   componentSetOf,
   components,
@@ -16,6 +17,7 @@ import {
   type NumberVariable,
   type PageNode,
   type SceneNode,
+  type VariableMode,
 } from '@shiba/core';
 import type { Editor } from '../editor';
 import type { Command } from './command';
@@ -89,34 +91,61 @@ function remapStyleRefs(value: unknown, map: ReadonlyMap<string, string>): unkno
 const STYLE_FIELDS = ['colorStyles', 'textStyles', 'effectStyles', 'gradientStyles', 'gridStyles'] as const;
 
 /**
- * 变量模式：库里的模式按名字对上这份文档的，没有的加在后面（这份文档原来的样式、变量在新模式下先取现在的值）。
- * 返回加好模式以后的页面字段，和"这份文档的每个模式取库里哪个模式的值"
+ * 变量模式：库里的模式先按以前对上过的（这个库加进来的模式，或者记在 sources 里的）对上这份文档的，再按名字对，
+ * 都没有的加在后面（这份文档原来的样式、变量在新模式下先取现在的值）。这个库加进来的模式，库里改了名的跟着改名，
+ * 库里删掉的跟着删（至少留一个模式）；这份文档自己的模式只对上，不改名、不删。
+ * 返回改好模式以后的页面字段，和"这份文档的每个模式取库里哪个模式的值"
  */
 function mergeModes(
   root: PageNode,
   libRoot: PageNode | null,
+  library: string,
   mapId: (id: string) => string,
 ): { patch: Partial<PageNode>; libModeOf: (docMode: string | null) => string | null } {
   const libModes = variableModes(libRoot ?? undefined);
   let work: PageNode = root;
   const patch: Partial<PageNode> = {};
+  const apply = (next: Partial<PageNode>): void => {
+    Object.assign(patch, next);
+    work = { ...work, ...next };
+  };
   const toLib = new Map<string, string>();
-  const missing = libModes.filter((m) => {
-    const same = variableModes(work).find((d) => d.name.trim() === m.name.trim());
-    if (same) toLib.set(same.id, m.id);
-    return !same;
-  });
+  const missing: VariableMode[] = [];
+  let docModes = [...variableModes(work)];
+  for (const m of libModes) {
+    const key = mapId(m.id);
+    const known = docModes.findIndex((d) => d.id === key || d.sources?.includes(key));
+    const at = known >= 0 ? known : docModes.findIndex((d) => !toLib.has(d.id) && d.name.trim() === m.name.trim());
+    if (at < 0) {
+      missing.push(m);
+      continue;
+    }
+    const same = docModes[at]!;
+    toLib.set(same.id, m.id);
+    let next = same;
+    // 这个库加进来的模式：库里改了名跟着改
+    if (same.id === key && same.library === library && same.name !== m.name) next = { ...next, name: m.name };
+    // 按名字对上的这份文档自己的模式：记下来，库里以后改了名还认得
+    if (same.id !== key && !same.sources?.includes(key)) next = { ...next, sources: [...(same.sources ?? []), key] };
+    docModes[at] = next;
+  }
+  if (docModes.some((d, i) => d !== variableModes(work)[i])) apply({ variableModes: docModes });
   for (let i = 0; i < missing.length; i++) {
-    const mode = { id: mapId(missing[i]!.id), name: missing[i]!.name };
+    const mode: VariableMode = { id: mapId(missing[i]!.id), name: missing[i]!.name, library };
     toLib.set(mode.id, missing[i]!.id);
     // 这份文档还没有模式、库里不止一个时：头一个当基础模式，和第二个一起加
     if (variableModes(work).length === 0 && i + 1 < missing.length) {
-      const next = { id: mapId(missing[i + 1]!.id), name: missing[i + 1]!.name };
+      const next: VariableMode = { id: mapId(missing[i + 1]!.id), name: missing[i + 1]!.name, library };
       toLib.set(next.id, missing[i + 1]!.id);
-      Object.assign(patch, addModePatch(work, next, mode));
+      apply(addModePatch(work, next, mode));
       i++;
-    } else Object.assign(patch, addModePatch(work, mode));
-    work = { ...work, ...patch };
+    } else apply(addModePatch(work, mode));
+  }
+  // 这个库加进来的、库里已经没有了的模式：删掉（removeModePatch 至少留一个）
+  for (const mode of variableModes(work)) {
+    if (mode.library !== library || toLib.has(mode.id)) continue;
+    const removed = removeModePatch(work, mode.id);
+    if (removed) apply(removed);
   }
   // 库里没对上的这份文档的模式：取库里第一个模式的值（库里没有模式时是 null，取它的当前值）
   const first = libModes[0]?.id ?? null;
@@ -149,20 +178,27 @@ function importColorStyle(
   return next;
 }
 
-/** 库里的一个数字变量换成这份文档的模式 */
+/** 库里的一个数字变量换成这份文档的模式：每个模式的值、引用按对上的库里的模式取 */
 function importNumberVariable(
   v: NumberVariable,
   docModes: readonly string[],
   docActive: string | null,
   libModeOf: (docMode: string | null) => string | null,
-  id: string,
+  mapId: (id: string) => string,
 ): NumberVariable {
   const valueIn = (docMode: string | null) => {
     const lib = libModeOf(docMode);
     return (lib !== null ? v.values?.[lib] : undefined) ?? v.value;
   };
-  const next: NumberVariable = { id, name: v.name, value: valueIn(docActive) };
+  const aliasIn = (docMode: string | null) => v.aliases?.[libModeOf(docMode) ?? ''] ?? v.aliases?.[''];
+  const next: NumberVariable = { id: mapId(v.id), name: v.name, value: valueIn(docActive) };
   if (docModes.length > 0) next.values = Object.fromEntries(docModes.map((m) => [m, valueIn(m)]));
+  const aliases: Record<string, string> = {};
+  for (const key of docModes.length > 0 ? docModes : [null]) {
+    const target = aliasIn(key);
+    if (target) aliases[key ?? ''] = mapId(target);
+  }
+  if (Object.keys(aliases).length > 0) next.aliases = aliases;
   return next;
 }
 
@@ -188,7 +224,7 @@ export function importLibrary(editor: Editor, args: ImportLibraryArgs): ImportLi
   store.transact('import library', (tx) => {
     // 样式：按库里的顺序，已有的原地换掉，新的加在后面
     // 先对上变量模式（这份文档没有的加上），库里的颜色样式、数字变量再按这份文档的模式取值
-    const modes = mergeModes(tx.get(store.root.id) as PageNode, libRoot, mapId);
+    const modes = mergeModes(tx.get(store.root.id) as PageNode, libRoot, args.name, mapId);
     const root = { ...(tx.get(store.root.id) as PageNode), ...modes.patch };
     const docModes = variableModes(root).map((m) => m.id);
     const docActive = activeModeOf(root);
@@ -213,7 +249,7 @@ export function importLibrary(editor: Editor, args: ImportLibraryArgs): ImportLi
     if (numbers.length > 0) {
       const current = [...(root.numberVariables ?? [])];
       for (const v of numbers) {
-        const next = importNumberVariable(v, docModes, docActive, modes.libModeOf, mapId(v.id));
+        const next = importNumberVariable(v, docModes, docActive, modes.libModeOf, mapId);
         const at = current.findIndex((c) => c.id === next.id);
         if (at >= 0) current[at] = next;
         else current.push(next);

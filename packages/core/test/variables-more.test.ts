@@ -4,6 +4,7 @@ import {
   addModePatch,
   createNode,
   nodeMode,
+  removeModePatch,
   rgba,
   switchModePatch,
   translation,
@@ -127,6 +128,66 @@ describe('画板单独用某个模式（#195）', () => {
     store.transact('follow', (tx) => tx.update(b.id, { variableMode: undefined }));
     expect(fill(store, r1.id)).toMatchObject({ color: WHITE, colorStyle: 'bg' });
     expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+});
+
+describe('画框单独用某个模式（#216）', () => {
+  function frame(store: DocStore, parent: NodeId, extra: Record<string, unknown> = {}) {
+    return store.transact('frame', (tx) =>
+      tx.create(
+        createNode('frame', {
+          parent,
+          index: store.indexOnTop(parent),
+          seq: 1,
+          size: [200, 100],
+          cornerRadius: 0,
+          fill: { type: 'solid', color: WHITE, colorStyle: 'bg' },
+          stroke: null,
+          clip: true,
+          ...extra,
+        }),
+      ),
+    );
+  }
+
+  it('画框和里面的对象按画框的模式取值，套着的画框以里面的为准；旁边的对象不受影响；挪出来按画板的模式重新取', () => {
+    const store = withModes();
+    const a = board(store, 0);
+    const card = frame(store, a.id);
+    const inside = rect(store, card.id, 'bg', { numberVars: { cornerRadius: 'r' } });
+    const beside = rect(store, a.id, 'bg');
+    const inner = frame(store, card.id);
+    const deep = rect(store, inner.id, 'bg');
+    // 画框单独用暗色：画框自己的填充、里面的（连同套着的画框里的）都按暗色；兄弟还是亮色
+    store.transact('frame mode', (tx) => tx.update(card.id, { variableMode: 'dark' }));
+    expect(nodeMode(store, store.get(inside.id)!, page(store))).toBe('dark');
+    expect(fill(store, card.id)).toMatchObject({ color: BLACK, colorStyle: 'bg' });
+    expect(fill(store, inside.id)).toMatchObject({ color: BLACK, colorStyle: 'bg' });
+    expect(radius(store, inside.id)).toBe(12);
+    expect(fill(store, deep.id)).toMatchObject({ color: BLACK });
+    expect(fill(store, beside.id)).toMatchObject({ color: WHITE });
+    // 里面的画框单独用亮色：以它为准
+    store.transact('inner mode', (tx) => tx.update(inner.id, { variableMode: 'light' }));
+    expect(fill(store, deep.id)).toMatchObject({ color: WHITE, colorStyle: 'bg' });
+    expect(fill(store, inner.id)).toMatchObject({ color: WHITE });
+    // 画板单独用暗色、画框单独用亮色：画框里的按亮色
+    store.transact('board dark', (tx) => tx.update(a.id, { variableMode: 'dark' }));
+    store.transact('card light', (tx) => tx.update(card.id, { variableMode: 'light' }));
+    expect(fill(store, beside.id)).toMatchObject({ color: BLACK });
+    expect(fill(store, inside.id)).toMatchObject({ color: WHITE, colorStyle: 'bg' });
+    expect(radius(store, inside.id)).toBe(4);
+    // 挪出画框：按画板的暗色重新取
+    store.transact('out', (tx) => tx.update(inside.id, { parent: a.id, index: store.indexOnTop(a.id) }));
+    expect(fill(store, inside.id)).toMatchObject({ color: BLACK, colorStyle: 'bg' });
+    expect(radius(store, inside.id)).toBe(12);
+    // 画框跟回外面：按画板的暗色
+    store.transact('follow', (tx) => tx.update(card.id, { variableMode: undefined }));
+    expect(fill(store, card.id)).toMatchObject({ color: BLACK });
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+    // 校验：模式 id 太长、不是字符串的不收
+    const bad = store.toJSON();
+    (bad.nodes[card.id] as { variableMode?: unknown }).variableMode = 3;
+    expect(() => validateDocument(bad)).toThrow();
   });
 });
 
@@ -255,5 +316,103 @@ describe('数字变量能绑的新项（#195）', () => {
     store.transact('manual', (tx) => tx.update(r.id, { opacity: 0.9 }));
     expect(store.get(r.id)!.numberVars).toEqual({ width: 'w', height: 'w' });
     expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+});
+
+describe('数字变量的别名（#216）', () => {
+  /** 基础单位 unit（4），大间距 gap 引用它，一个矩形的圆角绑 gap */
+  function withAlias() {
+    const store = DocStore.create();
+    store.transact('vars', (tx) =>
+      tx.update(store.root.id, {
+        numberVariables: [
+          { id: 'unit', name: 'Unit', value: 4 },
+          { id: 'gap', name: 'Gap', value: 0, aliases: { '': 'unit' } },
+        ],
+      }),
+    );
+    const r = rect(store, store.root.id, 'none', { fill: null, numberVars: { cornerRadius: 'gap' } });
+    store.sealHistory();
+    return { store, r };
+  }
+  const variable = (store: DocStore, id: string) => page(store).numberVariables!.find((v) => v.id === id)!;
+  const setValue = (store: DocStore, id: string, value: number) =>
+    store.transact('value', (tx) =>
+      tx.update(store.root.id, {
+        numberVariables: page(store).numberVariables!.map((v) => (v.id === id ? { ...v, value } : v)),
+      }),
+    );
+
+  it('没有模式：引用的值跟着被引用的变，绑它的对象也跟着变；直接改引用者的值就断开', () => {
+    const { store, r } = withAlias();
+    expect(variable(store, 'gap').value).toBe(4);
+    expect(radius(store, r.id)).toBe(4);
+    setValue(store, 'unit', 8);
+    expect(variable(store, 'gap').value).toBe(8);
+    expect(radius(store, r.id)).toBe(8);
+    // 一步撤销：被引用的、引用者、绑着的对象一起回去
+    store.undo();
+    expect(variable(store, 'gap').value).toBe(4);
+    expect(radius(store, r.id)).toBe(4);
+    // 直接改 gap：断开，unit 再改不影响它
+    setValue(store, 'gap', 20);
+    expect(variable(store, 'gap').aliases).toBeUndefined();
+    expect(radius(store, r.id)).toBe(20);
+    setValue(store, 'unit', 2);
+    expect(variable(store, 'gap').value).toBe(20);
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+
+  it('有模式：加第一个模式时每个模式都引用；每个模式可以引用不同的；删掉模式时引用跟着删；绕回自己时用自己的值', () => {
+    const { store, r } = withAlias();
+    store.transact('third', (tx) =>
+      tx.update(store.root.id, {
+        numberVariables: [...page(store).numberVariables!, { id: 'big', name: 'Big', value: 16 }],
+      }),
+    );
+    store.transact('modes', (tx) =>
+      tx.update(store.root.id, addModePatch(page(store), { id: 'dark', name: 'Dark' }, { id: 'light', name: 'Light' })),
+    );
+    expect(variable(store, 'gap').aliases).toEqual({ light: 'unit', dark: 'unit' });
+    // 暗色下引用 big
+    store.transact('alias dark', (tx) =>
+      tx.update(store.root.id, {
+        numberVariables: page(store).numberVariables!.map((v) =>
+          v.id === 'gap' ? { ...v, aliases: { light: 'unit', dark: 'big' } } : v,
+        ),
+      }),
+    );
+    expect(variable(store, 'gap').values).toEqual({ light: 4, dark: 16 });
+    expect(radius(store, r.id)).toBe(4);
+    switchTo(store, 'dark');
+    expect(variable(store, 'gap').value).toBe(16);
+    expect(radius(store, r.id)).toBe(16);
+    // 暗色下改 big：只影响暗色
+    setValue(store, 'big', 24);
+    expect(variable(store, 'gap').values).toEqual({ light: 4, dark: 24 });
+    expect(radius(store, r.id)).toBe(24);
+    // 绕回来：unit 在暗色下引用 gap（gap 引用 big，不绕）；big 引用 gap 就绕回来了，各自用存的值
+    store.transact('cycle', (tx) =>
+      tx.update(store.root.id, {
+        numberVariables: page(store).numberVariables!.map((v) =>
+          v.id === 'big' ? { ...v, aliases: { dark: 'gap' } } : v,
+        ),
+      }),
+    );
+    expect(variable(store, 'gap').value).toBe(24);
+    expect(variable(store, 'big').value).toBe(24);
+    // 删掉暗色：暗色的引用一起删
+    store.transact('remove dark', (tx) => tx.update(store.root.id, removeModePatch(page(store), 'dark')!));
+    expect(variable(store, 'gap').aliases).toEqual({ light: 'unit' });
+    expect(variable(store, 'big').aliases).toBeUndefined();
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+    const bad = store.toJSON();
+    (bad.nodes[bad.rootId] as unknown as { numberVariables: unknown[] }).numberVariables[0] = {
+      id: 'x',
+      name: 'X',
+      value: 1,
+      aliases: { '': 3 },
+    };
+    expect(() => validateDocument(bad)).toThrow();
   });
 });

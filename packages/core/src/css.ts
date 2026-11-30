@@ -87,7 +87,7 @@ export function cssVariableNames(page: PageNode | undefined): CssVariableNames {
 
 /**
  * 用到的 CSS 变量的定义：:root 里是第一个模式（没有模式时是现在的值），别的模式写成 [data-mode="名字"]，
- * 只写和第一个模式不一样的。颜色样式引用别的样式时写成 var(--被引用的)，被引用的也一起定义。
+ * 只写和第一个模式不一样的。颜色样式、数字变量引用别的时写成 var(--被引用的)，被引用的也一起定义。
  * 数字变量按像素写（只有长度会写成 var()）。一个都没用到时返回空字符串
  */
 export function cssVariableDefinitions(
@@ -108,11 +108,10 @@ export function cssVariableDefinitions(
     const entry = byName.get(name);
     if (!entry || wanted.has(name)) continue;
     wanted.add(name);
-    if (entry.kind === 'color') {
-      for (const target of Object.values(styles.get(entry.id)?.aliases ?? {})) {
-        const targetName = names.colors.get(target);
-        if (targetName) queue.push(targetName);
-      }
+    const aliases = entry.kind === 'color' ? styles.get(entry.id)?.aliases : numbers.get(entry.id)?.aliases;
+    for (const target of Object.values(aliases ?? {})) {
+      const targetName = (entry.kind === 'color' ? names.colors : names.numbers).get(target);
+      if (targetName) queue.push(targetName);
     }
   }
   if (wanted.size === 0) return '';
@@ -121,7 +120,9 @@ export function cssVariableDefinitions(
     const entry = byName.get(name)!;
     if (entry.kind === 'number') {
       const v = numbers.get(entry.id)!;
-      return px((modeId !== null ? v.values?.[modeId] : undefined) ?? v.value);
+      const alias = v.aliases?.[modeId ?? ''];
+      const aliasName = alias && alias !== v.id ? names.numbers.get(alias) : undefined;
+      return aliasName ? `var(${aliasName})` : px((modeId !== null ? v.values?.[modeId] : undefined) ?? v.value);
     }
     const style = styles.get(entry.id)!;
     const alias = style.aliases?.[modeId ?? ''];

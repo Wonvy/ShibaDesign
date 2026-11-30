@@ -148,7 +148,7 @@ export function InspectPanel(): ReactNode {
   const colors = colorsOf(editor.store, node);
   const code = codeLinesOf(editor, node, language);
   // 用到了颜色样式、数字变量的：下面列出这些变量的定义（每个模式一段）
-  const definitions = language === 'css' ? variableDefinitionsFor(editor, code.join('\n')) : '';
+  const definitions = variableDefinitionsFor(editor, code.join('\n'), language);
   const size = { w: round(local.w), h: round(local.h) };
   const position = { x: round(bounds.x - origin.x), y: round(bounds.y - origin.y) };
 
@@ -221,7 +221,7 @@ export function InspectPanel(): ReactNode {
       </pre>
       {definitions && (
         <>
-          <p className="panel-hint">{t('inspect.variables')}</p>
+          <p className="panel-hint">{t(language === 'css' ? 'inspect.variables' : 'inspect.variablesNative')}</p>
           <pre className="inspect-code">{definitions}</pre>
         </>
       )}

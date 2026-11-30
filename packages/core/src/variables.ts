@@ -19,15 +19,24 @@ import type { DocStore, Patch, Transaction } from './store';
  *
  * 画板可以单独用某个模式（ArtboardNode.variableMode）：画板里的对象按那个模式取颜色样式、数字变量的值（nodeMode），
  * 切换文档的模式时不跟着变；对象新建、挪进挪出这张画板、画板换了模式时，这里按所在画板的模式重新取一遍。
+ * 画框也可以（FrameNode.variableMode）：往上找时先遇到哪个设了模式的画框、画板就用哪个，画框里套画框以里面的为准。
  *
  * 颜色别名（ColorStyleDef.aliases）：某个模式下一个颜色样式引用另一个，color、values 里存的是引用出来的颜色，
- * 被引用的改了这里跟着改（resolveColorAliases）；在那个模式下直接改了引用者的颜色就断开引用
+ * 被引用的改了这里跟着改（resolveColorAliases）；在那个模式下直接改了引用者的颜色就断开引用。
+ * 数字变量也一样（NumberVariable.aliases，resolveNumberAliases）：间距 = 基础单位这种
  */
 
 /** 模式：一套变量的取值（亮色、暗色） */
 export interface VariableMode {
   id: string;
   name: string;
+  /** 导入组件库时加进来的：库的名字。更新这个库时，库里改了名的跟着改名，库里删掉的跟着删。省略表示是这份文档自己的 */
+  library?: string;
+  /**
+   * 对上过的组件库模式（编辑器按库名和库里的模式 id 算出的键）：库里的模式改了名，下次更新时还按它对上，
+   * 不会因为名字对不上又加一个。省略表示没有
+   */
+  sources?: readonly string[];
 }
 
 /** 数字变量 */
@@ -38,6 +47,11 @@ export interface NumberVariable {
   value: number;
   /** 每个模式的值（模式 id → 值）。没有模式时省略 */
   values?: Readonly<Record<string, number>>;
+  /**
+   * 引用别的数字变量（模式 id → 被引用的变量 id；没有模式时键是空字符串），和颜色样式的 aliases 一样：
+   * value、values 里存的是引用出来的值，被引用的改了跟着改；在那个模式下直接改了它的值就断开。省略表示不引用
+   */
+  aliases?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -191,7 +205,7 @@ export function addModePatch(page: PageNode, mode: VariableMode, base?: Variable
     for (const id of ids) out[id] = values?.[id] ?? current;
     return out;
   };
-  // 颜色别名：还没有模式时的（键是空字符串）每个模式都用它；新模式照当前模式的
+  // 颜色样式、数字变量的别名：还没有模式时的（键是空字符串）每个模式都用它；新模式照当前模式的
   const from = activeModeOf(page) ?? '';
   const aliasesFor = (aliases: Readonly<Record<string, string>> | undefined) => {
     if (!aliases) return undefined;
@@ -212,7 +226,13 @@ export function addModePatch(page: PageNode, mode: VariableMode, base?: Variable
       else delete next.aliases;
       return next;
     }),
-    numberVariables: page.numberVariables?.map((v) => ({ ...v, values: fill(v.values, v.value) })),
+    numberVariables: page.numberVariables?.map((v) => {
+      const next: NumberVariable = { ...v, values: fill(v.values, v.value) };
+      const aliases = aliasesFor(v.aliases);
+      if (aliases) next.aliases = aliases;
+      else delete next.aliases;
+      return next;
+    }),
   };
 }
 
@@ -235,10 +255,13 @@ export function removeModePatch(page: PageNode, modeId: string): Partial<PageNod
     else delete next.aliases;
     return next;
   });
-  const numberVariables = (switched.numberVariables ?? page.numberVariables)?.map((v) => ({
-    ...v,
-    values: drop(v.values),
-  }));
+  const numberVariables = (switched.numberVariables ?? page.numberVariables)?.map((v) => {
+    const next: NumberVariable = { ...v, values: drop(v.values) };
+    const aliases = drop(v.aliases);
+    if (aliases && Object.keys(aliases).length > 0) next.aliases = aliases;
+    else delete next.aliases;
+    return next;
+  });
   return { ...switched, variableModes: rest, colorStyles, numberVariables };
 }
 
@@ -247,8 +270,14 @@ export function styleColorIn(style: ColorStyleDef, modeId: string | null): Color
   return (modeId && style.values?.[modeId]) || style.color;
 }
 
+/** 这个对象自己设了变量模式（画板、画框），不管设的模式还在不在 */
+function ownMode(node: SceneNode): string | undefined {
+  return node.type === 'artboard' || node.type === 'frame' ? node.variableMode : undefined;
+}
+
 /**
- * 对象按哪个模式取变量的值：所在画板单独设了（还是文档里有的模式）就是它，否则是文档的当前模式；没有模式时 null
+ * 对象按哪个模式取变量的值：从自己往上找，最近一个单独设了模式（还是文档里有的模式）的画框、画板就是它；
+ * 到画板还没有就是文档的当前模式；没有模式时 null
  */
 export function nodeMode(store: Pick<DocStore, 'get'>, node: SceneNode, page: SceneNode | undefined): string | null {
   const active = activeModeOf(page);
@@ -256,26 +285,26 @@ export function nodeMode(store: Pick<DocStore, 'get'>, node: SceneNode, page: Sc
   const modes = variableModes(page);
   let at: SceneNode | undefined = node;
   for (let guard = 0; at && guard < 10_000; guard++) {
-    if (at.type === 'artboard') {
-      const own = at.variableMode;
-      return own && modes.some((m) => m.id === own) ? own : active;
-    }
+    const own = ownMode(at);
+    if (own && modes.some((m) => m.id === own)) return own;
+    if (at.type === 'artboard') return active;
     at = at.parent ? store.get(at.parent) : undefined;
   }
   return active;
 }
 
-/** 按对象取模式，同一张画板只算一次（一次同步里用） */
+/** 按对象取模式，同一个父对象下的只算一次（一次同步里用）。自己设了模式的画板、画框不和兄弟共用 */
 export function modeLookup(
   store: Pick<DocStore, 'get'>,
   page: SceneNode | undefined,
 ): (node: SceneNode) => string | null {
   const cache = new Map<NodeId, string | null>();
   return (node) => {
+    const shared = node.type !== 'artboard' && !ownMode(node);
     const parent = node.parent ?? '';
-    if (node.type !== 'artboard' && cache.has(parent)) return cache.get(parent)!;
+    if (shared && cache.has(parent)) return cache.get(parent)!;
     const mode = nodeMode(store, node, page);
-    if (node.type !== 'artboard') cache.set(parent, mode);
+    if (shared) cache.set(parent, mode);
     return mode;
   };
 }
@@ -326,6 +355,51 @@ export function resolveColorAliases(page: PageNode): ColorStyleDef[] | null {
     if (values === style.values && sameColor(color, style.color)) return style;
     changed = true;
     return { ...style, color, ...(values ? { values } : {}) };
+  });
+  return changed ? next : null;
+}
+
+/**
+ * 按别名算出数字变量的值，和 resolveColorAliases 一样（引用的被引用的……一路找下去，绕回自己或者找不到时用自己存的值）。
+ * 返回改过的变量表；没有要改的时返回 null
+ */
+export function resolveNumberAliases(page: PageNode): NumberVariable[] | null {
+  const variables = page.numberVariables ?? [];
+  if (!variables.some((v) => v.aliases && Object.keys(v.aliases).length > 0)) return null;
+  const byId = new Map(variables.map((v) => [v.id, v]));
+  const modes = variableModes(page).map((m) => m.id);
+  const keys = modes.length > 0 ? modes : [''];
+  const active = activeModeOf(page);
+  const own = (v: NumberVariable, key: string): number => (key ? (v.values?.[key] ?? v.value) : v.value);
+  const resolve = (id: string, key: string, seen: Set<string>): number | null => {
+    const variable = byId.get(id);
+    if (!variable || seen.has(id)) return null;
+    seen.add(id);
+    const target = variable.aliases?.[key];
+    if (target) {
+      const value = resolve(target, key, seen);
+      if (value !== null) return value;
+    }
+    return own(variable, key);
+  };
+  let changed = false;
+  const next = variables.map((variable) => {
+    if (!variable.aliases) return variable;
+    let values = variable.values;
+    let value = variable.value;
+    for (const key of keys) {
+      const target = variable.aliases[key];
+      if (!target) continue;
+      const resolved = resolve(target, key, new Set([variable.id]));
+      if (resolved === null) continue;
+      if (key) {
+        if (values?.[key] !== resolved) values = { ...values, [key]: resolved };
+        if (key === active) value = resolved;
+      } else value = resolved;
+    }
+    if (values === variable.values && value === variable.value) return variable;
+    changed = true;
+    return { ...variable, value, ...(values ? { values } : {}) };
   });
   return changed ? next : null;
 }
@@ -418,6 +492,33 @@ export function syncVariables(tx: Transaction, store: DocStore, userPatches: rea
     page = tx.get(rootId) as PageNode;
   }
 
+  // 数字变量的别名：同上，在当前模式下直接改了引用者的值就断开，然后按引用重新算
+  if (before && activeModeOf(before) === activeModeOf(page) && page.numberVariables?.some((v) => v.aliases)) {
+    const key = aliasKey(page, activeModeOf(page));
+    const old = new Map((before.numberVariables ?? []).map((v) => [v.id, v]));
+    let detached = false;
+    const numberVariables = page.numberVariables.map((v) => {
+      const was = old.get(v.id);
+      if (!v.aliases?.[key] || !was || was.value === v.value || was.aliases?.[key] !== v.aliases[key]) return v;
+      detached = true;
+      const aliases = { ...v.aliases };
+      delete aliases[key];
+      const next: NumberVariable = { ...v };
+      if (Object.keys(aliases).length > 0) next.aliases = aliases;
+      else delete next.aliases;
+      return next;
+    });
+    if (detached) {
+      tx.update(rootId, { numberVariables });
+      page = tx.get(rootId) as PageNode;
+    }
+  }
+  const aliasedNumbers = resolveNumberAliases(page);
+  if (aliasedNumbers) {
+    tx.update(rootId, { numberVariables: aliasedNumbers });
+    page = tx.get(rootId) as PageNode;
+  }
+
   const modeOf = modeLookup(tx, page);
   const numbers = new Map((page.numberVariables ?? []).map((v) => [v.id, v]));
   /** 数字变量在这个对象所在的模式下的值；变量不存在时 undefined */
@@ -472,7 +573,7 @@ export function syncVariables(tx: Transaction, store: DocStore, userPatches: rea
     }
   }
 
-  // 画板换了单独用的模式；对象新建了、挪到了别处：里面链接颜色样式、绑定数字变量的对象按所在画板的模式重新取值
+  // 画板、画框换了单独用的模式；对象新建了、挪到了别处：里面链接颜色样式、绑定数字变量的对象按所在画板的模式重新取值
   // （先于下面的"手动改了就断开"：粘贴到暗色画板里的对象带着亮色的值，不该当成用户改了）
   if (variableModes(page).length > 0) {
     const roots = new Set<NodeId>();
@@ -481,9 +582,7 @@ export function syncVariables(tx: Transaction, store: DocStore, userPatches: rea
       if (!now || patch.before === now) continue;
       const was = patch.before;
       if (!was || was.parent !== now.parent) roots.add(patch.id);
-      else if (now.type === 'artboard' && was.type === 'artboard' && was.variableMode !== now.variableMode) {
-        roots.add(patch.id);
-      }
+      else if (ownMode(was) !== ownMode(now)) roots.add(patch.id);
     }
     if (roots.size > 0) {
       const styles = new Map((page.colorStyles ?? []).map((s) => [s.id, s]));

@@ -2447,9 +2447,39 @@ button {
   cursor: pointer;
 }
 
-.number-var .field-input {
-  flex: 1;
+/* 名字占剩下的宽度，值的输入框定宽：以前数字框把一行占满，窄的面板里名字被挤成 0 宽 */
+.number-var > .field-input {
+  flex: 1 1 0;
+  min-width: 3em;
+}
+
+.number-var > .field {
+  flex: 0 0 76px;
+}
+
+.number-var .field .field-input {
   min-width: 0;
+}
+
+/* 有引用的下拉框、别的模式的值时多一行，名字那一行不被挤 */
+.number-var {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 34px;
+  row-gap: 2px;
+  padding-block: 2px;
+}
+
+.number-var-extra {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.number-var-extra .var-select {
+  max-width: 9em;
 }
 
 .var-select {

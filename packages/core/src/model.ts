@@ -546,6 +546,8 @@ export interface FrameNode extends BaseNode, ShapeStyle {
   layoutGrids?: readonly LayoutGrid[];
   /** 链接的网格样式，同画板 */
   gridStyle?: string;
+  /** 这个画框单独用的变量模式，同画板（里面的对象、画框自己按它取值，套在画板里时以画框的为准）。省略表示跟着外面 */
+  variableMode?: string;
   /**
    * 原型里内容超出画框时可以滚动：vertical 上下、horizontal 左右、both 都行。只在裁剪内容的画框、
    * 演示和导出的网页里起作用（画框要是幻灯片的直接子对象、没有转过角度）。省略表示不滚动

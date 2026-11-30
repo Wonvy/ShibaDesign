@@ -164,17 +164,17 @@ export function currentMode(editor: Editor): string | null {
 }
 
 /**
- * 选中的画板单独用某个变量模式（modeId 为 null 时跟着文档的当前模式）：画板里链接颜色样式、绑定数字变量的对象
- * 按这个模式取值（整理器做，见 core 的 variables.ts）
+ * 选中的画板、画框单独用某个变量模式（modeId 为 null 时跟着外面：画框跟着所在的画板、画框，画板跟着文档的当前模式）：
+ * 里面链接颜色样式、绑定数字变量的对象按这个模式取值（整理器做，见 core 的 variables.ts）
  */
 export const setBoardVariableMode: Command<{ modeId: string | null }> = {
   id: 'variables.setBoardMode',
   enabled: (editor, args) =>
-    editor.selectedNodes().some((n) => n.type === 'artboard') &&
+    editor.selectedNodes().some((n) => n.type === 'artboard' || n.type === 'frame') &&
     (args?.modeId === null || variableModes(pageOf(editor) ?? undefined).some((m) => m.id === args?.modeId)),
   run(editor, { modeId }) {
     editor.updateSelection('board variable mode', (node) =>
-      node.type === 'artboard' ? { variableMode: modeId ?? undefined } : null,
+      node.type === 'artboard' || node.type === 'frame' ? { variableMode: modeId ?? undefined } : null,
     );
     editor.store.sealHistory();
   },
@@ -209,5 +209,38 @@ export const setColorAlias: Command<{ id: string; targetId: string | null }> = {
       return next;
     });
     updatePage(editor, 'color alias', { colorStyles });
+  },
+};
+
+/**
+ * 数字变量在当前模式下引用另一个数字变量（targetId 为 null 时不再引用，值留着）：比如"大间距"引用"基础单位"。
+ * 不能引用自己；引用绕回来时（a 引用 b、b 又引用 a）按各自存的值算，见 core 的 resolveNumberAliases
+ */
+export const setNumberAlias: Command<{ id: string; targetId: string | null }> = {
+  id: 'variables.number.alias',
+  enabled: (editor, args) => {
+    const variables = pageOf(editor)?.numberVariables ?? [];
+    return (
+      !!args &&
+      args.id !== args.targetId &&
+      variables.some((v) => v.id === args.id) &&
+      (args.targetId === null || variables.some((v) => v.id === args.targetId))
+    );
+  },
+  run(editor, { id, targetId }) {
+    const page = pageOf(editor);
+    if (!page?.numberVariables || id === targetId) return;
+    const key = aliasKey(page, activeModeOf(page));
+    const numberVariables = page.numberVariables.map((variable) => {
+      if (variable.id !== id) return variable;
+      const aliases = { ...variable.aliases };
+      if (targetId) aliases[key] = targetId;
+      else delete aliases[key];
+      const next = { ...variable };
+      if (Object.keys(aliases).length > 0) next.aliases = aliases;
+      else delete next.aliases;
+      return next;
+    });
+    updatePage(editor, 'number alias', { numberVariables });
   },
 };

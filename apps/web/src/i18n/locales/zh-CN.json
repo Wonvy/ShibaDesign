@@ -1572,7 +1572,8 @@
       "lang_compose": "Compose",
       "copyCode": "复制",
       "css": "CSS",
-      "variables": "用到的变量（:root 是第一个模式，别的模式写在 data-mode 里）"
+      "variables": "用到的变量（:root 是第一个模式，别的模式写在 data-mode 里）",
+      "variablesNative": "用到的变量（第一个模式的值，别的模式不一样的写在注释里）"
     },
     "export": {
       "none": "没有设置了导出的对象。先在属性面板的“导出”一节里加导出设置。",
@@ -2095,7 +2096,15 @@
       "size": "宽高绑变量",
       "boardMode": "这个画板用",
       "boardModeHint": "链接颜色样式、绑定数字变量的对象按哪个模式取值。固定用某一个模式时，亮色、暗色可以两个画板并排放着看",
-      "followDocument": "跟着文档（现在是{{name}}）"
+      "followDocument": "跟着文档（现在是{{name}}）",
+      "alias": "「{{name}}」引用的数字变量",
+      "aliasHint": "引用别的数字变量：它变了这个跟着变；直接改这个的值就断开。有模式时只管当前模式",
+      "aliasNone": "不引用",
+      "aliasTo": "= {{name}}",
+      "frameMode": "这个画框用",
+      "frameModeHint": "链接颜色样式、绑定数字变量的对象按哪个模式取值。画框固定用某一个模式时，里面的东西按它，不跟着所在的画板",
+      "followOuter": "跟着外面（现在是{{name}}）",
+      "followOuterMixed": "跟着外面"
     },
     "sound": {
       "section": "声音",

@@ -340,6 +340,29 @@ describe('CSS 变量', () => {
     );
     expect(cssVariableDefinitions(page, names, [])).toBe('');
   });
+
+  it('数字变量引用别的数字变量时也写成 var()，被引用的一起定义（#216）', () => {
+    const aliased = {
+      ...page,
+      numberVariables: [
+        { id: 'u', name: 'Unit', value: 4, values: { light: 4, dark: 4 } },
+        { id: 'g', name: 'Gap', value: 4, values: { light: 4, dark: 16 }, aliases: { light: 'u' } },
+      ],
+    };
+    const names = cssVariableNames(aliased);
+    expect(cssVariableDefinitions(aliased, names, ['--gap'])).toBe(
+      [
+        ':root {',
+        '  --unit: 4px;',
+        '  --gap: var(--unit);',
+        '}',
+        '',
+        '[data-mode="Dark"] {',
+        '  --gap: 16px;',
+        '}',
+      ].join('\n'),
+    );
+  });
 });
 
 function solidStroke() {

@@ -3,6 +3,9 @@ import {
   composeCode,
   composeColor,
   createNode,
+  cssVariableNames,
+  nativeVariableDefinitions,
+  nativeVariablesUsed,
   multiply,
   rgba,
   rotation,
@@ -11,6 +14,7 @@ import {
   swiftUICode,
   translation,
   type GradientFill,
+  type PageNode,
 } from '../src';
 
 const base = { parent: 'p', index: 'a0', seq: 1 };
@@ -163,5 +167,101 @@ describe('写成 Compose', () => {
   it('颜色的写法', () => {
     expect(composeColor(rgba(1, 0.5, 0, 0.5))).toBe('Color(0x80FF8000)');
     expect(swiftColor(rgba(1, 0.5, 0, 0.5))).toBe('Color(red: 1, green: 0.5, blue: 0, opacity: 0.5)');
+  });
+});
+
+describe('SwiftUI、Compose 里用变量（#216）', () => {
+  /** 两个模式；颜色样式 Surface（白 / 黑）、Brand（蓝），Accent 在暗色下引用 Brand；数字变量 Radius（8 / 12）、Card width */
+  const page = {
+    type: 'page',
+    variableModes: [
+      { id: 'L', name: '亮色' },
+      { id: 'D', name: '暗色' },
+    ],
+    activeMode: 'L',
+    colorStyles: [
+      { id: 'surface', name: 'Surface', color: rgba(1, 1, 1), values: { L: rgba(1, 1, 1), D: rgba(0, 0, 0) } },
+      { id: 'brand', name: 'Brand', color: rgba(0, 0, 1) },
+      { id: 'accent', name: 'Accent Color', color: rgba(1, 0, 0), aliases: { D: 'brand' } },
+    ],
+    numberVariables: [
+      { id: 'r', name: 'Radius', value: 8, values: { L: 8, D: 12 } },
+      { id: 'w', name: 'card width', value: 100 },
+      { id: 'o', name: 'Fade', value: 50 },
+    ],
+  } as unknown as PageNode;
+  const variables = cssVariableNames(page);
+  const linked = createNode('rect', {
+    ...base,
+    size: [100, 60],
+    cornerRadius: 8,
+    fill: { type: 'solid', color: rgba(1, 1, 1), colorStyle: 'surface' },
+    stroke: { color: rgba(1, 0, 0), width: 2, align: 'inside', colorStyle: 'accent' },
+    numberVars: { cornerRadius: 'r', width: 'w', opacity: 'o' },
+    opacity: 0.5,
+  });
+
+  it('SwiftUI：链接的颜色、绑的数字写成 Tokens.名字，定义是 enum Tokens，别的模式的值写在注释里，引用的也定义', () => {
+    const code = swiftUICode(linked, { width: 100, height: 60, variables });
+    expect(code[0]).toBe('RoundedRectangle(cornerRadius: Tokens.radius)');
+    expect(code).toContain('    .fill(Tokens.surface)');
+    expect(code).toContain('    .frame(width: Tokens.cardWidth, height: 60)');
+    expect(code).toContain(
+      '    .overlay(RoundedRectangle(cornerRadius: Tokens.radius).strokeBorder(Tokens.accentColor, lineWidth: 2))',
+    );
+    expect(code).toContain('    .opacity(Tokens.fade / 100)');
+    const used = nativeVariablesUsed(code.join('\n'));
+    expect(used.sort()).toEqual(['accentColor', 'cardWidth', 'fade', 'radius', 'radius', 'surface'].sort());
+    const definitions = nativeVariableDefinitions(page, variables, used, 'swiftui').split('\n');
+    expect(definitions).toEqual([
+      '// 变量：亮色的值，别的模式不一样的写在注释里（可以放进颜色资源、按外观换）',
+      'enum Tokens {',
+      '    static let surface = Color(red: 1, green: 1, blue: 1) // 暗色：Color(red: 0, green: 0, blue: 0)',
+      '    static let brand = Color(red: 0, green: 0, blue: 1)',
+      '    static let accentColor = Color(red: 1, green: 0, blue: 0) // 暗色：Tokens.brand',
+      '    static let radius: CGFloat = 8 // 暗色：12',
+      '    static let cardWidth: CGFloat = 100',
+      '    static let fade: CGFloat = 50',
+      '}',
+    ]);
+    // 没给变量名时照旧写字面值；没用到变量时没有定义
+    expect(swiftUICode(linked, { width: 100, height: 60 })[0]).toBe('RoundedRectangle(cornerRadius: 8)');
+    expect(nativeVariableDefinitions(page, variables, [], 'swiftui')).toBe('');
+  });
+
+  it('Compose：Tokens.名字（大写开头），数字是 Float、用的地方加 .dp；定义是 object Tokens', () => {
+    const code = composeCode(linked, { width: 100, height: 60, variables }).join('\n');
+    expect(code).toContain('.alpha(Tokens.Fade / 100f)');
+    expect(code).toContain('.size(Tokens.CardWidth.dp, 60.dp)');
+    expect(code).toContain('.clip(RoundedCornerShape(Tokens.Radius.dp))');
+    expect(code).toContain('.background(Tokens.Surface)');
+    expect(code).toContain('.border(2.dp, Tokens.AccentColor, RoundedCornerShape(Tokens.Radius.dp))');
+    const definitions = nativeVariableDefinitions(page, variables, nativeVariablesUsed(code), 'compose').split('\n');
+    expect(definitions).toContain('object Tokens {');
+    expect(definitions).toContain('    val Radius = 8f // 暗色：12f');
+    expect(definitions).toContain('    val Surface = Color(0xFFFFFFFF) // 暗色：Color(0xFF000000)');
+    expect(definitions).toContain('    val AccentColor = Color(0xFFFF0000) // 暗色：Tokens.Brand');
+    // 文字：字号绑了变量写成 Tokens.名字.sp
+    const text = createNode('text', {
+      ...base,
+      text: 'Hi',
+      style: {
+        fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+        fontSize: 8,
+        fontWeight: 400,
+        lineHeight: 1.2,
+        letterSpacing: 0,
+      },
+      align: 'left',
+      sizing: 'auto',
+      fill: { type: 'solid', color: rgba(0, 0, 0), colorStyle: 'brand' },
+      numberVars: { fontSize: 'r' },
+    });
+    const textCode = composeCode(text, { width: 80, height: 20, variables }).join('\n');
+    expect(textCode).toContain('fontSize = Tokens.Radius.sp');
+    expect(textCode).toContain('color = Tokens.Brand');
+    expect(swiftUICode(text, { width: 80, height: 20, variables })).toContain(
+      '    .font(.custom("Inter", size: Tokens.radius))',
+    );
   });
 });

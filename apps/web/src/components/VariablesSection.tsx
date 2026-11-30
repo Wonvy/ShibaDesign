@@ -1,13 +1,22 @@
 import { Plus, Trash2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { activeModeOf, styleColorIn, toHex, variableModes, type ColorStyleDef, type PageNode } from '@shiba/core';
+import {
+  activeModeOf,
+  aliasKey,
+  styleColorIn,
+  toHex,
+  variableModes,
+  type ColorStyleDef,
+  type PageNode,
+} from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { NumberField } from '../ui/controls';
 
 /**
  * 资源面板的"变量"一节（#167，数据见 core 的 variables.ts）：模式（亮色、暗色……）一排，点一个就切换整份设计；
- * 数字变量一行一个，改值改的是当前模式的。颜色变量就是颜色样式，它们每个模式的颜色在颜色样式那一行后面（ModeSwatches）
+ * 数字变量一行一个，改值改的是当前模式的，后面的下拉框可以引用别的数字变量（当前模式下）。
+ * 颜色变量就是颜色样式，它们每个模式的颜色在颜色样式那一行后面（ModeSwatches）
  */
 export function VariablesSection({ editor }: { editor: Editor }): ReactNode {
   const { t } = useTranslation();
@@ -16,6 +25,7 @@ export function VariablesSection({ editor }: { editor: Editor }): ReactNode {
   const modes = variableModes(root);
   const active = activeModeOf(root);
   const numbers = root.numberVariables ?? [];
+  const key = aliasKey(root, active);
 
   const addNumber = (): void => {
     const taken = new Set(numbers.map((v) => v.name));
@@ -108,14 +118,6 @@ export function VariablesSection({ editor }: { editor: Editor }): ReactNode {
             max={1e6}
             onCommit={(value) => editor.commands.run('variables.updateNumber', { id: variable.id, value })}
           />
-          {modes.length > 1 && (
-            <span className="asset-meta" title={t('variables.otherModes')}>
-              {modes
-                .filter((m) => m.id !== active)
-                .map((m) => `${m.name} ${variable.values?.[m.id] ?? variable.value}`)
-                .join(' · ')}
-            </span>
-          )}
           <button
             type="button"
             className="layer-eye"
@@ -125,6 +127,39 @@ export function VariablesSection({ editor }: { editor: Editor }): ReactNode {
           >
             <Trash2 size={13} />
           </button>
+          {/* 引用、别的模式的值放在第二行：面板窄，和名字放一行时名字会被挤没 */}
+          {(numbers.length > 1 || modes.length > 1) && (
+            <div className="number-var-extra">
+              {numbers.length > 1 && (
+                <select
+                  className={`select var-select${variable.aliases?.[key] ? ' is-bound' : ''}`}
+                  aria-label={t('variables.alias', { name: variable.name })}
+                  title={t('variables.aliasHint')}
+                  value={variable.aliases?.[key] ?? ''}
+                  onChange={(e) =>
+                    editor.commands.run('variables.number.alias', { id: variable.id, targetId: e.target.value || null })
+                  }
+                >
+                  <option value="">{t('variables.aliasNone')}</option>
+                  {numbers
+                    .filter((v) => v.id !== variable.id)
+                    .map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {t('variables.aliasTo', { name: v.name })}
+                      </option>
+                    ))}
+                </select>
+              )}
+              {modes.length > 1 && (
+                <span className="asset-meta" title={t('variables.otherModes')}>
+                  {modes
+                    .filter((m) => m.id !== active)
+                    .map((m) => `${m.name} ${variable.values?.[m.id] ?? variable.value}`)
+                    .join(' · ')}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       ))}
     </section>

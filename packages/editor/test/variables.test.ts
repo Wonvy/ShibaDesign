@@ -141,6 +141,32 @@ describe('变量的命令', () => {
     store.undo();
     expect((store.get(inner.id) as RectNode).fill).toMatchObject({ color: rgba(0, 0, 0) });
 
+    // 画框也能单独设（#216）：画板是暗色，画框里的按画框的亮色
+    const card = store.transact('card', (tx) =>
+      tx.create(
+        createNode('frame', {
+          parent: board.id,
+          index: 'a5',
+          seq: 4,
+          size: [80, 80],
+          cornerRadius: 0,
+          fill: null,
+          stroke: null,
+          clip: true,
+        }),
+      ),
+    );
+    store.transact('into card', (tx) => tx.update(inner.id, { parent: card.id, index: 'a0' }));
+    expect((store.get(inner.id) as RectNode).fill).toMatchObject({ color: rgba(0, 0, 0) });
+    editor.select([card.id]);
+    expect(editor.commands.canRun('variables.setBoardMode', { modeId: light!.id })).toBe(true);
+    editor.commands.run('variables.setBoardMode', { modeId: light!.id });
+    expect(store.get(card.id)).toMatchObject({ variableMode: light!.id });
+    expect((store.get(inner.id) as RectNode).fill).toMatchObject({ color: rgba(1, 1, 1) });
+    store.undo();
+    store.undo();
+    expect((store.get(inner.id) as RectNode).fill).toMatchObject({ color: rgba(0, 0, 0) });
+
     // 亮色下 Surface 引用 Brand：亮色的对象跟着 Brand 变，暗色画板不受影响
     expect(editor.commands.canRun('style.color.alias', { id: 'bg', targetId: 'bg' })).toBe(false);
     editor.commands.run('style.color.alias', { id: 'bg', targetId: 'brand' });
@@ -218,6 +244,104 @@ describe('变量的命令', () => {
     expect((store.get(rectId) as RectNode).fill).toMatchObject({ color: rgba(0.2, 0.2, 0.2) });
     expect((store.get(rectId) as RectNode).cornerRadius).toBe(10);
     expect((store.get(libraryId('Kit', 'card')) as GroupNode).component).toBe(true);
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+
+  it('数字变量引用别的数字变量（#216）：命令只管当前模式，不能引用自己；组件库带着引用', () => {
+    const { editor, store } = setup();
+    const page = () => store.root as PageNode;
+    editor.commands.run('variables.addNumber', { name: 'Unit', value: 4 });
+    editor.commands.run('variables.addNumber', { name: 'Gap', value: 10 });
+    const [unit, gap] = page().numberVariables!;
+    expect(editor.commands.canRun('variables.number.alias', { id: gap!.id, targetId: gap!.id })).toBe(false);
+    editor.commands.run('variables.number.alias', { id: gap!.id, targetId: unit!.id });
+    expect(page().numberVariables![1]).toMatchObject({ value: 4, aliases: { '': unit!.id } });
+    editor.commands.run('variables.updateNumber', { id: unit!.id, value: 6 });
+    expect(page().numberVariables![1]!.value).toBe(6);
+    editor.commands.run('variables.number.alias', { id: gap!.id, targetId: null });
+    expect(page().numberVariables![1]!.aliases).toBeUndefined();
+    expect(page().numberVariables![1]!.value).toBe(6);
+    store.undo();
+    expect(page().numberVariables![1]!.aliases).toEqual({ '': unit!.id });
+
+    // 组件库里 Space 在暗色下引用 Radius
+    const lib = DocStore.create();
+    lib.transact('lib', (tx) =>
+      tx.update(lib.root.id, {
+        variableModes: [
+          { id: 'L', name: 'Light' },
+          { id: 'D', name: 'Dark' },
+        ],
+        activeMode: 'L',
+        numberVariables: [
+          { id: 'r', name: 'Radius', value: 4, values: { L: 4, D: 10 } },
+          { id: 's', name: 'Space', value: 2, values: { L: 2, D: 10 }, aliases: { D: 'r' } },
+        ],
+      }),
+    );
+    importLibrary(editor, { name: 'Kit', boardName: 'Library', document: lib.toJSON(), assets: [] });
+    const dark = page().variableModes!.find((m) => m.name === 'Dark')!.id;
+    const space = page().numberVariables!.find((v) => v.id === libraryId('Kit', 's'))!;
+    expect(space.aliases).toEqual({ [dark]: libraryId('Kit', 'r') });
+    expect(space.values![dark]).toBe(10);
+    expect(() => validateDocument(store.toJSON())).not.toThrow();
+  });
+
+  it('更新组件库：库里改了名的模式跟着改名，删掉的跟着删；按名字对上的这份文档自己的模式不改名、不删，库里改了名也还认得', () => {
+    const { editor, store } = setup();
+    const page = () => store.root as PageNode;
+    editor.commands.run('variables.addMode', { name: 'Dark', baseName: 'Light' });
+    const [ownLight, ownDark] = page().variableModes!;
+    const library = (modes: { id: string; name: string }[]) => {
+      const lib = DocStore.create();
+      lib.transact('lib', (tx) =>
+        tx.update(lib.root.id, {
+          variableModes: modes,
+          activeMode: modes[0]!.id,
+          numberVariables: [
+            { id: 'r', name: 'Radius', value: 4, values: Object.fromEntries(modes.map((m, i) => [m.id, 4 + i])) },
+          ],
+        }),
+      );
+      return lib.toJSON();
+    };
+    importLibrary(editor, {
+      name: 'Kit',
+      boardName: 'Library',
+      document: library([
+        { id: 'L', name: 'Light' },
+        { id: 'D', name: 'Dark' },
+        { id: 'C', name: 'Contrast' },
+      ]),
+      assets: [],
+    });
+    expect(page().variableModes!.map((m) => m.name)).toEqual(['Light', 'Dark', 'Contrast']);
+    expect(page().variableModes![0]).toMatchObject({ id: ownLight!.id, sources: [libraryId('Kit', 'L')] });
+    expect(page().variableModes![2]).toMatchObject({ id: libraryId('Kit', 'C'), library: 'Kit' });
+    // 库里：Dark 改名 Night，Contrast 改名 High contrast
+    importLibrary(editor, {
+      name: 'Kit',
+      boardName: 'Library',
+      document: library([
+        { id: 'L', name: 'Light' },
+        { id: 'D', name: 'Night' },
+        { id: 'C', name: 'High contrast' },
+      ]),
+      assets: [],
+    });
+    // 自己的 Dark 不改名，但还对着库里的 D（没有多出一个 Night）；库加进来的 Contrast 跟着改名
+    expect(page().variableModes!.map((m) => m.name)).toEqual(['Light', 'Dark', 'High contrast']);
+    const radius = () => page().numberVariables!.find((v) => v.id === libraryId('Kit', 'r'))!;
+    expect(radius().values).toEqual({ [ownLight!.id]: 4, [ownDark!.id]: 5, [libraryId('Kit', 'C')]: 6 });
+    // 库里删掉 C、D：库加进来的 High contrast 跟着删；自己的 Dark 留着（取库里第一个模式的值）
+    importLibrary(editor, {
+      name: 'Kit',
+      boardName: 'Library',
+      document: library([{ id: 'L', name: 'Light' }]),
+      assets: [],
+    });
+    expect(page().variableModes!.map((m) => m.name)).toEqual(['Light', 'Dark']);
+    expect(radius().values).toEqual({ [ownLight!.id]: 4, [ownDark!.id]: 4 });
     expect(() => validateDocument(store.toJSON())).not.toThrow();
   });
 });
