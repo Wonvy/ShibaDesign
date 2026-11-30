@@ -11,6 +11,7 @@ import {
   descendants,
   isComponent,
   isInstance,
+  multiply,
   rgba,
   solid,
   textStyles,
@@ -584,7 +585,7 @@ describe('按版式新建幻灯片', () => {
     expect(bBox.y).toBeGreaterThanOrEqual(tBox.y + tBox.h);
   });
 
-  it('按版式新建以后打了很长的标题：正文跟着往下让开，最多让标题长高的那么多；和打字是同一步撤销；删短了不往回收', async () => {
+  it('按版式新建以后打了很长的标题：正文跟着往下让开，最多让标题长高的那么多；和打字是同一步撤销；删短了往回收，被人挪过的不收', async () => {
     const { editor, store, board } = setup();
     addInterFont(editor);
     const long = 'A very long slide title that cannot fit on a single line and has to wrap onto several lines';
@@ -629,9 +630,22 @@ describe('按版式新建幻灯片', () => {
     expect((store.get(title.id) as TextNode).text).toBe('Short');
     expect(box(body.id).y).toBe(bodyTop);
     store.redo();
-    // 删短了不往回收
+    // 删短了往回收（PROD-2）：推了多少收回多少，正文回到原来的位置；也是一步撤销
     store.transact('type', (tx) => tx.update(title.id, { text: '' }));
+    expect(box(body.id).y).toBeCloseTo(bodyTop, 6);
+    store.undo();
     expect(box(body.id).y).toBeCloseTo(bodyTop + moved, 6);
+    store.redo();
+    expect(box(body.id).y).toBeCloseTo(bodyTop, 6);
+    // 推开以后被人挪过的不收
+    store.transact('type', (tx) => tx.update(title.id, { text: long }));
+    const pushedTop = box(body.id).y;
+    expect(pushedTop).toBeCloseTo(bodyTop + moved, 6);
+    store.transact('nudge', (tx) =>
+      tx.update(body.id, { transform: multiply(translation(0, 5), store.get(body.id)!.transform) }),
+    );
+    store.transact('type', (tx) => tx.update(title.id, { text: '' }));
+    expect(box(body.id).y).toBeCloseTo(pushedTop + 5, 6);
     // 不是占位框的文本（模板里的示例内容）不管
     store.transact('plain', (tx) => tx.update(title.id, { placeholder: undefined, text: '' }));
     const before = box(body.id).y;

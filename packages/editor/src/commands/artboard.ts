@@ -186,35 +186,53 @@ function boxIn(editor: Editor, tx: Transaction, id: NodeId): Rect | null {
 
 /**
  * 文本框 id 下面（顶边在它的顶边下面、左右有重叠）的东西离它的底边不到字号的一半：往下推开，一起推同样的距离。
- * others 是要看的那些对象，最多推 limit
+ * others 是要看的那些对象，最多推 limit。返回推了多少、推了哪些；没推时 null
  */
-function pushBelow(editor: Editor, tx: Transaction, id: NodeId, others: readonly NodeId[], limit: number): void {
+function pushBelow(
+  editor: Editor,
+  tx: Transaction,
+  id: NodeId,
+  others: readonly NodeId[],
+  limit: number,
+): { shift: number; moved: NodeId[] } | null {
   const text = tx.get(id);
   const own = boxIn(editor, tx, id);
-  if (text?.type !== 'text' || !own) return;
+  if (text?.type !== 'text' || !own) return null;
   const gap = text.style.fontSize * 0.5;
   const bottom = own.y + own.h;
   const below = others.filter((other) => {
     const b = boxIn(editor, tx, other);
     return other !== id && b !== null && b.y > own.y && b.x < own.x + own.w && b.x + b.w > own.x;
   });
-  if (below.length === 0) return;
+  if (below.length === 0) return null;
   const top = Math.min(...below.map((other) => boxIn(editor, tx, other)!.y));
   const shift = Math.min(limit, bottom + gap - top);
-  if (shift <= 0.5) return;
+  if (shift <= 0.5) return null;
   for (const other of below) {
     const node = tx.get(other)!;
     tx.update(other, { transform: multiply(translation(0, shift), node.transform) });
   }
+  return { shift, moved: below };
+}
+
+/** 一个占位文本框推开过的东西：一共推了多少（还没收回的），每个被推的对象推完以后的纵坐标 */
+interface PushRecord {
+  by: number;
+  targets: Map<NodeId, number>;
 }
 
 /**
  * 版式的排法跟着打的字走（整理器，编辑器建好时加上）：按版式新建的页上的文本框（带 placeholder 的，直接放在幻灯片上）
  * 改了以后排出来变高了，底边压到了下面（左右有重叠的）东西：把它们往下推开，中间留字号的一半，最多推它长高的那么多
- * （本来就压着的不算它的事）。只往下推，删短了不往回收（分不清下面的东西是被推下去的还是自己挪过去的）。
- * 锁定、隐藏的不动。和改字是同一步撤销
+ * （本来就压着的不算它的事）。锁定、隐藏的不动。和改字是同一步撤销。
+ *
+ * 删短了往回收：推的时候在内存里记下推了哪些、推了多少、推完各在哪（PushRecord，不进文件）；变矮时，还在推完那个位置的
+ * （没被人挪过）往上收，最多收回推过的那么多、也不超过变矮的量。挪过的、撤销以后位置对不上的不收（分不清是不是自己挪的）。
+ * 刷新页面以后记录就没了，那时删短不收
  */
 export function layoutPushNormalizer(editor: Editor): Normalizer {
+  const records = new Map<NodeId, PushRecord>();
+  const yOf = (tx: Transaction, id: NodeId): number | null => tx.get(id)?.transform[5] ?? null;
   return (tx, store, userPatches) => {
     for (const patch of userPatches) {
       const { before, after } = patch;
@@ -222,12 +240,37 @@ export function layoutPushNormalizer(editor: Editor): Normalizer {
       const parent = after.parent ? tx.get(after.parent) : undefined;
       if (parent?.type !== 'artboard' || !parent.deck) continue;
       const grown = editor.geometry.localBounds(after).h - editor.geometry.localBounds(before).h;
-      if (!(grown > 0.5)) continue;
-      const others = store
-        .children(parent.id)
-        .filter((node) => node.id !== after.id && node.visible && !node.locked)
-        .map((node) => node.id);
-      pushBelow(editor, tx, after.id, others, grown);
+      if (grown > 0.5) {
+        const others = store
+          .children(parent.id)
+          .filter((node) => node.id !== after.id && node.visible && !node.locked)
+          .map((node) => node.id);
+        const pushed = pushBelow(editor, tx, after.id, others, grown);
+        if (!pushed) continue;
+        const record = records.get(after.id) ?? { by: 0, targets: new Map<NodeId, number>() };
+        // 这次没推到的、以前推过的：位置对不上了，不再管它们（不然下次收的时候会把它们收过头）
+        for (const id of [...record.targets.keys()]) if (!pushed.moved.includes(id)) record.targets.delete(id);
+        if (record.targets.size === 0) record.by = 0;
+        record.by += pushed.shift;
+        for (const id of pushed.moved) record.targets.set(id, yOf(tx, id)!);
+        records.set(after.id, record);
+      } else if (grown < -0.5) {
+        const record = records.get(after.id);
+        if (!record || record.by <= 0) continue;
+        const amount = Math.min(-grown, record.by);
+        for (const [id, y] of record.targets) {
+          const node = tx.get(id);
+          // 被人挪过（或者撤销以后回到了推之前）的不收，也不再记着
+          if (!node || node.locked || !node.visible || Math.abs(node.transform[5] - y) > 0.01) {
+            record.targets.delete(id);
+            continue;
+          }
+          tx.update(id, { transform: multiply(translation(0, -amount), node.transform) });
+          record.targets.set(id, yOf(tx, id)!);
+        }
+        record.by -= amount;
+        if (record.by <= 0.01 || record.targets.size === 0) records.delete(after.id);
+      }
     }
   };
 }
