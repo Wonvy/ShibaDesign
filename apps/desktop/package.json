@@ -1,6 +1,6 @@
 {
   "name": "@shiba/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "productName": "ShibaDesign",
@@ -15,12 +15,14 @@
     "start": "node scripts/build.mjs && electron .",
     "smoke": "node scripts/build.mjs && electron scripts/smoke.mjs",
     "check-packaged": "node scripts/check-packaged.mjs",
-    "icon": "node scripts/make-icon.mjs",
+    "assets": "node scripts/make-assets.mjs",
+    "screenshot": "node scripts/build.mjs && electron scripts/screenshot.mjs",
     "dist": "node scripts/build.mjs && electron-builder --config electron-builder.yml --publish never"
   },
   "devDependencies": {
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "0.28.2"
   }
 }

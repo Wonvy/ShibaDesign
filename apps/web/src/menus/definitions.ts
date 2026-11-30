@@ -56,6 +56,7 @@ import {
   type ZoneId,
 } from '../dock/layout';
 import { listDockPanels } from '../dock/registry';
+import { desktopBridge } from '../desktop/bridge';
 import {
   applyWorkspace,
   deleteWorkspace,
@@ -1046,6 +1047,10 @@ export function registerBuiltinMenus(): void {
     { id: 'help.commandPalette', labelKey: 'menu.commandPalette', command: 'help.commandPalette' },
     { id: 'help.shortcuts', labelKey: 'menu.shortcuts', command: 'help.shortcuts' },
     'separator',
+    // 桌面版才有（命令在 desktop/install.ts 里注册）
+    ...(desktopBridge()
+      ? [{ id: 'help.checkForUpdates', labelKey: 'desktop.checkForUpdates', command: 'help.checkForUpdates' }]
+      : []),
     { id: 'help.about', labelKey: 'about.menu', command: 'help.about' },
   ]);
 }

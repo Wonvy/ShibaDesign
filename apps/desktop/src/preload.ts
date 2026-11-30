@@ -5,6 +5,8 @@ import {
   type DesktopCloseMode,
   type DesktopFile,
   type DesktopMenuCommand,
+  type DesktopUpdateState,
+  type DesktopUpdateStatus,
 } from '../../web/src/desktop/bridge';
 
 /**
@@ -36,6 +38,12 @@ const bridge: DesktopBridge = {
   confirmClose: () => ipcRenderer.send(CHANNELS.confirmClose),
   cancelClose: () => ipcRenderer.send(CHANNELS.cancelClose),
   onMenuCommand: listen<DesktopMenuCommand>(CHANNELS.menuCommand),
+  getUpdateState: () => ipcRenderer.invoke(CHANNELS.getUpdateState) as Promise<DesktopUpdateState>,
+  setAutoCheckUpdates: (on) => ipcRenderer.send(CHANNELS.setAutoCheckUpdates, on),
+  checkForUpdates: () => ipcRenderer.send(CHANNELS.checkForUpdates),
+  onUpdateStatus: listen<DesktopUpdateStatus>(CHANNELS.updateStatus),
+  openUpdateDownload: () => ipcRenderer.send(CHANNELS.openUpdateDownload),
+  installUpdate: () => ipcRenderer.send(CHANNELS.installUpdate),
 };
 
 // 只给主窗口的界面：演讲者视图这类弹出的空白窗口（about:blank）不需要

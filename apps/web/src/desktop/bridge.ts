@@ -1,7 +1,7 @@
 /**
  * 桌面版（apps/desktop，Electron）和界面之间的约定。界面在浏览器里和在桌面版里是同一份代码：
  * 桌面版的预加载脚本往 window 上放一个 shibaDesktop，有它就是在桌面版里，多接几样系统的东西
- * （双击文件打开、关窗口前问要不要保存、窗口标题、macOS 的系统菜单），别的照旧。
+ * （双击文件打开、关窗口前问要不要保存、窗口标题、macOS 的系统菜单、自动更新），别的照旧。
  *
  * 这个文件只有类型和取这个对象的函数，不引用界面别的代码：apps/desktop 的预加载脚本和主进程按类型引用它，
  * 两边对不上时类型检查会报错。
@@ -49,6 +49,7 @@ export interface DesktopStrings {
   zoom: string;
   fullScreen: string;
   bringAllToFront: string;
+  checkForUpdates: string;
   /** 关窗口前的询问，已经带上了当前的文件名（文件名变了界面会再交一次） */
   closeMessage: string;
   closeDetail: string;
@@ -76,6 +77,7 @@ export const DESKTOP_STRING_KEYS = [
   'zoom',
   'fullScreen',
   'bringAllToFront',
+  'checkForUpdates',
   'closeMessage',
   'closeDetail',
   'save',
@@ -85,6 +87,32 @@ export const DESKTOP_STRING_KEYS = [
 
 /** 主进程让界面做的事（系统菜单里点的） */
 export type DesktopMenuCommand = 'about';
+
+/**
+ * 自动更新的状态（主进程的 updates.ts 发过来，界面的 desktop/updates.ts 显示）。manual 是用户自己点了"检查更新"：
+ * 自动检查时只在有新版本时提示，"已经是最新的""没连上"这些不打扰
+ */
+export type DesktopUpdateStatus = { manual: boolean } & (
+  | { state: 'checking' }
+  | { state: 'none'; version: string }
+  /** 有新版本。mode 是 install 的话已经在后台下载了；download 的话要用户点"下载"去浏览器里下 */
+  | { state: 'available'; version: string; mode: 'install' | 'download' }
+  | { state: 'downloading'; version: string; percent: number }
+  /** 下载好了，重启就装上（不重启的话下次退出时装） */
+  | { state: 'ready'; version: string }
+  | { state: 'error' }
+  /** 这一份不检查更新（开发版） */
+  | { state: 'unsupported' }
+);
+
+export interface DesktopUpdateState {
+  /** 自动检查打开了没有 */
+  autoCheck: boolean;
+  /** 这一份能不能检查更新（开发版不能） */
+  supported: boolean;
+  /** 最近一次值得提示的状态（有新版本、下载好了），界面刷新以后补上提示；没有时是 null */
+  pending: DesktopUpdateStatus | null;
+}
 
 /** 关窗口：save 是用户选了"保存"，存好了再关；discard 是不用存（没有修改，或者选了"不保存"），把草稿写完就关 */
 export type DesktopCloseMode = 'save' | 'discard';
@@ -108,6 +136,15 @@ export interface DesktopBridge {
   confirmClose(): void;
   cancelClose(): void;
   onMenuCommand(listener: (command: DesktopMenuCommand) => void): () => void;
+  getUpdateState(): Promise<DesktopUpdateState>;
+  setAutoCheckUpdates(on: boolean): void;
+  /** 马上检查一次（帮助菜单的"检查更新…"），结果从 onUpdateStatus 来 */
+  checkForUpdates(): void;
+  onUpdateStatus(listener: (status: DesktopUpdateStatus) => void): () => void;
+  /** 在浏览器里打开新版本的下载地址（自己装不了更新的那几种） */
+  openUpdateDownload(): void;
+  /** 重启并装上下载好的新版本：和关窗口一样，有没保存的修改时先问 */
+  installUpdate(): void;
 }
 
 /** 两边通信用的频道名 */
@@ -123,6 +160,12 @@ export const DESKTOP_CHANNELS = {
   confirmClose: 'desktop:confirm-close',
   cancelClose: 'desktop:cancel-close',
   menuCommand: 'desktop:menu-command',
+  getUpdateState: 'desktop:get-update-state',
+  setAutoCheckUpdates: 'desktop:set-auto-check-updates',
+  checkForUpdates: 'desktop:check-for-updates',
+  updateStatus: 'desktop:update-status',
+  openUpdateDownload: 'desktop:open-update-download',
+  installUpdate: 'desktop:install-update',
 } as const;
 
 /**

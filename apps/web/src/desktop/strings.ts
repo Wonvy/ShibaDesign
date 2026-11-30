@@ -29,6 +29,7 @@ export function desktopStrings(t: Translate, name: string): DesktopStrings {
     zoom: t('desktop.zoom'),
     fullScreen: t('desktop.fullScreen'),
     bringAllToFront: t('desktop.bringAllToFront'),
+    checkForUpdates: t('desktop.checkForUpdates'),
     closeMessage: t('desktop.closeMessage', { name }),
     closeDetail: t('desktop.closeDetail'),
     save: t('file.save'),

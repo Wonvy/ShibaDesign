@@ -27,11 +27,15 @@ async function storageUsage(): Promise<number | null> {
 /**
  * 帮助菜单的"关于"：名字、版本、一句话介绍、作者和仓库地址，以及本地草稿会不会被浏览器清掉（可以在这里申请保留，
  * 见 storage/persist.ts）。按 Esc、点背景、点"好"关掉。
- * 桌面版里（macOS 系统菜单的"关于"也是打开这个）介绍和草稿那两句不说"浏览器""网站"
+ * 桌面版里（macOS 系统菜单的"关于"也是打开这个）介绍和草稿那两句不说"浏览器""网站"，多一行"更新"：
+ * 自动检查的开关和"现在检查"（见 desktop/updates.ts）
  */
 export function AboutDialog(): ReactNode {
   const { t } = useTranslation();
-  const desktop = desktopBridge() !== null;
+  const bridge = desktopBridge();
+  const desktop = bridge !== null;
+  /** 桌面版的自动检查更新开着没有；还没问到、不是桌面版、这一份不检查更新时是 null */
+  const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
   const close = (): void => openOverlay(null);
   const [persist, setPersist] = useState<PersistState | null>(null);
   const [usage, setUsage] = useState<number | null>(null);
@@ -40,6 +44,7 @@ export function AboutDialog(): ReactNode {
     let alive = true;
     void persistState().then((value) => alive && setPersist(value));
     void storageUsage().then((value) => alive && setUsage(value));
+    void bridge?.getUpdateState().then((state) => alive && setAutoCheck(state.supported ? state.autoCheck : null));
     return () => {
       alive = false;
     };
@@ -48,6 +53,10 @@ export function AboutDialog(): ReactNode {
     const granted = await requestPersist();
     setDenied(!granted);
     setPersist(await persistState());
+  };
+  const toggleAutoCheck = (on: boolean): void => {
+    bridge?.setAutoCheckUpdates(on);
+    setAutoCheck(on);
   };
   return (
     <div
@@ -96,6 +105,27 @@ export function AboutDialog(): ReactNode {
             )}
             {denied && persist !== 'persisted' && <span className="dialog-hint">{t('about.storageDenied')}</span>}
           </dd>
+          {bridge && autoCheck !== null && (
+            <>
+              <dt>{t('desktop.updates')}</dt>
+              <dd className="about-storage">
+                <span className="about-update-row">
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={autoCheck}
+                      onChange={(event) => toggleAutoCheck(event.currentTarget.checked)}
+                    />
+                    {t('desktop.updateAuto')}
+                  </label>
+                  <button type="button" className="text-btn text-btn-small" onClick={() => bridge.checkForUpdates()}>
+                    {t('desktop.updateCheckNow')}
+                  </button>
+                </span>
+                {bridge.platform === 'darwin' && <span className="dialog-hint">{t('desktop.updateManual')}</span>}
+              </dd>
+            </>
+          )}
         </dl>
         <div className="dialog-actions">
           <button type="button" className="text-btn is-primary" autoFocus onClick={close}>

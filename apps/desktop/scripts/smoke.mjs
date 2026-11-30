@@ -1,7 +1,9 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
 
 /**
  * 冒烟测试：真的把桌面版开起来走一遍，检查主进程和界面接得上。用 `npm run smoke -w @shiba/desktop` 跑
@@ -10,6 +12,10 @@ import { app, BrowserWindow, dialog } from 'electron';
  * 做法：这个脚本自己当 Electron 的入口，把用户数据目录换到临时文件夹、把系统的对话框换成假的（直接回答），
  * 再加载真的主进程（dist/main.js），然后像用户一样操作：按键、拖鼠标、让系统"交来"一个文件、关窗口。
  * 检查的事项见下面每一步的 check。有一项不对就以非零的状态退出。
+ *
+ * 自动更新：起一个本地的假更新服务器（像 GitHub Release 上那样放 latest*.yml 和一个假的安装包，版本 99.0.0），
+ * 用环境变量 SHIBA_UPDATE_FEED 让主进程从这里查（只在没打包时认）。Windows 上按"自己装"的做法测到下载好、
+ * 提示重启为止（不真的装）；macOS、Linux 按"提示下载"的做法测到点"下载"打开的地址为止（浏览器换成假的，记下地址）。
  *
  * 环境变量 SHIBA_SMOKE_SHOT 是一个路径时，把最后的窗口截一张图存到那里。
  */
@@ -35,6 +41,49 @@ dialog.showMessageBox = async (_window, options) => {
   asked.message.push({ message: options.message, buttons: options.buttons });
   return { response: answer };
 };
+
+/** 浏览器换成假的：记下要打开的地址 */
+const opened = [];
+shell.openExternal = async (url) => {
+  opened.push(url);
+};
+
+// ───── 假的更新服务器 ─────
+const installMode = process.platform === 'win32';
+const fakeInstaller = randomBytes(64 * 1024);
+const sha512 = createHash('sha512').update(fakeInstaller).digest('base64');
+const updateFiles = {
+  darwin: ['ShibaDesign-mac-x64.dmg', 'ShibaDesign-mac-arm64.dmg'],
+  win32: ['ShibaDesign-win-x64.exe', 'ShibaDesign-win-arm64.exe'],
+  linux: ['ShibaDesign-linux-x86_64.AppImage', 'ShibaDesign-linux-amd64.deb'],
+}[process.platform];
+const updateInfo = [
+  'version: 99.0.0',
+  'files:',
+  ...updateFiles.flatMap((url) => [`  - url: ${url}`, `    sha512: ${sha512}`, `    size: ${fakeInstaller.length}`]),
+  `path: ${updateFiles[0]}`,
+  `sha512: ${sha512}`,
+  "releaseDate: '2026-11-29T00:00:00.000Z'",
+  '',
+].join('\n');
+const served = [];
+const updateServer = createServer((request, response) => {
+  const name = decodeURIComponent(new URL(request.url, 'http://localhost').pathname.slice(1));
+  served.push(name);
+  if (/^latest(-mac|-linux(-arm64)?)?\.yml$/.test(name)) {
+    response.writeHead(200, { 'Content-Type': 'text/yaml' });
+    response.end(updateInfo);
+  } else if (updateFiles.includes(name)) {
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fakeInstaller.length });
+    response.end(fakeInstaller);
+  } else {
+    response.writeHead(404);
+    response.end();
+  }
+});
+await new Promise((resolve) => updateServer.listen(0, '127.0.0.1', resolve));
+process.env.SHIBA_UPDATE_FEED = `http://127.0.0.1:${updateServer.address().port}/`;
+if (installMode) process.env.SHIBA_UPDATE_MODE = 'install';
 
 const failures = [];
 function check(name, ok, detail = '') {
@@ -201,6 +250,14 @@ async function run() {
     5000,
   ).catch(() => '');
   check('"关于"对话框打开了，写着版本号', /\d+\.\d+\.\d+/.test(about), about.replace(/\s+/g, ' ').slice(0, 120));
+  // 开关的状态是向主进程要的，晚一点出来
+  const updatesRow = await until(
+    '关于里的更新一行',
+    async () =>
+      (await page(`document.querySelector('.dialog.about')?.innerText ?? ''`)).includes('Check automatically'),
+    5000,
+  ).catch(() => false);
+  check('"关于"里有自动检查更新的开关', updatesRow === true);
 
   if (process.env.SHIBA_SMOKE_SHOT) {
     await sleep(300);
@@ -208,7 +265,42 @@ async function run() {
   }
   await page(`document.querySelector('.dialog.about .text-btn.is-primary')?.click()`);
 
-  // 10. 再画一个，关窗口，选"不保存"：窗口关掉、应用退出
+  // 10. 检查更新：从假的更新服务器查到 99.0.0
+  if (process.platform === 'darwin') {
+    const appMenu = Menu.getApplicationMenu()?.items[0]?.submenu?.items ?? [];
+    check(
+      'macOS 的应用菜单里有"检查更新"',
+      appMenu.some((item) => item.label === 'Check for Updates…'),
+    );
+  }
+  await page(`window.shibaDesktop.checkForUpdates()`);
+  const toastText = () => page(`[...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | ')`);
+  if (installMode) {
+    // 自己装的做法：后台下载假的安装包，校验 sha512，下好了提示重启
+    await until('下载好了', async () => (await toastText()).includes('99.0.0 is ready'), 20000).then(
+      async () => check('查到新版本、在后台下载好了，提示重启', true, await toastText()),
+      async () =>
+        check('查到新版本、在后台下载好了，提示重启', false, `${await toastText()}；服务器发过 ${served.join(', ')}`),
+    );
+    check('下载的是这种芯片的安装程序', served.includes(`ShibaDesign-win-${process.arch}.exe`), served.join(', '));
+  } else {
+    // 提示下载的做法：点"下载"在浏览器里打开对应的安装包
+    await until('有新版本的提示', async () => (await toastText()).includes('99.0.0 is available'), 20000).then(
+      async () => check('查到新版本，提示可以下载', true, await toastText()),
+      async () => check('查到新版本，提示可以下载', false, `${await toastText()}；服务器发过 ${served.join(', ')}`),
+    );
+    await page(
+      `[...document.querySelectorAll('.toast .toast-action')].find((b) => b.innerText === 'Download')?.click()`,
+    );
+    const expected =
+      process.platform === 'darwin'
+        ? `https://github.com/Wonvy/ShibaDesign/releases/download/v99.0.0/ShibaDesign-mac-${process.arch}.dmg`
+        : 'https://github.com/Wonvy/ShibaDesign/releases/tag/v99.0.0';
+    await until('打开下载地址', () => opened.length > 0, 5000).catch(() => undefined);
+    check('点"下载"打开这种芯片的安装包', opened[0] === expected, opened.join(', '));
+  }
+
+  // 11. 再画一个，关窗口，选"不保存"：窗口关掉、应用退出
   key('R');
   contents.sendInputEvent({ type: 'mouseDown', x: cx - 30, y: cy - 30, button: 'left', clickCount: 1 });
   contents.sendInputEvent({ type: 'mouseMove', x: cx + 30, y: cy + 30, button: 'left' });
@@ -246,6 +338,7 @@ function finish(error) {
   if (failures.length > 0 && process.env.GITHUB_ACTIONS) {
     console.log(`::error title=smoke (${process.platform})::${failures.join('；').replace(/\r?\n/g, ' ')}`);
   }
+  updateServer.close();
   try {
     rmSync(work, { recursive: true, force: true });
   } catch {

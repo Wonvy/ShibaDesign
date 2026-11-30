@@ -2283,7 +2283,22 @@
       "dontSave": "Don’t Save",
       "tagline": "A design tool for vector graphics, presentations, animation and photo editing.",
       "storagePersisted": "Stored in this app’s data on this computer",
-      "storageUsed": "{{size}} in total"
+      "storageUsed": "{{size}} in total",
+      "checkForUpdates": "Check for Updates…",
+      "updateChecking": "Checking for updates…",
+      "updateNone": "You’re up to date ({{version}})",
+      "updateUnsupported": "Development builds don’t check for updates",
+      "updateAvailable": "ShibaDesign {{version}} is available",
+      "updateDownload": "Download",
+      "updateDownloading": "Downloading {{version}}…",
+      "updateDownloadingPercent": "Downloading {{version}} ({{percent}}%)…",
+      "updateReady": "Version {{version}} is ready. Restart to start using it",
+      "updateRestart": "Restart",
+      "updateFailed": "Couldn’t check for updates. Check your connection and try again",
+      "updates": "Updates",
+      "updateAuto": "Check automatically",
+      "updateCheckNow": "Check now",
+      "updateManual": "On macOS, new versions open in your browser to download (the app isn’t signed yet, so it can’t replace itself)"
     }
   }
 }

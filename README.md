@@ -1,112 +1,106 @@
+<div align="center">
+
+<img src="apps/desktop/build/icon.png" width="112" height="112" alt="ShibaDesign icon">
+
 # ShibaDesign
 
-基于 Web 的跨平台设计工具：矢量绘图、演示、动画、轻量修图合在一起。
+**Vector graphics, presentations, animation and photo editing — in one app.**
 
-作者：Wonvy · 仓库：<https://github.com/wonvy/ShibaDesign>
+[![Latest release](https://img.shields.io/github/v/release/Wonvy/ShibaDesign?style=flat-square&color=2563eb&label=release)](https://github.com/Wonvy/ShibaDesign/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Wonvy/ShibaDesign/total?style=flat-square&color=16a34a)](#download)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Web-475569?style=flat-square)
 
-现在的版本是 0.2.0，每个版本做了什么见 [CHANGELOG.md](CHANGELOG.md)。产品范围、架构和路线图见 [docs/architecture.md](docs/architecture.md)，还没做的功能见 [docs/backlog.md](docs/backlog.md)，操作和界面的改版方案（右键菜单、快捷键、面板、吸附、圆角、UI 设计）见 [docs/interaction-plan.md](docs/interaction-plan.md)。用 AI 开发工具接手时先看 [AGENTS.md](AGENTS.md)。
+**English** · [简体中文](README.zh-CN.md)
 
-## 运行
+[![Download for macOS](https://img.shields.io/badge/Download%20for-macOS-111827?style=for-the-badge)](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-mac-arm64.dmg)
+[![Download for Windows](https://img.shields.io/badge/Download%20for-Windows-2563eb?style=for-the-badge)](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-win-x64.exe)
+[![Download for Linux](https://img.shields.io/badge/Download%20for-Linux-f59e0b?style=for-the-badge)](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-linux-x86_64.AppImage)
 
-在 Node 24 上开发和验证，其他版本没有测过。
+<sub>The buttons download the latest version for the most common computers. Other chips and formats are [listed below](#download).</sub>
+
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshot-dark.png">
+  <img src="docs/images/screenshot-light.png" alt="ShibaDesign editing a dashboard design, with the layers panel on the left and the properties panel on the right">
+</picture>
+
+## What you can do
+
+- **Design** — a free canvas and slides in the same document. Pen, pencil, shapes with per-corner and smooth corners, boolean operations, outline stroke and offset path. Frames, constraints, auto layout, components with variants, color and text styles, variables with light and dark modes. Snapping, smart guides, rulers and layout grids.
+- **Text** — mixed Chinese and English typesetting, paragraph styles and lists, vertical text, text on a path, color emoji.
+- **Photos** — adjustments, curves, sharpen and blur, filter presets, `.cube` color lookup tables, and background removal that runs on your computer, with a brush to touch up the mask.
+- **Animation and presenting** — entrance, emphasis and exit effects, motion paths, keyframes with a curve editor and After Effects–style expressions, Smart transitions between slides, background music and sound effects. Present full screen with a presenter view.
+- **Open and export** — open and edit PDFs; open SVG, PowerPoint (PPTX) and Photoshop (PSD) files; export PNG, JPEG, SVG and PDF (links, bookmarks, accessibility tags, PDF/A, PDF/X), or a self-contained web page, MP4 or GIF of your presentation.
+- **Make it yours** — English and Chinese interface (export a language pack, translate it, import it back), light and dark themes, panels you can dock or float, a command palette and your own keyboard shortcuts.
+
+## Download
+
+Every link below always points to the **latest version**.
+
+| System                      | Download                                                                                                                                                                                                                                           | Notes                                                                |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| **macOS** · Apple silicon   | [**ShibaDesign-mac-arm64.dmg**](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-mac-arm64.dmg)                                                                                                                           | Macs with an M1 chip or later (most Macs since 2021)                 |
+| **macOS** · Intel           | [ShibaDesign-mac-x64.dmg](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-mac-x64.dmg)                                                                                                                                   | Older Macs with an Intel processor                                   |
+| **Windows** · 64-bit        | [**ShibaDesign-win-x64.exe**](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-win-x64.exe)                                                                                                                               | Installer — the right choice for most PCs                            |
+| **Windows** · ARM64         | [ShibaDesign-win-arm64.exe](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-win-arm64.exe)                                                                                                                               | Installer for Snapdragon and other ARM PCs                           |
+| **Windows** · portable      | [ShibaDesign-win-x64.zip](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-win-x64.zip)                                                                                                                                   | No installation — unzip and run. Doesn't update itself               |
+| **Linux** · AppImage        | [**ShibaDesign-linux-x86_64.AppImage**](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-linux-x86_64.AppImage) · [ARM64](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-linux-arm64.AppImage) | Runs on most distributions                                           |
+| **Linux** · Debian / Ubuntu | [ShibaDesign-linux-amd64.deb](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-linux-amd64.deb) · [ARM64](https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-linux-arm64.deb)                      | Install with your software center or `sudo apt install ./<file>.deb` |
+
+<details>
+<summary><b>Which one do I need?</b></summary>
+
+- **Mac**: open the Apple menu → **About This Mac**. If it says **Chip: Apple M…**, download _Apple silicon_; if it says **Processor: Intel**, download _Intel_.
+- **Windows**: open **Settings → System → About** and look at **System type**. _x64-based processor_ → 64-bit; _ARM-based processor_ → ARM64.
+- **Linux**: run `uname -m`. `x86_64` → the first link; `aarch64` → ARM64.
+
+</details>
+
+All versions, checksums (`SHA256SUMS.txt`) and release notes are on the [releases page](https://github.com/Wonvy/ShibaDesign/releases).
+
+### First launch
+
+The apps aren't code-signed yet, so your system asks once before opening them:
+
+- **macOS** — open the `.dmg` and drag ShibaDesign into **Applications**. The first time you open it, macOS says it can't verify the developer: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+- **Windows** — if SmartScreen says _"Windows protected your PC"_, click **More info** → **Run anyway**. The installer follows your Windows language.
+- **Linux** — make the AppImage executable first: `chmod +x ShibaDesign-linux-*.AppImage`.
+
+### Updates
+
+On **Windows** and **Linux** (AppImage, .deb), ShibaDesign downloads new versions in the background and asks you to restart when one is ready. On **macOS** it lets you know when a new version is out and opens the download for you. You can turn automatic checks off, or check right away, in **Help → About ShibaDesign**. Checking only talks to GitHub and sends nothing about you.
+
+## Run from source
+
+You need [Node.js 24](https://nodejs.org/).
 
 ```bash
+git clone https://github.com/Wonvy/ShibaDesign.git
+cd ShibaDesign
 npm install
-```
-
-```bash
 npm run dev
 ```
 
-打开 http://localhost:5173 。
+Then open <http://localhost:5173>. To try the desktop app instead, run `npm run build` and then `npm run start -w @shiba/desktop`.
 
-去背景要用的模型文件（约 44 MB）不进仓库，要用时先运行 `npm run fetch-models` 下载（会核对 SHA-256）。
+Background removal needs a 44 MB model that isn't in the repository: download it with `npm run fetch-models`.
 
-部署时静态服务器要给所有响应加上 `Cross-Origin-Opener-Policy: same-origin` 和 `Cross-Origin-Embedder-Policy: require-corp` 两个响应头（开发服务器和 `vite preview` 已经加了），去背景才能多线程跑；不加时照常能用，只是慢几倍。生产构建会注册一个 Service Worker（`apps/web/public/sw.js`），打开过一次以后断网也能用；构建时生成的 `asset-manifest.json` 要和别的文件一起部署，Service Worker 靠它清掉旧版本的文件，网页靠它发现新版本、提示刷新。构建时还给脚本、样式、WASM 旁边各放了一份 Brotli 最高档压好的 `.br`：服务器能直接发压好的文件时（nginx 的 `brotli_static on;`，或者同类的设置）第一次打开要下载的少四分之一，渲染引擎的 WASM 从 2.9 MB（当场 gzip）变成 2.2 MB；不认的服务器照常发原文件。
+## Status
 
-| 命令                   | 作用                             |
-| ---------------------- | -------------------------------- |
-| `npm run dev`          | 启动开发服务器                   |
-| `npm run build`        | 生产构建，输出到 `apps/web/dist` |
-| `npm test`             | 运行单元测试                     |
-| `npm run typecheck`    | 类型检查                         |
-| `npm run format`       | 用 Prettier 格式化               |
-| `npm run fetch-models` | 下载去背景用的模型文件           |
+ShibaDesign is under active development by one person. It has mostly been tested in Chromium-based browsers (Chrome, Edge) and in the desktop app on macOS with Apple silicon; Safari, Firefox, and real Windows and Linux machines haven't been tested thoroughly yet. See what changed in each version in the [changelog](CHANGELOG.md).
 
-### 桌面版
+## For developers
 
-桌面版（`apps/desktop`，Electron）用的是同一份界面，装好以后不用联网。安装包在仓库的 [Releases](https://github.com/Wonvy/ShibaDesign/releases) 页面下载（第一个带安装包的版本是 0.2.0）：macOS 的 dmg（Apple 芯片、Intel）、Windows 的安装程序（x64、arm64）和免安装的 zip、Linux 的 AppImage 和 deb（x64、arm64）。安装包没有代码签名，第一次打开时系统会拦一下：macOS 到"系统设置 → 隐私与安全性"最下面点"仍要打开"，Windows 在 SmartScreen 的提示里点"更多信息 → 仍要运行"。人实际用过的只有 macOS（Apple 芯片）；Windows、Linux 的安装包在 GitHub Actions 的运行器上自动开起来检查过，没有在真的机器上装过。
+The developer documentation is written in Chinese:
 
-| 命令                                       | 作用                                                                    |
-| ------------------------------------------ | ----------------------------------------------------------------------- |
-| `npm run dev -w @shiba/desktop`            | 开发：界面来自开发服务器（先开着 `npm run dev`），改了界面马上能看到    |
-| `npm run start -w @shiba/desktop`          | 用构建好的界面（先 `npm run build`）启动                                |
-| `npm run smoke -w @shiba/desktop`          | 冒烟测试：真的开起来走一遍打开、保存、关窗口（先 `npm run build`）      |
-| `npm run dist -w @shiba/desktop`           | 打当前系统的安装包，输出到 `apps/desktop/release`（先 `npm run build`） |
-| `npm run check-packaged -w @shiba/desktop` | 把打好的包启动一下，确认界面放进去了、程序起得来                        |
+- [docs/development.md](docs/development.md) — running and deploying, project layout, how to extend it, conventions, current status
+- [docs/architecture.md](docs/architecture.md) — scope, architecture, and how each feature works and was verified
+- [docs/backlog.md](docs/backlog.md) — what's not done yet
+- [AGENTS.md](AGENTS.md) — read this first if you're an AI coding tool
 
-发新版本：改版本号（根目录、`apps/*`、`packages/*` 的 `package.json` 是同一个，单元测试会查）和 `CHANGELOG.md`，合进 `main`，推一个同名的标签（`git tag v0.2.0 && git push origin v0.2.0`）。GitHub Actions（`.github/workflows/release.yml`）在三个系统上跑测试、打安装包，全部成功后建 Release、挂上安装包和校验和。`main` 上改了桌面版时这个流程也会跑，只打包不发布。
+---
 
-## 目录结构
-
-```
-packages/core       数据模型、文档存储与撤销（带整理器：样式和组件的同步）、颜色样式和文字样式、组件与实例、幻灯片版式、
-                    矩阵、对齐分布、路径数据转锚点、曲线、滤镜预设。纯 TypeScript，无依赖
-packages/renderer   CanvasKit 渲染器、节点类型注册表、几何缓存、布尔运算（算错时回退到 Clipper2）和分割修边、命中测试、字体与文本排版、描边转轮廓和偏移路径、
-                    图片的曲线锐化滤镜（SkSL 着色器）；
-                    导出 PDF、SVG，文字转轮廓（单独的入口 @shiba/renderer/pdf、@shiba/renderer/svg、
-                    @shiba/renderer/text-outline，用到时才加载）
-packages/editor     编辑器内核：工具、命令、快捷键、选区、相机、视图模式
-packages/io         .shiba 文件格式的打包、解包与校验；PDF 导入（解析指令 → 中间表示 → 节点）；
-                    PDF 写出器（对象、内容流、字体、图片）；字体工具（子集、WOFF 封装、读字形轮廓，TrueType 和 CFF 都认）；
-                    写 SVG 的小工具（元素树、网页字体）；MP4 装箱、GIF 编码。都不依赖渲染引擎
-packages/player     HTML5 播放器：独立运行时，应用内演示和导出的网页都用它；按虚拟时钟逐帧录下画面，导出视频用
-apps/web            React 界面：顶栏和菜单栏、面板系统（dock：停靠区、选项卡、浮动窗）、图层、资源（组件、样式）、
-                    幻灯片条、属性面板、右键菜单和命令面板（menus）、剪贴板、模板（新建对话框、内置模板、我的模板）、
-                    多语言、主题；Worker（大图解码、去背景的模型）；
-                    test 里是不依赖浏览器的部分的测试（内置模板、面板布局、菜单的名字、快捷键的显示、图标的分类和搜索）
-apps/desktop        桌面版（Electron）：主进程（app:// 协议发界面的文件、按令牌读写用户的文件、关窗口前问保存、
-                    窗口和 macOS 的系统菜单）、预加载脚本、打包配置（electron-builder.yml）；
-                    scripts 里是构建、画图标、冒烟测试、启动打好的包、生成发布说明的脚本；
-                    test 里是主进程不依赖 Electron 的部分的测试
-scripts             开发用的脚本：下载并校验模型文件（fetch-models.mjs）
-.github/workflows   GitHub Actions：打桌面版的安装包、发布（release.yml）
-docs                方案与架构
-```
-
-依赖方向是单向的：`web → editor → renderer → core`；`renderer` 导出 PDF、SVG 时用 `io` 里的写出器，`io` 只依赖 `core`；`player` 不依赖任何包。除了 `web`，其他包都不依赖 React。`desktop` 不依赖别的包，只引用 `apps/web/src/desktop/bridge.ts` 里它和界面之间的约定（类型和几个常量）；界面也不依赖 `desktop`，在浏览器里照常跑。
-
-## 怎么扩展
-
-所有可扩展的东西都放在注册表里。新增功能是"加一个文件再注册"，不需要改已有代码。
-
-| 想加什么   | 怎么加                                                                                                                      | 参考                                      |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| 工具       | 实现 `Tool` 接口，`editor.tools.register(tool)`；再到 `apps/web/src/toolbar.ts` 加一个按钮                                  | `packages/editor/src/tools/shape.ts`      |
-| 命令       | 写一个 `Command`，`editor.commands.register(command)`。按钮和快捷键只引用命令 id                                            | `packages/editor/src/commands/arrange.ts` |
-| 快捷键     | `editor.keymap.add({ key, command, args })`，后加的优先                                                                     | `packages/editor/src/keymap.ts`           |
-| 节点类型   | 用声明合并往 `NodeTypeMap` 加类型；写一个 `NodeTypeDef`，`editor.nodeTypes.register(def)`                                   | `packages/renderer/src/nodes/boolean.ts`  |
-| 属性面板   | 写一个接收 `PanelProps` 的组件，`registerPanel({ id, titleKey, order, when, component })`                                   | `apps/web/src/panels/index.ts`            |
-| 内置语言   | 在 `apps/web/src/i18n/locales/` 加一个 JSON，并加进 `i18n/index.ts` 的 `BUILTIN`                                            | `locales/en.json`                         |
-| 主题       | 在 `apps/web/src/theme/themes.ts` 的 `THEMES` 里加一项。样式表只用主题变量，不用改                                          | `themes.ts`                               |
-| 内置字体   | 安装对应的 `@fontsource` 包，在 `apps/web/src/fonts.ts` 里仿照现有写法登记一个家族                                          | `apps/web/src/fonts.ts`                   |
-| 动画效果   | 写一个 `EffectDef`，调用 `registerEffect(def)`；再到两个语言包的 `effect` 下加上它的名字                                    | `packages/core/src/animation.ts`          |
-| 幻灯片版式 | 写一个 `SlideLayout`，调用 `registerLayout(layout)`；再到两个语言包的 `layout` 下加上它的名字                               | `packages/core/src/layouts.ts`            |
-| 内置模板   | 在 `BUILTIN_TEMPLATES` 里加一项；再到两个语言包的 `template` 下加名字、说明和示例文字（界面模板放 `screens.ts`，标上 `ui`） | `apps/web/src/templates/builtin.ts`       |
-
-用户不改代码也能加语言：在语言菜单里导出当前语言包，翻译 `strings` 里的文字，把 `meta` 里的 `code` 和 `name` 改成新语言，再导入。
-
-## 几条约定
-
-- **内核不产生给人看的文字。** 内核只返回数据和 id，文字由界面层翻译。
-- **所有文档修改都走事务。** `store.transact(label, fn)`，一次事务是一步撤销。拖动、滑块这类连续操作传同一个 `mergeKey`，结束时调用 `store.sealHistory()`。
-- **节点是不可变的。** 修改会产生新对象，缓存靠"是不是同一个对象"判断是否过期。
-- **CanvasKit 的对象要手动释放。** `Path`、`Paint`、`Surface` 等用完调用 `delete()`；交给 `GeometryCache` 的路径由它负责释放。
-
-## 当前状态
-
-已经能用的：自由画布与幻灯片双视图、矩形（四个角分别圆角、反向圆角、倒角、平滑度，画布上拖圆角控件）、椭圆、钢笔（尖角也能圆角，曲线上的角也行，钢笔在选中的路径上加删锚点）、直接选择工具（改锚点和控制柄，右键断开、连接、闭合）、多边形和星形（画布上拖控件改边数和内径）、直线和箭头（八种端点样式，大小可以单独调，打开 PDF 时认得回来）、铅笔（手画后拟合成平滑曲线，平滑程度可调，按住 Alt 拉直线，按住 Shift 接着画）、吸管、视图缩放工具、等比缩放（描边、圆角、字号一起变，可以拖控制柄、输入比例）、工具栏分组和锁定（双击工具连续画）、画框（做界面用的容器，可以嵌套、裁剪内容、有圆角和描边，F 画画框，⌥⌘G 用画框包起来，把东西拖进拖出）、约束（画框、画板改大小时里面的东西靠右、拉伸、居中、按比例跟着变，按住 ⌘ 不变，选中时画布上画出约束线）、效果（投影、内阴影、图层模糊、背景模糊，可以叠好几个、拖动排序，投影可以只在对象外面显示，画板上也能加，可以存成效果样式反复用，导出 SVG 写成滤镜（背景模糊连同下面的画面烤成图片），导出 PDF 时阴影烤成图片、背景模糊连同下面的画面一起烤，演示和导出的网页里背景模糊是真的模糊下面的东西）、自动布局（⇧A，画框里的东西按方向、间距、内边距自动排列，宽高可以包住内容或填满，可以换行（竖排时换列，各行可以单独设怎么放）、设最小最大宽高、文字按基线对齐，拖动调整顺序时旁边的实时让位，和组件一起用）、版面网格（列、行、方格，⇧G 开关，吸附到列和行的边，可以存成网格样式共用，改大小时约束按列算，导出不画）、检查面板（CSS、SwiftUI、Compose 三种写法，点一项就复制）和复制为 CSS、导出设置（倍率、格式、后缀，有预览和文件大小，一次导出全部打成 ZIP 或者存进一个文件夹；画板以外的对象也能导出 PDF）、原型（点击、鼠标移上去、按下、拖动时跳到另一页、返回、打开链接、弹出一个画板当弹窗，悬停和按下时换一种样子，画框里超出的内容可以滚动、顶上的导航栏可以固定，演示时可以按手机的大小看，可以把可点的网页发到手机上看，导出的网页里也能点）、界面设计的起步（手机、平板、桌面等屏幕尺寸，lucide 图标库（按类别浏览、中文搜索、最近用过，放之前选大小粗细），登录页、设置页、卡片列表、仪表盘、落地页五个界面模板）、数字输入框能算式和拖标签改数值（多选时值不一样的各按各的加减）、自己画的颜色选择器（色相、饱和度明度、透明度，吸管在 Safari、Firefox 里退回成在画布上取色）、填充描边文字的颜色都能调透明度、可以折叠的属性分区、撤销历史面板和"撤销移动"这样的菜单名、自定义快捷键、⌥ 加方向键改字距行高（编辑时改选中的字，只选中文本时改整段）、三击选一段、动画拖动排序、钢笔的 Shift / Alt / 空格修饰键、双击空白处退出编组、框选要整个框住的选项、文本（中英文混排，符号有后备字体，表情是彩色的（用系统自带的彩色表情字体画，导出 PDF、SVG 时放成图片、复制文字时表情还在，转轮廓时变成图片），行高按精确的值排，颜色可以是渐变，中英文之间自动加空隙，标点挤压，行首行尾禁则，竖排（两位数字自动纵中横，也可以按字设纵中横），沿路径排列（画布上拖起点、拖到另一边翻过去，直接选择工具改路径，下划线沿着路径弯），输入法输入、按字设置字体字号粗细斜体颜色下划线删除线、上标下标（复制粘贴时带着样式，和别的软件之间也能带着粗体、斜体、颜色这些互相复制），Home / End 按画面上的行移动、按段设置对齐、行高、段距、左右缩进（首行缩进可以是负的，即悬挂缩进）和列表，编号可以另起、项目符号可以换、折行可以从符号底下接着排）、图片（导入、作为任意形状的填充、调色、曲线、锐化、模糊、滤镜预设、导入 .cube 查找表，按节重置，复制粘贴调整，大图编辑时用代理图、导出时用原图，在本地去背景（多线程、按原图的颜色细化边缘）、用画笔修蒙版（硬度、不透明度、只改相近颜色的智能画笔），原图不动，导出 PDF、SVG 时原图原样放、蒙版另外放）、打开过一次以后断网也能用（有新版本时提示刷新）、第一次打开时渲染引擎和主脚本一起下载、打开 PPTX / PSD / SVG 的转换器用到时才加载、选择与框选、移动、缩放、旋转、翻转、编组、蒙版（按形状、透明度或亮度遮，双击可以单独移动里面的内容，被遮掉的部分半透明地显示，点蒙版的轮廓线能选中、挪动蒙版本身）、对齐分布（⌥ 单击设对齐基准，可以按固定间距分布，直接选择工具里能对齐锚点，等间距排成一排时拖空隙里的拖柄一起改间距）、层序、非破坏性布尔运算（双击进入改运算对象，算不出来时回退到 Clipper2）、分割和修边、文字转轮廓、轮廓化描边、偏移路径、纯色和渐变填充（线性、径向、角度，可以在画布上拖动起点终点、拖动和增删色标，手柄吸附到外框的角和边的中点）、描边（纯色或渐变，虚线、端点、拐角、斜接限制，画在居中、内侧或外侧）、在画布上挪动缩放形状里的图片、不透明度、16 种标准混合模式和 Photoshop 独有的 11 种、图层面板、组件（主组件和实例，实例里可以改颜色文字等属性、整体缩放或者按约束改大小（嵌套的实例也按约束）、嵌套、换主组件（Alt 拖到实例上也行，嵌套的实例也能换），主组件改了实例跟着变，可以从另一个文件导入组件库并更新，变体（几种样子放在一个变体集里，实例按属性换）和组件属性（布尔属性管显示隐藏、文字属性管文字））、颜色样式、文字样式（可以带对齐和段距）、变量（颜色样式可以有亮色、暗色几套值，一点就切换整份设计；数字变量绑到圆角、描边、间距、内边距、字号）、效果样式和渐变样式（样式可以分组、拖动排序、指定用途，一部分字的颜色也能链接样式）、模板（新建时选空白尺寸或内置模板，可以搜索、按分类找，有带图片的模板，存为模板，我的模板可以全部导出分享，新建幻灯片时选版式（标题打长了下面的东西自己让开），空的文本框和图片框显示占位提示，母版）、图层面板（拖动排序和改归属、折叠、锁定、只显示一个、搜索和按类型过滤）、幻灯片条（拖动排序、多选、插入、隐藏幻灯片、分节、网格排列）、可以拖动的面板选项卡、停靠区和浮动窗（属性栏的分区能弹出，图片调整是单独的浮动面板，工作区预设和自己存的工作区，收起的停靠区是图标条、点图标临时展开，浮动窗可以拿出浏览器放到别的屏幕上）、吸附（对象、画板、辅助线、等间距、等尺寸、像素，钢笔和直接选择工具还吸锚点、中点和路径上的点）与智能参考线、按住 Alt 测距、尺寸标签、标尺（文档单位、毫米、厘米、英寸）和辅助线、像素网格、右键菜单（画布、文字、画板、幻灯片、图层、资源、锚点，变灰的项悬停时说明原因，平板上长按弹出）、顶部菜单栏（打开最近（带文件的封面，新建对话框里也列着最近打开的文件）、关于）、命令面板（⌘K）、快捷键表（?，合并的几条可以分开改）、拖动时的修饰键提示、撤销重做（拖动到一半可以按 Esc 取消，修饰键按下就生效）、复制粘贴（在幻灯片之间、文档之间搬对象，原位粘贴，复制属性，复制为 PNG / SVG）、快捷键按物理键匹配（Mac 上 Option 加字母也能用），对齐、布尔、锁定、选择父级子级同级等九十多条快捷键，⌘ 单击深选、悬停高亮、按住 Alt 拖动复制、从中心缩放和画形状、拼合、幻灯片动画（进入、强调、退出、动作路径、关键帧（挪动、缩放宽高、旋转、不透明度每个属性一条轨道，颜色、真的宽高、圆角、描边的颜色和粗细也能做关键帧（演示和导出时每秒 60 格地换，编组里单独加了动画的对象也行），贝塞尔缓动和曲线编辑器（数值、速度两种看法，和 After Effects 的图表编辑器一样），定格；属性可以写 After Effects 式的表达式（wiggle、loopOut、linear、time、value 这些，自己解释执行，不用 eval；能引用别的对象的属性、位置这种两个值一起写、进入强调这些效果上也能写，重复播放时 time 接着走，输入框按语法上色、打字时提示能接着写的）；整页的动画排在一个时间轴里（拖条改延迟和时长），选一个时刻画布上就是那时的样子，直接在画布上拖、转、缩放对象记关键帧（选几个时一起挪）），每条动画都能用速度曲线定怎么走；可以沿路径转向，在画布上加删锚点、整条拖动、看到终点停在哪里；编组、画框里的对象也能单独加动画（和外面一层的动画叠在一起，飞出画框时照样被画框裁着，文字可以选中）；在画布上直接预览；文字可以按段落、按词、逐字播放；按段落时可以每段单击一次；可以重复几遍或者一直重复到单击；右键一条动画能预览、复制给别的对象）与页面切换、每页定时自动翻页、循环播放、触屏滑动翻页、演示模式（可以另开窗口或者在同一个窗口里显示演讲者视图：当前页跟着播动画、下一步、带格式的备注、计时；可以全屏放到另一块屏幕）、导出可播放的 HTML（矢量，文字可以选中和搜索）、背景音乐和每一页的声音（选音频文件或者录一段旁白，可以在波形上剪辑（能放大看细节）、淡入淡出、晚几秒放、跨几页连着放、循环到停，每条动画也能带一段声音（可以翻页时接着放完），试听和演示时一样带淡入淡出，演示、导出的网页和视频里都有）、导出 MP4 视频（带声音）和 GIF 动图、保存和打开 .shiba 文件（带封面缩略图）、本地草稿存在 OPFS 里（只追加改了的节点，读不出来时另存一份，向浏览器申请空间紧张时也不清掉）、打开 SVG（图形、编组、渐变（连同重复、反射）、图案填充、裁剪和蒙版、阴影和模糊、调色的滤镜、文字（连同沿路径排的、竖排的）、标记、内嵌的图片都变成可以编辑的对象，自己导出的画框、箭头、平滑圆角认得回来；拖进窗口、插入图片、粘贴 SVG 代码时拆开插进当前文档）、打开 PSD（每个图层一张图片，图层组、不透明度、混合模式、蒙版都带上）、打开 PPTX（每页幻灯片一个画板，形状、图片、文字、表格、编组、备注、切换效果，占位框按版式和母版来，投影、用背景填充的形状、编组的填充，平滑切换按内容配对）、打开 PDF（每页一个画板，图形、图片、渐变转成对象，网格渐变画成图片、平铺图案铺成一格格的形状，裁剪和透明蒙版还原成蒙版组，文字拼回段落、项目符号和编号还原成列表、"A. 正文"这样的条款也认得、竖排的文字还原成竖排、画了格子线的表格（包括合并单元格）、只靠对齐的表格认成表格，我们导出的画框认回画框，软蒙版的背景色和转换函数也认，用原文件内嵌的字体画字、改字之后还用原来的字体（字体子集里没有的空格会补上），有密码的输入密码后打开）、导出 PDF（矢量，文字可以搜索和复制（两端对齐拉开的中文复制出来也不带空格），带书签、链接（包括文字里的超链接）和无障碍标签（按阅读顺序、图片的替代文字），可以导出 PDF/A 和 PDF/X-4）、导出 SVG（选中的对象，或者每个画板一个文件；文字可以保留成文字、内嵌字体子集，也可以转成轮廓）、导出 PNG 和 JPEG（选中的几个对象合成一张，JPEG 可以选质量）、中英文界面、语言包导入导出、亮暗主题。
-
-桌面版（macOS、Windows、Linux）：同一份界面装成应用，不用联网；双击 .shiba 文件打开、打开和另存为用系统的对话框、保存直接写回原文件、关窗口前问要不要保存、记住窗口位置；安装包由 GitHub Actions 在推版本标签时自动打好、发到 Releases。人实际用过的只有 macOS（Apple 芯片），Windows、Linux 只有流程里的自动检查；安装包没有代码签名。
-
-还没有的：见 [docs/backlog.md](docs/backlog.md)。
+<div align="center">
+<sub>Made by <a href="https://github.com/Wonvy">Wonvy</a></sub>
+</div>

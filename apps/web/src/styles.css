@@ -2064,6 +2064,13 @@ button {
   gap: 6px;
 }
 
+/* 桌面版的"更新"一行：自动检查的勾选框和"现在检查"并排 */
+.about-update-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .dialog-target {
   margin: -4px 0 12px;
 }

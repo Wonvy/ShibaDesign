@@ -8,6 +8,7 @@ import {
 } from '../src/desktop/bridge';
 import { desktopHandle, fromStoredHandle, isDesktopHandle, toStoredHandle } from '../src/desktop/handle';
 import { desktopStrings } from '../src/desktop/strings';
+import { createUpdateNotices, type NoticeUi } from '../src/desktop/updates';
 import en from '../src/i18n/locales/en.json';
 import zh from '../src/i18n/locales/zh-CN.json';
 import { flatten, type StringTree } from '../src/i18n/packs';
@@ -155,5 +156,101 @@ describe('交给主进程显示的文字', () => {
 
   it('语言包里 desktop 一组两种语言的条目一样', () => {
     expect(Object.keys(zh.strings.desktop).sort()).toEqual(Object.keys(en.strings.desktop).sort());
+  });
+});
+
+describe('更新的提示', () => {
+  /** 假的提示条：记下显示过什么、哪些还开着 */
+  function fakeUi() {
+    const toasts: { message: string; kind: string }[] = [];
+    const open: { message: string; action?: { label: string; run(): void } }[] = [];
+    const ui: NoticeUi = {
+      toast: (message, kind = 'info') => void toasts.push({ message, kind }),
+      busy: (message, action) => {
+        const notice = { message, ...(action ? { action } : {}) };
+        open.push(notice);
+        return {
+          update: (next) => void (notice.message = next),
+          close: () => void open.splice(open.indexOf(notice), 1),
+        };
+      },
+    };
+    return { ui, toasts, open };
+  }
+  const t = (key: string, options: Record<string, unknown> = {}): string =>
+    Object.keys(options).length ? `${key}${JSON.stringify(options)}` : key;
+  const calls: string[] = [];
+  const bridge = {
+    openUpdateDownload: () => void calls.push('download'),
+    installUpdate: () => void calls.push('install'),
+  };
+
+  it('自动检查时：已经是最新、没连上都不打扰', () => {
+    const { ui, toasts, open } = fakeUi();
+    const show = createUpdateNotices(bridge, t, ui);
+    show({ manual: false, state: 'none', version: '0.3.0' });
+    show({ manual: false, state: 'error' });
+    show({ manual: false, state: 'unsupported' });
+    expect(toasts).toEqual([]);
+    expect(open).toEqual([]);
+  });
+
+  it('手动检查时：检查中、已经是最新、没连上都说一声', () => {
+    const { ui, toasts, open } = fakeUi();
+    const show = createUpdateNotices(bridge, t, ui);
+    show({ manual: true, state: 'checking' });
+    expect(open.map((n) => n.message)).toEqual(['desktop.updateChecking']);
+    show({ manual: true, state: 'none', version: '0.3.0' });
+    expect(open).toEqual([]);
+    expect(toasts.at(-1)!.message).toBe('desktop.updateNone{"version":"0.3.0"}');
+    show({ manual: true, state: 'error' });
+    expect(toasts.at(-1)).toEqual({ message: 'desktop.updateFailed', kind: 'error' });
+  });
+
+  it('装不了的：提示有新版本，点"下载"去下载；同一个版本自动检查再查到不再弹', () => {
+    const { ui, open } = fakeUi();
+    calls.length = 0;
+    const show = createUpdateNotices(bridge, t, ui);
+    const available = { manual: false, state: 'available', version: '0.4.0', mode: 'download' } as const;
+    show(available);
+    expect(open).toHaveLength(1);
+    expect(open[0]!.message).toBe('desktop.updateAvailable{"version":"0.4.0"}');
+    expect(open[0]!.action!.label).toBe('desktop.updateDownload');
+    open[0]!.action!.run();
+    expect(calls).toEqual(['download']);
+    expect(open).toEqual([]);
+    show(available);
+    expect(open).toEqual([]);
+    // 手动查的照样提示
+    show({ ...available, manual: true });
+    expect(open).toHaveLength(1);
+  });
+
+  it('能自己装的：手动查时显示下载进度，下好了提示重启，点"重启"去装', () => {
+    const { ui, open } = fakeUi();
+    calls.length = 0;
+    const show = createUpdateNotices(bridge, t, ui);
+    show({ manual: true, state: 'available', version: '0.4.0', mode: 'install' });
+    expect(open.map((n) => n.message)).toEqual(['desktop.updateDownloading{"version":"0.4.0"}']);
+    show({ manual: true, state: 'downloading', version: '0.4.0', percent: 42 });
+    expect(open[0]!.message).toBe('desktop.updateDownloadingPercent{"version":"0.4.0","percent":42}');
+    show({ manual: true, state: 'ready', version: '0.4.0' });
+    expect(open.map((n) => n.message)).toEqual(['desktop.updateReady{"version":"0.4.0"}']);
+    open[0]!.action!.run();
+    expect(calls).toEqual(['install']);
+    expect(open).toEqual([]);
+  });
+
+  it('自动检查时在后台下载，不显示进度，下好了才提示一次', () => {
+    const { ui, open } = fakeUi();
+    const show = createUpdateNotices(bridge, t, ui);
+    show({ manual: false, state: 'available', version: '0.4.0', mode: 'install' });
+    show({ manual: false, state: 'downloading', version: '0.4.0', percent: 10 });
+    expect(open).toEqual([]);
+    show({ manual: false, state: 'ready', version: '0.4.0' });
+    expect(open).toHaveLength(1);
+    open[0]!.action!.run();
+    show({ manual: false, state: 'ready', version: '0.4.0' });
+    expect(open).toEqual([]);
   });
 });

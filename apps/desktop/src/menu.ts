@@ -4,7 +4,7 @@ import type { DesktopMenuCommand, DesktopStrings } from '../../web/src/desktop/b
 /**
  * 系统菜单。界面自己有一条菜单栏（文件、编辑、对象、文字、视图、帮助），Windows 和 Linux 上就用它，不要系统菜单。
  * macOS 屏幕顶上总有一条系统菜单，放最基本的三组：
- * - 应用菜单：关于、服务、隐藏、退出
+ * - 应用菜单：关于、检查更新、服务、隐藏、退出
  * - 编辑：撤销、重做、剪切、复制、粘贴、全选。macOS 上 ⌘C、⌘V 这些要靠菜单里的这几项才会变成网页里的
  *   copy、paste 事件；⌘Z、⌘A 界面自己的快捷键先接到（按键先给网页，网页没处理的才轮到菜单），输入框里的走这里
  * - 窗口：最小化、缩放、全屏
@@ -14,7 +14,7 @@ import type { DesktopMenuCommand, DesktopStrings } from '../../web/src/desktop/b
  */
 export function applyMenu(
   strings: DesktopStrings | null,
-  send: (command: DesktopMenuCommand) => void,
+  actions: { send(command: DesktopMenuCommand): void; checkForUpdates(): void },
   dev: boolean,
 ): void {
   if (process.platform !== 'darwin') {
@@ -30,7 +30,8 @@ export function applyMenu(
     {
       label: app.name,
       submenu: [
-        s ? { label: s.about, click: () => send('about') } : role('about'),
+        s ? { label: s.about, click: () => actions.send('about') } : role('about'),
+        { label: s?.checkForUpdates ?? 'Check for Updates…', click: () => actions.checkForUpdates() },
         separator,
         role('services', s?.services),
         separator,

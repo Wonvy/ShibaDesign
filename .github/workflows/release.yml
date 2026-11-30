@@ -7,11 +7,12 @@
 # - 在 Actions 页面手动点 Run workflow：同上，只打包
 # 不发布的时候，安装包在这次运行页面最下面的 Artifacts 里，留 14 天。
 #
-# 打出来的安装包（文件名里带着版本、系统和芯片）：
+# 打出来的安装包（文件名里带着系统和芯片，不带版本号：最新版本的下载地址一直不变，README 里直接用）：
 #   macOS    .dmg：Apple 芯片（arm64）、Intel（x64）
 #   Windows  .exe 安装程序：x64、arm64；.zip 免安装：x64
 #   Linux    .AppImage：x64、arm64；.deb：x64、arm64
 # 打哪些、叫什么名字在 apps/desktop/electron-builder.yml 里。
+# 还有自动更新用的 latest.yml、latest-mac.yml、latest-linux*.yml 和 .blockmap（Windows 只下载变了的部分），一起挂到 Release 上。
 #
 # 安装包没有代码签名（没有苹果和微软的证书），用户第一次打开时系统会拦一下，发布说明里写了怎么过。
 name: 桌面版安装包
@@ -22,6 +23,7 @@ on:
     branches: [main]
     paths:
       - 'apps/desktop/**'
+      - 'apps/web/src/desktop/**'
       - '.github/workflows/release.yml'
       # 换了依赖的版本（比如 Electron）也要重新打一次看看
       - 'package-lock.json'
@@ -56,7 +58,7 @@ jobs:
           fi
       - run: npm run typecheck
       - run: npm test
-      - run: npx prettier --check apps/web/src apps/web/test apps/desktop/src apps/desktop/test apps/desktop/scripts packages/*/src packages/*/test docs README.md
+      - run: npx prettier --check apps/web/src apps/web/test apps/desktop/src apps/desktop/test apps/desktop/scripts packages/*/src packages/*/test docs README.md README.zh-CN.md
 
   build:
     name: 打包（${{ matrix.name }}）
@@ -125,6 +127,8 @@ jobs:
             apps/desktop/release/ShibaDesign-*.zip
             apps/desktop/release/ShibaDesign-*.AppImage
             apps/desktop/release/ShibaDesign-*.deb
+            apps/desktop/release/ShibaDesign-*.blockmap
+            apps/desktop/release/latest*.yml
           if-no-files-found: error
           # 安装包本身就是压过的，再压一遍只是费时间
           compression-level: 0
@@ -152,10 +156,12 @@ jobs:
       - name: 校验和、发布说明
         run: |
           version="${GITHUB_REF_NAME#v}"
-          (cd installers && sha256sum ShibaDesign-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # 校验和只算安装包（.blockmap 和 latest*.yml 是给自动更新用的）
+          (cd installers && ls ShibaDesign-* | grep -v '\.blockmap$' | xargs sha256sum > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          ls installers
           node apps/desktop/scripts/release-notes.mjs "$version" installers > notes.md
           cat notes.md
-      - name: 建 Release，挂上安装包
+      - name: 建 Release，挂上安装包和自动更新的文件
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

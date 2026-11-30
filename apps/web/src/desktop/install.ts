@@ -3,8 +3,10 @@ import { currentDesktopToken, fileState, onFileStateChange, openDesktopFile, sav
 import { i18n, subscribeLocales } from '../i18n';
 import { openOverlay } from '../menus/overlays';
 import { flushDraft } from '../storage/draft';
+import { busyToast, toast } from '../ui/toast';
 import { desktopBridge, type DesktopCloseMode, type DesktopFile } from './bridge';
 import { desktopStrings, type Translate } from './strings';
+import { createUpdateNotices } from './updates';
 
 /**
  * 在桌面版里（apps/desktop）多接的几样，在浏览器里什么都不做：
@@ -12,6 +14,7 @@ import { desktopStrings, type Translate } from './strings';
  * - 文件名、有没有没保存的修改告诉主进程，它写窗口标题、关窗口前拿来决定要不要问
  * - 关窗口：主进程问过用户以后来通知，这里保存（或者只把草稿写完）再回话
  * - macOS 系统菜单和询问框的文字按当前语言译好交过去，换语言、导入语言包、文件名变了以后再交一次
+ * - 自动更新的提示（desktop/updates.ts），帮助菜单的"检查更新…"（命令 help.checkForUpdates）
  */
 
 export function installDesktop(editor: Editor): () => void {
@@ -59,7 +62,16 @@ export function installDesktop(editor: Editor): () => void {
     if (command === 'about') openOverlay('about');
   });
 
+  const showUpdate = createUpdateNotices(bridge, t, { toast, busy: busyToast });
+  const offUpdates = bridge.onUpdateStatus(showUpdate);
+  // 界面加载以前就查到的（有新版本、下载好了）：补上提示
+  void bridge.getUpdateState().then((state) => {
+    if (state.pending) showUpdate(state.pending);
+  });
+  editor.commands.register({ id: 'help.checkForUpdates', run: () => bridge.checkForUpdates() });
+
   return () => {
+    offUpdates();
     offState();
     i18n.off('languageChanged', report);
     offLocales();

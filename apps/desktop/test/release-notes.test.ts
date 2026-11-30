@@ -48,20 +48,24 @@ describe('更新记录里取一个版本那一节', () => {
 
 describe('安装包给谁用', () => {
   it('按扩展名和芯片认', () => {
-    expect(describeInstaller('ShibaDesign-0.2.0-mac-arm64.dmg')).toMatchObject({ system: 'macOS' });
-    expect(describeInstaller('ShibaDesign-0.2.0-mac-arm64.dmg')!.note).toContain('Apple');
-    expect(describeInstaller('ShibaDesign-0.2.0-mac-x64.dmg')!.note).toContain('Intel');
-    expect(describeInstaller('ShibaDesign-0.2.0-win-x64.exe')!.system).toBe('Windows');
-    expect(describeInstaller('ShibaDesign-0.2.0-win-arm64.exe')!.note).toContain('ARM64');
-    expect(describeInstaller('ShibaDesign-0.2.0-win-x64.zip')!.note).toContain('免安装');
-    expect(describeInstaller('ShibaDesign-0.2.0-linux-x86_64.AppImage')!.system).toBe('Linux');
-    expect(describeInstaller('ShibaDesign-0.2.0-linux-amd64.deb')!.note).toContain('deb');
-    expect(describeInstaller('ShibaDesign-0.2.0-linux-arm64.deb')!.note).toContain('ARM64');
+    expect(describeInstaller('ShibaDesign-mac-arm64.dmg')).toMatchObject({ system: 'macOS' });
+    expect(describeInstaller('ShibaDesign-mac-arm64.dmg')!.note).toContain('Apple');
+    expect(describeInstaller('ShibaDesign-mac-x64.dmg')!.note).toContain('Intel');
+    expect(describeInstaller('ShibaDesign-win-x64.exe')!.system).toBe('Windows');
+    expect(describeInstaller('ShibaDesign-win-arm64.exe')!.note).toContain('ARM64');
+    expect(describeInstaller('ShibaDesign-win-x64.zip')!.note).toContain('免安装');
+    expect(describeInstaller('ShibaDesign-linux-x86_64.AppImage')!.system).toBe('Linux');
+    expect(describeInstaller('ShibaDesign-linux-amd64.deb')!.note).toContain('deb');
+    expect(describeInstaller('ShibaDesign-linux-arm64.deb')!.note).toContain('ARM64');
   });
 
-  it('不是安装包的不进表', () => {
+  it('不是安装包的不进表（校验和、自动更新用的 latest*.yml 和 .blockmap）', () => {
     expect(describeInstaller('SHA256SUMS.txt')).toBeNull();
-    expect(describeInstaller('ShibaDesign-0.2.0-mac-arm64.dmg.blockmap')).toBeNull();
+    expect(describeInstaller('latest.yml')).toBeNull();
+    expect(describeInstaller('latest-mac.yml')).toBeNull();
+    expect(describeInstaller('latest-linux-arm64.yml')).toBeNull();
+    expect(describeInstaller('ShibaDesign-win-x64.exe.blockmap')).toBeNull();
+    expect(describeInstaller('ShibaDesign-mac-arm64.dmg.blockmap')).toBeNull();
     expect(describeInstaller('builder-debug.yml')).toBeNull();
     expect(describeInstaller('source.zip')).toBeNull();
   });
@@ -70,35 +74,44 @@ describe('安装包给谁用', () => {
 describe('发布说明', () => {
   const files = [
     'SHA256SUMS.txt',
-    'ShibaDesign-0.2.0-linux-amd64.deb',
-    'ShibaDesign-0.2.0-win-x64.exe',
-    'ShibaDesign-0.2.0-mac-x64.dmg',
-    'ShibaDesign-0.2.0-mac-arm64.dmg',
-    'ShibaDesign-0.2.0-linux-x86_64.AppImage',
+    'latest.yml',
+    'ShibaDesign-win-x64.exe.blockmap',
+    'ShibaDesign-linux-amd64.deb',
+    'ShibaDesign-win-x64.exe',
+    'ShibaDesign-mac-x64.dmg',
+    'ShibaDesign-mac-arm64.dmg',
+    'ShibaDesign-linux-x86_64.AppImage',
   ];
 
-  it('这个版本的更新记录在前，后面是下载哪个的表和第一次打开的说明', () => {
+  it('先是下载的表（每个文件直接链到这个版本的下载地址），再是第一次打开和更新的说明，最后是这个版本的更新记录', () => {
     const notes = releaseNotes(SAMPLE, '0.2.0', files);
-    expect(notes.startsWith('桌面版。')).toBe(true);
-    expect(notes).not.toContain('第一个版本');
-    expect(notes).toContain('| macOS | Apple 芯片（M 系列） | `ShibaDesign-0.2.0-mac-arm64.dmg` |');
+    expect(notes.startsWith('## Download · 下载')).toBe(true);
+    expect(notes).toContain(
+      '| macOS | Apple silicon (M1 and later) · Apple 芯片 | [ShibaDesign-mac-arm64.dmg](https://github.com/Wonvy/ShibaDesign/releases/download/v0.2.0/ShibaDesign-mac-arm64.dmg) |',
+    );
+    expect(notes).toContain('Open Anyway');
     expect(notes).toContain('仍要打开');
     expect(notes).toContain('SHA256SUMS.txt');
+    expect(notes.indexOf('仍要打开')).toBeLessThan(notes.indexOf('桌面版。'));
+    expect(notes.trimEnd().endsWith('- 有了安装包。')).toBe(true);
+    expect(notes).not.toContain('第一个版本');
     // 表里按 macOS、Windows、Linux 排，同一个系统里常用的在前
     const order = ['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64.exe', 'x86_64.AppImage', 'amd64.deb'].map((name) =>
       notes.indexOf(name),
     );
     expect(order.every((at) => at > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // 校验和文件不在表里
-    expect(notes).not.toContain('| `SHA256SUMS.txt` |');
+    // 校验和、更新信息不在表里
+    expect(notes).not.toContain('[SHA256SUMS.txt]');
+    expect(notes).not.toContain('[latest.yml]');
+    expect(notes).not.toContain('.blockmap');
   });
 
   it('更新记录里没有这个版本时指到 CHANGELOG.md，没有安装包时不放表', () => {
     const notes = releaseNotes(SAMPLE, '9.9.9', []);
     expect(notes).toContain('CHANGELOG.md');
     expect(notes).toContain('/blob/v9.9.9/');
-    expect(notes).not.toContain('下载哪个');
+    expect(notes).not.toContain('## Download');
     expect(notes).toContain('第一次打开');
   });
 });

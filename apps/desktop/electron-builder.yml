@@ -1,6 +1,7 @@
 # 桌面版的打包配置（electron-builder）。
 # 本机打当前系统的安装包：npm run dist -w @shiba/desktop（先要 npm run build 构建出界面）。
 # 各个系统、各种芯片的安装包由 .github/workflows/release.yml 在对应的系统上打。
+# build/ 里的图标和安装界面的图片由 scripts/make-assets.mjs 画（npm run assets -w @shiba/desktop）。
 appId: com.wonvy.shibadesign
 productName: ShibaDesign
 copyright: Copyright © 2026 Wonvy
@@ -30,12 +31,22 @@ extraResources:
       - '!sw.js'
       - '!asset-manifest.json'
 
-# 文件名带上系统和芯片：ShibaDesign-0.2.0-mac-arm64.dmg
-artifactName: ${productName}-${version}-${os}-${arch}.${ext}
-# 不让 electron-builder 自己往外发：发布由 GitHub Actions 的流程统一做
-publish: null
+# 文件名不带版本号：ShibaDesign-mac-arm64.dmg。这样"最新版本"的下载地址一直不变
+# （https://github.com/Wonvy/ShibaDesign/releases/latest/download/ShibaDesign-mac-arm64.dmg），README 里直接放这个地址。
+# 自动更新按 latest*.yml 里写的文件名找，也不需要版本号
+artifactName: ${productName}-${os}-${arch}.${ext}
 
-# 双击 .shiba 文件用我们打开。只登记自己的格式：PDF、SVG 这些登记了的话，Windows 上会把别人的默认程序抢过来
+# 自动更新从 GitHub Releases 取（src/updates.ts）。有了这一段，打包时会把它写进安装包的 resources/app-update.yml，
+# 并在 release 文件夹里生成 latest.yml、latest-mac.yml、latest-linux*.yml（发布流程把它们传到 Release 上）。
+# 发布本身由发布流程做，打包时总是带 --publish never，electron-builder 不会自己往外传
+publish:
+  provider: github
+  owner: Wonvy
+  repo: ShibaDesign
+  releaseType: release
+
+# 双击 .shiba 文件用我们打开，文件显示 .shiba 的图标（document.icns / document.ico）。
+# 只登记自己的格式：PDF、SVG 这些登记了的话，Windows 上会把别人的默认程序抢过来
 fileAssociations:
   - ext: shiba
     name: ShibaDesign Document
@@ -43,6 +54,7 @@ fileAssociations:
     mimeType: application/vnd.shibadesign
     role: Editor
     rank: Owner
+    icon: document
 
 # 关掉 Electron 里用不到、又能被人拿来借我们的名义跑别的代码的几个开关
 electronFuses:
@@ -54,12 +66,14 @@ electronFuses:
 
 mac:
   category: public.app-category.graphics-design
+  icon: build/icon.icns
   target:
     - target: dmg
       arch: [arm64, x64]
   # 没有苹果的开发者证书，只做临时签名：完全不签的话 Apple 芯片的 Mac 上打不开。
-  # 临时签名过不了系统的检查，用户第一次打开要到"系统设置 → 隐私与安全性"里点"仍要打开"（见 README）。
-  # 有了证书以后把下面两行去掉，在流程里配上证书和公证用的密钥（见 docs/backlog.md）
+  # 临时签名过不了系统的检查，用户第一次打开要到"系统设置 → 隐私与安全性"里点"仍要打开"（见 README）；
+  # 也因为没有正式签名，macOS 上不能自动安装更新，只提示有新版本、带用户去下载（src/updates.ts）。
+  # 有了证书以后把下面两行去掉，在流程里配上证书和公证用的密钥，再加上 zip（见 docs/backlog.md）
   identity: '-'
   hardenedRuntime: false
   darkModeSupport: true
@@ -73,10 +87,24 @@ mac:
       role: Viewer
       rank: Alternate
 
+# dmg 打开后的窗口：背景是 build/background.png（和两倍图），左边应用、右边"应用程序"文件夹，中间的箭头画在背景上。
+# 两个图标的位置和 scripts/make-assets.mjs 里的 ICON_LEFT、ICON_RIGHT、ICON_Y 一致
 dmg:
   sign: false
+  title: ShibaDesign
+  icon: build/icon.icns
+  iconSize: 112
+  contents:
+    - x: 180
+      y: 190
+      type: file
+    - x: 460
+      y: 190
+      type: link
+      path: /Applications
 
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64, arm64]
@@ -84,16 +112,30 @@ win:
     - target: zip
       arch: [x64]
 
+# Windows 安装程序：一步一步的（欢迎、安装位置、安装、完成），左边一条蓝色的竖图、右上角一个小图标（build/ 里的两张 bmp）。
+# 界面的文字跟着系统语言：中文系统上是中文，别的是英文（multiLanguageInstaller，不弹选语言的框）
 nsis:
-  # 每种芯片一个安装程序，不合成一个大的
-  buildUniversalInstaller: false
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  # 每种芯片一个安装程序，不合成一个大的；自动更新按文件名里的芯片挑（x64、arm64）
+  buildUniversalInstaller: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerSidebar: build/installerSidebar.bmp
+  uninstallerSidebar: build/installerSidebar.bmp
+  installerHeader: build/installerHeader.bmp
+  include: build/installer.nsh
+  multiLanguageInstaller: true
+  installerLanguages: [en_US, zh_CN]
+  displayLanguageSelector: false
+  shortcutName: ShibaDesign
+  uninstallDisplayName: ShibaDesign
   # 卸载时留着本地草稿
   deleteAppDataOnUninstall: false
 
 linux:
+  icon: build/icons
   target:
     - target: AppImage
       arch: [x64, arm64]

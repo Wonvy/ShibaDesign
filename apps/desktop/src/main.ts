@@ -22,12 +22,15 @@ import {
   type DesktopFile,
   type DesktopMenuCommand,
   type DesktopStrings,
+  type DesktopUpdateState,
+  type DesktopUpdateStatus,
 } from '../../web/src/desktop/bridge';
 import { APP_URL, isAppUrl } from './assets';
 import { FileTokens } from './file-tokens';
 import { applyMenu } from './menu';
 import { filesFromArgv, isOpenable, isWritable, OPENABLE_EXTENSIONS, WRITABLE_EXTENSIONS } from './open-files';
 import { registerAppScheme, serveApp } from './serve';
+import { Updates } from './updates';
 import { MIN_SIZE, parseWindowState, restoreWindow } from './window-bounds';
 
 /**
@@ -40,6 +43,7 @@ import { MIN_SIZE, parseWindowState, restoreWindow } from './window-bounds';
  * - 关窗口、退出之前，有没保存的修改时问一下
  * - 窗口标题、记住窗口位置、macOS 的系统菜单（menu.ts）
  * - 只开一个实例：再启动一次（比如又双击了一个文件）时把文件交给已经开着的那个
+ * - 自动更新（updates.ts）：查到新版本、下载好了告诉界面，用户点"重启"时走一遍关窗口（问保存）再装
  *
  * 界面跑在沙箱里，没有 Node；它发来的每条消息都先检查是不是主窗口里我们自己的页面发的、参数对不对。
  * 现在只有一个窗口、一次一份文档，和网页版一样（多窗口见 backlog）。
@@ -82,6 +86,9 @@ let documentState: DesktopDocumentState | null = null;
 let closeStep: CloseStep = 'idle';
 let closeTimer: NodeJS.Timeout | null = null;
 let tokens = new FileTokens();
+let updates: Updates | null = null;
+/** 这次关窗口是为了装更新：关好以后装上新版本、重新打开 */
+let installAfterClose = false;
 
 // ───────────── 存在用户数据目录里的两个小文件 ─────────────
 
@@ -232,6 +239,8 @@ function registerIpc(): void {
   ipcMain.handle(CHANNELS.takePendingFiles, (event): DesktopFile[] => {
     if (!fromApp(event)) return [];
     rendererReady = true;
+    // 界面能接消息了，开始按时检查更新
+    updates?.start();
     const files = pendingFiles.map(describe);
     pendingFiles = [];
     return files;
@@ -260,7 +269,7 @@ function registerIpc(): void {
     const parsed = parseStrings(value);
     if (!parsed) return;
     strings = parsed;
-    applyMenu(strings, sendMenuCommand, dev);
+    applyMenu(strings, menuActions, dev);
   });
 
   ipcMain.on(CHANNELS.setDocumentState, (event, value: unknown) => {
@@ -278,6 +287,36 @@ function registerIpc(): void {
   ipcMain.on(CHANNELS.cancelClose, (event) => {
     if (fromApp(event) && closeStep === 'waiting') resetClose();
   });
+
+  ipcMain.handle(CHANNELS.getUpdateState, (event): DesktopUpdateState => {
+    const off: DesktopUpdateState = { autoCheck: false, supported: false, pending: null };
+    return fromApp(event) && updates ? updates.state() : off;
+  });
+  ipcMain.on(CHANNELS.setAutoCheckUpdates, (event, on: unknown) => {
+    if (fromApp(event) && typeof on === 'boolean') updates?.setAutoCheck(on);
+  });
+  ipcMain.on(CHANNELS.checkForUpdates, (event) => {
+    if (fromApp(event)) updates?.check(true);
+  });
+  ipcMain.on(CHANNELS.openUpdateDownload, (event) => {
+    if (fromApp(event)) updates?.openDownload();
+  });
+  ipcMain.on(CHANNELS.installUpdate, (event) => {
+    if (!fromApp(event) || !mainWindow || !updates?.readyToInstall || closeStep !== 'idle') return;
+    installAfterClose = true;
+    void requestClose(mainWindow);
+  });
+}
+
+/** 把更新的状态告诉界面；界面还没加载好时不发（有新版本、下载好了这两种界面加载好以后会自己来取） */
+function sendUpdateStatus(status: DesktopUpdateStatus): void {
+  if (mainWindow && rendererReady && !mainWindow.isDestroyed())
+    mainWindow.webContents.send(CHANNELS.updateStatus, status);
+}
+
+function checkForUpdatesFromMenu(): void {
+  focusWindow();
+  updates?.check(true);
 }
 
 function sendMenuCommand(command: DesktopMenuCommand): void {
@@ -285,18 +324,35 @@ function sendMenuCommand(command: DesktopMenuCommand): void {
   mainWindow?.webContents.send(CHANNELS.menuCommand, command);
 }
 
+/** 系统菜单里点了要主进程做的事 */
+const menuActions = {
+  send: (command: DesktopMenuCommand): void => sendMenuCommand(command),
+  checkForUpdates: (): void => checkForUpdatesFromMenu(),
+};
+
 // ───────────── 关窗口 ─────────────
 
 function resetClose(): void {
   if (closeTimer) clearTimeout(closeTimer);
   closeTimer = null;
   closeStep = 'idle';
+  installAfterClose = false;
 }
 
 function finishClose(): void {
   if (closeTimer) clearTimeout(closeTimer);
   closeTimer = null;
   closeStep = 'allowed';
+  if (installAfterClose && updates) {
+    installAfterClose = false;
+    // 启动安装程序、退出应用（退出时窗口照常关，记下位置），装好以后打开新版本
+    updates.quitAndInstall();
+    // 安装程序没起来（比如下载的文件被删了）：窗口还在，下次关窗口照常问
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) resetClose();
+    }, 10_000);
+    return;
+  }
   mainWindow?.close();
 }
 
@@ -468,7 +524,8 @@ function main(): void {
     tokens = FileTokens.fromJSON(readJson(TOKENS_FILE));
     serveApp(webRoot, tokens, devOrigin);
     guardPermissions();
-    applyMenu(strings, sendMenuCommand, dev);
+    updates = new Updates({ send: sendUpdateStatus, openExternal: (url) => void shell.openExternal(url) });
+    applyMenu(strings, menuActions, dev);
     mainWindow = createWindow();
     app.on('activate', () => {
       if (!mainWindow) mainWindow = createWindow();

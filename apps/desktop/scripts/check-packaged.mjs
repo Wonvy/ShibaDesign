@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
  * - opened-files.json 里记下了这个文件：主进程起来了，界面从安装包里加载出来、渲染引擎起来了、
  *   预加载脚本接上了，界面来取了要打开的文件
  * - 让它退出以后有 window-state.json：关窗口时主进程和界面的一问一答走通了（Windows 上只能强行结束，不查这一项）
+ * 另外查一下自动更新要的 app-update.yml 打进去了没有。
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -46,6 +47,20 @@ function fail(message) {
 }
 
 const executable = findExecutable();
+
+// 自动更新要的 app-update.yml 打进了安装包（electron-builder.yml 的 publish 一段），写着我们的仓库
+const resources =
+  process.platform === 'darwin'
+    ? path.resolve(path.dirname(executable), '../Resources')
+    : path.join(path.dirname(executable), 'resources');
+try {
+  const config = readFileSync(path.join(resources, 'app-update.yml'), 'utf8');
+  if (/provider: github/.test(config) && /repo: ShibaDesign/.test(config))
+    console.log('✓ 带着自动更新的设置（app-update.yml）');
+  else fail(`app-update.yml 的内容不对：${config}`);
+} catch (error) {
+  fail(`安装包里没有 app-update.yml：${error.message}`);
+}
 const work = mkdtempSync(path.join(os.tmpdir(), 'shiba-packaged-'));
 const userData = path.join(work, 'user-data');
 const sample = path.join(work, '检查 用的.shiba');
@@ -54,7 +69,11 @@ writeFileSync(sample, 'not a real document');
 
 console.log(`启动 ${path.relative(root, executable)}`);
 const output = [];
-const child = spawn(executable, [`--user-data-dir=${userData}`, sample], { stdio: ['ignore', 'pipe', 'pipe'] });
+// 不让它去 GitHub 查更新（SHIBA_NO_UPDATES）：检查的是打包这一步，不是网络
+const child = spawn(executable, [`--user-data-dir=${userData}`, sample], {
+  stdio: ['ignore', 'pipe', 'pipe'],
+  env: { ...process.env, SHIBA_NO_UPDATES: '1' },
+});
 child.stdout.on('data', (chunk) => output.push(String(chunk)));
 child.stderr.on('data', (chunk) => output.push(String(chunk)));
 const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));

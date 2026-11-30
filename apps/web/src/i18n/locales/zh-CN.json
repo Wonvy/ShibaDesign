@@ -2251,7 +2251,22 @@
       "dontSave": "不保存",
       "tagline": "画矢量图、做演示和动画、修图的设计工具。",
       "storagePersisted": "存在这台电脑上这个应用的数据里",
-      "storageUsed": "一共占了 {{size}}"
+      "storageUsed": "一共占了 {{size}}",
+      "checkForUpdates": "检查更新…",
+      "updateChecking": "正在检查更新…",
+      "updateNone": "已经是最新版本（{{version}}）",
+      "updateUnsupported": "开发版不检查更新",
+      "updateAvailable": "ShibaDesign {{version}} 出来了",
+      "updateDownload": "下载",
+      "updateDownloading": "正在下载 {{version}}…",
+      "updateDownloadingPercent": "正在下载 {{version}}（{{percent}}%）…",
+      "updateReady": "新版本 {{version}} 下载好了，重启后就能用",
+      "updateRestart": "重启",
+      "updateFailed": "没能检查更新，请看看网络再试",
+      "updates": "更新",
+      "updateAuto": "自动检查",
+      "updateCheckNow": "现在检查",
+      "updateManual": "macOS 版查到新版本时带你去下载（还没有正式签名，不能自己替换自己）"
     }
   }
 }

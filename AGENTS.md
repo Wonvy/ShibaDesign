@@ -2,13 +2,14 @@
 
 ShibaDesign 是基于 Web 的设计工具：矢量绘图、演示、动画、轻量修图合在一起。接手开发前先读这三份文档：
 
-- [README.md](README.md)：怎么运行、目录结构、怎么扩展（各种注册表）、几条代码约定。
+- [docs/development.md](docs/development.md)：怎么运行和部署、目录结构、怎么扩展（各种注册表）、几条代码约定、当前状态。
 - [docs/architecture.md](docs/architecture.md)：产品范围、技术选型、每个子系统的做法、做到了哪一步、怎么验证的。以它为准。
 - [docs/backlog.md](docs/backlog.md)：还没做的功能，每项写了现状、涉及的代码、注意事项、怎么算做完，以及建议的顺序。
 
 ## 沟通和写法
 
 - 用户用中文沟通。代码注释、文档、提交信息都用中文，写成平实的大白话，照着现有代码的风格写：说清楚"为什么"，不写空话。
+- 例外是 README：给用户看的介绍和下载，`README.md` 是英文（主要的），`README.zh-CN.md` 是同样内容的中文，开头互相链接；改了一份另一份也要改。给开发者看的内容放在 `docs/development.md`（中文），不放进 README。
 - 界面上给人看的文字全部走语言包（`apps/web/src/i18n/locales/`），`zh-CN.json` 和 `en.json` 两份都要加。内核包不产生给人看的文字。
 
 ## 命令
@@ -19,13 +20,15 @@ npm run dev          # 开发服务器，http://localhost:5173
 npm test             # 全部单元测试（vitest，在 Node 里跑）
 npm run typecheck
 npm run build
-npx prettier --check apps/web/src apps/web/test apps/desktop/src apps/desktop/test apps/desktop/scripts packages/*/src packages/*/test docs README.md
+npx prettier --check apps/web/src apps/web/test apps/desktop/src apps/desktop/test apps/desktop/scripts packages/*/src packages/*/test docs README.md README.zh-CN.md
 
 # 桌面版（apps/desktop，Electron）
 npm run dev -w @shiba/desktop             # 界面来自开发服务器（先开着 npm run dev）
 npm run smoke -w @shiba/desktop           # 冒烟测试：真的开起来走一遍（先 npm run build）
 npm run dist -w @shiba/desktop            # 打当前系统的安装包（先 npm run build）
 npm run check-packaged -w @shiba/desktop  # 把打好的包启动一下
+npm run assets -w @shiba/desktop          # 重新画图标、安装界面的图片
+npm run screenshot -w @shiba/desktop      # 重新截 README 的截图（先 npm run build）
 ```
 
 一项改动做完之前，类型检查、全部测试、格式检查都要通过。
@@ -37,7 +40,7 @@ npm run check-packaged -w @shiba/desktop  # 把打好的包启动一下
 - 只在 Chromium 内核的浏览器里验证过的，在文档里写明。
 - 改了桌面版（`apps/desktop`，或者 `apps/web/src/desktop`、`files.ts` 里打开保存的部分）要跑冒烟测试；改了打包配置要打一次包、跑 `check-packaged`。本机只能验证当前这个系统，别的系统靠 `.github/workflows/release.yml`（改了桌面版推到 `main` 时会跑，只打包不发布）。
 
-## 代码约定（详见 README 的"几条约定"）
+## 代码约定（详见 docs/development.md 的"几条约定"）
 
 - 依赖方向：`web → editor → renderer → core`，`renderer` 导出时用 `io`，`io` 只依赖 `core`，`player` 不依赖任何包。除了 `web`，其他包都不依赖 React。`desktop` 不依赖别的包，只引用它和界面之间的约定 `apps/web/src/desktop/bridge.ts`；界面不依赖 `desktop`。
 - 桌面版的界面跑在沙箱里，拿不到文件路径，只有主进程发的令牌；主进程对界面发来的每条消息都先检查来源和参数。主进程要显示的文字由界面按当前语言译好交过去（语言包的 `desktop` 一组），主进程里不写给人看的文字。主进程里不依赖 Electron 的逻辑单独放一个文件，在 Node 里单测。
@@ -53,7 +56,7 @@ npm run check-packaged -w @shiba/desktop  # 把打好的包启动一下
 做完一项功能：
 
 1. 在 `docs/architecture.md` 里更新需求表的状态，在对应章节写明做法、验证结果和还没做的部分。
-2. 更新 README 的"当前状态"（目录结构有变化时也更新）。
+2. 更新 `docs/development.md` 的"当前状态"（目录结构有变化时也更新）；用户看得到的大变化（新功能、下载方式）同时改 `README.md` 和 `README.zh-CN.md` 的"能做什么"。
 3. 从 `docs/backlog.md` 删掉做完的那一项，新发现没做的事加进去。
 
 ## Git

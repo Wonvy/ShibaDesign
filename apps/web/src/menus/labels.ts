@@ -175,6 +175,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'help.commandPalette': 'menu.commandPalette',
   'help.shortcuts': 'menu.shortcuts',
   'help.about': 'about.menu',
+  'help.checkForUpdates': 'desktop.checkForUpdates',
   'slide.setSection': 'slide.section',
 };
 
