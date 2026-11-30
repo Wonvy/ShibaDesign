@@ -43,6 +43,7 @@ import {
 import { MAX_STYLE_NAME, MAX_STYLES } from './styles';
 import { MAX_KEYFRAMES, MAX_REPEAT, UNTIL_CLICK } from './animation';
 import { MAX_EXPRESSION_LENGTH } from './keyframe-expression';
+import { COLOR_PROPERTIES } from './keyframe-paint';
 import { KEYFRAME_EASINGS, MAX_TRACK_KEYS, TRACK_LIMITS, TRACK_PROPERTIES, isKeyEasing } from './keyframe-tracks';
 import { TEXT_UNITS } from './text-units';
 import { MAX_VARIABLE_NUMBER, NUMBER_TARGETS } from './variables';
@@ -476,6 +477,28 @@ function isKeyframeTracks(value: unknown): boolean {
   });
 }
 
+/** 颜色的关键帧：只认 fill，每个关键帧位置 0–1、颜色合法、缓动合法 */
+function isColorTracks(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    Object.entries(value).every(
+      ([property, keys]) =>
+        (COLOR_PROPERTIES as readonly string[]).includes(property) &&
+        Array.isArray(keys) &&
+        keys.length <= MAX_TRACK_KEYS &&
+        keys.every(
+          (k) =>
+            isObject(k) &&
+            isFiniteNumber(k.at) &&
+            (k.at as number) >= 0 &&
+            (k.at as number) <= 1 &&
+            isColor(k.value) &&
+            (k.easing === undefined || isKeyEasing(k.easing)),
+        ),
+    )
+  );
+}
+
 /** 属性的表达式：只认那几个属性，是字符串、不超长（写错了不算文件坏，播放时照关键帧走） */
 function isKeyframeExpressions(value: unknown): boolean {
   return (
@@ -705,6 +728,7 @@ function isDeck(value: unknown): boolean {
         (a.keyframes === undefined || isKeyframeList(a.keyframes)) &&
         (a.tracks === undefined || isKeyframeTracks(a.tracks)) &&
         (a.expressions === undefined || isKeyframeExpressions(a.expressions)) &&
+        (a.colorTracks === undefined || isColorTracks(a.colorTracks)) &&
         (a.easing === undefined || isKeyEasing(a.easing)),
     )
   );

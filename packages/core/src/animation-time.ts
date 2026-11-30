@@ -1,4 +1,5 @@
 import type { Keyframe, SlideSchedule } from './animation';
+import { paintOfFrame, type LayerPaint } from './keyframe-paint';
 import { bezierEase, type BezierEasing } from './keyframe-tracks';
 import type { NodeId } from './model';
 
@@ -70,6 +71,8 @@ export interface LayerPose {
   /** 乘在对象自己的不透明度上 */
   opacity: number;
   visible: boolean;
+  /** 宽高、圆角加多少、换什么颜色（关键帧动画有这些轨道时）。省略表示不变 */
+  paint?: LayerPaint;
 }
 
 export const REST_POSE: Readonly<LayerPose> = {
@@ -201,6 +204,7 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
     easing: string;
     fx?: Keyframe[];
     move?: Keyframe[];
+    paint?: Keyframe[];
     show: boolean;
     hide: boolean;
     order: number;
@@ -232,6 +236,7 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
         easing: s.easing,
         fx: s.fx,
         move: s.move,
+        ...(s.paint ? { paint: s.paint } : {}),
         show: s.show,
         hide: s.hide,
         order: order++,
@@ -266,6 +271,8 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
 
   // 每个属性：已经开始的动画里最后开始的那条说了算
   const winners = new Map<string, { item: Item; value: number[] }>();
+  /** 宽高、圆角、颜色的胶片：一格一格地换，取进度到了的最后一格 */
+  const paints = new Map<NodeId, Keyframe>();
   for (const item of launched) {
     if (item.start > time) break;
     const span = item.end - item.start;
@@ -284,7 +291,13 @@ export function slidePoseAt(schedule: SlideSchedule, timeline: SlideTimeline, ti
       const value = framesValue(frames, channel, p);
       if (value) winners.set(`${item.target}\u0000${channel}`, { item, value });
     }
+    if (item.paint && item.paint.length > 0) {
+      let frame = item.paint[0]!;
+      for (const f of item.paint) if ((f.offset as number) <= p + 1e-9) frame = f;
+      paints.set(item.target, frame);
+    }
   }
+  for (const [target, frame] of paints) pose(target).paint = paintOfFrame(frame);
   for (const [key, { item, value }] of winners) {
     const channel = key.slice(key.indexOf('\u0000') + 1) as Channel;
     const p = pose(item.target);
@@ -309,6 +322,8 @@ export function isRestPose(pose: LayerPose): boolean {
     Math.abs(pose.rotate) < 1e-6 &&
     Math.abs(pose.scaleX - 1) < 1e-6 &&
     Math.abs(pose.scaleY - 1) < 1e-6 &&
-    Math.abs(pose.opacity - 1) < 1e-6
+    Math.abs(pose.opacity - 1) < 1e-6 &&
+    (!pose.paint ||
+      (pose.paint.width === 0 && pose.paint.height === 0 && pose.paint.cornerRadius === 0 && !pose.paint.fill))
   );
 }

@@ -310,6 +310,38 @@ function drawLayer(
     ctx.restore();
   }
 
+  // 胶片（关键帧改了宽高、圆角、颜色）：按那一列挪了几个窗口高找到露出来的那一格，画它的图片
+  const strip = fx.querySelector<HTMLElement>(':scope > [data-shiba="strip"]');
+  const cells = strip?.querySelector<HTMLElement>(':scope > [data-shiba="cells"]');
+  if (strip && cells) {
+    const sx = parseFloat(strip.style.left) || 0;
+    const sy = parseFloat(strip.style.top) || 0;
+    const sw = parseFloat(strip.style.width) || 0;
+    const sh = parseFloat(strip.style.height) || 0;
+    const shift = translateY(getComputedStyle(cells));
+    const index = sh > 0 ? Math.max(0, Math.round(-shift / sh)) : 0;
+    const cell = cells.querySelector<HTMLElement>(`:scope > [data-index="${index}"]`);
+    const image = cell ? images.get(cell.dataset.layer ?? '') : undefined;
+    if (cell && image && alpha > 0) {
+      ctx.save();
+      setTransform(ctx, matrix);
+      if (clip) {
+        ctx.beginPath();
+        ctx.rect(clip.x, clip.y, clip.w, clip.h);
+        ctx.clip();
+      }
+      ctx.beginPath();
+      ctx.rect(sx, sy, sw, sh);
+      ctx.clip();
+      ctx.globalAlpha = alpha;
+      ctx.globalCompositeOperation = blend;
+      const left = sx + (parseFloat(cell.style.left) || 0);
+      const top = sy + (parseFloat(cell.style.top) || 0) - index * sh;
+      ctx.drawImage(image, left, top, parseFloat(cell.style.width) || 0, parseFloat(cell.style.height) || 0);
+      ctx.restore();
+    }
+  }
+
   // 拆开播放的文字：每部分在图层的变换之上再乘自己的位置、平移（part）和效果（pfx），
   // 整个图层的裁剪（擦除）和这一部分自己的裁剪都要算上
   const parts = fx.querySelector<HTMLElement>(':scope > [data-shiba="parts"]');
@@ -384,6 +416,13 @@ function setTransform(ctx: Context2D, m: DOMMatrix): void {
 function unit(value: string): number {
   const n = parseFloat(value);
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1;
+}
+
+/** 元素的 translate 往下挪了多少（胶片的那一列往上挪是负的） */
+function translateY(style: CSSStyleDeclaration): number {
+  if (!style.translate || style.translate === 'none') return 0;
+  const [, ty = '0'] = style.translate.split(' ');
+  return parseFloat(ty) || 0;
 }
 
 /**

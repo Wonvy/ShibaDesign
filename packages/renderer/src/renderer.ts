@@ -82,11 +82,15 @@ export interface FrameOptions {
   posesKey?: string;
 }
 
-/** 一个节点换上的样子：本地坐标 → 父节点坐标的变换（代替节点自己的）、乘在不透明度上的值、藏不藏 */
+/**
+ * 一个节点换上的样子：本地坐标 → 父节点坐标的变换（代替节点自己的）、乘在不透明度上的值、藏不藏，
+ * 以及换上画的节点（关键帧改了宽高、圆角、颜色时，见 core 的 paintNode；它的变换不用，用 transform）
+ */
 export interface NodePose {
   transform: Matrix;
   opacity: number;
   hidden: boolean;
+  node?: SceneNode;
 }
 
 /** 场景缓存、上一帧画面按什么区分：画哪些节点，加上换了样子的那一组 */
@@ -445,6 +449,22 @@ export class Renderer {
   }
 
   /**
+   * 同 renderToPng，画的是给的这个节点（不从文档里取）：编译演示稿时按关键帧改了宽高、圆角、颜色的样子（core 的 paintNode）
+   * 一格格画成胶片。里面的东西照常从文档里取。area 是这个节点本地坐标里的范围
+   */
+  renderNodeToPng(node: SceneNode, scale: number, area: Rect): Uint8Array | null {
+    if (area.w <= 0 || area.h <= 0) return null;
+    if (area.w * scale > MAX_EXPORT_SIZE || area.h * scale > MAX_EXPORT_SIZE) return null;
+    const raster = this.rasterize(node, area, scale);
+    if (!raster) return null;
+    const image = raster.surface.makeImageSnapshot();
+    const bytes = image.encodeToBytes();
+    image.delete();
+    raster.surface.delete();
+    return bytes ? bytes.slice() : null;
+  }
+
+  /**
    * 把几个对象合成一张 PNG（导出、复制选中的几个对象时用），画面正好框住它们画出来的范围（世界坐标）。
    * 每个对象按自己在世界里的位置画，不画它们下面和上面的别的东西。ids 按从下到上的顺序给。
    * @returns 没有能画的对象、或尺寸超过上限时返回 null
@@ -628,6 +648,7 @@ export class Renderer {
     if (part === 'skip') return;
     const pose = this.poses?.get(node.id);
     if (pose?.hidden) return;
+    if (pose?.node) node = pose.node;
     const transform = pose ? pose.transform : node.transform;
     const drawSelf = part === 'all';
     const world = multiply(parentWorld, transform);

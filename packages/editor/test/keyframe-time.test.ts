@@ -198,6 +198,34 @@ describe('在画布上看某个时刻、拖对象记关键帧（#199）', () => 
     expect(keyframeTarget(s.editor)!.at).toBe(0.7);
   });
 
+  it('关键帧改了宽高、颜色时画布上换一个改过的节点画：中心不动，选区框按改过的大小（#203）', () => {
+    const s = setup({
+      width: [
+        { at: 0, value: 0, easing: 'linear' },
+        { at: 1, value: 100 },
+      ],
+    });
+    s.store.transact('color', (tx) => {
+      const board = s.store.get(s.board) as ArtboardNode;
+      const animations = board.deck!.animations!.map((a) =>
+        a.id === 'kf' ? { ...a, colorTracks: { fill: [{ at: 0, value: { r: 0, g: 0, b: 1, a: 1 } }] } } : a,
+      );
+      tx.update(s.board, { deck: { ...board.deck!, animations } });
+    });
+    s.editor.setAnimationTime({ slideId: s.board, time: 1400 });
+    const pose = s.editor.animationScene()!.poses.get(s.rect)!;
+    expect(pose.node!.size).toEqual([200, 100]);
+    expect((pose.node as { fill: { color: unknown } }).fill.color).toEqual({ r: 0, g: 0, b: 1, a: 1 });
+    // 左上角往左挪 50，中心还在 (150, 150)
+    expect(applyToPoint(pose.transform, 0, 0)).toEqual([50, 100]);
+    expect(s.editor.displayNode(s.rect)!.size).toEqual([200, 100]);
+    const frame = s.editor.selectionFrame({ display: true })!;
+    expect(frame.corners[0]).toEqual({ x: 50, y: 100 });
+    expect(frame.corners[2]).toEqual({ x: 250, y: 200 });
+    // 文档里的节点没变
+    expect(s.store.get(s.rect)!.size).toEqual([100, 100]);
+  });
+
   it('时刻在一条动画里的位置：重复播的按第几遍里的位置，不在里面时没有', () => {
     const span = { start: 100, end: 1100, duration: 500, iterations: 2, step: 1 };
     expect(positionInSpan(span, 350)).toBe(0.5);

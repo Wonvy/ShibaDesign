@@ -174,6 +174,11 @@ export class SvgLayers {
     return node ? this.exporter.layer(node) : null;
   }
 
+  /** 同 layer，写的是给的这个节点（编译演示稿时按关键帧改了宽高、圆角、颜色的样子），box 在它自己的本地坐标里 */
+  layerOf(node: SceneNode): SvgLayer | null {
+    return this.exporter.layer(node);
+  }
+
   /**
    * 文本动画拆开的一部分：只写这个文本节点里 [start, end) 的字（连同各自的下划线、删除线），viewBox 是 box（节点本地坐标）。
    * 按原文件字形显示的文字、只能画成图片的文字拆不了，返回 null

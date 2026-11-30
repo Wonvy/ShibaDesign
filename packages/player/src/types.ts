@@ -43,6 +43,20 @@ export interface PlayerLayer {
    * 固定不动的子对象盖在上面
    */
   scroll?: PlayerScroll;
+  /**
+   * 胶片（关键帧改了宽高、圆角、颜色时）：对象每一刻的样子各画一格，竖着排成一列，从一个窗口里只露出一格；
+   * 动画按时刻一格一格地挪这一列（PlayerAnimation.cells）。第 0 格是图层本来的内容（svg、src）
+   */
+  strip?: PlayerStrip;
+}
+
+/** 胶片：窗口在图层盒子里的位置和大小（所有格子的范围合起来），和第 1 格起的样子（每格的位置也在图层盒子里） */
+export interface PlayerStrip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cells: PlayerPiece[];
 }
 
 /** 一块图片（或 SVG）内容和它的位置，同 PlayerLayer 的 svg、src */
@@ -122,6 +136,11 @@ export interface PlayerAnimation {
   fx?: PlayerKeyframe[];
   /** 让图层在幻灯片上整体平移的关键帧 */
   move?: PlayerKeyframe[];
+  /**
+   * 胶片换格的关键帧（图层有 strip 时）：作用在那一列格子上的 translate，每一帧用 steps(1, end)，一格一格地换，
+   * 第 n 格是往上挪 n 个窗口高
+   */
+  cells?: PlayerKeyframe[];
   /** 开始时显示图层 */
   show: boolean;
   /** 结束时隐藏图层 */

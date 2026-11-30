@@ -2,23 +2,36 @@ import { Trash2 } from 'lucide-react';
 import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  COLOR_PROPERTIES,
   KEYFRAME_EASINGS,
-  TRACK_PROPERTIES,
   TRACK_REST,
+  TRANSFORM_PROPERTIES,
+  colorValueAt,
   easingBezier,
   isBezierEasing,
+  paintSupport,
+  removeColorKey,
   removeTrackKey,
+  setColorKey,
   setTrackKey,
+  tidyColorTrack,
   tidyTrack,
+  toCssColor,
+  toHex,
   trackValueAt,
+  updateColorKey,
   updateTrackKey,
+  type Color,
+  type ColorProperty,
+  type ColorTracks,
   type ExpressionContext,
   type KeyEasing,
   type KeyframeExpressions,
   type KeyframeTracks,
+  type SceneNode,
   type TrackProperty,
 } from '@shiba/core';
-import { NumberField } from '../ui/controls';
+import { ColorSwatch, NumberField } from '../ui/controls';
 import { BACK_EASING, EasingCurve } from './EasingCurve';
 import { ExpressionField, ExpressionSparkline, expressionSamples } from './ExpressionField';
 
@@ -28,9 +41,9 @@ import { ExpressionField, ExpressionSparkline, expressionSamples } from './Expre
  * 两边只是"轨道上的位置 ↔ 关键帧在动画里的位置"换算不一样（TrackMap）
  */
 
-/** 选中的关键帧：哪条轨道、整理后的第几个 */
+/** 选中的关键帧：哪条轨道（数的或者颜色的）、整理后的第几个 */
 export interface KeySelection {
-  property: TrackProperty;
+  property: TrackProperty | ColorProperty;
   index: number;
 }
 
@@ -38,6 +51,21 @@ export interface KeySelection {
 export interface TrackMap {
   left: (at: number) => number;
   at: (fraction: number) => number;
+}
+
+/** 一个对象显示哪几条数的轨道：变换的六个，加上它能动的宽高、圆角 */
+export function trackPropertiesFor(node: SceneNode | undefined): TrackProperty[] {
+  const support = paintSupport(node);
+  return [
+    ...TRANSFORM_PROPERTIES,
+    ...(support.size ? (['width', 'height'] as const) : []),
+    ...(support.cornerRadius ? (['cornerRadius'] as const) : []),
+  ];
+}
+
+/** 颜色关键帧改了以后存回去：没有关键帧了就去掉这个字段 */
+export function tidyColorTracks(next: ColorTracks): ColorTracks | undefined {
+  return Object.keys(next).length > 0 ? next : undefined;
 }
 
 export const FULL_TRACK: TrackMap = {
@@ -55,9 +83,33 @@ function storedValue(property: TrackProperty, shown: number): number {
   return property === 'scaleX' || property === 'scaleY' || property === 'opacity' ? shown / 100 : shown;
 }
 
-const SUFFIX: Record<TrackProperty, string> = { x: '', y: '', scaleX: '%', scaleY: '%', rotate: '°', opacity: '%' };
+const SUFFIX: Record<TrackProperty, string> = {
+  x: '',
+  y: '',
+  scaleX: '%',
+  scaleY: '%',
+  rotate: '°',
+  opacity: '%',
+  width: '',
+  height: '',
+  cornerRadius: '',
+};
 
-/** 轨道的几行。drag 时菱形先跟着鼠标走，松开才改（一步撤销） */
+/** 轨道上一行的关键帧（数的轨道、颜色的轨道都按这个样子画） */
+interface RowKey {
+  at: number;
+  easing?: KeyEasing;
+}
+
+export type KeyProperty = TrackProperty | ColorProperty;
+
+const isColorProperty = (property: KeyProperty): property is ColorProperty =>
+  (COLOR_PROPERTIES as readonly string[]).includes(property);
+
+/**
+ * 轨道的几行：变换的几个属性一定有，宽高、圆角看对象能不能动（properties），颜色要给 onColorTracks 和原来的颜色。
+ * 拖菱形时先跟着鼠标走，松开才改（一步撤销）
+ */
 export function TrackRows(props: {
   tracks: KeyframeTracks;
   map: TrackMap;
@@ -69,14 +121,22 @@ export function TrackRows(props: {
   /** 每行左边名字那一格的宽度 */
   labelWidth?: number;
   duration: number;
+  /** 显示哪几条数的轨道，省略是变换的六个（宽高、圆角只有对象能动时才给） */
+  properties?: readonly TrackProperty[];
   /** 属性的表达式；给了 onExpressions 时每行左边有"="，可以加、改表达式 */
   expressions?: KeyframeExpressions;
   onExpressions?: (expressions: KeyframeExpressions) => void;
   /** 算表达式时这条动画的情况（层序、大小） */
   context?: ExpressionContext;
+  /** 颜色的关键帧；给了 onColorTracks 和 restColor（对象原来的颜色）时多一行颜色 */
+  colorTracks?: ColorTracks;
+  onColorTracks?: (colorTracks: ColorTracks) => void;
+  restColor?: Color | null;
 }): ReactNode {
-  const { tracks, map, selected, onSelect, onChange, playhead, duration, onExpressions } = props;
+  const { tracks, map, selected, onSelect, onChange, playhead, duration, onExpressions, onColorTracks } = props;
   const expressions = props.expressions ?? {};
+  const colorTracks = props.colorTracks ?? {};
+  const restColor = props.restColor ?? null;
   const context = props.context ?? {
     seed: '',
     index: 1,
@@ -98,8 +158,8 @@ export function TrackRows(props: {
     onExpressions(source === undefined ? rest : { ...rest, [property]: source });
     if (source === undefined) toggleEditing(property, false);
   };
-  const [dragging, setDraggingState] = useState<{ property: TrackProperty; index: number; at: number } | null>(null);
-  const drag = useRef<{ property: TrackProperty; index: number; at: number } | null>(null);
+  const [dragging, setDraggingState] = useState<{ property: KeyProperty; index: number; at: number } | null>(null);
+  const drag = useRef<{ property: KeyProperty; index: number; at: number } | null>(null);
   const setDragging = (value: typeof drag.current): void => {
     drag.current = value;
     setDraggingState(value);
@@ -111,23 +171,64 @@ export function TrackRows(props: {
     return box.width > 0 ? (clientX - box.left) / box.width : 0;
   };
 
+  const keysOf = (property: KeyProperty): RowKey[] =>
+    isColorProperty(property) ? tidyColorTrack(colorTracks[property]) : tidyTrack(tracks[property]);
+
   const finish = (): void => {
     const moving = drag.current;
     if (!moving) return;
     setDragging(null);
-    const keys = tidyTrack(tracks[moving.property]);
-    if (keys[moving.index] && Math.abs(keys[moving.index]!.at - moving.at) > 1e-6) {
-      onChange(updateTrackKey(tracks, moving.property, moving.index, { at: moving.at }));
-    }
+    const keys = keysOf(moving.property);
+    if (!keys[moving.index] || Math.abs(keys[moving.index]!.at - moving.at) <= 1e-6) return;
+    if (isColorProperty(moving.property)) {
+      onColorTracks?.(updateColorKey(colorTracks, moving.property, moving.index, { at: moving.at }));
+    } else onChange(updateTrackKey(tracks, moving.property, moving.index, { at: moving.at }));
   };
+
+  /** 双击轨道加一帧：值按那里现在的样子 */
+  const add = (property: KeyProperty, at: number): void => {
+    let index = -1;
+    if (isColorProperty(property)) {
+      if (!onColorTracks || !restColor) return;
+      const next = setColorKey(
+        colorTracks,
+        property,
+        at,
+        colorValueAt(tidyColorTrack(colorTracks[property]), at, restColor),
+      );
+      onColorTracks(next);
+      index = tidyColorTrack(next[property]).findIndex((k) => Math.abs(k.at - at) < 0.001);
+    } else {
+      const keys = tidyTrack(tracks[property]);
+      const next = setTrackKey(tracks, property, at, trackValueAt(keys, at, TRACK_REST[property]));
+      onChange(next);
+      index = tidyTrack(next[property]).findIndex((k) => Math.abs(k.at - at) < 0.001);
+    }
+    if (index >= 0) onSelect({ property, index });
+  };
+
+  const valueText = (property: KeyProperty, index: number): string => {
+    if (isColorProperty(property)) {
+      const key = tidyColorTrack(colorTracks[property])[index];
+      return key ? toHex(key.value) : '';
+    }
+    const key = tidyTrack(tracks[property])[index];
+    return key ? `${displayValue(property, key.value)}${SUFFIX[property]}` : '';
+  };
+
+  const rows: KeyProperty[] = [
+    ...(props.properties ?? TRANSFORM_PROPERTIES),
+    ...(onColorTracks && restColor ? (['fill'] as const) : []),
+  ];
 
   return (
     <div className="kf-rows">
-      {TRACK_PROPERTIES.map((property) => {
-        const keys = tidyTrack(tracks[property]);
-        const source = expressions[property];
+      {rows.map((property) => {
+        const keys = keysOf(property);
+        const numeric = !isColorProperty(property);
+        const source = numeric ? expressions[property] : undefined;
         const scripted = typeof source === 'string' && source.trim() !== '';
-        const open = editing.has(property);
+        const open = numeric && editing.has(property);
         return (
           <Fragment key={property}>
             <div className="kf-row">
@@ -136,7 +237,7 @@ export function TrackRows(props: {
                 style={props.labelWidth ? { width: props.labelWidth } : undefined}
                 title={t(`keyframes.props.${property}`)}
               >
-                {onExpressions && (
+                {onExpressions && numeric && (
                   <button
                     type="button"
                     className={`kf-expr-toggle${scripted ? ' is-on' : ''}`}
@@ -153,6 +254,7 @@ export function TrackRows(props: {
                     =
                   </button>
                 )}
+                {onExpressions && !numeric && <span className="kf-expr-space" />}
                 {/* 属性栏里窄，用短名字；时间轴面板里地方够，用全名 */}
                 <span className="kf-label-text">
                   {props.labelWidth ? t(`keyframes.props.${property}`) : t(`keyframes.short.${property}`)}
@@ -161,14 +263,9 @@ export function TrackRows(props: {
               <div
                 className={`kf-lane${keys.length > 0 ? ' has-keys' : ''}${scripted ? ' has-expression' : ''}`}
                 title={t('keyframes.trackHint')}
-                onDoubleClick={(e) => {
-                  const at = Math.round(map.at(fractionOf(e.currentTarget, e.clientX)) * 1000) / 1000;
-                  const value = trackValueAt(keys, at, TRACK_REST[property]);
-                  const next = setTrackKey(tracks, property, at, value);
-                  onChange(next);
-                  const index = tidyTrack(next[property]).findIndex((k) => Math.abs(k.at - at) < 0.001);
-                  if (index >= 0) onSelect({ property, index });
-                }}
+                onDoubleClick={(e) =>
+                  add(property, Math.round(map.at(fractionOf(e.currentTarget, e.clientX)) * 1000) / 1000)
+                }
                 onPointerMove={(e) => {
                   const moving = drag.current;
                   if (!moving || moving.property !== property) return;
@@ -181,7 +278,7 @@ export function TrackRows(props: {
                 onLostPointerCapture={finish}
                 onPointerCancel={() => setDragging(null)}
               >
-                {scripted && (
+                {scripted && numeric && (
                   <ExpressionSparkline
                     values={expressionSamples(tracks, expressions, property, duration, context)}
                     left={map.left}
@@ -194,13 +291,16 @@ export function TrackRows(props: {
                   const at = dragging?.property === property && dragging.index === index ? dragging.at : key.at;
                   const isSelected = selected?.property === property && selected.index === index;
                   const label = t('keyframes.at', { time: seconds(at) });
+                  const color = isColorProperty(property)
+                    ? tidyColorTrack(colorTracks[property])[index]?.value
+                    : undefined;
                   return (
                     <button
                       key={index}
                       type="button"
-                      className={`kf-diamond${isSelected ? ' is-selected' : ''}${key.easing === 'hold' ? ' is-hold' : ''}`}
-                      style={{ left: `${map.left(at)}%` }}
-                      title={`${label} · ${displayValue(property, key.value)}${SUFFIX[property]}`}
+                      className={`kf-diamond${isSelected ? ' is-selected' : ''}${key.easing === 'hold' ? ' is-hold' : ''}${color ? ' is-color' : ''}`}
+                      style={{ left: `${map.left(at)}%`, ...(color ? { background: toCssColor(color) } : {}) }}
+                      title={`${label} · ${valueText(property, index)}`}
                       aria-label={label}
                       aria-pressed={isSelected}
                       onDoubleClick={(e) => e.stopPropagation()}
@@ -220,7 +320,7 @@ export function TrackRows(props: {
                 })}
               </div>
             </div>
-            {open && scripted && (
+            {open && scripted && numeric && (
               <div className="kf-expr-row" style={props.labelWidth ? { paddingLeft: props.labelWidth } : undefined}>
                 <ExpressionField
                   property={property}
@@ -239,54 +339,77 @@ export function TrackRows(props: {
   );
 }
 
-/** 选中的关键帧：值、缓动（预设或者自己调的曲线）、删掉 */
+/** 选中的关键帧：值（数或者颜色）、缓动（预设或者自己调的曲线）、删掉 */
 export function KeyEditor(props: {
   tracks: KeyframeTracks;
   selected: KeySelection | null;
   duration: number;
   onSelect: (selection: KeySelection | null) => void;
   onChange: (tracks: KeyframeTracks) => void;
+  colorTracks?: ColorTracks;
+  onColorTracks?: (colorTracks: ColorTracks) => void;
 }): ReactNode {
-  const { tracks, selected, duration, onSelect, onChange } = props;
+  const { tracks, selected, duration, onSelect, onChange, onColorTracks } = props;
+  const colorTracks = props.colorTracks ?? {};
   const { t } = useTranslation();
-  const keys = selected ? tidyTrack(tracks[selected.property]) : [];
+  const property = selected?.property;
+  const color = property !== undefined && isColorProperty(property);
+  const keys: RowKey[] =
+    property === undefined
+      ? []
+      : isColorProperty(property)
+        ? tidyColorTrack(colorTracks[property])
+        : tidyTrack(tracks[property]);
   const key = selected ? keys[selected.index] : undefined;
-  if (!selected || !key) return <p className="menu-hint kf-empty">{t('keyframes.noKey')}</p>;
-  const { property, index } = selected;
+  if (!selected || !key || property === undefined) return <p className="menu-hint kf-empty">{t('keyframes.noKey')}</p>;
+  const { index } = selected;
   const last = index === keys.length - 1;
   const easing = key.easing ?? 'easeInOut';
   const custom = isBezierEasing(easing);
-  const patch = (change: { value?: number; easing?: KeyEasing }): void =>
-    onChange(updateTrackKey(tracks, property, index, change));
+  const setEasing = (next: KeyEasing): void => {
+    if (isColorProperty(property)) onColorTracks?.(updateColorKey(colorTracks, property, index, { easing: next }));
+    else onChange(updateTrackKey(tracks, property, index, { easing: next }));
+  };
+  const remove = (): void => {
+    if (isColorProperty(property)) onColorTracks?.(removeColorKey(colorTracks, property, index));
+    else onChange(removeTrackKey(tracks, property, index));
+    onSelect(keys.length > 1 ? { property, index: Math.max(0, index - 1) } : null);
+  };
   const seconds = Math.round(((key.at * duration) / 1000) * 100) / 100;
   return (
     <div className="kf-key">
       <div className="prop-row">
         <span className="prop-label">{t(`keyframes.props.${property}`)}</span>
         <div className="prop-controls">
-          <NumberField
-            label=""
-            value={displayValue(property, key.value)}
-            min={property === 'opacity' || property === 'scaleX' || property === 'scaleY' ? 0 : -100000}
-            max={property === 'opacity' ? 100 : 100000}
-            suffix={SUFFIX[property]}
-            onCommit={(v) => patch({ value: storedValue(property, v) })}
-          />
+          {isColorProperty(property) ? (
+            <ColorKeyField
+              value={tidyColorTrack(colorTracks[property])[index]!.value}
+              label={t(`keyframes.props.${property}`)}
+              onCommit={(value) => onColorTracks?.(updateColorKey(colorTracks, property, index, { value }))}
+            />
+          ) : (
+            <NumberField
+              label=""
+              value={displayValue(property, tidyTrack(tracks[property])[index]!.value)}
+              min={property === 'opacity' || property === 'scaleX' || property === 'scaleY' ? 0 : -100000}
+              max={property === 'opacity' ? 100 : 100000}
+              suffix={SUFFIX[property]}
+              onCommit={(v) => onChange(updateTrackKey(tracks, property, index, { value: storedValue(property, v) }))}
+            />
+          )}
           <span className="field-note">{t('keyframes.atTime', { time: `${seconds}s` })}</span>
           <button
             type="button"
             className="icon-btn"
             title={t('keyframes.remove')}
             aria-label={t('keyframes.remove')}
-            onClick={() => {
-              onChange(removeTrackKey(tracks, property, index));
-              onSelect(keys.length > 1 ? { property, index: Math.max(0, index - 1) } : null);
-            }}
+            onClick={remove}
           >
             <Trash2 size={13} />
           </button>
         </div>
       </div>
+      {color && <p className="menu-hint kf-key-note">{t('keyframes.colorHint')}</p>}
       {!last && (
         <>
           <div className="prop-row">
@@ -299,9 +422,9 @@ export function KeyEditor(props: {
                 value={custom ? 'custom' : easing}
                 onChange={(e) => {
                   const value = e.target.value;
-                  if (value === 'back') patch({ easing: BACK_EASING });
-                  else if (value === 'custom') patch({ easing: easingBezier(easing) ?? [0.42, 0, 0.58, 1] });
-                  else patch({ easing: value as KeyEasing });
+                  if (value === 'back') setEasing(BACK_EASING);
+                  else if (value === 'custom') setEasing(easingBezier(easing) ?? [0.42, 0, 0.58, 1]);
+                  else setEasing(value as KeyEasing);
                 }}
               >
                 {KEYFRAME_EASINGS.map((name) => (
@@ -315,13 +438,27 @@ export function KeyEditor(props: {
             </div>
           </div>
           {easing !== 'hold' && (
-            <EasingCurve
-              value={easingBezier(easing) ?? [0, 0, 1, 1]}
-              onChange={(bezier) => patch({ easing: bezier })}
-            />
+            <EasingCurve value={easingBezier(easing) ?? [0, 0, 1, 1]} onChange={(bezier) => setEasing(bezier)} />
           )}
         </>
       )}
     </div>
+  );
+}
+
+/** 颜色关键帧的颜色：取色时只改自己显示的，松开（取完）才改文档（一步撤销） */
+function ColorKeyField(props: { value: Color; label: string; onCommit: (value: Color) => void }): ReactNode {
+  const [draft, setDraft] = useState<Color | null>(null);
+  return (
+    <ColorSwatch
+      value={draft ?? props.value}
+      label={props.label}
+      alpha
+      onChange={setDraft}
+      onCommit={() => {
+        if (draft) props.onCommit(draft);
+        setDraft(null);
+      }}
+    />
   );
 }

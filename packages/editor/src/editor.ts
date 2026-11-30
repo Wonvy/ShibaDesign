@@ -340,6 +340,11 @@ export class Editor {
     return displayTransform(this, id);
   }
 
+  /** 节点画出来的样子：看着某个时刻、关键帧改了它的宽高、圆角、颜色时是改过的，否则就是文档里的 */
+  displayNode(id: NodeId): SceneNode | undefined {
+    return this.animationScene()?.poses.get(id)?.node ?? this.store.get(id);
+  }
+
   /** 在画布上调整的填充还在不在（节点删了、撤销到了别的填充，就退出） */
   private validFillEditing(editing: FillEditing | null): FillEditing | null {
     if (!editing) return null;
@@ -459,7 +464,8 @@ export class Editor {
     const nodes = this.selectedNodes();
     const only = nodes.length === 1 ? nodes[0]! : null;
     if (only) {
-      const box = this.geometry.localBounds(only);
+      // 看着某个时刻、宽高被关键帧改了时，框按改过的大小
+      const box = this.geometry.localBounds((options.display && this.displayNode(only.id)) || only);
       // display：看着时间轴上的某个时刻时按画出来的样子（画布上的选区框、控制柄）；属性栏、命令按对象本身
       const world = options.display ? this.displayTransform(only.id) : worldTransform(this.store, only.id);
       const corner = (x: number, y: number): Point => {
@@ -1473,6 +1479,19 @@ export class Editor {
   async snapshot(id: NodeId, scale: number): Promise<{ png: Uint8Array; box: Rect } | null> {
     await this.fontsReady(id);
     return this.rasterize(id, scale);
+  }
+
+  /**
+   * 同 snapshot，画的是给的这个节点（不在文档里，比如按关键帧改了宽高、圆角、颜色的样子）。范围在它自己的本地坐标里
+   */
+  async snapshotNode(node: SceneNode, scale: number): Promise<{ png: Uint8Array; box: Rect } | null> {
+    await this.fontsReady(node.id);
+    if (!this.renderer) return null;
+    const drawn = this.geometry.drawnBounds(node);
+    const box = { x: drawn.x - 1, y: drawn.y - 1, w: drawn.w + 2, h: drawn.h + 2 };
+    const limited = Math.min(scale, 4096 / Math.max(box.w, box.h, 1));
+    const png = this.renderer.renderNodeToPng(node, limited, box);
+    return png ? { png, box } : null;
   }
 
   /**

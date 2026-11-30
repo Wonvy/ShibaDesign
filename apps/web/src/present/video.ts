@@ -45,8 +45,8 @@ export async function renderVideo(
   try {
     for (const slide of compiled.data.slides) {
       for (const layer of slide.layers) {
-        // 文本动画拆开的各部分也是图片（写成轮廓的 SVG）
-        for (const item of [layer, ...(layer.parts ?? [])]) {
+        // 文本动画拆开的各部分也是图片（写成轮廓的 SVG），关键帧改了宽高、圆角、颜色时胶片的每一格也是
+        for (const item of [layer, ...(layer.parts ?? []), ...(layer.strip?.cells ?? [])]) {
           if (!item.src || images.has(item.id)) continue;
           images.set(item.id, await loadImage(item.src));
         }

@@ -309,7 +309,7 @@ export class Overlay {
   /** 一个节点自己的包围盒在屏幕上的四个角 */
   private nodeCorners(node: SceneNode): Point[] {
     const { editor } = this;
-    const box = editor.geometry.localBounds(node);
+    const box = editor.geometry.localBounds(editor.displayNode(node.id) ?? node);
     const world = editor.displayTransform(node.id);
     return [
       [box.x, box.y],

@@ -5,6 +5,7 @@ import {
   KEYFRAMES_EFFECT,
   effectEasing,
   getEffect,
+  restFill,
   tracksOf,
   type AnimationSpan,
   type KeyframeTracks,
@@ -19,7 +20,14 @@ import {
 import { useEditor, useEditorState } from '../editor/context';
 import { displayName } from '../names';
 import { SpeedCurveField } from '../panels/EasingCurve';
-import { KeyEditor, TrackRows, type KeySelection, type TrackMap } from '../panels/KeyframeTracks';
+import {
+  KeyEditor,
+  TrackRows,
+  tidyColorTracks,
+  trackPropertiesFor,
+  type KeySelection,
+  type TrackMap,
+} from '../panels/KeyframeTracks';
 
 /** 左边名字那一列的宽度 */
 const LABEL = 168;
@@ -27,6 +35,8 @@ const LABEL = 168;
 const GUTTER = 8;
 /** 选时刻时离关键帧、动画头尾多近（像素）就吸过去 */
 const SNAP_PX = 5;
+/** 拖条改时长时最短多少毫秒 */
+const MIN_DURATION = 50;
 
 /** 刻度间隔：整页的时长分成不超过八格 */
 function tickStep(total: number): number {
@@ -58,6 +68,23 @@ export function TimelinePanel(): ReactNode {
   const [playing, setPlaying] = useState(false);
   const frame = useRef(0);
   const lanes = useRef<HTMLDivElement>(null);
+  /** 拖动画的条：拖的是哪一部分、按下时的位置和原来的延迟、时长；拖过了以后松开不算点击 */
+  const barDrag = useRef<{
+    id: string;
+    mode: 'move' | 'start' | 'end';
+    x: number;
+    delay: number;
+    duration: number;
+    iterations: number;
+    /** 按下时这条动画在时间轴上的头尾（拖动中时间轴跟着变，吸附按按下时的算） */
+    start: number;
+    end: number;
+    /** 按下时一个像素是多少毫秒（拖长了整条时间轴会跟着缩，换算按按下时的，免得拖着拖着比例变了） */
+    perPixel: number;
+    key: string;
+    moved: boolean;
+  } | null>(null);
+  const suppressClick = useRef(false);
 
   const computed = useMemo(
     () => (slide && deck ? slideAnimationTimeline(editor, slide) : null),
@@ -174,6 +201,55 @@ export function TimelinePanel(): ReactNode {
     writeTracks(editor, slide.id, animationId, tracks);
     editor.store.sealHistory();
   };
+  /**
+   * 拖动画的条（#203）：拖中间改延迟（整根挪），拖右边改时长，拖左边改延迟、时长（右边不动）。按时间轴的刻度换算成毫秒，
+   * 靠近别的动画的头尾、每一步的开始、看着的时刻时吸过去（几个像素以内），取整到 10 毫秒；整个拖动是一步撤销
+   */
+  const dragBar = (clientX: number): void => {
+    const drag = barDrag.current;
+    if (!drag) return;
+    if (!drag.moved && Math.abs(clientX - drag.x) < 3) return;
+    drag.moved = true;
+    const { perPixel } = drag;
+    let dt = (clientX - drag.x) * perPixel;
+    // 吸附：拖的那一头（中间拖时是头）落在别的动画的头尾、每一步的开始、看着的时刻附近时对齐过去
+    {
+      const edge = drag.mode === 'end' ? drag.end : drag.start;
+      const marks: number[] = [];
+      for (const s of timeline?.steps ?? []) marks.push(s.start);
+      for (const [id, s] of timeline?.spans ?? []) if (id !== drag.id) marks.push(s.start, s.end);
+      if (time !== null) marks.push(time);
+      const reach = SNAP_PX * perPixel;
+      let best: number | null = null;
+      for (const mark of marks) {
+        const d = mark - (edge + dt);
+        if (Math.abs(d) <= reach && (best === null || Math.abs(d) < Math.abs(best))) best = d;
+      }
+      if (best !== null) dt += best;
+    }
+    const round10 = (v: number): number => Math.round(v / 10) * 10;
+    let delay = drag.delay;
+    let duration = drag.duration;
+    if (drag.mode === 'move') delay = Math.max(0, round10(drag.delay + dt));
+    else if (drag.mode === 'end') duration = Math.max(MIN_DURATION, round10(drag.duration + dt / drag.iterations));
+    else {
+      delay = Math.max(0, round10(drag.delay + dt));
+      duration = Math.max(MIN_DURATION, round10(drag.duration - (delay - drag.delay) / drag.iterations));
+    }
+    patchAnimation(editor, slide.id, drag.id, { delay, duration }, drag.key);
+  };
+  const endBar = (): void => {
+    const drag = barDrag.current;
+    barDrag.current = null;
+    if (!drag?.moved) return;
+    editor.store.sealHistory();
+    suppressClick.current = true;
+    // 松开后要是没有紧跟着的 click（指针被抢走），别让下一次点击被吞掉
+    setTimeout(() => {
+      suppressClick.current = false;
+    }, 0);
+  };
+
   const keyAnimation = selectedKey ? animations.find((a) => a.id === selectedKey.animation) : undefined;
   const pickedAnimation = picked ? animations.find((a) => a.id === picked) : undefined;
   const pickedTarget = pickedAnimation ? editor.store.get(pickedAnimation.target) : undefined;
@@ -313,15 +389,52 @@ export function TimelinePanel(): ReactNode {
                           left: `${percent(span.start)}%`,
                           width: `max(3px, ${percent(span.end - span.start)}%)`,
                         }}
-                        title={`${t(`effect.${animation.effect}`)} · ${secondsText(span.start)}–${secondsText(span.end)}`}
-                        onPointerDown={(e) => e.stopPropagation()}
+                        title={`${t(`effect.${animation.effect}`)} · ${secondsText(span.start)}–${secondsText(span.end)} · ${t('timeline.barHint')}`}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          if (e.button !== 0) return;
+                          const edge = (e.target as HTMLElement).dataset.edge;
+                          barDrag.current = {
+                            id: animation.id,
+                            mode: def?.instant ? 'move' : edge === 'start' ? 'start' : edge === 'end' ? 'end' : 'move',
+                            x: e.clientX,
+                            delay: animation.delay,
+                            duration: animation.duration,
+                            iterations: span.iterations,
+                            start: span.start,
+                            end: span.end,
+                            perPixel:
+                              total / Math.max(1, (lanes.current?.getBoundingClientRect().width ?? 0) - LABEL - GUTTER),
+                            key: editor.newMergeKey('animation-timing'),
+                            moved: false,
+                          };
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                          } catch {
+                            // 抓不住就只在条上收
+                          }
+                        }}
+                        onPointerMove={(e) => dragBar(e.clientX)}
+                        onPointerUp={endBar}
+                        onLostPointerCapture={endBar}
                         onClick={() => {
+                          if (suppressClick.current) {
+                            suppressClick.current = false;
+                            return;
+                          }
                           if (target) editor.select([target.id]);
                           if (keyed && !open) toggle();
                           setPicked(animation.id);
                           setSelectedKey(null);
                         }}
-                      />
+                      >
+                        {!def?.instant && (
+                          <>
+                            <span className="tl-bar-edge is-start" data-edge="start" aria-hidden="true" />
+                            <span className="tl-bar-edge is-end" data-edge="end" aria-hidden="true" />
+                          </>
+                        )}
+                      </button>
                     )}
                   </div>
                 </div>
@@ -345,6 +458,12 @@ export function TimelinePanel(): ReactNode {
                         })
                       }
                       context={expressionContextOf(editor, slide, animation)}
+                      properties={trackPropertiesFor(target)}
+                      colorTracks={animation.colorTracks}
+                      onColorTracks={(next) =>
+                        patchAnimation(editor, slide.id, animation.id, { colorTracks: tidyColorTracks(next) })
+                      }
+                      restColor={restFill(target)}
                     />
                   </div>
                 )}
@@ -367,6 +486,10 @@ export function TimelinePanel(): ReactNode {
               duration={keyAnimation.duration}
               onSelect={(sel) => setSelectedKey(sel ? { ...sel, animation: keyAnimation.id } : null)}
               onChange={(tracks) => change(keyAnimation.id, tracks)}
+              colorTracks={keyAnimation.colorTracks}
+              onColorTracks={(next) =>
+                patchAnimation(editor, slide.id, keyAnimation.id, { colorTracks: tidyColorTracks(next) })
+              }
             />
           ) : pickedAnimation ? (
             <div className="tl-speed">

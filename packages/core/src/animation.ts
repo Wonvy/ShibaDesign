@@ -1,3 +1,4 @@
+import { paintFrames, type ColorTracks } from './keyframe-paint';
 import {
   easingCss,
   trackFrames,
@@ -83,6 +84,8 @@ export interface SlideAnimation {
   tracks?: KeyframeTracks;
   /** 属性的表达式（After Effects 式）："关键帧"效果用，见 keyframe-expression.ts。省略表示没有 */
   expressions?: KeyframeExpressions;
+  /** 颜色的关键帧（填充、文字的颜色）："关键帧"效果用，见 keyframe-paint.ts。省略表示没有 */
+  colorTracks?: ColorTracks;
   /**
    * 速度曲线：整条动画按这条曲线走（预设的或者贝塞尔曲线），代替效果自带的缓动。关键帧动画是给整串关键帧再套一层
    * （先慢后快地走完所有关键帧）。省略表示用效果自带的
@@ -239,6 +242,8 @@ export interface EffectContext {
   duration?: number;
   /** 关键帧效果：属性的表达式 */
   expressions?: KeyframeExpressions;
+  /** 关键帧效果：颜色的关键帧 */
+  colorTracks?: ColorTracks;
   /** 关键帧效果：这条动画的 id（表达式随机数的种子） */
   id?: string;
   /** 对象在这一页上的层序（最上面是 1）和这一页一共几层（表达式的 index、thisComp.numLayers） */
@@ -253,6 +258,11 @@ export interface EffectFrames {
   fx?: Keyframe[];
   /** 让对象在幻灯片上整体平移的关键帧，用 CSS 的 translate 属性，单位是幻灯片坐标 */
   move?: Keyframe[];
+  /**
+   * 宽高、圆角、颜色每一刻的值（关键帧效果，见 keyframe-paint.ts 的 paintFrames）：一格一格地换，不在两格之间过渡。
+   * 省略表示没有
+   */
+  paint?: Keyframe[];
   easing: string;
 }
 
@@ -442,7 +452,7 @@ registerEffect({
   },
   build(ctx) {
     const tracks = tracksOf({ tracks: ctx.tracks, keyframes: ctx.keyframes });
-    const frames = trackFrames(tracks, ctx.duration ?? 1000, {
+    const options = {
       expressions: ctx.expressions,
       context: {
         seed: ctx.id ?? '',
@@ -450,8 +460,10 @@ registerEffect({
         layer: { width: ctx.box.w, height: ctx.box.h },
         comp: { width: ctx.slide.width, height: ctx.slide.height, numLayers: ctx.layer?.count ?? 1 },
       },
-    });
-    return { ...frames, easing: 'linear' };
+    };
+    const frames = trackFrames(tracks, ctx.duration ?? 1000, options);
+    const paint = paintFrames(tracks, ctx.colorTracks, ctx.duration ?? 1000, options);
+    return { ...frames, ...(paint ? { paint } : {}), easing: 'linear' };
   },
 });
 
@@ -566,6 +578,8 @@ export interface ScheduledAnimation {
   easing: string;
   fx?: Keyframe[];
   move?: Keyframe[];
+  /** 宽高、圆角、颜色的胶片（见 EffectFrames.paint）。拆开播的文字不带。编译给播放器时换成 cells */
+  paint?: Keyframe[];
   /** 开始时把对象显示出来（进入效果） */
   show: boolean;
   /** 结束时把对象藏起来（退出效果） */
@@ -673,6 +687,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         ...(animation.keyframes ? { keyframes: animation.keyframes } : {}),
         ...(animation.tracks ? { tracks: animation.tracks } : {}),
         ...(animation.expressions ? { expressions: animation.expressions } : {}),
+        ...(animation.colorTracks ? { colorTracks: animation.colorTracks } : {}),
         id: animation.id,
         layer: { index: input.layers?.index.get(animation.target) ?? 1, count: input.layers?.count ?? 1 },
         duration,
@@ -742,6 +757,7 @@ export function scheduleAnimations(animations: readonly SlideAnimation[], input:
         easing: curve(frames),
         fx: frames.fx,
         move: shiftMove(frames.move, offset),
+        ...(frames.paint ? { paint: frames.paint } : {}),
         ...timing,
       });
     }

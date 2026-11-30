@@ -2126,7 +2126,11 @@
         "scaleX": "Scale width",
         "scaleY": "Scale height",
         "rotate": "Rotation",
-        "opacity": "Opacity"
+        "opacity": "Opacity",
+        "width": "Width (added)",
+        "height": "Height (added)",
+        "cornerRadius": "Corner radius (added)",
+        "fill": "Color"
       },
       "short": {
         "x": "X",
@@ -2134,7 +2138,11 @@
         "scaleX": "Width",
         "scaleY": "Height",
         "rotate": "Rotate",
-        "opacity": "Opacity"
+        "opacity": "Opacity",
+        "width": "W+",
+        "height": "H+",
+        "cornerRadius": "Radius+",
+        "fill": "Color"
       },
       "easing": "Easing",
       "easingHint": "How it eases from this keyframe to the next",
@@ -2151,7 +2159,8 @@
       "curveHint": "Drag the two dots to shape the curve: across is time, up is how far it has changed; outside the box it overshoots and comes back",
       "noKey": "Pick a diamond to edit its value, easing and curve here",
       "hint": "All values are relative to how the object normally looks. Pick a moment in the Timeline panel below to drag, rotate or scale the object on the canvas and record keyframes",
-      "openTimeline": "Open timeline"
+      "openTimeline": "Open timeline",
+      "colorHint": "A color keyframe is the color at that moment (fill or text color). Width, height, corner radius and color change frame by frame at 30 fps in slideshows, exported pages and videos"
     },
     "timeline": {
       "notSlide": "This isn't a slide",
@@ -2169,7 +2178,8 @@
       "collapse": "Hide the tracks",
       "sideHint": "Pick a keyframe to edit its value and easing, or click an animation to edit its speed curve",
       "speedOf": "{{effect}} on “{{name}}”",
-      "instant": "Instant effects have no speed curve"
+      "instant": "Instant effects have no speed curve",
+      "barHint": "drag the middle to change the delay, the ends to change the duration"
     },
     "curve": {
       "mode": "Curve view",

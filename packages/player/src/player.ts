@@ -57,6 +57,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     parts?: Map<string, PartView>;
     /** 会滚动的画框：滚动的内容（跟着滚的热区、换样子放进它）；不滚动时没有 */
     scrollContent?: HTMLElement;
+    /** 胶片的那一列格子（PlayerLayer.strip）；没有胶片时没有 */
+    cells?: HTMLElement;
   }
   interface PartView {
     mover: HTMLElement;
@@ -244,6 +246,51 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
     return makeSingle(layerData.id, layerData.svg, layerData.src);
   }
 
+  /**
+   * 胶片：一个只露出一格的窗口，里面一列格子，第 0 格是图层本来的内容，往下依次是每一刻的样子。
+   * 格子的位置都按窗口算；data-index 是第几格，录视频时按那一列挪了几个窗口高找到露出来的那一格
+   */
+  function makeStrip(layerData: PlayerLayer): { window: HTMLElement; cells: HTMLElement } | null {
+    const strip = layerData.strip;
+    if (!strip) return null;
+    const win = doc.createElement('div');
+    win.style.cssText = `position:absolute;left:${strip.x}px;top:${strip.y}px;width:${strip.width}px;height:${strip.height}px;overflow:hidden;`;
+    win.dataset.shiba = 'strip';
+    const cells = doc.createElement('div');
+    cells.style.cssText = `position:absolute;left:0;top:0;width:${strip.width}px;height:${strip.height * (strip.cells.length + 1)}px;`;
+    cells.dataset.shiba = 'cells';
+    const pieces = [
+      {
+        id: layerData.id,
+        svg: layerData.svg,
+        src: layerData.src,
+        x: 0,
+        y: 0,
+        width: layerData.width,
+        height: layerData.height,
+      },
+      ...strip.cells,
+    ];
+    pieces.forEach((piece, i) => {
+      const cell = makeSingle(piece.id, piece.svg, piece.src);
+      cell.style.left = `${piece.x - strip.x}px`;
+      cell.style.top = `${i * strip.height + piece.y - strip.y}px`;
+      cell.style.right = 'auto';
+      cell.style.bottom = 'auto';
+      cell.style.width = `${piece.width}px`;
+      cell.style.height = `${piece.height}px`;
+      cell.dataset.index = String(i);
+      // 没露出来的格子不让读屏念、不让选中（文字只在第 0 格里算数）
+      if (i > 0) {
+        cell.setAttribute('aria-hidden', 'true');
+        cell.style.userSelect = 'none';
+      }
+      cells.appendChild(cell);
+    });
+    win.appendChild(cells);
+    return { window: win, cells };
+  }
+
   function makeSingle(id: string, svg: string | undefined, src: string | undefined): HTMLElement {
     if (svg) {
       const content = doc.createElement('div');
@@ -390,7 +437,8 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       fx.style.cssText = 'position:absolute;inset:0;transform-origin:50% 50%;';
       fx.dataset.shiba = 'fx';
       const built = layerData.parts ? buildParts(layerData.parts) : null;
-      const image = built ? built.root : makeContent(layerData);
+      const strip = built ? null : makeStrip(layerData);
+      const image = built ? built.root : strip ? strip.window : makeContent(layerData);
       fx.appendChild(image);
       const backdrop =
         layerData.backdrop && !built ? makeBackdrop(layerData.backdrop, layerData.width, layerData.height) : undefined;
@@ -412,6 +460,7 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         image,
         parts: built ? built.views : undefined,
         scrollContent: scroll ? scroll.content : undefined,
+        cells: strip ? strip.cells : undefined,
       });
     }
     // 原型的热区：透明的方块盖在所有图层上面，鼠标移上去变成手形，点它跳到别的页（不带 data-shiba，录视频时不读它）。
@@ -548,6 +597,9 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
         // 热区跟着动作路径走
         if (hot) out.push(animate(hot, animation.move as Keyframe[], timing));
       }
+      // 宽高、圆角、颜色：胶片一格一格地换
+      if (animation.cells && !part && target.cells)
+        out.push(animate(target.cells, animation.cells as Keyframe[], timing));
     }
     return out;
   }
@@ -703,8 +755,18 @@ export function runPlayer(root: HTMLElement, data: PresentationData, options: Pl
       for (const view of unmatched) {
         const ghost = view.mover.cloneNode(true) as HTMLElement;
         // 复制出来的 SVG 和原来的 id 一样，换成一份新的（拆开的文字整个换掉）
-        const copied = ghost.querySelector('[data-shiba="parts"]') || ghost.querySelector('[data-layer]');
-        if (copied) copied.replaceWith(makeContent(view.data));
+        const copied =
+          ghost.querySelector('[data-shiba="parts"]') ||
+          ghost.querySelector('[data-shiba="strip"]') ||
+          ghost.querySelector('[data-layer]');
+        if (copied && copied.getAttribute('data-shiba') === 'strip') {
+          // 胶片：换一份新的，停在原来露出的那一格（动画停在了某个样子上）
+          const fresh = makeStrip(view.data);
+          if (fresh) {
+            if (view.cells) fresh.cells.style.translate = getComputedStyle(view.cells).translate;
+            copied.replaceWith(fresh.window);
+          }
+        } else if (copied) copied.replaceWith(makeContent(view.data));
         next.el.insertBefore(ghost, next.el.firstChild);
         play(ghost, [{ opacity: 1 }, { opacity: 0 }], 'ease');
         cleanup.push(() => ghost.remove());

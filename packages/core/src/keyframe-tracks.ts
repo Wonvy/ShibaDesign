@@ -21,8 +21,18 @@ export type KeyEasing = KeyframeEasing | BezierEasing;
 /** 贝塞尔缓动控制点的 y 最多超出 0–1 多少 */
 export const MAX_BEZIER_OVERSHOOT = 4;
 
-export const TRACK_PROPERTIES = ['x', 'y', 'scaleX', 'scaleY', 'rotate', 'opacity'] as const;
-/** 轨道的属性：挪动（幻灯片坐标）、缩放（1 是原来大小）、旋转（度，顺时针）、不透明度（0–1），都相对对象原来的样子 */
+/** 变换的属性：挪动（幻灯片坐标）、缩放（1 是原来大小）、旋转（度，顺时针）、不透明度（0–1）。播放时是图层的 CSS 变换和透明度 */
+export const TRANSFORM_PROPERTIES = ['x', 'y', 'scaleX', 'scaleY', 'rotate', 'opacity'] as const;
+export type TransformProperty = (typeof TRANSFORM_PROPERTIES)[number];
+/**
+ * 形状的属性（#203）：宽、高、圆角各加多少（宽高以中心为准往两边长，圆角、描边不跟着放大）。
+ * 改的是图层里面画的东西，播放时是一格格的胶片（见 keyframe-paint.ts）
+ */
+export const SHAPE_PROPERTIES = ['width', 'height', 'cornerRadius'] as const;
+export type ShapeProperty = (typeof SHAPE_PROPERTIES)[number];
+
+export const TRACK_PROPERTIES = [...TRANSFORM_PROPERTIES, ...SHAPE_PROPERTIES] as const;
+/** 轨道的属性，都相对对象原来的样子 */
 export type TrackProperty = (typeof TRACK_PROPERTIES)[number];
 
 /** 没有轨道（或者轨道上没有关键帧）时属性的值：原来的样子 */
@@ -33,6 +43,9 @@ export const TRACK_REST: Readonly<Record<TrackProperty, number>> = {
   scaleY: 1,
   rotate: 0,
   opacity: 1,
+  width: 0,
+  height: 0,
+  cornerRadius: 0,
 };
 
 /** 每个属性能取的范围（文件校验和界面输入都按它） */
@@ -43,6 +56,9 @@ export const TRACK_LIMITS: Readonly<Record<TrackProperty, readonly [number, numb
   scaleY: [0, 1000],
   rotate: [-1e5, 1e5],
   opacity: [0, 1],
+  width: [-1e5, 1e5],
+  height: [-1e5, 1e5],
+  cornerRadius: [-1e5, 1e5],
 };
 
 /** 轨道上的一个关键帧 */
@@ -271,11 +287,11 @@ export function tracksOf(animation: {
   if (!animation.keyframes) return {};
   const frames = legacyFrames(animation.keyframes);
   const out: { -readonly [P in TrackProperty]?: TrackKey[] } = {};
-  const read = (frame: AnimationKeyframe, property: TrackProperty): number => {
+  const read = (frame: AnimationKeyframe, property: TransformProperty): number => {
     if (property === 'scaleX' || property === 'scaleY') return frame.scale ?? 1;
     return frame[property] ?? TRACK_REST[property];
   };
-  for (const property of TRACK_PROPERTIES) {
+  for (const property of TRANSFORM_PROPERTIES) {
     if (frames.every((frame) => read(frame, property) === TRACK_REST[property])) continue;
     out[property] = frames.map((frame) => ({
       at: frame.at,
@@ -424,17 +440,19 @@ export function trackFrames(
   duration: number,
   options: { expressions?: KeyframeExpressions; context?: ExpressionContext } = {},
 ): { fx: Frame[]; move?: Frame[] } {
+  // 只管变换的属性；宽高、圆角编成胶片（paintFrames）
   const expressions = activeExpressions(options.expressions);
+  for (const p of SHAPE_PROPERTIES) delete (expressions as Record<string, string>)[p];
   const scripted = Object.keys(expressions).length > 0;
   const tidy: { -readonly [P in TrackProperty]?: TrackKey[] } = {};
-  for (const property of TRACK_PROPERTIES) {
+  for (const property of TRANSFORM_PROPERTIES) {
     const keys = tidyTrack(tracks[property]);
     if (keys.length > 0) tidy[property] = keys;
   }
   const times = trackKeyTimes(tidy);
   if (times.length === 0 || times[0]! > 0) times.unshift(0);
   if (times[times.length - 1]! < 1) times.push(1);
-  const present = TRACK_PROPERTIES.filter((p) => tidy[p]);
+  const present = TRANSFORM_PROPERTIES.filter((p) => tidy[p]);
 
   // 对得齐：每条轨道的关键帧正好在这几个位置上，同一段的缓动都一样
   const aligned =

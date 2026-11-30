@@ -4574,6 +4574,21 @@ button.template-card:hover,
   background: var(--accent);
 }
 
+/* 颜色关键帧：菱形里填着那一刻的颜色，选中时边框加粗 */
+.kf-diamond.is-color.is-selected {
+  border-width: 2px;
+}
+
+.kf-expr-space {
+  flex: none;
+  width: 17px;
+}
+
+.kf-key-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 /* 定格的关键帧画成方块（After Effects 也是这样区分） */
 .kf-diamond.is-hold {
   transform: translate(-50%, -50%);
@@ -5000,6 +5015,27 @@ button.template-card:hover,
 
 .tl-bar:hover {
   opacity: 1;
+}
+
+/* 条的两头：拖它改时长（#203） */
+.tl-bar-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.tl-bar-edge.is-start {
+  left: -2px;
+}
+
+.tl-bar-edge.is-end {
+  right: -2px;
+}
+
+.tl-bar {
+  cursor: grab;
 }
 
 .tl-bar.kind-emphasis {

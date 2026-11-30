@@ -5,6 +5,7 @@ import {
   invert,
   isRestPose,
   multiply,
+  paintNode,
   rotation,
   scaling,
   scheduleAnimations,
@@ -167,7 +168,21 @@ export function computeAnimationScene(editor: Editor, at: AnimationTime): Animat
   for (const [id, pose] of layers) {
     const node = editor.store.get(id);
     if (!node || isRestPose(pose)) continue;
-    poses.set(id, { transform: posedTransform(editor, node, pose), opacity: pose.opacity, hidden: !pose.visible });
+    const transform = posedTransform(editor, node, pose);
+    // 宽高、圆角、颜色：换一个改过的节点画；宽高以中心为准往两边长，本地坐标的原点跟着挪
+    const painted = pose.paint ? paintNode(node, pose.paint) : node;
+    poses.set(id, {
+      transform:
+        painted === node
+          ? transform
+          : multiply(
+              transform,
+              translation((node.size[0] - painted.size[0]) / 2, (node.size[1] - painted.size[1]) / 2),
+            ),
+      opacity: pose.opacity,
+      hidden: !pose.visible,
+      ...(painted !== node ? { node: painted } : {}),
+    });
   }
   return { slideId: slide.id, time: at.time, schedule, timeline, layers, poses };
 }
@@ -317,13 +332,15 @@ export function writeTracks(
 }
 
 /**
- * 改一条动画的表达式、速度曲线这类字段，一步撤销；patch 里值是 undefined 的字段去掉（文档里不留空字段）
+ * 改一条动画的表达式、速度曲线、颜色关键帧、延迟和时长这类字段，一步撤销；patch 里值是 undefined 的字段去掉
+ * （文档里不留空字段）。拖动这类连续操作传同一个合并键，结束时调用方 sealHistory
  */
 export function patchAnimation(
   editor: Editor,
   slideId: NodeId,
   animationId: string,
-  patch: Partial<Pick<SlideAnimation, 'expressions' | 'easing'>>,
+  patch: Partial<Pick<SlideAnimation, 'expressions' | 'easing' | 'colorTracks' | 'delay' | 'duration'>>,
+  mergeKey?: string,
 ): void {
   const slide = editor.store.get(slideId);
   if (slide?.type !== 'artboard' || !slide.deck?.animations) return;
@@ -333,8 +350,10 @@ export function patchAnimation(
     for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
     return next as unknown as SlideAnimation;
   });
-  editor.store.transact('update animation', (tx) => tx.update(slideId, { deck: { ...slide.deck!, animations } }));
-  editor.store.sealHistory();
+  editor.store.transact('update animation', (tx) => tx.update(slideId, { deck: { ...slide.deck!, animations } }), {
+    ...(mergeKey ? { mergeKey } : {}),
+  });
+  if (!mergeKey) editor.store.sealHistory();
 }
 
 /** 世界坐标里的一段位移换成幻灯片坐标里的 */
@@ -372,7 +391,12 @@ export function beginPoseDrag(
   if (!node) return null;
   const value = tracksValueAt(target.tracks, target.at);
   const center = poseCenter(editor, node);
-  const shown = displayTransform(editor, node.id);
+  // 画出来的"本地 → 世界"，按对象原来的本地坐标（宽高被关键帧改了时，换上的节点原点挪过，这里挪回来）
+  let shown = displayTransform(editor, node.id);
+  const painted = editor.animationScene()?.poses.get(node.id)?.node;
+  if (painted) {
+    shown = multiply(shown, translation(-(node.size[0] - painted.size[0]) / 2, -(node.size[1] - painted.size[1]) / 2));
+  }
   if (mode === 'move') return { mode, target, start: world, from: { x: value.x, y: value.y } };
   if (mode === 'rotate') {
     const [px, py] = applyToPoint(shown, center.x, center.y);

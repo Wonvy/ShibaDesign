@@ -10,6 +10,10 @@ import {
   isSafeLinkUrl,
   linkRuns,
   multiply,
+  paintNode,
+  paintOfFrame,
+  restFill,
+  samePaint,
   scheduleAnimations,
   gradientCss,
   toCssColor,
@@ -20,9 +24,11 @@ import {
   type FrameNode,
   type Interaction,
   type Keyframe,
+  type LayerPaint,
   type Matrix,
   type NodeId,
   type Rect,
+  type ScheduledAnimation,
   type SceneNode,
   type SlideAnimation,
   type SoundRef,
@@ -33,6 +39,7 @@ import { animationTargetOf, playableSlides, slideLayerOrder, textAnimationParts,
 import { svgPath } from '@shiba/io';
 import type {
   PlayerBackdrop,
+  PlayerKeyframe,
   PlayerLayer,
   PlayerLink,
   PlayerPart,
@@ -459,6 +466,8 @@ export async function compilePresentation(
       layer.hidden = hidden.has(layer.id);
       for (const part of layer.parts ?? []) part.hidden = hiddenParts.has(part.id);
     }
+    // 关键帧改了宽高、圆角、颜色：每一刻的样子各画一格，排成胶片
+    const cells = await buildStrips(editor, schedule.steps.flat(), layers, layerBoxes, scale, toSrc, svg);
 
     const swaps: SwapRequest[] = [];
     const links = prototypeLinks(editor, slide.id, slideIndex, {
@@ -487,7 +496,7 @@ export async function compilePresentation(
       layers,
       steps: schedule.steps.map((step) =>
         spreadPieces(nestedParts(step, nestedPieces), pieces).map(
-          ({ source: _source, target, part, group, move, fx, ...rest }) => {
+          ({ source, target, part, group, move, fx, paint: _paint, ...rest }) => {
             // 部分的平移在图层里面做：幻灯片坐标里的位移换算到文本的本地坐标（文本转过、缩放过时方向才对）
             const inverse = part ? inverses.get(target) : undefined;
             // 一组一起播的几部分（按段落播、按字拆开）：缩放、旋转、擦除按整组的中心和范围做
@@ -498,6 +507,7 @@ export async function compilePresentation(
               ...(part ? { part } : {}),
               ...(move ? { move: inverse ? localMove(move, inverse) : move } : {}),
               ...(fx ? { fx: box ? partFx(fx, box, groupBox) : fx } : {}),
+              ...(!part && cells.has(source) ? { cells: cells.get(source) } : {}),
               ...rest,
             };
           },
@@ -899,6 +909,107 @@ function relativeTransform(store: Editor['store'], node: SceneNode, rootId: Node
  * 编组、画框里单独加了动画的对象：它的动画作用在放它的那块图层里的那一部分上（部分的 id 就是它的 id），
  * 不是一个单独的图层
  */
+/**
+ * 胶片（#203）：关键帧改了宽高、圆角、颜色的对象，按胶片的每一帧（ScheduledAnimation.paint，每秒 30 帧）把它那一刻的样子
+ * 画一格（core 的 paintNode 改出来的节点，写成 SVG，写不成或者导出视频时画成图片），竖着排成一列放进图层（PlayerLayer.strip），
+ * 这条动画按时刻一格格地换（返回的 cells 关键帧，按动画的 id）。连着一样的帧只画一张，和原来一样的用第 0 格（图层本来的内容）。
+ * 只管幻灯片的直接子对象（拆开的文字、编组画框里单独加了动画的对象、会滚动的画框不做，画布上照样看得到）
+ */
+async function buildStrips(
+  editor: Editor,
+  scheduled: readonly ScheduledAnimation[],
+  layers: PlayerLayer[],
+  layerBoxes: ReadonlyMap<NodeId, Rect>,
+  scale: number,
+  toSrc: (png: Uint8Array) => string,
+  svg: SvgLayers | null,
+): Promise<Map<string, PlayerKeyframe[]>> {
+  const out = new Map<string, PlayerKeyframe[]>();
+  const strips = new Map<
+    NodeId,
+    {
+      layer: PlayerLayer;
+      cells: PlayerPiece[];
+      uses: { source: string; frames: { offset: number; index: number }[] }[];
+    }
+  >();
+  for (const item of scheduled) {
+    if (!item.paint || item.paint.length === 0 || item.part) continue;
+    const layer = layers.find((l) => l.id === item.target);
+    const node = editor.store.get(item.target);
+    const box = layerBoxes.get(item.target);
+    if (!layer || !node || !box || layer.parts || layer.scroll) continue;
+    let strip = strips.get(node.id);
+    if (!strip) {
+      strip = { layer, cells: [], uses: [] };
+      strips.set(node.id, strip);
+    }
+    // 原来的样子（第 0 格）：颜色是对象自己的颜色。和它一样的帧直接用第 0 格
+    const restColor = restFill(node);
+    const rest: LayerPaint = { width: 0, height: 0, cornerRadius: 0, ...(restColor ? { fill: restColor } : {}) };
+    let previous: { paint: LayerPaint; index: number } = { paint: rest, index: 0 };
+    const frames: { offset: number; index: number }[] = [];
+    for (const frame of item.paint) {
+      const raw = paintOfFrame(frame);
+      const paint: LayerPaint = raw.fill || !restColor ? raw : { ...raw, fill: restColor };
+      let index = previous.index;
+      if (samePaint(paint, rest)) index = 0;
+      else if (!samePaint(paint, previous.paint)) {
+        const painted = paintNode(node, paint);
+        let content: { svg?: string; src?: string; box: Rect } | null = null;
+        try {
+          content = svg?.layerOf(painted) ?? null;
+        } catch (error) {
+          console.warn('[shiba] 胶片的一格写不成 SVG，改用图片', error);
+        }
+        if (!content) {
+          const snapshot = await editor.snapshotNode(painted, scale);
+          if (snapshot) content = { src: toSrc(snapshot.png), box: snapshot.box };
+        }
+        if (content) {
+          // 改过的节点的本地坐标原点挪过（宽高以中心为准往两边长）：换回原来的本地坐标，再按图层盒子算
+          const dx = (node.size[0] - painted.size[0]) / 2;
+          const dy = (node.size[1] - painted.size[1]) / 2;
+          strip.cells.push({
+            id: `${node.id}~f${strip.cells.length + 1}`,
+            ...(content.svg ? { svg: content.svg } : { src: content.src }),
+            x: content.box.x + dx - box.x,
+            y: content.box.y + dy - box.y,
+            width: content.box.w,
+            height: content.box.h,
+          });
+          index = strip.cells.length;
+        }
+      }
+      previous = { paint, index };
+      frames.push({ offset: frame.offset as number, index });
+    }
+    strip.uses.push({ source: item.source, frames });
+  }
+  for (const strip of strips.values()) {
+    if (strip.cells.length === 0) continue;
+    const { layer } = strip;
+    // 窗口：图层盒子和所有格子的范围合起来
+    const area = unionRects([
+      { x: 0, y: 0, w: layer.width, h: layer.height },
+      ...strip.cells.map((c) => ({ x: c.x, y: c.y, w: c.width, h: c.height })),
+    ]);
+    if (!area) continue;
+    layer.strip = { x: area.x, y: area.y, width: area.w, height: area.h, cells: strip.cells };
+    for (const use of strip.uses) {
+      out.set(
+        use.source,
+        use.frames.map((f) => ({
+          offset: f.offset,
+          translate: `0px ${-Math.round(f.index * area.h * 1000) / 1000}px`,
+          easing: 'steps(1, end)',
+        })),
+      );
+    }
+  }
+  return out;
+}
+
 export function nestedParts<T extends { target: NodeId; part?: string }>(
   step: readonly T[],
   nested: ReadonlyMap<NodeId, string>,
