@@ -1,0 +1,16 @@
+export {
+  writePptx,
+  type PptxCustomPath,
+  type PptxDeck,
+  type PptxEffect,
+  type PptxElement,
+  type PptxFill,
+  type PptxGeometry,
+  type PptxMedia,
+  type PptxParagraph,
+  type PptxPathCmd,
+  type PptxSlide,
+  type PptxStroke,
+  type PptxTextRun,
+  type PptxTransform,
+} from './write';

@@ -5,6 +5,7 @@ import { exportImage, openDocument, saveDocument, saveDocumentAs } from '../file
 import { useTabs } from '../tabs/context';
 import type { TabsManager } from '../tabs/manager';
 import { ExportJpegDialog } from './ExportJpegDialog';
+import { ExportPsdDialog } from './ExportPsdDialog';
 import { ExportSvgDialog } from './ExportSvgDialog';
 import { ExportVideoDialog } from './ExportVideoDialog';
 import { NewDocumentDialog } from './NewDocumentDialog';
@@ -15,7 +16,7 @@ import { SaveTemplateDialog } from './SaveTemplateDialog';
  * 要打开对话框时调 openFileDialog
  */
 
-export type FileDialog = 'new' | 'template' | 'svg' | 'jpeg' | 'video';
+export type FileDialog = 'new' | 'template' | 'svg' | 'jpeg' | 'psd' | 'video';
 
 let dialog: FileDialog | null = null;
 const listeners = new Set<() => void>();
@@ -99,6 +100,7 @@ export function FileMenu(): ReactNode {
       {open === 'template' && <SaveTemplateDialog onClose={close} />}
       {open === 'svg' && <ExportSvgDialog onClose={close} />}
       {open === 'jpeg' && <ExportJpegDialog onClose={close} />}
+      {open === 'psd' && <ExportPsdDialog onClose={close} />}
       {open === 'video' && <ExportVideoDialog onClose={close} />}
     </>
   );

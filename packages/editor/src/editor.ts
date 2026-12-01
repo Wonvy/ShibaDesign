@@ -59,6 +59,8 @@ import {
   type PaintPart,
 } from '@shiba/renderer';
 import type { PdfExportContext, PdfExportOptions } from '@shiba/renderer/pdf';
+import type { PptxExportOptions } from '@shiba/renderer/pptx';
+import type { PsdExportContext, PsdExportOptions } from '@shiba/renderer/psd';
 import type { SvgExportOptions, SvgLayers, SvgTextMode } from '@shiba/renderer/svg';
 import type { ShapedEmoji, TextOutlinePart } from '@shiba/renderer/text-outline';
 import { autoLayoutNormalizer, relayoutAll } from './auto-layout';
@@ -1564,6 +1566,21 @@ export class Editor {
     return this.withOriginals(() => exportPdf(this.exportContext(), roots, options));
   }
 
+  /** 把一组画板导出成静态 PPTX（用到时才加载） */
+  async exportPptx(roots: readonly NodeId[], options: PptxExportOptions = {}): Promise<Uint8Array> {
+    const [{ exportPptx }] = await Promise.all([
+      import('@shiba/renderer/pptx'),
+      ...roots.map((id) => this.fontsReady(id)),
+    ]);
+    return this.withOriginals(() => exportPptx(this.exportContext(), roots, options));
+  }
+
+  /** 把一个画板导出成可编辑的分层 PSD（用到时才加载） */
+  async exportPsd(artboard: NodeId, options: PsdExportOptions = {}): Promise<Uint8Array> {
+    const [{ exportPsd }] = await Promise.all([import('@shiba/renderer/psd'), this.fontsReady(artboard)]);
+    return this.withOriginals(() => exportPsd(this.psdContext(), artboard, options));
+  }
+
   /** 把一个画板导出成 SVG 文件的内容。见渲染器的 svg.ts */
   async exportSvg(artboard: NodeId, options: SvgExportOptions): Promise<string> {
     const [{ exportSvg }] = await Promise.all([import('@shiba/renderer/svg'), this.fontsReady(artboard)]);
@@ -1660,6 +1677,16 @@ export class Editor {
       rasterizeEffects: (node, part) => this.rasterizeEffects(node.id, part, 2),
       // Photoshop 独有的混合模式：连同下面的东西烤成两倍图
       rasterizeComposite: (node) => this.renderer?.renderComposite(node.id, 2) ?? null,
+    };
+  }
+
+  /** 导出 PSD 用的上下文：在公共上下文基础上补充画板和单图层的 RGBA 渲染 */
+  private psdContext(): PsdExportContext {
+    return {
+      ...this.exportContext(),
+      renderArtboardRgba: (artboardId, scale) => this.renderer?.renderArtboardToRgba(artboardId, scale) ?? null,
+      renderLayerRgba: (nodeId, artboardId, scale, options) =>
+        this.renderer?.renderLayerToRgba(nodeId, artboardId, scale, options) ?? null,
     };
   }
 

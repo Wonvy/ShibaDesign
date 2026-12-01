@@ -260,6 +260,9 @@ const PNG_TYPES: PickerType[] = [{ description: 'PNG', accept: { 'image/png': ['
 const JPEG_TYPES: PickerType[] = [{ description: 'JPEG', accept: { 'image/jpeg': ['.jpg', '.jpeg'] } }];
 const HTML_TYPES: PickerType[] = [{ description: 'HTML', accept: { 'text/html': ['.html'] } }];
 const PDF_TYPES: PickerType[] = [{ description: 'PDF', accept: { [PDF_MIME]: [PDF_EXTENSION] } }];
+const AI_TYPES: PickerType[] = [{ description: 'Adobe Illustrator', accept: { [AI_MIME]: [AI_EXTENSION] } }];
+const PPTX_TYPES: PickerType[] = [{ description: 'PowerPoint', accept: { [PPTX_MIME]: [PPTX_EXTENSION] } }];
+const PSD_TYPES: PickerType[] = [{ description: 'Adobe Photoshop', accept: { [PSD_MIME]: ['.psd'] } }];
 const SVG_MIME = 'image/svg+xml';
 const SVG_TYPES: PickerType[] = [{ description: 'SVG', accept: { [SVG_MIME]: ['.svg'] } }];
 const ZIP_MIME = 'application/zip';
@@ -1264,9 +1267,105 @@ export async function exportPdf(
   }
 }
 
+/**
+ * 导出 Adobe Illustrator (.ai)：基于矢量 PDF 导出，加上 OCG 图层结构（顶层编组/画框和隐藏图层各自成为命名图层）。
+ */
+export async function exportAi(editor: Editor): Promise<void> {
+  const pages = exportOrder(editor.store);
+  if (pages.length === 0) {
+    toast(t('file.noArtboards'), 'error');
+    return;
+  }
+  const title = documentTitle(editor);
+  const name = `${fileSafe(title)}${AI_EXTENSION}`;
+  await saveExported(
+    name,
+    AI_TYPES,
+    AI_MIME,
+    t('file.exportingAi', { count: pages.length }),
+    () => editor.exportPdf(pages, { title, layers: true }),
+    t('file.exportAiFailed'),
+  );
+}
+
+/**
+ * 导出静态 PowerPoint (.pptx)：保留隐藏幻灯片标志（show="0"）和演讲者备注。
+ */
+export async function exportPptx(editor: Editor): Promise<void> {
+  const pages = exportOrder(editor.store);
+  if (pages.length === 0) {
+    toast(t('file.noArtboards'), 'error');
+    return;
+  }
+  const title = documentTitle(editor);
+  const name = `${fileSafe(title)}${PPTX_EXTENSION}`;
+  await saveExported(
+    name,
+    PPTX_TYPES,
+    PPTX_MIME,
+    t('file.exportingPptx', { count: pages.length }),
+    () => editor.exportPptx(pages, { title }),
+    t('file.exportPptxFailed'),
+  );
+}
+
+export interface PsdExportChoice {
+  scope: 'current' | 'all';
+  scale: 1 | 2;
+}
+
+/** 导出 PSD 时有哪些可选：当前画板叫什么、一共有几个画板 */
+export function psdExportTargets(editor: Editor): { current: string | null; all: number } {
+  const active = editor.activeArtboard;
+  return {
+    current: active ? displayName(active, t) : null,
+    all: exportOrder(editor.store).length,
+  };
+}
+
+/**
+ * 导出 PSD：单个画板直接保存为 .psd；多个画板打包为 ZIP（选了"存到文件夹"时直接存进文件夹）。
+ */
+export async function exportPsd(editor: Editor, choice: PsdExportChoice): Promise<void> {
+  const { store } = editor;
+  const active = editor.activeArtboard;
+  const boards = choice.scope === 'all' ? exportOrder(store) : active ? [active.id] : [];
+  if (boards.length === 0) {
+    toast(t('file.noArtboards'), 'error');
+    return;
+  }
+  const nodeName = (id: NodeId): string => {
+    const node = store.get(id);
+    return fileSafe(node ? displayName(node, t) : t('file.untitled'));
+  };
+  const single = boards.length === 1;
+  const name = single ? `${nodeName(boards[0]!)}.psd` : `${fileSafe(documentTitle(editor))}.zip`;
+  const render = async (): Promise<{ name: string; bytes: Uint8Array }[]> => {
+    const files: { name: string; bytes: Uint8Array }[] = [];
+    for (const [index, id] of boards.entries()) {
+      const bytes = await editor.exportPsd(id, { scale: choice.scale });
+      const prefix = single ? '' : `${String(index + 1).padStart(String(boards.length).length, '0')} `;
+      files.push({ name: `${prefix}${nodeName(id)}.psd`, bytes });
+    }
+    return files;
+  };
+  if (!single && (await exportToFolder(render, t('file.exportingPsd', { count: boards.length })))) return;
+  await saveExported(
+    name,
+    single ? PSD_TYPES : ZIP_TYPES,
+    single ? PSD_MIME : ZIP_MIME,
+    t('file.exportingPsd', { count: boards.length }),
+    async () => {
+      const files = await render();
+      return single ? files[0]!.bytes : zipFiles(files);
+    },
+    t('file.exportPsdFailed'),
+  );
+}
+
 /** 当前文档的标题：文件名去掉扩展名 */
 function documentTitle(editor: Editor): string {
-  return (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.(shiba|pdf)$/i, '');
+  return (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.(shiba|pdf|ai|pptx|ps[db])$/i, '');
 }
 
 /** 文件名里不能出现的字符换成下划线 */

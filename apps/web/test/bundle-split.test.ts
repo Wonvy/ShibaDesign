@@ -46,4 +46,14 @@ describe('主脚本不带转换器', () => {
     expect(read('apps/web/src/files.ts')).toMatch(/import\('\.\/importers'\)/);
     expect(read('packages/io/package.json')).toMatch(/"sideEffects": false/);
   });
+
+  it('网页里不静态引用 writePptx、writePsd 或 @shiba/renderer/pptx、psd，保持导出按需分包', () => {
+    const offenders = sources('apps/web/src').filter((file) => {
+      const text = read(file);
+      const ioStatics = [...text.matchAll(/import\s*{([^}]*)}\s*from\s*'@shiba\/io'/g)].map((m) => m[1]!);
+      if (ioStatics.some((names) => /\bwrite(Pptx|Psd)\b/.test(names))) return true;
+      return /from\s*['"]@shiba\/renderer\/(pptx|psd)['"]/.test(text);
+    });
+    expect(offenders).toEqual([]);
+  });
 });

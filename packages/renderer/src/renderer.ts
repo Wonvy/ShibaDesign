@@ -161,6 +161,10 @@ export class Renderer {
   private isolated: { id: NodeId; part: EffectPart } | null = null;
   /** 只画这个容器自己（填充、描边、效果），不画里面的东西：原型里会滚动的画框，外壳和内容分开放（renderShellToPng） */
   private shellOnly: NodeId | null = null;
+  /** 导出 PSD 时强制绘制隐藏的图层、忽略图层自身透明度与混合模式、或剥离已写入 lfx2 的投影/内阴影 */
+  private forceVisibleNode: NodeId | null = null;
+  private stripOwnStyleNode: NodeId | null = null;
+  private skipShadowEffectsNode: NodeId | null = null;
   /**
    * 只画一部分节点（renderFilteredToPng）：all 画自己和里面的东西，children 不画自己、只往里面找，
    * open 同 children 但不按自己的轮廓裁里面的东西，skip 整个跳过。
@@ -471,6 +475,131 @@ export class Renderer {
   }
 
   /**
+   * 把一个画板完整渲染成非预乘 RGBA 字节数组（导出 PSD 的合并图像用）。
+   */
+  renderArtboardToRgba(artboardId: NodeId, scale = 1): { width: number; height: number; rgba: Uint8Array } | null {
+    const board = this.store.get(artboardId);
+    if (!board || board.type !== 'artboard') return null;
+    const width = Math.max(1, Math.round(board.size[0] * scale));
+    const height = Math.max(1, Math.round(board.size[1] * scale));
+    if (width > MAX_EXPORT_SIZE || height > MAX_EXPORT_SIZE) return null;
+    const { ck } = this;
+    const surface = ck.MakeSurface(width, height);
+    if (!surface) return null;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.TRANSPARENT);
+    canvas.scale(scale, scale);
+    const inv = invert(board.transform);
+    if (inv) canvas.concat(toSkMatrix(inv));
+    this.drawNode(canvas, board, IDENTITY, null);
+    const image = surface.makeImageSnapshot();
+    const pixels = image.readPixels(0, 0, {
+      width,
+      height,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    });
+    image.delete();
+    surface.delete();
+    if (!pixels) return null;
+    return { width, height, rgba: new Uint8Array(pixels) };
+  }
+
+  /**
+   * 在画板坐标系下单独渲染一个节点（或仅外壳）成非预乘 RGBA，用于导出 PSD 图层通道。
+   * 支持忽略自身透明度/混合模式（由 PSD 图层记录保存）、跳过阴影效果（由 lfx2 保存）、强制渲染隐藏图层。
+   */
+  renderLayerToRgba(
+    nodeId: NodeId,
+    artboardId: NodeId,
+    scale = 1,
+    options: {
+      skipShadowEffects?: boolean;
+      ignoreOwnStyle?: boolean;
+      forceVisible?: boolean;
+      shellOnly?: boolean;
+    } = {},
+  ): { left: number; top: number; width: number; height: number; rgba: Uint8Array } | null {
+    const node = this.store.get(nodeId);
+    const board = this.store.get(artboardId);
+    if (!node || !board) return null;
+    const invBoard = invert(worldTransform(this.store, artboardId)) ?? IDENTITY;
+    const parentWorld = node.parent ? worldTransform(this.store, node.parent) : IDENTITY;
+    const parentToBoard = multiply(invBoard, parentWorld);
+    const nodeToBoard = multiply(parentToBoard, node.transform);
+
+    const effects = activeEffects(node).filter(
+      (e) => !(options.skipShadowEffects && (e.type === 'dropShadow' || e.type === 'innerShadow')),
+    );
+    const baseBox = options.shellOnly
+      ? this.geometry.localBounds(node)
+      : options.skipShadowEffects
+        ? this.geometry.localBounds(node)
+        : this.geometry.drawnBounds(node);
+    const pad =
+      options.skipShadowEffects || options.shellOnly
+        ? (hasShapeStyle(node) && node.stroke ? node.stroke.width * (strokeAlignOf(node) === 'outside' ? 2 : 1) : 0) +
+          Math.max(
+            effectOutset(effects).left,
+            effectOutset(effects).top,
+            effectOutset(effects).right,
+            effectOutset(effects).bottom,
+          )
+        : 0;
+    const localArea: Rect = {
+      x: baseBox.x - pad - 1,
+      y: baseBox.y - pad - 1,
+      w: baseBox.w + pad * 2 + 2,
+      h: baseBox.h + pad * 2 + 2,
+    };
+    const boardBox = transformRect(nodeToBoard, localArea);
+    if (!(boardBox.w > 0 && boardBox.h > 0)) return null;
+    const left = Math.floor(boardBox.x * scale);
+    const top = Math.floor(boardBox.y * scale);
+    const right = Math.ceil((boardBox.x + boardBox.w) * scale);
+    const bottom = Math.ceil((boardBox.y + boardBox.h) * scale);
+    const width = right - left;
+    const height = bottom - top;
+    if (width <= 0 || height <= 0 || width > MAX_EXPORT_SIZE || height > MAX_EXPORT_SIZE) return null;
+
+    const { ck } = this;
+    const surface = ck.MakeSurface(width, height);
+    if (!surface) return null;
+    const canvas = surface.getCanvas();
+    canvas.clear(ck.TRANSPARENT);
+    canvas.translate(-left, -top);
+    canvas.scale(scale, scale);
+    canvas.concat(toSkMatrix(parentToBoard));
+
+    this.forceVisibleNode = options.forceVisible ? nodeId : null;
+    this.stripOwnStyleNode = options.ignoreOwnStyle ? nodeId : null;
+    this.skipShadowEffectsNode = options.skipShadowEffects ? nodeId : null;
+    this.shellOnly = options.shellOnly ? nodeId : null;
+    try {
+      this.drawNode(canvas, node, IDENTITY, null);
+    } finally {
+      this.forceVisibleNode = null;
+      this.stripOwnStyleNode = null;
+      this.skipShadowEffectsNode = null;
+      this.shellOnly = null;
+    }
+
+    const image = surface.makeImageSnapshot();
+    const pixels = image.readPixels(0, 0, {
+      width,
+      height,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    });
+    image.delete();
+    surface.delete();
+    if (!pixels) return null;
+    return { left, top, width, height, rgba: new Uint8Array(pixels) };
+  }
+
+  /**
    * 把一个节点导出成 PNG 文件的字节。
    * @param scale 导出倍率，1 表示一个文档单位对应一个像素
    * @param area 导出哪一块（本地坐标）。给数字时是在几何边界外多留出的一圈，文档单位：描边会画到边界外面，需要靠它容纳；
@@ -703,7 +832,7 @@ export class Renderer {
    * @param viewport 世界坐标下的可见区域；为 null 时不裁剪
    */
   private drawNode(canvas: Canvas, node: SceneNode, parentWorld: Matrix, viewport: Rect | null): void {
-    if (!node.visible || this.stopped) return;
+    if ((!node.visible && node.id !== this.forceVisibleNode) || this.stopped) return;
     const def = this.registry.get(node.type);
     if (!def) return;
     const part = this.paintFilter ? this.paintFilter(node) : 'all';
@@ -717,7 +846,10 @@ export class Renderer {
     const isContainer = def.children === 'draw' || def.children === 'clip';
 
     const isolated = this.isolated?.id === node.id ? this.isolated.part : null;
-    const effects = activeEffects(node);
+    const effects =
+      node.id === this.skipShadowEffectsNode
+        ? activeEffects(node).filter((e) => e.type !== 'dropShadow' && e.type !== 'innerShadow')
+        : activeEffects(node);
     // 不裁剪的容器（编组、关了裁剪的画框）里的东西可以伸出自己的范围，不按自己的范围剔除
     const culls = def.children === 'none' || def.children === 'consume' || clipsChildren(def, node);
     if (viewport && culls) {
@@ -739,8 +871,9 @@ export class Renderer {
     canvas.save();
     canvas.concat(toSkMatrix(transform));
 
-    const opacity = isolated ? 1 : node.opacity * (pose?.opacity ?? 1);
-    const blendMode = isolated ? 'normal' : node.blendMode;
+    const stripStyle = node.id === this.stripOwnStyleNode;
+    const opacity = isolated || stripStyle ? 1 : node.opacity * (pose?.opacity ?? 1);
+    const blendMode = isolated || stripStyle ? 'normal' : node.blendMode;
     // 背景模糊：先把对象轮廓里、已经画好的下面的东西模糊掉
     const backdrop = isolated ? undefined : effects.find((e) => e.type === 'backgroundBlur');
     if (drawSelf && backdrop?.type === 'backgroundBlur' && backdrop.radius > 0) {

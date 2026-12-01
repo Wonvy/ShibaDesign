@@ -138,6 +138,8 @@ export interface PdfExportOptions {
   /** 符合的标准：PDF/A-2b（长期存档）、PDF/X-4（印刷，印刷条件见 outputIntent，要给输出设备类的配置文件；不给时按 sRGB） */
   standard?: 'pdfa-2b' | 'pdfx-4';
   outputIntent?: PdfOutputIntent;
+  /** 导出 Illustrator 兼容的图层（OCG）：画板里的顶层编组/画框和隐藏图层各自成为一个命名图层 */
+  layers?: boolean;
 }
 
 /** 无障碍标签：一页里的标记内容编号和对应的结构元素 */
@@ -251,6 +253,10 @@ class PdfExporter {
   /** 画板 → 它那一页（跳页的链接用） */
   private readonly boardPages = new Map<NodeId, PdfRef>();
   private standard: PdfExportOptions['standard'];
+  private layers = false;
+  /** 可选内容组（OCG）：用于导出 Illustrator 图层，资源名 → OCG 引用 */
+  private readonly ocgProperties: Record<string, PdfRef> = {};
+  private readonly ocgs: { ref: PdfRef; visible: boolean }[] = [];
 
   constructor(private readonly c: PdfExportContext) {
     this.resourcesRef = this.writer.alloc();
@@ -262,6 +268,7 @@ class PdfExporter {
     const nodes = roots
       .map((id) => this.c.store.get(id))
       .filter((node): node is SceneNode => !!node && node.type !== 'page');
+    this.layers = Boolean(options.layers);
     await this.prepareText(nodes);
     this.standard = options.standard;
     if (options.tagged) {
@@ -301,11 +308,24 @@ class PdfExporter {
       XObject: this.xobjects,
       ExtGState: this.states,
       ColorSpace: srgb ? { DefaultRGB: [pdfName('ICCBased'), srgb] } : undefined,
+      Properties: Object.keys(this.ocgProperties).length > 0 ? this.ocgProperties : undefined,
     });
     writer.set(pagesRef, { Type: pdfName('Pages'), Kids: pageRefs, Count: pageRefs.length });
 
     const date = options.date ?? new Date();
     const catalog: PdfDict = { Type: pdfName('Catalog'), Pages: pagesRef };
+    if (this.ocgs.length > 0) {
+      catalog.OCProperties = {
+        OCGs: this.ocgs.map((o) => o.ref),
+        D: {
+          Name: pdfText('Default'),
+          // Illustrator 图层面板从上往下显示，和绘制顺序相反
+          Order: [...this.ocgs].reverse().map((o) => o.ref),
+          ON: this.ocgs.filter((o) => o.visible).map((o) => o.ref),
+          OFF: this.ocgs.filter((o) => !o.visible).map((o) => o.ref),
+        },
+      };
+    }
     const outlines = this.outlines(options.bookmarks ?? [], written);
     if (outlines) {
       catalog.Outlines = outlines;
@@ -661,8 +681,9 @@ class PdfExporter {
     own: Matrix,
     page: readonly [number, number, number, number],
     parentToPage: Matrix,
+    forceVisible = false,
   ): void {
-    if (!node.visible) return;
+    if (!node.visible && !forceVisible) return;
     const def = this.c.registry.get(node.type);
     if (!def) return;
     // 无障碍标签：只标在页面的内容流里（画进透明组的东西整个标成一段）
@@ -671,6 +692,20 @@ class PdfExporter {
     if (role) this.beginMark(content, role, node);
     this.drawNodeInner(content, node, def, own, page, parentToPage);
     if (role) content.raw('EMC');
+  }
+
+  /** 开始一个可选内容组（OCG），用于 Illustrator 图层导出 */
+  private beginLayer(content: ContentStream, name: string, visible: boolean): void {
+    const ref = this.writer.add({ Type: pdfName('OCG'), Name: pdfText(name), Intent: pdfName('Design') });
+    const key = `OC${++this.counter}`;
+    this.ocgProperties[key] = ref;
+    this.ocgs.push({ ref, visible });
+    content.raw(`/OC /${key} BDC`);
+  }
+
+  /** 结束当前可选内容组 */
+  private endLayer(content: ContentStream): void {
+    content.raw('EMC');
   }
 
   private drawNodeInner(
@@ -780,7 +815,12 @@ class PdfExporter {
     if (def.children === 'clip') {
       content.save();
       if (clipsChildren(def, node)) this.clipTo(content, this.outline(node));
-      for (const child of this.c.store.children(node.id)) this.drawNode(content, child, child.transform, page, toPage);
+      if (this.layers && node.type === 'artboard') {
+        this.drawArtboardLayers(content, node, page, toPage);
+      } else {
+        for (const child of this.c.store.children(node.id))
+          this.drawNode(content, child, child.transform, page, toPage);
+      }
       content.restore();
     } else if (def.children === 'draw') {
       const { mask, contents } = maskParts(this.c.store, node);
@@ -794,6 +834,39 @@ class PdfExporter {
     if (def.strokeOver && !def.draw) this.drawShape(content, node, paint, 'stroke');
     if (effects.some((e) => e.type === 'innerShadow')) this.drawEffectImage(content, node, 'above', paint);
     if (decor) content.raw('EMC');
+  }
+
+  /** 按顶层编组/画框和隐藏对象把画板里的直接子节点分成 Illustrator 图层（OCG）写出 */
+  private drawArtboardLayers(
+    content: ContentStream,
+    board: ArtboardNode,
+    page: readonly [number, number, number, number],
+    toPage: Matrix,
+  ): void {
+    let layerIndex = 0;
+    let looseOpen = false;
+    const closeLoose = (): void => {
+      if (!looseOpen) return;
+      this.endLayer(content);
+      looseOpen = false;
+    };
+    for (const child of this.c.store.children(board.id)) {
+      const isLayerContainer = child.type === 'group' || child.type === 'frame';
+      if (isLayerContainer || !child.visible) {
+        closeLoose();
+        const name = child.name?.trim() || `Layer ${++layerIndex}`;
+        this.beginLayer(content, name, child.visible);
+        this.drawNode(content, child, child.transform, page, toPage, true);
+        this.endLayer(content);
+      } else {
+        if (!looseOpen) {
+          this.beginLayer(content, `Layer ${++layerIndex}`, true);
+          looseOpen = true;
+        }
+        this.drawNode(content, child, child.transform, page, toPage);
+      }
+    }
+    closeLoose();
   }
 
   /** 把节点的效果（或者带着效果的整个节点）画成图片放进去，按 paint 的不透明度和混合模式 */
@@ -1328,15 +1401,16 @@ class PdfExporter {
    */
   private async prepareText(boards: readonly SceneNode[]): Promise<void> {
     const needed = new Map<string, LoadedFace>();
-    const visit = (node: SceneNode): void => {
-      if (!node.visible) return;
+    const visit = (node: SceneNode, forceVisible = false): void => {
+      if (!node.visible && !forceVisible) return;
       // 按保真外观显示的文字用原文件的字形，不需要排版
       if (node.type === 'text' && !this.shaper.frozen(node)) {
         const shaped = this.shaper.shape(node);
         this.shaped.set(node.id, shaped);
         if (shaped !== 'raster') for (const run of shaped.runs) needed.set(run.face.key, run.face);
       }
-      for (const child of this.c.store.children(node.id)) visit(child);
+      const forceChildren = this.layers && node.type === 'artboard';
+      for (const child of this.c.store.children(node.id)) visit(child, forceChildren);
     };
     for (const board of boards) visit(board);
 

@@ -6,6 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./pdf": "./src/pdf.ts",
+    "./pptx": "./src/pptx.ts",
+    "./psd": "./src/psd.ts",
     "./svg": "./src/svg.ts",
     "./text-outline": "./src/text/outline.ts"
   },

@@ -498,7 +498,8 @@ export function textLayer(bytes: Uint8Array, options: FontOptions): PsdText {
   ];
   const bounds = obj(desc.bounds) ?? obj(desc.boundingBox);
   if (shapeType === 1 && Array.isArray(box) && box.length >= 4) {
-    const [left, top, right, bottom] = box.map((v) => numberOf(v, 0) * scale);
+    // Photoshop EngineData 的 BoxBounds 顺序是 [top, left, bottom, right]
+    const [top, left, bottom, right] = box.map((v) => numberOf(v, 0) * scale);
     return {
       node: {
         text,
