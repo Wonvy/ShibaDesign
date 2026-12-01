@@ -2,6 +2,10 @@
 
 每个版本做了什么。功能的做法、验证结果和还没做的部分见 [docs/architecture.md](docs/architecture.md)，还没做的功能见 [docs/backlog.md](docs/backlog.md)。
 
+## 0.5.0（2026-12-01）
+
+多标签页同时打开并编辑多个项目，Windows 桌面版改为自定义网页标题栏并与标签栏合并；修复 `Ctrl+滚轮` 快速缩放画布时黑一下的问题。
+
 ## 0.4.0（2026-11-30）
 
 字体可以用电脑上装的和自己加进文档的，可变字体能调粗细；能打开 Illustrator 的 .ai，打开 PDF、PPTX、PSD、SVG 时还原得更全；桌面版可以开好几个窗口。
