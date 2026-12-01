@@ -53,7 +53,7 @@ button {
 .app {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 44px minmax(0, 1fr);
+  grid-template-rows: 36px 38px minmax(0, 1fr);
   height: 100%;
 }
 
@@ -382,7 +382,136 @@ button {
   overflow-wrap: anywhere;
 }
 
-/* ───────── 顶栏 ───────── */
+/* ───────── 标题标签栏与工具栏 ───────── */
+
+.titlebar {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 10px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.titlebar .brand,
+.titlebar .menubar {
+  flex: none;
+  align-self: center;
+}
+
+.titlebar .brand {
+  margin-right: 2px;
+}
+
+.tabbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-top: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabbar::-webkit-scrollbar {
+  display: none;
+}
+
+.doc-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 96px;
+  max-width: 200px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.doc-tab:hover {
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+  color: var(--text);
+}
+
+.doc-tab.is-active {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 500;
+  border-color: var(--border);
+  box-shadow: inset 0 2px 0 var(--accent);
+  /* 压住标题栏底边线，与下方工具栏连成一体 */
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+}
+
+.doc-tab.is-drop-target {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.doc-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.doc-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  opacity: 0.65;
+}
+
+.doc-tab-close:hover {
+  background: var(--panel-3);
+  color: var(--text);
+  opacity: 1;
+}
+
+.tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.tab-add:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.titlebar-drag {
+  flex: 1 0 32px;
+  min-width: 32px;
+}
 
 .topbar {
   display: flex;
@@ -395,20 +524,90 @@ button {
 }
 
 /*
- * 桌面版的 macOS：标题栏和顶栏合成一条（#214，主进程的 titleBarStyle: hiddenInset）。左边给红绿灯让出位置；
- * 顶栏本身能拖动窗口（双击放大），上面的按钮、菜单、输入框不拖
+ * 桌面版标题标签栏与窗口合成一条：
+ * - macOS（hiddenInset）：左边给红绿灯让出位置
+ * - Windows（hidden）：右边自绘最小化、最大化/还原、关闭按钮，紧贴右上角
+ * 标题栏空白处和品牌图标能拖动窗口（双击放大），上面的标签、按钮、菜单不拖
  */
-:root[data-desktop='darwin'] .topbar {
-  padding-left: 84px;
+:root[data-desktop='darwin'] .titlebar,
+:root[data-desktop='win32'] .titlebar {
   -webkit-app-region: drag;
 }
 
-:root[data-desktop='darwin'] .topbar > * {
+:root[data-desktop='darwin'] .titlebar {
+  padding-left: 80px;
+}
+
+:root[data-desktop='win32'] .titlebar {
+  padding-right: 0;
+}
+
+:root[data-desktop='darwin'] .titlebar > *,
+:root[data-desktop='win32'] .titlebar > * {
   -webkit-app-region: no-drag;
 }
 
-:root[data-desktop='darwin'] .topbar > .brand,
-:root[data-desktop='darwin'] .topbar > .spacer {
+:root[data-desktop='darwin'] .titlebar > .brand,
+:root[data-desktop='darwin'] .titlebar > .titlebar-drag,
+:root[data-desktop='win32'] .titlebar > .brand,
+:root[data-desktop='win32'] .titlebar > .titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+.window-controls {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  flex: none;
+  margin-left: 2px;
+  -webkit-app-region: no-drag;
+}
+
+.window-ctrl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.window-ctrl:hover {
+  background: var(--panel-2);
+}
+
+.window-ctrl:active {
+  background: var(--panel-3);
+}
+
+/* Windows 系统关闭按钮的标准红 */
+.window-ctrl-close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+.window-ctrl-close:active {
+  background: #c50f1f;
+  color: #ffffff;
+}
+
+.window-ctrl:focus-visible {
+  outline-offset: -2px;
+}
+
+.splash-titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
   -webkit-app-region: drag;
 }
 
@@ -1214,21 +1413,14 @@ button {
   border-color: var(--accent);
 }
 
-/* 窗口较窄时收起品牌名和文件名，把位置让给工具 */
+/* 窗口较窄时收起品牌名，把位置让给标签条 */
 @media (max-width: 1080px) {
   .brand {
-    font-size: 0;
     gap: 0;
     margin-right: 0;
   }
 
-  .file-name {
-    max-width: 96px;
-  }
-}
-
-@media (max-width: 900px) {
-  .file-name {
+  .brand-name {
     display: none;
   }
 }
@@ -2887,7 +3079,7 @@ button.template-card:hover,
   display: none;
 }
 
-/* 窗口窄时菜单栏收进一个按钮，每一栏变成子菜单 */
+/* 窗口窄时菜单栏收进一个按钮，每一栏变成子菜单，给标签条让位置 */
 @media (max-width: 1180px) {
   .menubar-full {
     display: none;

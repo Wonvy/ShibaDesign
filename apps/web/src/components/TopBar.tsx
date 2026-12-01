@@ -8,8 +8,6 @@ import { toolbarGroups } from '../toolbar';
 import { ToolGroup } from './ToolGroup';
 import { IconButton } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
-import { MenuBar } from '../menus/MenuBar';
-import { FileMenu } from './FileMenu';
 import { LanguageMenu } from './LanguageMenu';
 import { ThemeMenu } from './ThemeMenu';
 
@@ -18,7 +16,6 @@ const VIEW_MODES: ViewMode[] = ['canvas', 'slides'];
 export function TopBar(props: { onPlay: () => void }): ReactNode {
   const editor = useEditor();
   const { t } = useTranslation();
-  const tool = useEditorState((s) => s.tool);
   const viewMode = useEditorState((s) => s.viewMode);
   const zoom = useEditorState((s) => s.zoom);
   const canUndo = useEditorState((s) => s.canUndo);
@@ -31,17 +28,6 @@ export function TopBar(props: { onPlay: () => void }): ReactNode {
 
   return (
     <header className="topbar">
-      <div className="brand">
-        <span className="brand-mark" aria-hidden="true" />
-        ShibaDesign
-      </div>
-
-      <MenuBar />
-
-      <div className="group file-group">
-        <FileMenu />
-      </div>
-
       <div className="group" role="toolbar">
         {toolbarGroups.map((group) => (
           <Fragment key={group.id}>

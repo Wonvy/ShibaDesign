@@ -173,14 +173,82 @@ async function run() {
   check('界面里有 shibaDesktop', await page(`typeof window.shibaDesktop === 'object'`));
   check('界面碰不到 Node', await page(`typeof require === 'undefined' && typeof process === 'undefined'`));
   if (process.platform === 'darwin') {
-    // 标题栏和顶栏合成一条：顶栏左边给红绿灯让出位置
+    // 标题标签栏和窗口合成一条：左边给红绿灯让出位置
     check(
-      '顶栏给红绿灯让出了位置',
+      '标题栏给红绿灯让出了位置',
       await page(
-        `document.documentElement.dataset.desktop === 'darwin' && parseFloat(getComputedStyle(document.querySelector('.topbar')).paddingLeft) >= 80`,
+        `document.documentElement.dataset.desktop === 'darwin' && parseFloat(getComputedStyle(document.querySelector('.titlebar')).paddingLeft) >= 76`,
       ),
     );
+  } else if (process.platform === 'win32') {
+    // Windows 隐藏系统默认标题栏，由标题标签栏右侧自绘最小化、最大化/还原、关闭按钮
+    check(
+      '标题栏右侧显示窗口控制按钮',
+      await page(
+        `(() => {
+          if (document.documentElement.dataset.desktop !== 'win32') return false;
+          const ctrls = document.querySelectorAll('.titlebar .window-controls .window-ctrl');
+          if (ctrls.length !== 3) return false;
+          const r = ctrls[2].getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.right <= window.innerWidth + 1;
+        })()`,
+      ),
+    );
+    const wasMaximized = window.isMaximized();
+    if (wasMaximized) window.unmaximize();
+    await until('窗口非最大化', () => !window.isMaximized(), 5000);
+    await page(`document.querySelector('.window-ctrl-maximize')?.click()`);
+    await until(
+      '窗口最大化且按钮切为还原',
+      async () =>
+        window.isMaximized() &&
+        (await page(`document.querySelector('.window-controls')?.dataset.maximized === 'true'`)),
+      5000,
+    ).catch(() => undefined);
+    check(
+      '点击最大化按钮放大窗口并切换为还原图标',
+      window.isMaximized() && (await page(`document.querySelector('.window-controls')?.dataset.maximized === 'true'`)),
+    );
+    await page(`document.querySelector('.window-ctrl-maximize')?.click()`);
+    await until(
+      '窗口还原',
+      async () =>
+        !window.isMaximized() &&
+        (await page(`document.querySelector('.window-controls')?.dataset.maximized === 'false'`)),
+      5000,
+    ).catch(() => undefined);
+    check(
+      '再次点击还原按钮恢复窗口大小',
+      !window.isMaximized() &&
+        (await page(`document.querySelector('.window-controls')?.dataset.maximized === 'false'`)),
+    );
   }
+  // 多标签页：新建第二个标签、切回第一个、关掉第二个
+  await page(`document.querySelector('.tab-add')?.click()`);
+  await until('新建第二个标签页', () => page(`document.querySelectorAll('.doc-tab').length === 2`), 5000).catch(
+    () => undefined,
+  );
+  check(
+    '点击新建标签页后出现第二个标签并激活',
+    await page(
+      `document.querySelectorAll('.doc-tab').length === 2 && document.querySelectorAll('.doc-tab')[1]?.classList.contains('is-active')`,
+    ),
+  );
+  await page(`document.querySelectorAll('.doc-tab')[0]?.click()`);
+  await until(
+    '切回第一个标签页',
+    () => page(`document.querySelectorAll('.doc-tab')[0]?.classList.contains('is-active')`),
+    5000,
+  ).catch(() => undefined);
+  check(
+    '可以切换回第一个标签页',
+    await page(`document.querySelectorAll('.doc-tab')[0]?.classList.contains('is-active')`),
+  );
+  await page(`document.querySelectorAll('.doc-tab .doc-tab-close')[1]?.click()`);
+  await until('关掉第二个标签页', () => page(`document.querySelectorAll('.doc-tab').length === 1`), 5000).catch(
+    () => undefined,
+  );
+  check('关掉第二个标签页后恢复为一个标签', await page(`document.querySelectorAll('.doc-tab').length === 1`));
   check('跨源隔离（去背景可以多线程）', await page(`crossOriginIsolated === true`));
   // 自己的协议上本来就不许注册（getRegistrations 会拒绝），两种都算没有
   check(

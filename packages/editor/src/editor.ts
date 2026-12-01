@@ -661,7 +661,7 @@ export class Editor {
       const next =
         Math.abs(goal - current) < 0.002 ? goal : current + (goal - current) * (1 - Math.exp(-dt / ZOOM_SMOOTHING_MS));
       this.markContinuousZoom();
-      this.applyZoom(animation.x, animation.y, Math.exp(next - current));
+      this.applyZoom(animation.x, animation.y, Math.exp(next - current), true);
       if (next === goal) {
         this.zoomAnimation = null;
         return;
@@ -682,13 +682,22 @@ export class Editor {
    * 改相机的缩放。界面上显示的缩放比例（state.zoom）不在这里通知，而是在画这一帧时同步一次：
    * 滚轮、捏合一秒能来上百个事件，每个都通知界面的话，顶栏这些订阅了状态的组件要跟着重画上百次
    */
-  private applyZoom(screenX: number, screenY: number, factor: number): void {
+  private applyZoom(screenX: number, screenY: number, factor: number, immediate = false): void {
     const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.camera.zoom * factor));
     const world = this.screenToWorld(screenX, screenY);
     this.autoFit = false;
     this.camera = { zoom, x: screenX - world.x * zoom, y: screenY - world.y * zoom };
-    if (this.renderer) this.requestRender();
-    else this.setState({ zoom });
+    if (this.renderer) {
+      if (immediate) {
+        if (this.frame) {
+          cancelAnimationFrame(this.frame);
+          this.frame = 0;
+        }
+        this.renderNow();
+      } else {
+        this.requestRender();
+      }
+    } else this.setState({ zoom });
   }
 
   zoomBy(factor: number): void {

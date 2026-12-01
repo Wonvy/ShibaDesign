@@ -1,8 +1,9 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
 import type { Editor } from '@shiba/editor';
 import { useEditor } from '../editor/context';
-import { exportImage, openDocument, saveDocument, saveDocumentAs, useFileState } from '../files';
+import { exportImage, openDocument, saveDocument, saveDocumentAs } from '../files';
+import { useTabs } from '../tabs/context';
+import type { TabsManager } from '../tabs/manager';
 import { ExportJpegDialog } from './ExportJpegDialog';
 import { ExportSvgDialog } from './ExportSvgDialog';
 import { ExportVideoDialog } from './ExportVideoDialog';
@@ -35,47 +36,65 @@ function useFileDialog(): FileDialog | null {
   );
 }
 
-const SHORTCUTS: Record<string, (editor: Editor) => void> = {
+const SHORTCUTS: Record<string, (editor: Editor, tabs: TabsManager) => void> = {
   'mod+o': (editor) => void openDocument(editor),
   'mod+s': (editor) => void saveDocument(editor),
   'mod+shift+s': (editor) => void saveDocumentAs(editor),
   'mod+shift+e': (editor) => void exportImage(editor, 'png', 1),
+  'mod+t': (_editor, tabs) => void tabs.newBlankTab(),
+  'mod+w': (_editor, tabs) => void tabs.closeTab(tabs.active.id),
 };
 
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+}
+
 /**
- * 文件相关的全局快捷键。
+ * 文件与标签页相关的全局快捷键。
  * 这些快捷键在输入框里也要生效（否则会弹出浏览器自己的"保存网页"），所以单独监听，不走编辑器的快捷键表。
  * 粘贴图片和文件在 clipboard.ts 里
  */
-function useFileShortcuts(editor: Editor): void {
+function useFileShortcuts(editor: Editor, tabs: TabsManager): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      // Ctrl+Tab / Ctrl+Shift+Tab、Ctrl+PageUp / PageDown 循环切换标签页
+      if (event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === 'Tab' || event.key === 'PageDown' || event.key === 'PageUp') {
+          event.preventDefault();
+          const backward = event.key === 'Tab' ? event.shiftKey : event.key === 'PageUp';
+          tabs.cycleTab(backward ? -1 : 1);
+          return;
+        }
+      }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      // Mod+1..9 在非输入框中按序号直达标签页（9 跳到最后一个）
+      if (!event.shiftKey && /^Digit[1-9]$/.test(event.code) && !isEditable(event.target)) {
+        event.preventDefault();
+        const digit = Number(event.code.slice(5));
+        tabs.activateByIndex(digit === 9 ? tabs.allSessions.length - 1 : digit - 1);
+        return;
+      }
       const key = event.key.toLowerCase();
       const run = SHORTCUTS[`mod+${event.shiftKey ? 'shift+' : ''}${key}`];
       if (!run) return;
       event.preventDefault();
-      run(editor);
+      run(editor, tabs);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [editor]);
+  }, [editor, tabs]);
 }
 
 export function FileMenu(): ReactNode {
   const editor = useEditor();
-  const { t } = useTranslation();
-  const file = useFileState();
+  const tabs = useTabs();
   const open = useFileDialog();
-  useFileShortcuts(editor);
+  useFileShortcuts(editor, tabs);
   const close = (): void => openFileDialog(null);
 
   return (
     <>
-      <span className="file-name" title={file.dirty ? t('file.unsaved') : undefined}>
-        {file.name ?? t('file.untitled')}
-        {file.dirty && <span className="dirty-dot" role="img" aria-label={t('file.unsaved')} />}
-      </span>
       {open === 'new' && <NewDocumentDialog onClose={close} />}
       {open === 'template' && <SaveTemplateDialog onClose={close} />}
       {open === 'svg' && <ExportSvgDialog onClose={close} />}

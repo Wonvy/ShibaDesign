@@ -2351,6 +2351,9 @@
       "showAll": "Show All",
       "quit": "Quit ShibaDesign",
       "minimize": "Minimize",
+      "maximize": "Maximize",
+      "restore": "Restore",
+      "closeWindow": "Close",
       "zoom": "Zoom",
       "fullScreen": "Toggle Full Screen",
       "bringAllToFront": "Bring All to Front",
@@ -2431,6 +2434,13 @@
         "tooMany": "the document has too many font files (256 at most)"
       },
       "unsupportedLocal": "“{{name}}” on this computer is in a font format the renderer can’t draw yet, so {{substitute}} is shown instead"
+    },
+    "tab": {
+      "listLabel": "Open projects",
+      "newTab": "New Tab",
+      "closeTab": "Close Tab",
+      "closeConfirm": "“{{name}}” has unsaved changes. Close this tab anyway?",
+      "maxTabs": "You can open at most {{max}} tabs at once"
     }
   }
 }

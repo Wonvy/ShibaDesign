@@ -7,6 +7,7 @@ import {
   type DocStore,
   type DocumentData,
 } from '@shiba/core';
+import { parsePersistedTabs, tabDocumentKey, tabDraftFolder, type PersistedTabs } from '../tabs/state';
 import { DraftJournal } from './draft-journal';
 import { opfsDraftFiles } from './opfs';
 import { requestPersistAfterDraftSave } from './persist';
@@ -19,13 +20,21 @@ import { requestPersistAfterDraftSave } from './persist';
  * 文档再大平常一次保存也只写几个节点。不支持时（较旧的 Safari）存在 IndexedDB 里，文档每次修改后整份重写。
  * 以前存在 IndexedDB 里的草稿第一次在支持 OPFS 的浏览器里打开时读出来，下一次保存写进 OPFS 后把旧的清掉。
  *
- * 图片（很大，内容不变）只在第一次出现时写一次。
- * 写一次花的时间长时（IndexedDB 下文档很大时要卡住界面零点几秒）自动把保存间隔拉长。
+ * 支持多标签页（#214 后扩展）：每个窗口里同时打开的每个标签有各自编号（1, 2, 3…）和各自独立的草稿槽，
+ * 1 号标签继续用原来的 draft / draft-<window> 文件夹，升级上来的用户草稿不受影响；标签页列表存在 localStorage。
  */
 
 export interface Draft {
   document: DocumentData;
   assets: Asset[];
+}
+
+export interface DraftSession {
+  readonly tabId: number;
+  load(): Promise<Draft | null>;
+  startAutosave(store: DocStore, assets: AssetStore): () => void;
+  flush(): Promise<void>;
+  forget(): Promise<void>;
 }
 
 /**
@@ -42,7 +51,6 @@ const DB_NAME = 'shibadesign';
 const DB_VERSION = 1;
 const KV = 'kv';
 const ASSETS = 'assets';
-const DOCUMENT_KEY = draftSlot() ? `document-${draftSlot()}` : 'document';
 const LEGACY_KEY = 'shiba.document';
 const SAVE_DELAY = 500;
 /** 写一次文档花了多久，下次就至少等它的这么多倍再写：保证自动保存最多占用一小部分时间 */
@@ -50,37 +58,48 @@ const SAVE_BACKOFF = 8;
 const MAX_SAVE_DELAY = 20_000;
 
 let opening: Promise<IDBDatabase> | null = null;
-/** 用 OPFS 存时的草稿；浏览器不支持时是 null，存 IndexedDB */
-let journal: DraftJournal | null = null;
-/** 草稿是从 IndexedDB 读出来的（以前的版本存的）：写进 OPFS 以后清掉 IndexedDB 里的 */
-let migrateFromIndexedDB = false;
-/** 马上存一次（不等间隔），见 flushDraft */
-let flushNow: (() => Promise<void>) | null = null;
+/** 上次的草稿读不出来、另存了一份时，存在哪（OPFS 里 draft/ 下面的路径） */
+let brokenDraft: string | null = null;
 
-/** 马上把草稿存下来：刷新网页之前调用（比如"有新版本，刷新"），最后几下改动不会丢。没开自动保存时什么都不做 */
-export async function flushDraft(): Promise<void> {
-  await flushNow?.();
+/** 拿走"上次的草稿读不出来"的消息（只拿得到一次，界面据此提示一下）；没有时返回 null */
+export function takeBrokenDraft(): string | null {
+  const path = brokenDraft;
+  brokenDraft = null;
+  return path;
 }
 
-/** 停下自动保存（forgetDraft 用：扔掉草稿以后别再写回去） */
-let stopAutosave: (() => void) | null = null;
+function tabsMetaKey(): string {
+  const slot = draftSlot();
+  return slot ? `shiba.tabs.${slot}` : 'shiba.tabs';
+}
 
-/**
- * 扔掉这个窗口的草稿（桌面版关掉一个窗口、还有别的窗口开着时，#214）：停下自动保存，删掉 OPFS 里这个窗口的文件夹、
- * IndexedDB 里它的文档。第一个窗口的草稿也一样扔（它的编号空出来，下一个新窗口从空白开始）
- */
-export async function forgetDraft(): Promise<void> {
-  stopAutosave?.();
-  stopAutosave = null;
-  journal = null;
-  const folder = draftSlot() ? `draft-${draftSlot()}` : 'draft';
+export function loadTabsMeta(): PersistedTabs | null {
+  if (typeof localStorage === 'undefined') return null;
   try {
-    const root = await navigator.storage.getDirectory();
-    await root.removeEntry(folder, { recursive: true });
+    const raw = localStorage.getItem(tabsMetaKey());
+    if (!raw) return null;
+    return parsePersistedTabs(JSON.parse(raw));
   } catch {
-    // 没有这个文件夹、浏览器不让用：没什么要扔的
+    return null;
   }
-  await remove(KV, DOCUMENT_KEY).catch(() => undefined);
+}
+
+export function saveTabsMeta(meta: PersistedTabs): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(tabsMetaKey(), JSON.stringify(meta));
+  } catch {
+    // 隐私模式下存不了，不影响这次打开里使用
+  }
+}
+
+export function clearTabsMeta(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(tabsMetaKey());
+  } catch {
+    // 隐私模式下忽略
+  }
 }
 
 function open(): Promise<IDBDatabase> {
@@ -119,13 +138,6 @@ async function remove(store: string, key: string): Promise<void> {
   await done(db.transaction(store, 'readwrite').objectStore(store).delete(key));
 }
 
-/** 清掉 IndexedDB 里以前的草稿（文档和资源） */
-async function clearIndexedDB(): Promise<void> {
-  const db = await open();
-  await done(db.transaction(KV, 'readwrite').objectStore(KV).delete(DOCUMENT_KEY));
-  await done(db.transaction(ASSETS, 'readwrite').objectStore(ASSETS).clear());
-}
-
 async function keys(store: string): Promise<string[]> {
   const db = await open();
   return (await done(db.transaction(store).objectStore(store).getAllKeys())).map(String);
@@ -138,183 +150,244 @@ function wantedAssets(document: DocumentData): Set<string> {
   return wanted;
 }
 
-/** 上次的草稿读不出来、另存了一份时，存在哪（OPFS 里 draft/ 下面的路径） */
-let brokenDraft: string | null = null;
+const activeSessions = new Map<number, DraftSessionImpl>();
 
-/** 拿走"上次的草稿读不出来"的消息（只拿得到一次，界面据此提示一下）；没有时返回 null */
-export function takeBrokenDraft(): string | null {
-  const path = brokenDraft;
-  brokenDraft = null;
-  return path;
-}
+class DraftSessionImpl implements DraftSession {
+  readonly tabId: number;
+  private readonly folder: string;
+  private readonly documentKey: string;
+  private journal: DraftJournal | null = null;
+  private migrateFromIndexedDB = false;
+  private flushNow: (() => Promise<void>) | null = null;
+  private stopAutosave: (() => void) | null = null;
 
-/** 读出上次的草稿。没有草稿、草稿损坏或浏览器不让用存储时返回 null */
-export async function loadDraft(): Promise<Draft | null> {
-  const files = await opfsDraftFiles(draftSlot() ? `draft-${draftSlot()}` : 'draft');
-  if (files) {
-    journal = new DraftJournal(files);
+  constructor(tabId: number) {
+    this.tabId = tabId;
+    const slot = draftSlot();
+    this.folder = tabDraftFolder(slot, tabId);
+    this.documentKey = tabDocumentKey(slot, tabId);
+  }
+
+  private async clearIndexedDB(): Promise<void> {
+    const db = await open();
+    await done(db.transaction(KV, 'readwrite').objectStore(KV).delete(this.documentKey));
+    // 资源表几个标签、几个窗口共用：只有仅剩 1 号标签且非副窗口时才清掉整个表
+    if (!draftSlot() && this.tabId === 1 && activeSessions.size <= 1) {
+      await done(db.transaction(ASSETS, 'readwrite').objectStore(ASSETS).clear());
+    }
+  }
+
+  private async loadFromIndexedDB(): Promise<Draft | null> {
     try {
-      const raw = await journal.load();
-      if (raw) {
-        // 存储里的内容也可能被别的东西改过，照样校验
-        const document = validateDocument(raw);
-        journal.adopt(document);
-        const wanted = wantedAssets(document);
-        const assets: Asset[] = [];
-        const current = journal;
-        for (const id of await journal.assetIds()) {
-          // 文档已经不再引用的资源，趁启动时清掉。清不掉（上一个页面关掉时还拿着这个文件，或者别的标签页正在写）
-          // 就留着下次再清：以前这一步出错会把整份草稿当成坏的，换成新文档（#197 测真文件时发现）
-          if (!wanted.has(id)) {
-            await current.removeAsset(id).catch((error: unknown) => {
-              console.warn('[shiba] 清不掉草稿里不用的资源，下次再清', id, error);
-            });
-            continue;
-          }
-          // 读不出来的资源跳过（文档照样打开，这张图片显示成缺图），不连累整份草稿
-          const asset = await current.readAsset(id).catch((error: unknown) => {
-            console.warn('[shiba] 草稿里的资源读不出来，先跳过', id, error);
-            return null;
-          });
-          if (asset) assets.push(asset);
-        }
-        return { document, assets };
+      let raw = await read<unknown>(KV, this.documentKey);
+      if (!raw && !draftSlot() && this.tabId === 1) {
+        // 早期版本把文档存在 localStorage 里，这里顺手迁移过来
+        const legacy = localStorage.getItem(LEGACY_KEY);
+        if (legacy) raw = JSON.parse(legacy);
       }
+      if (!raw) return null;
+      const document = validateDocument(raw);
+      const wanted = wantedAssets(document);
+      const assets: Asset[] = [];
+      for (const id of await keys(ASSETS)) {
+        // 资源是几个窗口/标签共用的一张表：只有第一个窗口的 1 号标签负责清理不用的
+        if (!wanted.has(id) && (draftSlot() || this.tabId !== 1)) continue;
+        if (!wanted.has(id)) {
+          await remove(ASSETS, id);
+          continue;
+        }
+        const asset = await read<Asset>(ASSETS, id);
+        if (asset?.meta?.id === id && asset.bytes instanceof Uint8Array) assets.push(asset);
+      }
+      return { document, assets };
     } catch (error) {
-      console.warn('[shiba] 读取本地草稿失败，看看以前存在 IndexedDB 里的', error);
-      // 自动保存马上会用新文档盖掉它：先原样另存一份，免得上次的东西就这么没了
+      console.warn('[shiba] 读取本地草稿失败，改用新文档', error);
+      return null;
+    }
+  }
+
+  async load(): Promise<Draft | null> {
+    const files = await opfsDraftFiles(this.folder);
+    if (files) {
+      this.journal = new DraftJournal(files);
       try {
-        brokenDraft = await journal.backup(new Date().toISOString());
-      } catch (backupError) {
-        console.warn('[shiba] 另存读不出来的草稿也失败了', backupError);
-      }
-    }
-    const old = await loadFromIndexedDB();
-    migrateFromIndexedDB = old !== null;
-    return old;
-  }
-  return loadFromIndexedDB();
-}
-
-async function loadFromIndexedDB(): Promise<Draft | null> {
-  try {
-    let raw = await read<unknown>(KV, DOCUMENT_KEY);
-    if (!raw && !draftSlot()) {
-      // 早期版本把文档存在 localStorage 里，这里顺手迁移过来
-      const legacy = localStorage.getItem(LEGACY_KEY);
-      if (legacy) raw = JSON.parse(legacy);
-    }
-    if (!raw) return null;
-    // 存储里的内容也可能被别的东西改过，照样校验
-    const document = validateDocument(raw);
-
-    const wanted = wantedAssets(document);
-    const assets: Asset[] = [];
-    for (const id of await keys(ASSETS)) {
-      // 资源是几个窗口共用的一张表：别的窗口的草稿可能还要用，只有第一个窗口清不用的
-      if (!wanted.has(id) && draftSlot()) continue;
-      if (!wanted.has(id)) {
-        // 文档已经不再引用的图片，趁启动时清掉
-        await remove(ASSETS, id);
-        continue;
-      }
-      const asset = await read<Asset>(ASSETS, id);
-      if (asset?.meta?.id === id && asset.bytes instanceof Uint8Array) assets.push(asset);
-    }
-    return { document, assets };
-  } catch (error) {
-    console.warn('[shiba] 读取本地草稿失败，改用新文档', error);
-    return null;
-  }
-}
-
-/**
- * 开启自动保存草稿。返回停下来的函数：编辑器不用了（开发时 React 的严格模式会先建一个再扔掉）一定要停，
- * 不然两个编辑器的文档轮流写进同一份草稿，读回来是混在一起的、或者被另一个盖掉
- */
-export function enableDraftAutosave(store: DocStore, assets: AssetStore): () => void {
-  const persisted = new Set<string>();
-  /** 上次存过以后可能变了的节点（存储的修改通知里来的），存 OPFS 时只看这些 */
-  const dirty = new Set<string>();
-  let timer = 0;
-  let failed = false;
-  let delay = SAVE_DELAY;
-
-  // 草稿是从 OPFS 读出来的：里面已经有的资源不用再写
-  const loaded = journal && !migrateFromIndexedDB ? journal.assetIds() : Promise.resolve([]);
-  let ready = loaded.then(
-    (ids) => {
-      for (const id of ids) persisted.add(id);
-    },
-    () => {},
-  );
-
-  const save = async (): Promise<void> => {
-    try {
-      const referenced = referencedAssetIds(store);
-      for (const asset of assets.all()) {
-        if (persisted.has(asset.meta.id) || !referenced.has(asset.meta.id)) continue;
-        if (journal) await journal.writeAsset(asset);
-        else await write(ASSETS, asset.meta.id, asset);
-        persisted.add(asset.meta.id);
-      }
-      // 量一下写入花了多久，据此调整间隔（IndexedDB 要在主线程上完整拷贝一遍文档，文档越大越慢）
-      const started = performance.now();
-      if (journal) {
-        const ids = [...dirty];
-        dirty.clear();
+        const raw = await this.journal.load();
+        if (raw) {
+          const document = validateDocument(raw);
+          this.journal.adopt(document);
+          const wanted = wantedAssets(document);
+          const assets: Asset[] = [];
+          const current = this.journal;
+          for (const id of await this.journal.assetIds()) {
+            if (!wanted.has(id)) {
+              await current.removeAsset(id).catch((error: unknown) => {
+                console.warn('[shiba] 清不掉草稿里不用的资源，下次再清', id, error);
+              });
+              continue;
+            }
+            const asset = await current.readAsset(id).catch((error: unknown) => {
+              console.warn('[shiba] 草稿里的资源读不出来，先跳过', id, error);
+              return null;
+            });
+            if (asset) assets.push(asset);
+          }
+          return { document, assets };
+        }
+      } catch (error) {
+        console.warn('[shiba] 读取本地草稿失败，看看以前存在 IndexedDB 里的', error);
         try {
-          await journal.save(store, ids);
-        } catch (error) {
-          // 没存进去：下次再试这些
-          for (const id of ids) dirty.add(id);
-          throw error;
+          brokenDraft = await this.journal.backup(new Date().toISOString());
+        } catch (backupError) {
+          console.warn('[shiba] 另存读不出来的草稿也失败了', backupError);
         }
-        if (migrateFromIndexedDB) {
-          // 已经写进 OPFS 了，IndexedDB 里以前的草稿不再需要
-          migrateFromIndexedDB = false;
-          await clearIndexedDB().catch(() => {});
-        }
-      } else await write(KV, DOCUMENT_KEY, store.toJSON());
-      delay = Math.min(MAX_SAVE_DELAY, Math.max(SAVE_DELAY, (performance.now() - started) * SAVE_BACKOFF));
-      localStorage.removeItem(LEGACY_KEY);
-      failed = false;
-      // 真的有草稿要保留了：申请浏览器别在空间紧张时清掉它（这次打开以后只申请一次，见 persist.ts）
-      void requestPersistAfterDraftSave();
-    } catch (error) {
-      // 隐私模式或空间不足时存不进去。只提示一次，不打断编辑
-      if (!failed) console.warn('[shiba] 自动保存草稿失败', error);
-      failed = true;
+      }
+      const old = await this.loadFromIndexedDB();
+      this.migrateFromIndexedDB = old !== null;
+      return old;
     }
-  };
-  // 一次接一次地存：上一次还没写完时下一次排在后面，日志不会交错
-  const flush = (): Promise<void> => (ready = ready.then(save));
+    return this.loadFromIndexedDB();
+  }
 
-  const schedule = (): void => {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => void flush(), delay);
-  };
-  const flushThis = async (): Promise<void> => {
-    clearTimeout(timer);
-    await flush();
-  };
-  flushNow = flushThis;
-  const offStore = store.subscribe((event) => {
-    for (const patch of event.patches) dirty.add(patch.id);
-    schedule();
-  });
-  const offAssets = assets.subscribe(() => {
-    // 资源库被整体替换（打开了另一个文件）时，之前"已存过"的记录不再可靠
-    for (const id of [...persisted]) if (!assets.has(id)) persisted.delete(id);
-    schedule();
-  });
-  const stop = (): void => {
-    clearTimeout(timer);
-    offStore();
-    offAssets();
-    if (flushNow === flushThis) flushNow = null;
-    if (stopAutosave === stop) stopAutosave = null;
-  };
-  stopAutosave = stop;
-  return stop;
+  startAutosave(store: DocStore, assets: AssetStore): () => void {
+    activeSessions.set(this.tabId, this);
+    const persisted = new Set<string>();
+    const dirty = new Set<string>();
+    let timer = 0;
+    let failed = false;
+    let delay = SAVE_DELAY;
+
+    const loaded = this.journal && !this.migrateFromIndexedDB ? this.journal.assetIds() : Promise.resolve<string[]>([]);
+    let ready = loaded.then(
+      (ids) => {
+        for (const id of ids) persisted.add(id);
+      },
+      () => {},
+    );
+
+    const save = async (): Promise<void> => {
+      try {
+        const referenced = referencedAssetIds(store);
+        for (const asset of assets.all()) {
+          if (persisted.has(asset.meta.id) || !referenced.has(asset.meta.id)) continue;
+          if (this.journal) await this.journal.writeAsset(asset);
+          else await write(ASSETS, asset.meta.id, asset);
+          persisted.add(asset.meta.id);
+        }
+        const started = performance.now();
+        if (this.journal) {
+          const ids = [...dirty];
+          dirty.clear();
+          try {
+            await this.journal.save(store, ids);
+          } catch (error) {
+            for (const id of ids) dirty.add(id);
+            throw error;
+          }
+          if (this.migrateFromIndexedDB) {
+            this.migrateFromIndexedDB = false;
+            await this.clearIndexedDB().catch(() => {});
+          }
+        } else await write(KV, this.documentKey, store.toJSON());
+        delay = Math.min(MAX_SAVE_DELAY, Math.max(SAVE_DELAY, (performance.now() - started) * SAVE_BACKOFF));
+        localStorage.removeItem(LEGACY_KEY);
+        failed = false;
+        void requestPersistAfterDraftSave();
+      } catch (error) {
+        if (!failed) console.warn('[shiba] 自动保存草稿失败', error);
+        failed = true;
+      }
+    };
+
+    const flush = (): Promise<void> => (ready = ready.then(save));
+    const schedule = (): void => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => void flush(), delay);
+    };
+    const flushThis = async (): Promise<void> => {
+      clearTimeout(timer);
+      await flush();
+    };
+    this.flushNow = flushThis;
+    const offStore = store.subscribe((event) => {
+      for (const patch of event.patches) dirty.add(patch.id);
+      schedule();
+    });
+    const offAssets = assets.subscribe(() => {
+      for (const id of [...persisted]) if (!assets.has(id)) persisted.delete(id);
+      schedule();
+    });
+    const stop = (): void => {
+      clearTimeout(timer);
+      offStore();
+      offAssets();
+      if (this.flushNow === flushThis) this.flushNow = null;
+      if (this.stopAutosave === stop) this.stopAutosave = null;
+      if (activeSessions.get(this.tabId) === this) activeSessions.delete(this.tabId);
+    };
+    this.stopAutosave = stop;
+    return stop;
+  }
+
+  async flush(): Promise<void> {
+    await this.flushNow?.();
+  }
+
+  async forget(): Promise<void> {
+    this.stopAutosave?.();
+    this.stopAutosave = null;
+    this.journal = null;
+    if (activeSessions.get(this.tabId) === this) activeSessions.delete(this.tabId);
+    try {
+      const root = await navigator.storage.getDirectory();
+      await root.removeEntry(this.folder, { recursive: true });
+    } catch {
+      // 没有这个文件夹、浏览器不让用：没什么要扔的
+    }
+    await remove(KV, this.documentKey).catch(() => undefined);
+  }
+}
+
+export function createDraftSession(tabId: number): DraftSession {
+  const existing = activeSessions.get(tabId);
+  if (existing) return existing;
+  return new DraftSessionImpl(tabId);
+}
+
+/** 立刻写完所有打开的标签页草稿（关窗口、退出前用） */
+export async function flushAllDrafts(): Promise<void> {
+  await Promise.all([...activeSessions.values()].map((s) => s.flush()));
+}
+
+/** 扔掉当前窗口里所有标签页的草稿和标签页记录（关掉一个副窗口时用） */
+export async function forgetAllDrafts(tabIds: readonly number[]): Promise<void> {
+  const ids = new Set<number>([...tabIds, ...activeSessions.keys()]);
+  await Promise.all([...ids].map((id) => createDraftSession(id).forget()));
+  clearTabsMeta();
+}
+
+// ───────────── 兼容旧的单文档调用与单测 ─────────────
+
+let defaultSession: DraftSession | null = null;
+
+function ensureDefaultSession(): DraftSession {
+  defaultSession ??= createDraftSession(1);
+  return defaultSession;
+}
+
+export async function loadDraft(): Promise<Draft | null> {
+  defaultSession = createDraftSession(1);
+  return defaultSession.load();
+}
+
+export function enableDraftAutosave(store: DocStore, assets: AssetStore): () => void {
+  return ensureDefaultSession().startAutosave(store, assets);
+}
+
+export async function flushDraft(): Promise<void> {
+  await defaultSession?.flush();
+}
+
+export async function forgetDraft(): Promise<void> {
+  await ensureDefaultSession().forget();
+  defaultSession = null;
 }

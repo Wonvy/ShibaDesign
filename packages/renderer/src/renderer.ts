@@ -173,6 +173,10 @@ export class Renderer {
   private poses: ReadonlyMap<NodeId, NodePose> | null = null;
   /** 最后一次完整地画出来的画面（只在画得慢时留，见 FrameOptions.quick）和当时的相机 */
   private snapshot: { image: Image; camera: Camera; version: number; roots: string; dpr: number } | null = null;
+  /** WebGL 后端生成快速缩放快照用的离屏纹理表面（绝不对主屏幕 FBO 0 调用 makeImageSnapshot） */
+  private snapshotTarget: Surface | null = null;
+  /** 最近一次完整重绘场景的耗时，毫秒 */
+  private lastFullMs = 0;
   stats: FrameStats = { drawn: 0, ms: 0, cached: false };
   /** 'webgl' 或 'software'，在第一次 resize 之后才有值 */
   backend: 'webgl' | 'software' | null = null;
@@ -198,6 +202,10 @@ export class Renderer {
     if (this.surface && this.element.width === width && this.element.height === height) return;
     this.element.width = width;
     this.element.height = height;
+    this.snapshot?.image.delete();
+    this.snapshot = null;
+    this.snapshotTarget?.delete();
+    this.snapshotTarget = null;
     this.surface?.delete();
     this.surface = this.createSurface(width, height);
   }
@@ -213,6 +221,55 @@ export class Renderer {
       this.stats = { drawn: 0, ms: performance.now() - start, cached: true, quick: true };
       return;
     }
+
+    // 释放旧快照放在新帧绘制之前，保证 surface.flush() 始终是每帧最后的 GL 操作
+    this.snapshot?.image.delete();
+    this.snapshot = null;
+
+    if (options.quick && this.backend === 'webgl' && this.lastFullMs > QUICK_FRAME_MS && this.grContext) {
+      const target = (this.snapshotTarget ??= this.ck.MakeRenderTarget(
+        this.grContext,
+        this.element.width,
+        this.element.height,
+      ));
+      if (target) {
+        const { cached, version, rootsKey } = this.drawScene(target.getCanvas(), camera, options);
+        target.flush();
+        const image = target.makeImageSnapshot();
+        this.snapshot = { image, camera: { ...camera }, version, roots: rootsKey, dpr: this.dpr };
+        canvas.clear(toSkColor(this.ck, options.background));
+        canvas.drawImage(image, 0, 0, null);
+        surface.flush();
+        const ms = performance.now() - start;
+        this.lastFullMs = ms;
+        this.stats = { drawn: this.drawn, ms, cached };
+        return;
+      }
+    }
+
+    const { cached, version, rootsKey } = this.drawScene(canvas, camera, options);
+    const ms = performance.now() - start;
+    this.lastFullMs = ms;
+    this.stats = { drawn: this.drawn, ms, cached };
+    // 仅在软件表面保留快照（且在 flush 前取走 CPU 像素）；WebGL 走上面的离屏 RenderTarget
+    if (this.backend === 'software' && ms > QUICK_FRAME_MS) {
+      this.snapshot = {
+        image: surface.makeImageSnapshot(),
+        camera: { ...camera },
+        version,
+        roots: rootsKey,
+        dpr: this.dpr,
+      };
+    }
+    surface.flush();
+  }
+
+  /** 把当前场景绘制到指定的 Canvas 上（不调用 flush） */
+  private drawScene(
+    canvas: Canvas,
+    camera: Camera,
+    options: FrameOptions,
+  ): { cached: boolean; version: number; rootsKey: string } {
     canvas.clear(toSkColor(this.ck, options.background));
     canvas.save();
     canvas.scale(this.dpr, this.dpr);
@@ -221,9 +278,6 @@ export class Renderer {
     // 只在这一帧里换样子，画完马上清掉（导出、缩略图用同一个渲染器时不带）
     this.poses = options.poses && options.poses.size > 0 ? options.poses : null;
 
-    // 场景缓存。只动相机（平移、缩放）时文档没变，直接回放上次录好的图片，
-    // 省掉逐节点遍历的全部 JS 开销；录制时让 Skia 建好空间索引，回放时自动跳过视口外的内容。
-    // 文档正在连续变化（比如拖动对象）时不录制，否则每帧都要白录一次。
     const rootsKey = sceneKey(options);
     const version = this.store.version;
     const cached = this.cache?.version === version && this.cache.roots === rootsKey ? this.cache : null;
@@ -231,39 +285,36 @@ export class Renderer {
     this.lastVersion = version;
     this.lastRoots = rootsKey;
 
-    if (cached) {
-      canvas.drawPicture(cached.picture);
-      this.drawn = cached.count;
-    } else if (stable) {
-      const recorder = new this.ck.PictureRecorder();
-      this.drawRoots(recorder.beginRecording(this.ck.LTRBRect(-1e7, -1e7, 1e7, 1e7), true), options.roots, null);
-      const picture = recorder.finishRecordingAsPicture();
-      recorder.delete();
-      this.cache?.picture.delete();
-      this.cache = { version, roots: rootsKey, picture, count: this.drawn };
-      canvas.drawPicture(picture);
-    } else {
-      this.drawRoots(canvas, options.roots, {
-        x: -camera.x / camera.zoom,
-        y: -camera.y / camera.zoom,
-        w: this.element.width / this.dpr / camera.zoom,
-        h: this.element.height / this.dpr / camera.zoom,
-      });
+    try {
+      // 场景缓存。只动相机（平移、缩放）时文档没变，直接回放上次录好的图片，
+      // 省掉逐节点遍历的全部 JS 开销；录制时让 Skia 建好空间索引，回放时自动跳过视口外的内容。
+      // 文档正在连续变化（比如拖动对象）时不录制，否则每帧都要白录一次。
+      if (cached) {
+        canvas.drawPicture(cached.picture);
+        this.drawn = cached.count;
+      } else if (stable) {
+        const recorder = new this.ck.PictureRecorder();
+        this.drawRoots(recorder.beginRecording(this.ck.LTRBRect(-1e7, -1e7, 1e7, 1e7), true), options.roots, null);
+        const picture = recorder.finishRecordingAsPicture();
+        recorder.delete();
+        this.cache?.picture.delete();
+        this.cache = { version, roots: rootsKey, picture, count: this.drawn };
+        canvas.drawPicture(picture);
+      } else {
+        this.drawRoots(canvas, options.roots, {
+          x: -camera.x / camera.zoom,
+          y: -camera.y / camera.zoom,
+          w: this.element.width / this.dpr / camera.zoom,
+          h: this.element.height / this.dpr / camera.zoom,
+        });
+      }
+
+      if (options.ghost) this.drawGhost(canvas, options.ghost);
+    } finally {
+      this.poses = null;
+      canvas.restore();
     }
-
-    if (options.ghost) this.drawGhost(canvas, options.ghost);
-
-    canvas.restore();
-    surface.flush();
-    this.poses = null;
-    const ms = performance.now() - start;
-    this.stats = { drawn: this.drawn, ms, cached: cached !== null };
-    // 画得慢的时候留一份画面，接下来连续缩放时拿它凑合；画得快的时候不留（留一份也要拷一遍像素）
-    this.snapshot?.image.delete();
-    this.snapshot =
-      ms > QUICK_FRAME_MS
-        ? { image: surface.makeImageSnapshot(), camera: { ...camera }, version, roots: rootsKey, dpr: this.dpr }
-        : null;
+    return { cached: cached !== null, version, rootsKey };
   }
 
   /** 把上一帧的画面按新的相机贴上去（见 FrameOptions.quick）。没有能用的画面时返回 false，照常画 */
@@ -574,6 +625,8 @@ export class Renderer {
     this.cache = null;
     this.snapshot?.image.delete();
     this.snapshot = null;
+    this.snapshotTarget?.delete();
+    this.snapshotTarget = null;
     this.surface?.delete();
     this.surface = null;
     this.grContext?.delete();
@@ -587,7 +640,8 @@ export class Renderer {
     if (!this.triedGL) {
       this.triedGL = true;
       try {
-        const handle = ck.GetWebGLContext(this.element);
+        // 保留绘图缓冲区，避免合成或快速缩放切换间隙帧缓冲被清空成全黑
+        const handle = ck.GetWebGLContext(this.element, { preserveDrawingBuffer: 1 });
         this.grContext = handle ? ck.MakeWebGLContext(handle) : null;
       } catch {
         this.grContext = null;

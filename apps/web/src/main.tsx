@@ -5,10 +5,13 @@ import { initI18n } from './i18n';
 import { registerBuiltinDockPanels } from './dock/panels';
 import { registerBuiltinPanels } from './panels';
 import { registerOffline } from './offline';
+import { desktopBridge } from './desktop/bridge';
 import { initTheme } from './theme';
 import { installOverflowTitles } from './ui/overflow-title';
 import './styles.css';
 
+const desktop = desktopBridge();
+if (desktop) document.documentElement.dataset.desktop = desktop.platform;
 initTheme();
 registerOffline();
 installOverflowTitles();

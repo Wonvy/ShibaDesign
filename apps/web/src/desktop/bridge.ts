@@ -125,6 +125,15 @@ export interface DesktopUpdateState {
 /** 关窗口：save 是用户选了"保存"，存好了再关；discard 是不用存（没有修改，或者选了"不保存"），把草稿写完就关 */
 export type DesktopCloseMode = 'save' | 'discard';
 
+/** 关闭单个有未保存修改的标签页时，系统询问框返回的选项 */
+export type DesktopUnsavedChoice = 'save' | 'discard' | 'cancel';
+
+/** 窗口当前的显示状态（Windows 自绘标题栏切换"最大化 / 还原"按钮、全屏时隐藏标题栏按钮） */
+export interface DesktopWindowState {
+  maximized: boolean;
+  fullScreen: boolean;
+}
+
 /**
  * 关窗口的请求。forget：这个窗口关了以后还有别的窗口开着（不是在退出），它的草稿不用留，存好（或者不保存）以后扔掉，
  * 窗口的编号空出来给下一个新窗口；false 时和以前一样把草稿写完，下次打开接着做
@@ -168,6 +177,13 @@ export interface DesktopBridge {
   setPrereleaseUpdates(on: boolean): void;
   /** 开一个新的空窗口（多窗口，#214） */
   newWindow(): void;
+  minimizeWindow(): void;
+  toggleMaximizeWindow(): void;
+  closeWindow(): void;
+  getWindowState(): Promise<DesktopWindowState>;
+  onWindowState(listener: (state: DesktopWindowState) => void): () => void;
+  /** 关闭有未保存修改的标签页时，弹系统的保存询问框 */
+  askUnsaved(message: string): Promise<DesktopUnsavedChoice>;
 }
 
 /** 两边通信用的频道名 */
@@ -192,6 +208,12 @@ export const DESKTOP_CHANNELS = {
   newWindow: 'desktop:new-window',
   skipUpdate: 'desktop:skip-update',
   setPrereleaseUpdates: 'desktop:set-prerelease-updates',
+  windowMinimize: 'desktop:window-minimize',
+  windowToggleMaximize: 'desktop:window-toggle-maximize',
+  windowClose: 'desktop:window-close',
+  getWindowState: 'desktop:get-window-state',
+  windowState: 'desktop:window-state',
+  askUnsaved: 'desktop:ask-unsaved',
 } as const;
 
 /**

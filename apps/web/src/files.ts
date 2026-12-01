@@ -91,6 +91,7 @@ interface SaveHandle {
   name: string;
   createWritable(): Promise<{ write(data: Uint8Array<ArrayBuffer>): Promise<void>; close(): Promise<void> }>;
   getFile(): Promise<File>;
+  isSameEntry?(other: unknown): Promise<boolean>;
 }
 
 interface PickerType {
@@ -107,13 +108,89 @@ interface PickerWindow {
 const picker = window as unknown as PickerWindow;
 const t = (key: string, options: Record<string, unknown> = {}): string => i18n.t(key, options);
 
-let state: FileState = { name: null, dirty: false };
-let handle: SaveHandle | null = null;
+interface EditorFileRecord {
+  state: FileState;
+  handle: SaveHandle | null;
+  /** 是否尚未被用户修改或打开过文档（用于判断打开新文件时能否复用初始空白标签） */
+  untouched: boolean;
+}
+
+export interface TabOpener {
+  focusIfOpen(handle: SaveHandle): Promise<boolean>;
+  acquireTarget(current: Editor): { editor: Editor; cancel: () => void };
+}
+
+const EMPTY_STATE: FileState = { name: null, dirty: false };
+const records = new WeakMap<Editor, EditorFileRecord>();
+let activeEditor: Editor | null = null;
+let tabOpener: TabOpener | null = null;
 const listeners = new Set<() => void>();
 
-function setState(patch: Partial<FileState>): void {
-  state = { ...state, ...patch };
+function recordOf(editor: Editor): EditorFileRecord {
+  let rec = records.get(editor);
+  if (!rec) {
+    rec = { state: EMPTY_STATE, handle: null, untouched: true };
+    records.set(editor, rec);
+  }
+  return rec;
+}
+
+function notifyFileListeners(): void {
   for (const listener of [...listeners]) listener();
+}
+
+function setRecord(
+  editor: Editor,
+  patch: Partial<FileState> & { handle?: SaveHandle | null; untouched?: boolean },
+): void {
+  const rec = recordOf(editor);
+  const nextName = patch.name !== undefined ? patch.name : rec.state.name;
+  const nextDirty = patch.dirty !== undefined ? patch.dirty : rec.state.dirty;
+  if (nextName !== rec.state.name || nextDirty !== rec.state.dirty) {
+    rec.state = { name: nextName, dirty: nextDirty };
+  }
+  if (patch.handle !== undefined) rec.handle = patch.handle;
+  if (patch.untouched !== undefined) rec.untouched = patch.untouched;
+  notifyFileListeners();
+}
+
+export function registerTabOpener(opener: TabOpener | null): void {
+  tabOpener = opener;
+}
+
+export function setActiveFileEditor(editor: Editor | null): void {
+  if (activeEditor === editor) return;
+  activeEditor = editor;
+  notifyFileListeners();
+}
+
+export function initFileRecord(
+  editor: Editor,
+  init: { name: string | null; dirty?: boolean; untouched?: boolean; handle?: SaveHandle | null },
+): void {
+  records.set(editor, {
+    state: { name: init.name, dirty: init.dirty ?? false },
+    handle: init.handle ?? null,
+    untouched: init.untouched ?? init.name === null,
+  });
+  notifyFileListeners();
+}
+
+export function fileStateOf(editor: Editor): FileState {
+  return recordOf(editor).state;
+}
+
+export function isTabUntouched(editor: Editor): boolean {
+  return recordOf(editor).untouched;
+}
+
+export function fileHandleOf(editor: Editor): SaveHandle | null {
+  return recordOf(editor).handle;
+}
+
+export function desktopTokenOf(editor: Editor): string | null {
+  const h = recordOf(editor).handle;
+  return isDesktopHandle(h) ? h.desktopToken : null;
 }
 
 export function useFileState(): FileState {
@@ -122,7 +199,7 @@ export function useFileState(): FileState {
 
 /** 当前文件的状态，不在组件里用的时候取这个（桌面版拿它写窗口标题） */
 export function fileState(): FileState {
-  return state;
+  return activeEditor ? recordOf(activeEditor).state : EMPTY_STATE;
 }
 
 /** 文件名、有没有修改变了的时候通知。返回取消监听的函数 */
@@ -133,13 +210,17 @@ export function onFileStateChange(listener: () => void): () => void {
 
 /** 当前文件是桌面版里按令牌读写的那种时，它的令牌；不是（没保存过、在浏览器里）时是 null */
 export function currentDesktopToken(): string | null {
-  return isDesktopHandle(handle) ? handle.desktopToken : null;
+  return activeEditor ? desktopTokenOf(activeEditor) : null;
 }
 
 /** 文档一有修改就标记为"未保存" */
-export function trackChanges(store: DocStore): () => void {
+export function trackChanges(store: DocStore, editor?: Editor): () => void {
   return store.subscribe((change) => {
-    if (change.source !== 'load' && change.source !== 'silent' && !state.dirty) setState({ dirty: true });
+    if (change.source === 'load' || change.source === 'silent') return;
+    const target = editor ?? activeEditor;
+    if (!target) return;
+    const rec = recordOf(target);
+    if (!rec.state.dirty || rec.untouched) setRecord(target, { dirty: true, untouched: false });
   });
 }
 
@@ -238,28 +319,32 @@ export function createStarterDocument(): DocumentData {
 }
 
 /** 换文档之前，如果有没保存的修改，先问一下 */
-function confirmDiscard(): boolean {
-  return !state.dirty || window.confirm(t('file.discardConfirm'));
+function confirmDiscard(editor: Editor): boolean {
+  return !recordOf(editor).state.dirty || window.confirm(t('file.discardConfirm'));
 }
 
 // ───────────── 新建、打开、保存 ─────────────
 
 /**
- * 从模板或空白尺寸新建：换掉当前文档（有没保存的修改时先问），是一份还没保存过的新文档。
- * 有幻灯片的进幻灯片视图，没有的进画布视图。返回是否换了
+ * 从模板或空白尺寸新建：注册了多标签时优先复用未动过的空白标签、否则新开一个标签页；
+ * 没注册多标签时替换当前文档（有没保存的修改时先问）。返回是否新建成功
  */
 function startFrom(editor: Editor, document: DocumentData, assets: readonly Asset[]): boolean {
-  if (!confirmDiscard()) return false;
-  editor.setTool('select');
-  editor.assets.replaceAll([...assets]);
-  editor.store.load(document);
+  let target = editor;
+  if (tabOpener) {
+    target = tabOpener.acquireTarget(editor).editor;
+  } else if (!confirmDiscard(editor)) {
+    return false;
+  }
+  target.setTool('select');
+  target.assets.replaceAll([...assets]);
+  target.store.load(document);
   // 内置模板是在编辑器外面生成的，自动布局的位置只是估的：按已经加载的字体排一次（不进历史）。
   // 字体还没到的话，到了以后编辑器会再排一次
-  relayoutAll(editor);
-  editor.setViewMode(slides(editor.store).length > 0 ? 'slides' : 'canvas');
-  editor.zoomToFit();
-  handle = null;
-  setState({ name: null, dirty: false });
+  relayoutAll(target);
+  target.setViewMode(slides(target.store).length > 0 ? 'slides' : 'canvas');
+  target.zoomToFit();
+  setRecord(target, { handle: null, name: null, dirty: false, untouched: false });
   return true;
 }
 
@@ -412,8 +497,7 @@ async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): P
     editor.assets.replaceAll(parsed.assets);
     editor.store.load(parsed.document);
     editor.zoomToFit();
-    handle = from;
-    setState({ name: file.name, dirty: false });
+    setRecord(editor, { handle: from, name: file.name, dirty: false, untouched: false });
     return parsed.thumbnail ?? null;
   } catch (error) {
     const reason = error instanceof ShibaFileError ? error.reason : 'badDocument';
@@ -477,9 +561,8 @@ async function loadPdf(editor: Editor, file: File, kind: 'pdf' | 'ai' = 'pdf'): 
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
     editor.zoomToFit();
-    handle = null;
     const name = file.name.replace(kind === 'ai' ? /\.ai$/i : /\.pdf$/i, '');
-    setState({ name: `${name}${SHIBA_EXTENSION}`, dirty: true });
+    setRecord(editor, { handle: null, name: `${name}${SHIBA_EXTENSION}`, dirty: true, untouched: false });
     progress.close();
 
     const { report } = result;
@@ -522,8 +605,12 @@ async function loadPptx(editor: Editor, file: File): Promise<boolean> {
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
     editor.zoomToFit();
-    handle = null;
-    setState({ name: `${file.name.replace(/\.pptx$/i, '')}${SHIBA_EXTENSION}`, dirty: true });
+    setRecord(editor, {
+      handle: null,
+      name: `${file.name.replace(/\.pptx$/i, '')}${SHIBA_EXTENSION}`,
+      dirty: true,
+      untouched: false,
+    });
     progress.close();
     const { report } = result;
     toast(t('pptx.opened', { name: file.name, slides: report.slides, objects: report.objects }));
@@ -599,8 +686,7 @@ async function loadSvg(editor: Editor, file: File): Promise<boolean> {
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
     editor.zoomToFit();
-    handle = null;
-    setState({ name: `${name}${SHIBA_EXTENSION}`, dirty: true });
+    setRecord(editor, { handle: null, name: `${name}${SHIBA_EXTENSION}`, dirty: true, untouched: false });
     toast(t('svg.opened', { name: file.name, count: result.report.objects }));
     reportSvgIssues(result.report);
     return true;
@@ -665,8 +751,12 @@ async function loadPsd(editor: Editor, file: File): Promise<boolean> {
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
     editor.zoomToFit();
-    handle = null;
-    setState({ name: `${file.name.replace(/\.ps[db]$/i, '')}${SHIBA_EXTENSION}`, dirty: true });
+    setRecord(editor, {
+      handle: null,
+      name: `${file.name.replace(/\.ps[db]$/i, '')}${SHIBA_EXTENSION}`,
+      dirty: true,
+      untouched: false,
+    });
     progress.close();
     const { report } = result;
     toast(t('psd.opened', { name: file.name, count: report.layers }));
@@ -727,26 +817,45 @@ export function supportsRecentFiles(): boolean {
   return !!picker.showOpenFilePicker || desktopBridge() !== null;
 }
 
+/** 打开文件到标签页：已打开的直接切过去；否则复用未改过的空白标签或新建一个标签加载，加载失败时自动收起新建的标签 */
+async function openIntoTab(
+  editor: Editor,
+  from: SaveHandle | null,
+  getFile: () => Promise<File | null>,
+): Promise<boolean> {
+  if (!tabOpener) {
+    const file = await getFile();
+    return file ? loadFile(editor, file, from) : false;
+  }
+  if (from && (await tabOpener.focusIfOpen(from))) return true;
+  const file = await getFile();
+  if (!file) return false;
+  const target = tabOpener.acquireTarget(editor);
+  const ok = await loadFile(target.editor, file, from);
+  if (!ok) target.cancel();
+  return ok;
+}
+
 /**
  * 打开最近的一个文件（文件菜单的"打开最近"、新建对话框里的"最近打开"）：先要读写的权限（浏览器会问一下），
  * 文件已经不在了时提示并从列表里去掉。要在用户点的那一下里调用。返回打开了没有
  */
 export async function openRecentFile(editor: Editor, recent: RecentFile): Promise<boolean> {
-  if (!confirmDiscard()) return false;
-  if (!(await ensurePermission(recent.handle))) {
-    toast(t('file.recentDenied', { name: recent.name }), 'error');
-    return false;
-  }
-  let file: File;
-  try {
-    file = await recent.handle.getFile();
-  } catch (error) {
-    console.warn(error);
-    toast(t('file.recentMissing', { name: recent.name }), 'error');
-    void forgetRecentFile(recent.handle);
-    return false;
-  }
-  return loadFile(editor, file, recent.handle as SaveHandle);
+  if (!tabOpener && !confirmDiscard(editor)) return false;
+  return openIntoTab(editor, recent.handle as SaveHandle, async () => {
+    if (!(await ensurePermission(recent.handle))) {
+      toast(t('file.recentDenied', { name: recent.name }), 'error');
+      return null;
+    }
+    try {
+      return await recent.handle.getFile();
+    } catch (error) {
+      console.warn(error);
+      toast(t('file.recentMissing', { name: recent.name }), 'error');
+      void forgetRecentFile(recent.handle);
+      return null;
+    }
+  });
 }
 
 /**
@@ -754,21 +863,21 @@ export async function openRecentFile(editor: Editor, recent: RecentFile): Promis
  * ask 为 false 时不再问要不要丢掉没保存的修改（调用的地方问过了）
  */
 export async function openDesktopFile(editor: Editor, picked: DesktopFile, ask = true): Promise<void> {
-  if (ask && !confirmDiscard()) return;
+  if (ask && !tabOpener && !confirmDiscard(editor)) return;
   const from = desktopHandle(picked);
-  let file: File;
-  try {
-    file = await from.getFile();
-  } catch (error) {
-    console.warn(error);
-    toast(t('file.recentMissing', { name: picked.name }), 'error');
-    return;
-  }
-  await loadFile(editor, file, from);
+  await openIntoTab(editor, from, async () => {
+    try {
+      return await from.getFile();
+    } catch (error) {
+      console.warn(error);
+      toast(t('file.recentMissing', { name: picked.name }), 'error');
+      return null;
+    }
+  });
 }
 
 export async function openDocument(editor: Editor): Promise<void> {
-  if (!confirmDiscard()) return;
+  if (!tabOpener && !confirmDiscard(editor)) return;
   try {
     const desktop = desktopBridge();
     if (desktop) {
@@ -778,14 +887,14 @@ export async function openDocument(editor: Editor): Promise<void> {
     }
     if (picker.showOpenFilePicker) {
       const [picked] = await picker.showOpenFilePicker({ types: OPEN_TYPES, multiple: false });
-      if (picked) await loadFile(editor, await picked.getFile(), picked);
+      if (picked) await openIntoTab(editor, picked, () => picked.getFile());
       return;
     }
     const [file] = await pickFiles(
       [SHIBA_EXTENSION, PDF_EXTENSION, AI_EXTENSION, PPTX_EXTENSION, ...PSD_EXTENSIONS, ...SVG_EXTENSIONS].join(','),
       false,
     );
-    if (file) await loadFile(editor, file, null);
+    if (file) await openIntoTab(editor, null, async () => file);
   } catch (error) {
     if (!isAbort(error)) throw error;
   }
@@ -793,8 +902,8 @@ export async function openDocument(editor: Editor): Promise<void> {
 
 /** 打开一个拖进窗口的文档：.shiba，或者转换成新文档的 PDF、.ai、PPTX、PSD */
 export async function openDroppedDocument(editor: Editor, file: File): Promise<void> {
-  if (!confirmDiscard()) return;
-  await loadFile(editor, file, null);
+  if (!tabOpener && !confirmDiscard(editor)) return;
+  await openIntoTab(editor, null, async () => file);
 }
 
 /**
@@ -847,21 +956,21 @@ async function pickSaveTarget(suggested: string): Promise<SaveHandle | null> {
 }
 
 export async function saveDocumentAs(editor: Editor): Promise<void> {
-  const suggested = state.name ?? `${t('file.untitled')}${SHIBA_EXTENSION}`;
+  const rec = recordOf(editor);
+  const suggested = rec.state.name ?? `${t('file.untitled')}${SHIBA_EXTENSION}`;
   try {
     // 先弹保存框（浏览器里要在用户点击的那一下里弹），选好了再打包
     const target = await pickSaveTarget(suggested);
     if (target) {
       const built = await buildFile(editor);
       await writeTo(target, built.bytes);
-      handle = target;
-      setState({ name: target.name, dirty: false });
+      setRecord(editor, { handle: target, name: target.name, dirty: false, untouched: false });
       void rememberRecentFile(target, built.thumbnail ? pngBlob(built.thumbnail) : null);
       toast(t('file.saved', { name: target.name }));
       return;
     }
     download(suggested, (await buildFile(editor)).bytes, SHIBA_MIME);
-    setState({ name: suggested, dirty: false });
+    setRecord(editor, { name: suggested, dirty: false, untouched: false });
     toast(t('file.downloaded', { name: suggested }));
   } catch (error) {
     if (isAbort(error)) return;
@@ -871,14 +980,16 @@ export async function saveDocumentAs(editor: Editor): Promise<void> {
 }
 
 export async function saveDocument(editor: Editor): Promise<void> {
-  if (!handle) return saveDocumentAs(editor);
+  const rec = recordOf(editor);
+  if (!rec.handle) return saveDocumentAs(editor);
+  const target = rec.handle;
   try {
     const built = await buildFile(editor);
-    await writeTo(handle, built.bytes);
-    setState({ dirty: false });
+    await writeTo(target, built.bytes);
+    setRecord(editor, { dirty: false, untouched: false });
     // 存回原文件：最近文件里这一条换上新的缩略图，排到最前面
-    void rememberRecentFile(handle, built.thumbnail ? pngBlob(built.thumbnail) : null);
-    toast(t('file.saved', { name: handle.name }));
+    void rememberRecentFile(target, built.thumbnail ? pngBlob(built.thumbnail) : null);
+    toast(t('file.saved', { name: target.name }));
   } catch (error) {
     if (isAbort(error)) return;
     console.error(error);
@@ -939,7 +1050,7 @@ export async function exportImage(
     return;
   }
   const single = ids.length === 1 ? editor.store.get(ids[0]!) : undefined;
-  const base = single ? displayName(single, t) : documentTitle();
+  const base = single ? displayName(single, t) : documentTitle(editor);
   const extension = format === 'jpeg' ? 'jpg' : 'png';
   const name = `${fileSafe(base)}${scale === 1 ? '' : `@${scale}x`}.${extension}`;
   try {
@@ -976,7 +1087,7 @@ function warnLargeAudio(bytes: number): void {
  * 断网也能播，发给别人双击就能打开。
  */
 export async function exportHtml(editor: Editor): Promise<void> {
-  const title = (state.name ?? t('file.untitled')).replace(/\.shiba$/i, '');
+  const title = (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.shiba$/i, '');
   const compiled = await compilePresentation(editor, 'export', title);
   if (compiled.data.slides.length === 0) {
     toast(t('present.empty'), 'error');
@@ -1007,7 +1118,7 @@ export async function exportHtml(editor: Editor): Promise<void> {
  * 不能时下载下来，提示自己发到手机上。分享要用户刚点过（编译太久时浏览器会拒绝），被拒绝时也改成下载
  */
 export async function sendToPhone(editor: Editor): Promise<void> {
-  const title = (state.name ?? t('file.untitled')).replace(/\.shiba$/i, '');
+  const title = (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.shiba$/i, '');
   const compiled = await compilePresentation(editor, 'export', title);
   if (compiled.data.slides.length === 0) {
     toast(t('present.empty'), 'error');
@@ -1112,7 +1223,7 @@ export async function exportPdf(
     toast(t('file.noArtboards'), 'error');
     return;
   }
-  const title = documentTitle();
+  const title = documentTitle(editor);
   const name = `${title}.pdf`;
   let out: SaveHandle | null = null;
   try {
@@ -1154,8 +1265,8 @@ export async function exportPdf(
 }
 
 /** 当前文档的标题：文件名去掉扩展名 */
-function documentTitle(): string {
-  return (state.name ?? t('file.untitled')).replace(/\.(shiba|pdf)$/i, '');
+function documentTitle(editor: Editor): string {
+  return (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.(shiba|pdf)$/i, '');
 }
 
 /** 文件名里不能出现的字符换成下划线 */
@@ -1206,9 +1317,9 @@ export async function exportSvg(editor: Editor, choice: SvgExportChoice): Promis
       toast(t('file.nothingSelected'), 'error');
       return;
     }
-    const name = `${ids.length === 1 ? nodeName(ids[0]!) : fileSafe(documentTitle())}.svg`;
+    const name = `${ids.length === 1 ? nodeName(ids[0]!) : fileSafe(documentTitle(editor))}.svg`;
     await saveExported(name, SVG_TYPES, SVG_MIME, t('file.exportingSvgSelection'), async () => {
-      const title = ids.length === 1 ? displayName(store.get(ids[0]!)!, t) : documentTitle();
+      const title = ids.length === 1 ? displayName(store.get(ids[0]!)!, t) : documentTitle(editor);
       return new TextEncoder().encode(await editor.exportSvgNodes(ids, { text: choice.text, title }));
     });
     return;
@@ -1221,7 +1332,7 @@ export async function exportSvg(editor: Editor, choice: SvgExportChoice): Promis
     return;
   }
   const single = boards.length === 1;
-  const name = single ? `${nodeName(boards[0]!)}.svg` : `${fileSafe(documentTitle())}.zip`;
+  const name = single ? `${nodeName(boards[0]!)}.svg` : `${fileSafe(documentTitle(editor))}.zip`;
   const render = async (): Promise<{ name: string; bytes: Uint8Array }[]> => {
     const encoder = new TextEncoder();
     const files: { name: string; bytes: Uint8Array }[] = [];
@@ -1419,7 +1530,7 @@ export async function exportBySettings(editor: Editor, ids?: readonly NodeId[]):
   }
   const name = single
     ? exportFileName(fileSafe(displayName(single.node, t)), single.setting)
-    : `${fileSafe(documentTitle())}.zip`;
+    : `${fileSafe(documentTitle(editor))}.zip`;
   const kind = single ? EXPORT_TYPES[single.setting.format] : { types: ZIP_TYPES, mime: ZIP_MIME };
   await saveExported(
     name,
@@ -1489,7 +1600,7 @@ export async function exportVideo(editor: Editor, settings: VideoSettings): Prom
     return;
   }
   const type = VIDEO_TYPES[settings.format];
-  const name = `${fileSafe(documentTitle())}${type.extension}`;
+  const name = `${fileSafe(documentTitle(editor))}${type.extension}`;
   let out: SaveHandle | null = null;
   try {
     if (picker.showSaveFilePicker) {

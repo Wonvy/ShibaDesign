@@ -2318,6 +2318,9 @@
       "showAll": "全部显示",
       "quit": "退出 ShibaDesign",
       "minimize": "最小化",
+      "maximize": "最大化",
+      "restore": "向下还原",
+      "closeWindow": "关闭",
       "zoom": "缩放",
       "fullScreen": "切换全屏",
       "bringAllToFront": "前置全部窗口",
@@ -2393,6 +2396,13 @@
         "tooMany": "文档里的字体文件太多了（最多 256 个）"
       },
       "unsupportedLocal": "本机的「{{name}}」是排版引擎还画不了的字体格式，暂时用 {{substitute}} 代替显示"
+    },
+    "tab": {
+      "listLabel": "打开的项目",
+      "newTab": "新建标签页",
+      "closeTab": "关闭标签页",
+      "closeConfirm": "“{{name}}”有未保存的修改，确定要关闭这个标签页吗？",
+      "maxTabs": "最多同时打开 {{max}} 个标签页"
     }
   }
 }

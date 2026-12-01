@@ -862,6 +862,7 @@ export function registerBuiltinMenus(): void {
 
   registerMenu('bar.file', (ctx) => [
     { id: 'file.new', labelKey: 'file.new', run: () => openFileDialog('new') },
+    { id: 'file.newTab', labelKey: 'tab.newTab', shortcut: 'mod+t', command: 'file.newTab' },
     // 桌面版才有（命令在 desktop/install.ts 里注册）：再开一个窗口，各自一份文档（#214）
     ...(desktopBridge() ? [{ id: 'file.newWindow', labelKey: 'desktop.newWindow', command: 'file.newWindow' }] : []),
     { id: 'file.open', labelKey: 'file.open', shortcut: 'mod+o', run: (c) => void openDocument(c.editor) },
@@ -871,6 +872,7 @@ export function registerBuiltinMenus(): void {
     { id: 'file.save', labelKey: 'file.save', shortcut: 'mod+s', run: (c) => void saveDocument(c.editor) },
     { id: 'file.saveAs', labelKey: 'file.saveAs', shortcut: 'mod+shift+s', run: (c) => void saveDocumentAs(c.editor) },
     { id: 'file.saveAsTemplate', labelKey: 'file.saveAsTemplate', run: () => openFileDialog('template') },
+    { id: 'file.closeTab', labelKey: 'tab.closeTab', shortcut: 'mod+w', command: 'file.closeTab' },
     'separator',
     { id: 'file.exportPdf', labelKey: 'file.exportPdf', run: (c) => void exportPdf(c.editor) },
     // 有隐藏的幻灯片时：也可以不带它们，和演示时一样

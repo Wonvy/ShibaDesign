@@ -25,6 +25,8 @@ import {
   type DesktopStrings,
   type DesktopUpdateState,
   type DesktopUpdateStatus,
+  type DesktopUnsavedChoice,
+  type DesktopWindowState,
 } from '../../web/src/desktop/bridge';
 import { APP_URL, isAppUrl } from './assets';
 import { FileTokens } from './file-tokens';
@@ -279,6 +281,14 @@ function applyDocumentState(slot: Slot): void {
   }
 }
 
+function windowStateOf(window: BrowserWindow): DesktopWindowState {
+  return { maximized: window.isMaximized(), fullScreen: window.isFullScreen() };
+}
+
+function sendWindowState(slot: Slot): void {
+  if (!slot.window.isDestroyed()) slot.window.webContents.send(CHANNELS.windowState, windowStateOf(slot.window));
+}
+
 /** 写回文件：先写到旁边的临时文件再改名，写到一半断电、崩溃时原文件还是好的；旁边建不了文件时直接写 */
 async function writeBack(file: string, bytes: Uint8Array): Promise<void> {
   const temp = `${file}.${process.pid}.tmp`;
@@ -352,6 +362,39 @@ function registerIpc(): void {
 
   ipcMain.on(CHANNELS.newWindow, (event) => {
     if (slotOf(event)) newWindow();
+  });
+
+  ipcMain.on(CHANNELS.windowMinimize, (event) => {
+    slotOf(event)?.window.minimize();
+  });
+  ipcMain.on(CHANNELS.windowToggleMaximize, (event) => {
+    const slot = slotOf(event);
+    if (!slot) return;
+    if (slot.window.isMaximized()) slot.window.unmaximize();
+    else slot.window.maximize();
+  });
+  ipcMain.on(CHANNELS.windowClose, (event) => {
+    slotOf(event)?.window.close();
+  });
+  ipcMain.handle(CHANNELS.getWindowState, (event): DesktopWindowState => {
+    const slot = slotOf(event);
+    return slot ? windowStateOf(slot.window) : { maximized: false, fullScreen: false };
+  });
+  ipcMain.handle(CHANNELS.askUnsaved, async (event, message: unknown): Promise<DesktopUnsavedChoice> => {
+    const slot = slotOf(event);
+    if (!slot || typeof message !== 'string' || message.length === 0 || message.length > 400 || !strings) {
+      return 'discard';
+    }
+    const { response } = await dialog.showMessageBox(slot.window, {
+      type: 'question',
+      message,
+      detail: strings.closeDetail,
+      buttons: [strings.save, strings.dontSave, strings.cancel],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    });
+    return response === 0 ? 'save' : response === 1 ? 'discard' : 'cancel';
   });
 
   ipcMain.handle(CHANNELS.getUpdateState, (event): DesktopUpdateState => {
@@ -506,12 +549,14 @@ function createWindow(id: number, files: readonly string[] = []): Slot {
     minHeight: MIN_SIZE.height,
     show: false,
     title: APP_NAME,
-    // macOS：标题栏和界面的顶栏合成一条（#214）。红绿灯放进顶栏左边（顶栏 44 像素高，按钮竖着居中），
-    // 顶栏给它们让出位置、空白的地方能拖动窗口（界面的 styles.css 按 html 上的 data-desktop 做）；
-    // 文件名、有没保存的修改顶栏上本来就写着
+    // macOS：标题栏和界面的顶栏合成一条（#214）。红绿灯放进顶栏左边（36 像素高标题标签栏竖着居中），
+    // Windows：隐藏系统默认标题栏，由界面顶栏右侧自绘最小化、最大化/还原、关闭按钮，保留原生边框和贴靠分屏；
+    // 标题栏空白处能拖动窗口（界面的 styles.css 按 html 上的 data-desktop 做）；文件名、有没保存的修改标签页上写着
     ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
-      : {}),
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 11 } }
+      : process.platform === 'win32'
+        ? { titleBarStyle: 'hidden' as const }
+        : {}),
     // 界面出来之前的底色，跟着系统的亮暗，免得闪一下白
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#f3f3f3',
     webPreferences: {
@@ -540,6 +585,10 @@ function createWindow(id: number, files: readonly string[] = []): Slot {
   window.on('focus', () => {
     lastFocused = slot;
   });
+  window.on('maximize', () => sendWindowState(slot));
+  window.on('unmaximize', () => sendWindowState(slot));
+  window.on('enter-full-screen', () => sendWindowState(slot));
+  window.on('leave-full-screen', () => sendWindowState(slot));
 
   // 标题由我们按文档的状态写（applyDocumentState），不跟着网页的 <title>
   window.on('page-title-updated', (event) => event.preventDefault());

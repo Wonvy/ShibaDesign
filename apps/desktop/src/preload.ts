@@ -7,6 +7,8 @@ import {
   type DesktopMenuCommand,
   type DesktopUpdateState,
   type DesktopUpdateStatus,
+  type DesktopUnsavedChoice,
+  type DesktopWindowState,
 } from '../../web/src/desktop/bridge';
 
 /**
@@ -47,6 +49,12 @@ const bridge: DesktopBridge = {
   skipUpdate: (version) => ipcRenderer.send(CHANNELS.skipUpdate, version),
   setPrereleaseUpdates: (on) => ipcRenderer.send(CHANNELS.setPrereleaseUpdates, on),
   newWindow: () => ipcRenderer.send(CHANNELS.newWindow),
+  minimizeWindow: () => ipcRenderer.send(CHANNELS.windowMinimize),
+  toggleMaximizeWindow: () => ipcRenderer.send(CHANNELS.windowToggleMaximize),
+  closeWindow: () => ipcRenderer.send(CHANNELS.windowClose),
+  getWindowState: () => ipcRenderer.invoke(CHANNELS.getWindowState) as Promise<DesktopWindowState>,
+  onWindowState: listen<DesktopWindowState>(CHANNELS.windowState),
+  askUnsaved: (message) => ipcRenderer.invoke(CHANNELS.askUnsaved, message) as Promise<DesktopUnsavedChoice>,
 };
 
 // 只给主窗口的界面：演讲者视图这类弹出的空白窗口（about:blank）不需要
