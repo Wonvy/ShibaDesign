@@ -330,7 +330,7 @@ export function searchFonts(
     if (a.candidate.primary.length !== b.candidate.primary.length) {
       return a.candidate.primary.length - b.candidate.primary.length;
     }
-    return a.candidate.primary.localeCompare(b.candidate.primary);
+    return COLLATOR.compare(a.candidate.primary, b.candidate.primary);
   });
 
   return hits;
