@@ -539,40 +539,45 @@ export class Overlay {
     const handles = this.fillHandles();
     if (handles) {
       this.drawFillHandles(handles);
-    } else if (editor.getState().tool === 'select') {
-      if (frame.rotate) {
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(frame.topMiddle.x, frame.topMiddle.y);
-        ctx.lineTo(frame.rotate.x, frame.rotate.y);
-        ctx.stroke();
+    } else {
+      const tool = editor.getState().tool;
+      if (tool === 'select' || tool === 'scale') {
+        if (tool === 'select' && frame.rotate) {
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(frame.topMiddle.x, frame.topMiddle.y);
+          ctx.lineTo(frame.rotate.x, frame.rotate.y);
+          ctx.stroke();
+          ctx.fillStyle = editor.theme.handleFill;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(frame.rotate.x, frame.rotate.y, ROTATE_RADIUS, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
         ctx.fillStyle = editor.theme.handleFill;
         ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(frame.rotate.x, frame.rotate.y, ROTATE_RADIUS, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        for (const handle of HANDLES) {
+          const p = handlePoint(frame, handle);
+          // 控制柄跟着框一起转，看起来才是贴在框上的
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(frame.angle);
+          ctx.fillRect(-HANDLE_SIZE / 2, -HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+          ctx.strokeRect(-HANDLE_SIZE / 2 + 0.5, -HANDLE_SIZE / 2 + 0.5, HANDLE_SIZE - 1, HANDLE_SIZE - 1);
+          ctx.restore();
+        }
+        if (tool === 'select') {
+          drawCornerWidgets(ctx, editor, null);
+          drawPolygonHandles(ctx, editor);
+          drawTextPathHandle(ctx, editor);
+          drawLayoutHandles(ctx, editor, null);
+          drawSpacingHandles(ctx, editor, false);
+        }
+        // 按住 Alt 测距时不画尺寸标签，免得和距离的数字叠在一起
+        if (editor.view.sizeLabel && !editor.measuring) this.drawSizeLabel(frame);
       }
-
-      ctx.fillStyle = editor.theme.handleFill;
-      ctx.lineWidth = 1.5;
-      for (const handle of HANDLES) {
-        const p = handlePoint(frame, handle);
-        // 控制柄跟着框一起转，看起来才是贴在框上的
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(frame.angle);
-        ctx.fillRect(-HANDLE_SIZE / 2, -HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
-        ctx.strokeRect(-HANDLE_SIZE / 2 + 0.5, -HANDLE_SIZE / 2 + 0.5, HANDLE_SIZE - 1, HANDLE_SIZE - 1);
-        ctx.restore();
-      }
-      drawCornerWidgets(ctx, editor, null);
-      drawPolygonHandles(ctx, editor);
-      drawTextPathHandle(ctx, editor);
-      drawLayoutHandles(ctx, editor, null);
-      drawSpacingHandles(ctx, editor, false);
-      // 按住 Alt 测距时不画尺寸标签，免得和距离的数字叠在一起
-      if (editor.view.sizeLabel && !editor.measuring) this.drawSizeLabel(frame);
     }
     ctx.restore();
   }

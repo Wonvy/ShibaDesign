@@ -396,6 +396,8 @@ function scaleContent(
         });
         break;
       }
+      // 整体等比缩放时自动宽度的文本保留 auto，让排版随缩放后的字号自动撑开，避免亚像素误差导致意外折行
+      if (mode === 'scale' && orig.sizing === 'auto') break;
       // 横向拉伸文本框是改折行宽度，字号不变；竖排时上下拉伸是改一列的长度
       if (orig.vertical) {
         if (sy !== 1) tx.update(id, { size: [w, Math.max(1, h * sy)], sizing: 'fixed' });

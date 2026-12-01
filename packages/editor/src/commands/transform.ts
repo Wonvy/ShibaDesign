@@ -10,6 +10,14 @@ function targets(editor: Editor): string[] {
   return topLevelOnly(editor.store, editor.selection).filter((id) => editor.store.get(id)?.type !== 'artboard');
 }
 
+/** 能等比缩放的对象：包含画板在内，排除锁定节点 */
+function scaleTargets(editor: Editor): string[] {
+  return topLevelOnly(editor.store, editor.selection).filter((id) => {
+    const node = editor.store.get(id);
+    return node !== undefined && !node.locked;
+  });
+}
+
 /** 选区框的中心，旋转和翻转都以它为轴 */
 function pivotOf(editor: Editor): Point | null {
   const frame = editor.selectionFrame();
@@ -52,10 +60,10 @@ export const flipSelection: Command<'horizontal' | 'vertical'> = {
  */
 export const scaleSelection: Command<number> = {
   id: 'arrange.scale',
-  enabled: (editor, percent) => targets(editor).length > 0 && Number.isFinite(percent) && percent > 0,
+  enabled: (editor, percent) => scaleTargets(editor).length > 0 && Number.isFinite(percent) && percent > 0,
   run(editor, percent) {
     const { store } = editor;
-    const ids = targets(editor).filter((id) => store.get(id)?.type !== 'artboard');
+    const ids = scaleTargets(editor);
     const from = editor.selectionBounds();
     if (!from || ids.length === 0) return;
     const originals = captureOriginals(store, ids, textBoxOf(editor.textLayouts));

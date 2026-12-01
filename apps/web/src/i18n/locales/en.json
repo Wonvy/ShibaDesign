@@ -1371,7 +1371,7 @@
       "assetsMissing_one": "1 image was too large to copy along and won't show after pasting"
     },
     "menu": {
-      "scaleByConstraints": "Scale frames by constraints",
+      "scaleByConstraints": "Scale artboards and frames by constraints",
       "menu": "Menu",
       "file": "File",
       "edit": "Edit",

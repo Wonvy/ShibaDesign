@@ -101,7 +101,10 @@ export function createScaleTool(): Tool {
       const from = editor.selectionBounds();
       if (!from) return;
       const { store } = editor;
-      const ids = topLevelOnly(store, editor.selection).filter((id) => store.get(id)?.type !== 'artboard');
+      const ids = topLevelOnly(store, editor.selection).filter((id) => {
+        const node = store.get(id);
+        return node !== undefined && !node.locked;
+      });
       if (ids.length === 0) return;
       // 按在选区的控制柄上：对面的角（边）不动，按住 Alt 时中心不动
       const hit = editor.overlayLayer?.hitHandle(e.x, e.y);

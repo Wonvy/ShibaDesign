@@ -1360,7 +1360,7 @@
       "svgName": "粘贴的 SVG"
     },
     "menu": {
-      "scaleByConstraints": "等比缩放画框时按约束变",
+      "scaleByConstraints": "等比缩放画板和画框时按约束变",
       "menu": "菜单",
       "file": "文件",
       "edit": "编辑",

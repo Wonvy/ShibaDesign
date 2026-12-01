@@ -39,6 +39,7 @@ export function registerBuiltinTools(editor: Editor): void {
 export type { DragHint, Tool } from './tool';
 export type { TextToggle } from './text';
 export { dragRect } from './shape';
+export { scaleOrigin } from './scale';
 export { hasMatteBrushTarget, matteBrushTarget } from './matte-brush';
 export { steppedFontSize } from './text';
 export { DEFAULT_PENCIL_TOLERANCE, MAX_PENCIL_TOLERANCE, MIN_PENCIL_TOLERANCE, pencilAnchors } from './pencil';

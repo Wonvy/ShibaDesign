@@ -1,6 +1,9 @@
 import {
   hasBoxCorners,
+  isInstanceCopy,
   isShadow,
+  type AutoLayout,
+  type LayoutLimits,
   type NodeId,
   type NodePatch,
   type ParagraphOverride,
@@ -21,7 +24,7 @@ import { resizeInWorld } from './resize';
  */
 
 /** 把一个节点的参数乘上 k（原样取 original 的，几何已经改过的取 current） */
-export function scaledParams(current: SceneNode, original: SceneNode, k: number): NodePatch | null {
+export function scaledParams(current: SceneNode, original: SceneNode, k: number, scaleLayout = true): NodePatch | null {
   const patch: Record<string, unknown> = {};
   if ('stroke' in original && original.stroke) patch.stroke = scaleStroke(original.stroke, k);
   if (original.effects) patch.effects = original.effects.map((e) => scaleEffect(e, k));
@@ -30,6 +33,12 @@ export function scaledParams(current: SceneNode, original: SceneNode, k: number)
     if (original.cornerRadii) patch.cornerRadii = original.cornerRadii.map((r) => r * k);
   }
   if (original.type === 'polygon') patch.cornerRadius = original.cornerRadius * k;
+  if (scaleLayout && original.type === 'frame' && original.layout) {
+    patch.layout = scaleAutoLayout(original.layout, k);
+  }
+  if (scaleLayout && original.layoutLimits) {
+    patch.layoutLimits = scaleLayoutLimits(original.layoutLimits, k);
+  }
   if (original.type === 'path' && current.type === 'path') {
     patch.subpaths = current.subpaths.map((s, si) => ({
       closed: s.closed,
@@ -85,6 +94,25 @@ function scaleParagraph(p: ParagraphOverride, k: number): ParagraphOverride {
   return out;
 }
 
+function scaleAutoLayout(layout: AutoLayout, k: number): AutoLayout {
+  const [top, right, bottom, left] = layout.padding;
+  return {
+    ...layout,
+    gap: layout.gap * k,
+    padding: [top * k, right * k, bottom * k, left * k],
+    ...(layout.rowGap !== undefined ? { rowGap: layout.rowGap * k } : {}),
+  };
+}
+
+function scaleLayoutLimits(limits: LayoutLimits, k: number): LayoutLimits {
+  return {
+    ...(limits.minW !== undefined ? { minW: limits.minW * k } : {}),
+    ...(limits.maxW !== undefined ? { maxW: limits.maxW * k } : {}),
+    ...(limits.minH !== undefined ? { minH: limits.minH * k } : {}),
+    ...(limits.maxH !== undefined ? { maxH: limits.maxH * k } : {}),
+  };
+}
+
 /**
  * 把一组节点以 pivot 为中心等比缩放 k 倍（几何和参数一起）。originals 来自 captureOriginals。
  * byConstraints：画框、画板里面的东西不整体缩放，按约束跟着变（`resizeInWorld` 的 constraints），
@@ -121,10 +149,12 @@ export function scaleUniform(
     return false;
   };
   for (const [id, original] of originals) {
+    // 组件实例副本由实例的 transform 或组件同步控制，跳过避免重复缩放和误记覆盖
+    if (isInstanceCopy(original)) continue;
     if (byConstraints && insideContainer(id)) continue;
     const current = tx.get(id);
     if (!current) continue;
-    const patch = scaledParams(current, original, k);
+    const patch = scaledParams(current, original, k, !byConstraints);
     if (patch) tx.update(id, patch);
   }
 }

@@ -115,7 +115,7 @@ export const DEFAULT_REASONS: Record<string, ReasonFn> = {
   'node.toggleVisible': noSelection,
   'arrange.rotate': (editor) => noSelection(editor) ?? 'artboardsOnly',
   'arrange.flip': (editor) => noSelection(editor) ?? 'artboardsOnly',
-  'arrange.scale': (editor) => noSelection(editor) ?? 'artboardsOnly',
+  'arrange.scale': (editor) => noSelection(editor) ?? 'locked',
   'arrange.order': noSelection,
   'arrange.align': count(2),
   'arrange.distribute': count(3),

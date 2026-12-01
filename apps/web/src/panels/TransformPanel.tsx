@@ -2,7 +2,15 @@ import { RotateCw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artboardOf, rotationOf, topLevelOnly } from '@shiba/core';
-import { captureOriginals, resizeInWorld, resizeLocal, textBoxOf, translateNode } from '@shiba/editor';
+import {
+  captureOriginals,
+  resizeInWorld,
+  resizeLocal,
+  scaleOrigin,
+  scaleUniform,
+  textBoxOf,
+  translateNode,
+} from '@shiba/editor';
 import { IconButton, NumberField } from '../ui/controls';
 import { ConstraintFields, constrainable } from './ConstraintFields';
 import { ItemLayoutFields, inAutoLayout } from './LayoutFields';
@@ -82,6 +90,16 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
     store.sealHistory();
   };
 
+  const scaleTo = (k: number): void => {
+    if (!Number.isFinite(k) || k <= 0 || Math.abs(k - 1) < 1e-9) return;
+    const targetIds = ids.filter((id) => !store.get(id)?.locked);
+    if (targetIds.length === 0) return;
+    const originals = captureOriginals(store, targetIds, textBoxOf(editor.textLayouts));
+    const pivot = scaleOrigin(editor) ?? { x: bounds.x, y: bounds.y };
+    store.transact('scale', (tx) => scaleUniform(tx, store, originals, targetIds, bounds, pivot, k, byConstraints));
+    store.sealHistory();
+  };
+
   const corners = roundable(nodes);
 
   return (
@@ -102,14 +120,14 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
           value={width}
           min={1}
           disabled={width === 0}
-          onCommit={(v) => resizeTo(v, height)}
+          onCommit={(v) => (tool === 'scale' ? scaleTo(v / width) : resizeTo(v, height))}
         />
         <NumberField
           label={t('prop.height')}
           value={height}
           min={1}
-          disabled={height === 0 || first.type === 'text'}
-          onCommit={(v) => resizeTo(width, v)}
+          disabled={height === 0 || (first.type === 'text' && tool !== 'scale')}
+          onCommit={(v) => (tool === 'scale' ? scaleTo(v / height) : resizeTo(width, v))}
         />
         {frame.rotatable && single && (
           <NumberField
@@ -144,7 +162,7 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
           />
         </div>
       )}
-      {tool === 'scale' && nodes.some((n) => n.type === 'frame') && (
+      {tool === 'scale' && nodes.some((n) => n.type === 'frame' || n.type === 'artboard') && (
         <div className="appearance">
           <div className="prop-row">
             <span className="prop-label">{t('transform.scaleContent')}</span>

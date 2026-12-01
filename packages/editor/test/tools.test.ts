@@ -1,8 +1,21 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { rgba, solid, type Anchor, type PathNode, type PolygonNode, type RectNode } from '@shiba/core';
+import {
+  createNode,
+  rgba,
+  solid,
+  translation,
+  type Anchor,
+  type ArtboardNode,
+  type FrameNode,
+  type GroupNode,
+  type PathNode,
+  type PolygonNode,
+  type RectNode,
+  type TextNode,
+} from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
 import { fitCurve, polygonHandles } from '../src';
-import { canvasKit, pointer, scene, type Scene } from './helpers';
+import { addInterFont, canvasKit, pointer, scene, type Scene } from './helpers';
 
 let ck: CanvasKit;
 beforeAll(async () => {
@@ -464,6 +477,223 @@ describe('等比缩放', () => {
     expect(rect.cornerRadius).toBeCloseTo(5, 9);
     expect(rect.stroke?.width).toBeCloseTo(1, 9);
     expect(s.editor.commands.canRun('arrange.scale', 0)).toBe(false);
+  });
+
+  it('画板整体等比缩放：命令和缩放工具拖控制柄都能连同内部图形、文字、自动布局和组件实例一起缩放；一步撤销', () => {
+    const s = strokedRect();
+    addInterFont(s.editor);
+    const { store, editor, board } = s;
+    // 在画板里补上投影、自动宽度文本、固定宽度文本、自动布局画框，以及画板外的组件实例
+    const autoText = store.transact('auto text', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: board,
+          index: store.indexOnTop(board),
+          seq: 1,
+          transform: translation(50, 50),
+          text: 'Hello',
+          style: {
+            fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+            fontSize: 20,
+            fontWeight: 400,
+            lineHeight: 1.4,
+            letterSpacing: 1,
+          },
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(0, 0, 0)),
+        }),
+      ),
+    );
+    const fixedText = store.transact('fixed text', (tx) =>
+      tx.create(
+        createNode('text', {
+          parent: board,
+          index: store.indexOnTop(board),
+          seq: 1,
+          transform: translation(50, 120),
+          size: [200, 0],
+          text: 'Fixed width text',
+          style: {
+            fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+            fontSize: 16,
+            fontWeight: 400,
+            lineHeight: 1.4,
+            letterSpacing: 0,
+          },
+          align: 'left',
+          sizing: 'fixed',
+          fill: solid(rgba(0, 0, 0)),
+        }),
+      ),
+    );
+    const layoutFrame = store.transact('layout frame', (tx) => {
+      const f = tx.create(
+        createNode('frame', {
+          parent: board,
+          index: store.indexOnTop(board),
+          seq: 1,
+          transform: translation(300, 100),
+          size: [160, 80],
+          fill: solid(rgba(1, 1, 1)),
+          stroke: null,
+          clip: true,
+          cornerRadius: 4,
+          layout: {
+            direction: 'horizontal',
+            gap: 10,
+            rowGap: 6,
+            padding: [4, 8, 4, 8],
+            justify: 'start',
+            align: 'start',
+            sizing: { h: 'hug', v: 'hug' },
+          },
+          layoutLimits: { minW: 50, maxH: 300 },
+        }),
+      );
+      tx.create(
+        createNode('rect', {
+          parent: f.id,
+          index: 'a0',
+          seq: 1,
+          transform: translation(0, 0),
+          size: [40, 20],
+          cornerRadius: 0,
+          fill: solid(rgba(0, 0, 1)),
+          stroke: null,
+        }),
+      );
+      return f;
+    });
+    // 主组件放在画板外，画板里放一个实例，检验实例整体缩放时不重复缩副本参数
+    const mainRect = store.transact('main rect', (tx) =>
+      tx.create(
+        createNode('rect', {
+          parent: store.root.id,
+          index: store.indexOnTop(store.root.id),
+          seq: 1,
+          transform: translation(1200, 100),
+          size: [40, 40],
+          cornerRadius: 0,
+          fill: solid(rgba(0, 1, 0)),
+          stroke: { color: rgba(0, 0, 0), width: 2 },
+        }),
+      ),
+    );
+    editor.select([mainRect.id]);
+    editor.commands.run('component.create');
+    const main = store.get(editor.selection[0]!) as GroupNode;
+    const copyId = store.children(main.id)[0]!.id;
+    const origCopyStroke = (store.get(copyId) as RectNode).stroke?.width;
+    editor.commands.run('component.place', { componentId: main.id, at: { x: 600, y: 200 } });
+    const instanceId = editor.selection[0]!;
+    store.transact('board fx', (tx) => {
+      tx.update(instanceId, { parent: board, index: store.indexOnTop(board) });
+      tx.update(board, {
+        effects: [{ type: 'dropShadow', color: rgba(0, 0, 0, 0.2), x: 0, y: 4, blur: 8, spread: 0 }],
+      });
+    });
+    store.sealHistory();
+
+    editor.select([board]);
+    editor.commands.run('arrange.scale', 200);
+
+    const b2 = store.get(board) as ArtboardNode;
+    expect(b2.size).toEqual([2000, 1200]);
+    expect(b2.effects).toEqual([{ type: 'dropShadow', color: rgba(0, 0, 0, 0.2), x: 0, y: 8, blur: 16, spread: 0 }]);
+
+    const rect2 = store.get(s.rects[0]!) as RectNode;
+    expect(rect2.size).toEqual([200, 200]);
+    expect(rect2.cornerRadius).toBeCloseTo(20, 9);
+    expect(rect2.stroke).toMatchObject({ width: 4, dash: [8, 4] });
+
+    const auto2 = store.get(autoText.id) as TextNode;
+    expect(auto2.sizing).toBe('auto');
+    expect(auto2.style.fontSize).toBeCloseTo(40, 9);
+    expect(auto2.style.letterSpacing).toBeCloseTo(2, 9);
+    expect(auto2.transform[4]).toBeCloseTo(100, 9);
+
+    const fixed2 = store.get(fixedText.id) as TextNode;
+    expect(fixed2.sizing).toBe('fixed');
+    expect(fixed2.style.fontSize).toBeCloseTo(32, 9);
+    expect(fixed2.size[0]).toBeCloseTo(400, 9);
+
+    const frame2 = store.get(layoutFrame.id) as FrameNode;
+    expect(frame2.layout).toMatchObject({ gap: 20, rowGap: 12, padding: [8, 16, 8, 16] });
+    expect(frame2.layoutLimits).toEqual({ minW: 100, maxH: 600 });
+
+    const inst2 = store.get(instanceId) as GroupNode;
+    expect(inst2.transform[0]).toBeCloseTo(2, 9);
+    const instCopy = store.children(instanceId)[0] as RectNode;
+    // 副本自身的描边宽度不变，由实例的变换矩阵统一放大
+    expect(instCopy.stroke?.width).toBe(origCopyStroke);
+
+    // 一步撤销恢复原状
+    store.undo();
+    expect((store.get(board) as ArtboardNode).size).toEqual([1000, 600]);
+    expect((store.get(s.rects[0]!) as RectNode).size).toEqual([100, 100]);
+    expect((store.get(autoText.id) as TextNode).style.fontSize).toBe(20);
+    expect((store.get(layoutFrame.id) as FrameNode).layout?.gap).toBe(10);
+
+    // 缩放工具下直接拖画板右下角控制柄到 (1500, 900)（1.5 倍，左上角不动）
+    editor.setTool('scale');
+    (editor as unknown as { overlay: unknown }).overlay = {
+      hitHandle: () => ({ kind: 'resize', handle: 'se' }),
+      frameAngle: () => 0,
+    };
+    const tool = editor.tool;
+    tool.onPointerDown!(pointer({ x: 1000, y: 600 }), editor);
+    tool.onPointerMove!(pointer({ x: 1500, y: 900 }), editor);
+    tool.onPointerUp!(pointer({ x: 1500, y: 900 }, { down: false }), editor);
+    expect((store.get(board) as ArtboardNode).size).toEqual([1500, 900]);
+    expect((store.get(s.rects[0]!) as RectNode).size).toEqual([150, 150]);
+    expect((store.get(autoText.id) as TextNode).style.fontSize).toBeCloseTo(30, 9);
+  });
+
+  it('等比缩放画板时切换“按约束”：画板自身尺寸和效果按比例变，内部靠右的图形尺寸和描边不变', () => {
+    const s = strokedRect();
+    const { store, editor, board } = s;
+    store.transact('setup', (tx) => {
+      tx.update(board, {
+        effects: [{ type: 'dropShadow', color: rgba(0, 0, 0, 0.2), x: 0, y: 4, blur: 8, spread: 0 }],
+      });
+      tx.update(s.rects[0]!, { constraints: { h: 'right', v: 'top' } });
+    });
+    store.sealHistory();
+
+    editor.setView({ scaleByConstraints: true });
+    editor.select([board]);
+    editor.commands.run('arrange.scale', 200);
+
+    const b2 = store.get(board) as ArtboardNode;
+    expect(b2.size).toEqual([2000, 1200]);
+    expect(b2.effects).toEqual([{ type: 'dropShadow', color: rgba(0, 0, 0, 0.2), x: 0, y: 8, blur: 16, spread: 0 }]);
+    const r2 = store.get(s.rects[0]!) as RectNode;
+    // 原画板宽 1000，矩形在 x=100、w=100，距右边 800；画板变 2000 后矩形仍在距右边 800 处，大小和描边不变
+    expect(r2.size).toEqual([100, 100]);
+    expect(r2.stroke?.width).toBe(2);
+    expect(r2.transform[4]).toBeCloseTo(2000 - 800 - 100, 9);
+
+    store.undo();
+    editor.setView({ scaleByConstraints: false });
+    editor.commands.run('arrange.scale', 200);
+    expect((store.get(s.rects[0]!) as RectNode).size).toEqual([200, 200]);
+    expect((store.get(s.rects[0]!) as RectNode).stroke?.width).toBe(4);
+  });
+
+  it('锁定的画板不能等比缩放', () => {
+    const s = strokedRect();
+    s.store.transact('lock', (tx) => tx.update(s.board, { locked: true }));
+    s.store.sealHistory();
+    s.editor.select([s.board]);
+    expect(s.editor.commands.canRun('arrange.scale', 200)).toBe(false);
+    expect(s.editor.commands.reason('arrange.scale', 200)).toBe('locked');
+    s.editor.setTool('scale');
+    const tool = s.editor.tool;
+    tool.onPointerDown!(pointer({ x: 1000, y: 300 }), s.editor);
+    tool.onPointerMove!(pointer({ x: 1500, y: 300 }), s.editor);
+    tool.onPointerUp!(pointer({ x: 1500, y: 300 }, { down: false }), s.editor);
+    expect((s.store.get(s.board) as ArtboardNode).size).toEqual([1000, 600]);
   });
 });
 
