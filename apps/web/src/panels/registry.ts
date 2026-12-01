@@ -20,6 +20,8 @@ export interface PanelDef {
   order: number;
   /** 这块面板对当前选区是否有意义；不提供时始终显示 */
   when?(props: PanelProps): boolean;
+  /** 用户尚未手动折叠/展开过该面板时，是否默认折起（可根据选区动态决定） */
+  defaultCollapsed?: boolean | ((props: PanelProps) => boolean);
   component: ComponentType<PanelProps>;
 }
 

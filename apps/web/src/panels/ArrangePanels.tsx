@@ -84,7 +84,7 @@ export function AlignPanel({ editor, nodes }: PanelProps): ReactNode {
   const key = keyId ? editor.store.get(keyId) : undefined;
   return (
     <>
-      <div className="button-row">
+      <div className="button-row align-row">
         {ALIGN.map(({ mode, icon: Icon }) => (
           <IconButton
             key={mode}
@@ -96,17 +96,21 @@ export function AlignPanel({ editor, nodes }: PanelProps): ReactNode {
           </IconButton>
         ))}
         <span className="row-divider" />
-        {DISTRIBUTE.map(({ mode, icon: Icon }) => (
-          <IconButton
-            key={mode}
-            title={t(`distribute.${mode}`)}
-            disabled={!editor.commands.canRun('arrange.distribute', mode)}
-            onClick={() => editor.commands.run('arrange.distribute', mode)}
-          >
-            <Icon size={16} />
-          </IconButton>
-        ))}
-        <span className="row-divider" />
+        {(nodes.length > 1 || anchors >= 2) && (
+          <>
+            {DISTRIBUTE.map(({ mode, icon: Icon }) => (
+              <IconButton
+                key={mode}
+                title={t(`distribute.${mode}`)}
+                disabled={!editor.commands.canRun('arrange.distribute', mode)}
+                onClick={() => editor.commands.run('arrange.distribute', mode)}
+              >
+                <Icon size={16} />
+              </IconButton>
+            ))}
+            <span className="row-divider" />
+          </>
+        )}
         <IconButton
           title={t(toContainer ? 'align.toContainerOn' : 'align.toContainerOff')}
           active={toContainer}
@@ -281,7 +285,7 @@ export function MaskPanel({ editor, nodes }: PanelProps): ReactNode {
   }
   return (
     <div className="mask-panel">
-      <div className="button-row">
+      <div className="button-row align-row">
         <div className="segmented segmented-small" role="radiogroup" aria-label={t('panel.mask')}>
           {MASK_MODES.map((mode) => (
             <button

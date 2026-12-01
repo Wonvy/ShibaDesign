@@ -13,8 +13,10 @@ import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CanvasHost } from '../components/CanvasHost';
-import { useEditor, useEditorState } from '../editor/context';
+import { useFontList } from '../components/FontPicker';
+import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
+import { displayName } from '../names';
 import { beginTabPointer, useTabDrag } from './drag';
 import {
   activateTab,
@@ -66,12 +68,17 @@ export function DockHost(): ReactNode {
     return () => window.removeEventListener('resize', clampToViewport);
   }, []);
 
+  const hideBottomNotesStrip =
+    viewMode === 'canvas' &&
+    layout.zones.bottom.collapsed &&
+    layout.zones.bottom.groups.every((g) => g.tabs.every((tab) => tab === 'notes'));
+
   return (
     <div className="workspace dock-workspace">
       {!layout.hidden && <DockZone zone="left" layout={layout} />}
       <div className="dock-center">
         <CanvasHost />
-        {!layout.hidden && <DockZone zone="bottom" layout={layout} />}
+        {!layout.hidden && !hideBottomNotesStrip && <DockZone zone="bottom" layout={layout} />}
       </div>
       {!layout.hidden && <DockZone zone="right" layout={layout} />}
       {!layout.hidden && <FloatingLayer layout={layout} />}
@@ -112,6 +119,54 @@ function DockZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): React
           />
         ))}
       </div>
+      {zone === 'right' && <RightDockStatusBar groups={data.groups} />}
+    </div>
+  );
+}
+
+/** 右侧停靠区共享底栏：属性、字体、检查共用同一个紧凑状态条 */
+function RightDockStatusBar({ groups }: { groups: readonly TabGroup[] }): ReactNode {
+  const editor = useEditor();
+  const { t } = useTranslation();
+  const nodes = useSelectedNodes();
+  useEditorState((s) => s.docVersion);
+  useEditorState((s) => s.activeArtboardId);
+  useFontList(editor);
+
+  const activeTab = groups.find((g) => g.active === 'text')?.active ?? groups[0]?.active ?? 'properties';
+  const textNodes = nodes.filter((n) => n.type === 'text');
+  const fontCount = editor.fonts.familyInfos().length;
+  const bounds = editor.selectionBounds();
+  const board = editor.activeArtboard;
+
+  const left =
+    activeTab === 'text'
+      ? textNodes.length === 0
+        ? t('dock.statusNoText')
+        : textNodes.length === 1
+          ? displayName(textNodes[0]!, t, editor.store)
+          : t('dock.statusSelected', { count: textNodes.length })
+      : nodes.length === 0
+        ? t('dock.statusNoSelection')
+        : nodes.length === 1
+          ? displayName(nodes[0]!, t, editor.store)
+          : t('dock.statusSelected', { count: nodes.length });
+
+  const right =
+    activeTab === 'text'
+      ? t('dock.statusFontCount', { count: fontCount })
+      : bounds
+        ? `${Math.round(bounds.w)} × ${Math.round(bounds.h)}`
+        : board
+          ? displayName(board, t, editor.store)
+          : '';
+
+  return (
+    <div className="dock-status-bar" role="status" aria-live="polite">
+      <span className="dock-status-left" title={left}>
+        {left}
+      </span>
+      {right && <span className="dock-status-right">{right}</span>}
     </div>
   );
 }

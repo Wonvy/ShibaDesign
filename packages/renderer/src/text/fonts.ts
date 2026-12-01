@@ -79,6 +79,8 @@ export interface FontFamilyInfo {
   /** 有哪些字重（正体、斜体合起来），从细到粗 */
   weights: number[];
   italic: boolean;
+  /** 字体文件自带或登记时的别名 */
+  aliases?: readonly string[];
 }
 
 /**
@@ -276,7 +278,13 @@ export class FontManager {
 
   /** 字体菜单里列的家族，按登记的先后 */
   familyInfos(): FontFamilyInfo[] {
-    return this.families_().map((f) => ({ name: f.name, origin: f.origin, weights: f.weights, italic: f.italic }));
+    return this.families_().map((f) => ({
+      name: f.name,
+      origin: f.origin,
+      weights: f.weights,
+      italic: f.italic,
+      aliases: f.aliases,
+    }));
   }
 
   private families_(): Family[] {

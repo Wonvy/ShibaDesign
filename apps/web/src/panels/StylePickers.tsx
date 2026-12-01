@@ -133,41 +133,66 @@ export function ColorStyleField(props: {
 }
 
 /** 文本面板顶上的文字样式：选一个套用（选"无"断开），或者用这段文字新建一个 */
-export function TextStyleRow({ editor, node }: { editor: Editor; node: TextNode }): ReactNode {
+export function TextStyleRow({
+  editor,
+  node,
+  compact,
+}: {
+  editor: Editor;
+  node: TextNode;
+  compact?: boolean;
+}): ReactNode {
   const { t } = useTranslation();
   const styles = textStyles(editor.store);
   const linked = styles.some((s) => s.id === node.textStyle) ? node.textStyle! : '';
+  const select = (
+    <select
+      className="select"
+      aria-label={t('style.textStyle')}
+      value={linked}
+      onChange={(e) => {
+        if (e.target.value) editor.commands.run('style.text.apply', { id: e.target.value });
+        else editor.commands.run('style.text.detach');
+      }}
+    >
+      <option value="">{t('style.none')}</option>
+      {styles.map((style) => (
+        <option key={style.id} value={style.id}>
+          {style.name}
+        </option>
+      ))}
+    </select>
+  );
+  const createBtn = (
+    <IconButton
+      title={t('style.newFromText')}
+      onClick={() =>
+        editor.commands.run('style.text.add', {
+          name: nextStyleName(styles, (n) => t('style.textName', { n })),
+          link: true,
+        })
+      }
+    >
+      <Plus size={14} />
+    </IconButton>
+  );
+  if (compact) {
+    return (
+      <div className="text-inline-row">
+        <span className="text-row-label">{t('text.styleShort')}</span>
+        <div className="text-style-compact">
+          {select}
+          {createBtn}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="prop-row">
       <span className="prop-label">{t('style.textStyle')}</span>
       <div className="prop-controls">
-        <select
-          className="select"
-          aria-label={t('style.textStyle')}
-          value={linked}
-          onChange={(e) => {
-            if (e.target.value) editor.commands.run('style.text.apply', { id: e.target.value });
-            else editor.commands.run('style.text.detach');
-          }}
-        >
-          <option value="">{t('style.none')}</option>
-          {styles.map((style) => (
-            <option key={style.id} value={style.id}>
-              {style.name}
-            </option>
-          ))}
-        </select>
-        <IconButton
-          title={t('style.newFromText')}
-          onClick={() =>
-            editor.commands.run('style.text.add', {
-              name: nextStyleName(styles, (n) => t('style.textName', { n })),
-              link: true,
-            })
-          }
-        >
-          <Plus size={14} />
-        </IconButton>
+        {select}
+        {createBtn}
       </div>
     </div>
   );

@@ -403,7 +403,7 @@ async function run() {
   const updatesRow = await until(
     '关于里的更新一行',
     async () =>
-      (await page(`document.querySelector('.dialog.about')?.innerText ?? ''`)).includes('Check automatically'),
+      /Check automatically|自动检查/.test(await page(`document.querySelector('.dialog.about')?.innerText ?? ''`)),
     5000,
   ).catch(() => false);
   check('"关于"里有自动检查更新的开关', updatesRow === true);
@@ -419,14 +419,14 @@ async function run() {
     const appMenu = Menu.getApplicationMenu()?.items[0]?.submenu?.items ?? [];
     check(
       'macOS 的应用菜单里有"检查更新"',
-      appMenu.some((item) => item.label === 'Check for Updates…'),
+      appMenu.some((item) => item.label === 'Check for Updates…' || item.label === '检查更新…'),
     );
   }
   await page(`window.shibaDesktop.checkForUpdates()`);
   const toastText = () => page(`[...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | ')`);
   if (installMode) {
     // 自己装的做法：后台下载假的安装包，校验 sha512，下好了提示重启
-    await until('下载好了', async () => (await toastText()).includes('99.0.0 is ready'), 20000).then(
+    await until('下载好了', async () => /99\.0\.0 is ready|99\.0\.0 下载好了/.test(await toastText()), 20000).then(
       async () => check('查到新版本、在后台下载好了，提示重启', true, await toastText()),
       async () =>
         check('查到新版本、在后台下载好了，提示重启', false, `${await toastText()}；服务器发过 ${served.join(', ')}`),
@@ -434,12 +434,16 @@ async function run() {
     check('下载的是这种芯片的安装程序', served.includes(`ShibaDesign-win-${process.arch}.exe`), served.join(', '));
   } else {
     // 提示下载的做法：点"下载"在浏览器里打开对应的安装包
-    await until('有新版本的提示', async () => (await toastText()).includes('99.0.0 is available'), 20000).then(
+    await until(
+      '有新版本的提示',
+      async () => /99\.0\.0 is available|99\.0\.0 出来了/.test(await toastText()),
+      20000,
+    ).then(
       async () => check('查到新版本，提示可以下载', true, await toastText()),
       async () => check('查到新版本，提示可以下载', false, `${await toastText()}；服务器发过 ${served.join(', ')}`),
     );
     await page(
-      `[...document.querySelectorAll('.toast .toast-action')].find((b) => b.innerText === 'Download')?.click()`,
+      `[...document.querySelectorAll('.toast .toast-action')].find((b) => b.innerText === 'Download' || b.innerText === '下载')?.click()`,
     );
     const expected =
       process.platform === 'darwin'

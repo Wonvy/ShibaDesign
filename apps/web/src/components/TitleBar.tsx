@@ -1,20 +1,31 @@
-import { Plus, X } from 'lucide-react';
+import { Maximize, Minus, Play, Plus, X } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ViewMode } from '@shiba/editor';
+import { useEditor, useEditorState } from '../editor/context';
 import { MenuBar } from '../menus/MenuBar';
 import { useTabs, useTabsSnapshot } from '../tabs/context';
+import { IconButton } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
+import { LanguageMenu } from './LanguageMenu';
+import { ThemeMenu } from './ThemeMenu';
 import { WindowControls } from './WindowControls';
 
+const VIEW_MODES: ViewMode[] = ['canvas', 'slides'];
+
 /**
- * 窗口最顶上的标题与项目标签栏（36px 高）：
- * 左侧是品牌与菜单栏，中间是多项目标签条和新建按钮，右侧留出拖动空白区和 Windows 窗口控制按钮；
+ * 窗口最顶上的合并标题标签与视图控制栏（42px 高）：
+ * 左侧是品牌、菜单栏与多项目标签条；中间为窗口拖动空白区；
+ * 右侧整合画布/幻灯片视图切换、演示、缩放、主题与语言，以及 Windows 窗口控制按钮；
  * macOS 上左边给系统红绿灯让出位置（styles.css 按 html[data-desktop='darwin'] 设 padding-left）。
  */
-export function TitleBar(): ReactNode {
+export function TitleBar(props: { onPlay: () => void }): ReactNode {
   const { t } = useTranslation();
+  const editor = useEditor();
   const tabs = useTabs();
   const snapshot = useTabsSnapshot();
+  const viewMode = useEditorState((s) => s.viewMode);
+  const zoom = useEditorState((s) => s.zoom);
   const dragId = useRef<number | null>(null);
   const [dropId, setDropId] = useState<number | null>(null);
 
@@ -108,6 +119,47 @@ export function TitleBar(): ReactNode {
       </div>
 
       <div className="titlebar-drag" />
+
+      <div className="titlebar-controls">
+        <div className="segmented segmented-small" role="tablist" aria-label={t('view.label')}>
+          {VIEW_MODES.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="tab"
+              aria-selected={viewMode === mode}
+              className={viewMode === mode ? 'is-active' : ''}
+              onClick={() => editor.commands.run('view.setMode', mode)}
+            >
+              {t(`view.${mode}`)}
+            </button>
+          ))}
+        </div>
+
+        <div className="titlebar-group">
+          <IconButton title={`${t('present.play')} (${formatShortcut('mod+enter')})`} onClick={props.onPlay}>
+            <Play size={15} />
+          </IconButton>
+        </div>
+
+        <div className="titlebar-group">
+          <IconButton title={t('action.zoomOut')} onClick={() => editor.commands.run('view.zoomOut')}>
+            <Minus size={15} />
+          </IconButton>
+          <span className="zoom-value">{Math.round(zoom * 100)}%</span>
+          <IconButton title={t('action.zoomIn')} onClick={() => editor.commands.run('view.zoomIn')}>
+            <Plus size={15} />
+          </IconButton>
+          <IconButton title={t('action.zoomToFit')} onClick={() => editor.commands.run('view.zoomToFit')}>
+            <Maximize size={15} />
+          </IconButton>
+        </div>
+
+        <div className="titlebar-group">
+          <ThemeMenu />
+          <LanguageMenu />
+        </div>
+      </div>
 
       <WindowControls />
     </div>

@@ -4,26 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { hasShapeStyle } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { openOffsetPathDialog } from '../components/OffsetPathDialog';
-import { toast } from '../ui/toast';
 import type { PanelProps } from './registry';
-
-/**
- * 文字转轮廓。直接调编辑器而不是走命令：要等它做完，看有没有转不了的（字形读不出来），
- * 转不了的提示一下，不然按了没反应
- */
-async function outlineText(editor: Editor, failed: string): Promise<void> {
-  const ids = editor
-    .selectedNodes()
-    .filter((node) => node.type === 'text' && !node.locked && node.fill)
-    .map((node) => node.id);
-  try {
-    const done = await editor.outlineText(ids);
-    if (done.length < ids.length) toast(failed, 'error');
-  } catch (error) {
-    console.error(error);
-    toast(failed, 'error');
-  }
-}
+import { outlineSelectedText } from './TextPanel';
 
 /**
  * 生成路径：文字转轮廓、轮廓化描边、偏移路径。结果都是普通的钢笔路径。
@@ -49,7 +31,7 @@ export function PathPanel({ editor, nodes }: PanelProps): ReactNode {
           TypeOutline,
           t('path.outlineTextHint'),
           editor.commands.canRun('text.outline'),
-          () => void outlineText(editor, t('path.outlineTextFailed')),
+          () => void outlineSelectedText(editor, t('path.outlineTextFailed')),
         )}
       {hasShape &&
         button(

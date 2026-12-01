@@ -325,7 +325,7 @@ export class InputController {
   };
 
   private onKeyDown = (event: KeyboardEvent): void => {
-    if (isEditable(event.target) || event.isComposing) return;
+    if (isEditable(event.target) || (event.isComposing && !event.ctrlKey && !event.metaKey)) return;
     const target = this.editor.keyboardTarget;
     if (target) {
       // 正在编辑文字，但焦点跑到了别处（比如刚点过属性面板里的按钮）。

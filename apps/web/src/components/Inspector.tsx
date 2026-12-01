@@ -1,9 +1,10 @@
-import { ExternalLink } from 'lucide-react';
+import { Component, ExternalLink } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { displayName } from '../names';
 import { SlidePanel, listPanels } from '../panels';
+import { hasComponentContext } from '../panels/ComponentPanel';
 import { findTab } from '../dock/layout';
 import { focusPanel, showPanel, useDockLayout } from '../dock/store';
 import { Section } from '../ui/controls';
@@ -60,18 +61,39 @@ export function Inspector(): ReactNode {
   }
 
   const props = { editor, nodes };
+  const showCreateComponent = !hasComponentContext(editor, nodes) && editor.commands.canRun('component.create');
+  const title =
+    nodes.length === 1 ? displayName(nodes[0]!, t, editor.store) : t('inspector.multiple', { count: nodes.length });
+
   return (
     <aside className="inspector">
       {tool === 'pencil' && <PencilOptions editor={editor} />}
       <div className="inspector-header">
-        {nodes.length === 1
-          ? displayName(nodes[0]!, t, editor.store)
-          : t('inspector.multiple', { count: nodes.length })}
+        <span className="inspector-title" title={title}>
+          {title}
+        </span>
+        {showCreateComponent && (
+          <div className="inspector-header-actions">
+            <button
+              type="button"
+              className="inspector-header-btn"
+              title={t('component.create')}
+              aria-label={t('component.create')}
+              onClick={() => editor.commands.run('component.create')}
+            >
+              <Component size={15} />
+            </button>
+          </div>
+        )}
       </div>
       {listPanels()
         .filter((panel) => panel.when?.(props) ?? true)
-        .map((panel) =>
-          findTab(layout, dockIdOf(panel.id)) ? (
+        .map((panel) => {
+          const collapsedByDefault =
+            typeof panel.defaultCollapsed === 'function'
+              ? panel.defaultCollapsed(props)
+              : Boolean(panel.defaultCollapsed);
+          return findTab(layout, dockIdOf(panel.id)) ? (
             // 这一节弹出成了浮动面板：这里只留一行，点它把面板找回来
             <button
               key={panel.id}
@@ -86,6 +108,7 @@ export function Inspector(): ReactNode {
               key={panel.id}
               id={panel.id}
               title={t(panel.titleKey)}
+              defaultCollapsed={collapsedByDefault}
               actions={
                 <button
                   type="button"
@@ -100,8 +123,8 @@ export function Inspector(): ReactNode {
             >
               <panel.component {...props} />
             </Section>
-          ),
-        )}
+          );
+        })}
     </aside>
   );
 }

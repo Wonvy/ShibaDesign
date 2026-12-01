@@ -11,6 +11,7 @@ import {
   Shapes,
   SlidersHorizontal,
   StickyNote,
+  Type,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -21,6 +22,7 @@ import { InspectPanel } from '../components/InspectPanel';
 import { Inspector } from '../components/Inspector';
 import { LayersPanel } from '../components/LayersPanel';
 import { SlideStrip } from '../components/SlideStrip';
+import { TextDockPanel } from '../components/TextDockPanel';
 import { TimelinePanel } from '../components/TimelinePanel';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { listPanels } from '../panels';
@@ -57,6 +59,13 @@ export function registerBuiltinDockPanels(): void {
     component: Inspector,
     defaultPlace: { zone: 'right' },
     icon: SlidersHorizontal,
+  });
+  registerDockPanel({
+    id: 'text',
+    titleKey: 'panel.fonts',
+    component: TextDockPanel,
+    defaultPlace: { zone: 'right' },
+    icon: Type,
   });
   registerDockPanel({
     id: 'inspect',

@@ -31,19 +31,31 @@ export function IconButton(props: {
 
 const SECTIONS_KEY = 'shiba.sections';
 
-/** 折起来的分区（按分区 id 记在浏览器里，下次打开还是折着的） */
-function loadCollapsed(): Set<string> {
+/** 折起来的分区偏好（仅记录用户显式折叠/展开过的分区；兼容旧版数组格式） */
+function loadSectionPrefs(): Record<string, boolean> {
   try {
     const raw = localStorage.getItem(SECTIONS_KEY);
-    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      const migrated: Record<string, boolean> = {};
+      for (const item of parsed) {
+        if (typeof item === 'string') migrated[item] = true;
+      }
+      return migrated;
+    }
+    if (parsed && typeof parsed === 'object') return parsed as Record<string, boolean>;
+    return {};
   } catch {
-    return new Set();
+    return {};
   }
 }
 
-function saveCollapsed(ids: Set<string>): void {
+function saveSectionPref(id: string, collapsed: boolean): void {
   try {
-    localStorage.setItem(SECTIONS_KEY, JSON.stringify([...ids]));
+    const prefs = loadSectionPrefs();
+    prefs[id] = collapsed;
+    localStorage.setItem(SECTIONS_KEY, JSON.stringify(prefs));
   } catch {
     // 隐私模式下存不了，不影响使用
   }
@@ -63,20 +75,27 @@ export function revealSection(id: string): void {
   for (const listener of [...revealListeners]) listener(id);
 }
 
-/** 属性栏的一节。给了 id 时标题可以点，折起来或展开，记住状态 */
-export function Section(props: { id?: string; title: string; children: ReactNode; actions?: ReactNode }): ReactNode {
+/** 属性栏的一节。给了 id 时标题可以点，折起来或展开，记住用户显式操作过的结果 */
+export function Section(props: {
+  id?: string;
+  title: string;
+  defaultCollapsed?: boolean;
+  children: ReactNode;
+  actions?: ReactNode;
+}): ReactNode {
   const { id } = props;
-  const [collapsed, setCollapsed] = useState(() => (id ? loadCollapsed().has(id) : false));
+  const [userPref, setUserPref] = useState<boolean | undefined>(() => (id ? loadSectionPrefs()[id] : undefined));
   const [flash, setFlash] = useState(false);
   const ref = useRef<HTMLElement>(null);
+  const collapsed = userPref !== undefined ? userPref : Boolean(props.defaultCollapsed);
+
   useEffect(() => {
     if (!id) return;
     const onReveal = (target: string): void => {
       if (target !== id) return;
       pendingReveal = null;
-      const ids = loadCollapsed();
-      if (ids.delete(id)) saveCollapsed(ids);
-      setCollapsed(false);
+      saveSectionPref(id, false);
+      setUserPref(false);
       setFlash(true);
       // 等展开以后再滚
       setTimeout(() => ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 0);
@@ -88,13 +107,12 @@ export function Section(props: { id?: string; title: string; children: ReactNode
       revealListeners.delete(onReveal);
     };
   }, [id]);
+
   const toggle = (): void => {
     if (!id) return;
-    const ids = loadCollapsed();
-    if (collapsed) ids.delete(id);
-    else ids.add(id);
-    saveCollapsed(ids);
-    setCollapsed(!collapsed);
+    const next = !collapsed;
+    saveSectionPref(id, next);
+    setUserPref(next);
   };
   return (
     <section ref={ref} className={`section${collapsed ? ' is-collapsed' : ''}${flash ? ' is-flash' : ''}`}>

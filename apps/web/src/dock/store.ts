@@ -15,6 +15,7 @@ import { getDockPanel, isKnownPanel } from './registry';
  * 当前的面板布局。放在模块里（命令、菜单不在组件里也能改），每次改了存进浏览器
  */
 const KEY = 'shiba.dock';
+const TEXT_TAB_MIGRATED_KEY = 'shiba.dock.vTextTab';
 
 let layout: DockLayout | null = null;
 const listeners = new Set<() => void>();
@@ -33,7 +34,46 @@ function load(): DockLayout {
   } catch {
     raw = null;
   }
-  return normalize(raw, { has: isKnownPanel }, viewport());
+  let normalized = normalize(raw, { has: isKnownPanel }, viewport());
+  // 为曾存过旧版右栏布局的用户一次性补入独立的“文本”选项卡（用户之后可自由移动/关闭）
+  try {
+    if (
+      raw &&
+      isKnownPanel('text') &&
+      !localStorage.getItem(TEXT_TAB_MIGRATED_KEY) &&
+      !['left', 'right', 'bottom'].some((z) =>
+        normalized.zones[z as 'left' | 'right' | 'bottom'].groups.some((g) => g.tabs.includes('text')),
+      ) &&
+      !normalized.floating.some((w) => w.tabs.includes('text'))
+    ) {
+      const rightGroups = normalized.zones.right.groups;
+      const target = rightGroups.find((g) => g.tabs.includes('properties')) ?? rightGroups[0];
+      if (target) {
+        const at = target.tabs.indexOf('properties');
+        const nextTabs = [...target.tabs];
+        nextTabs.splice(at >= 0 ? at + 1 : nextTabs.length, 0, 'text');
+        normalized = {
+          ...normalized,
+          zones: {
+            ...normalized.zones,
+            right: {
+              ...normalized.zones.right,
+              groups: rightGroups.map((g) => (g === target ? { ...g, tabs: nextTabs } : g)),
+            },
+          },
+        };
+      } else {
+        normalized = openTab(normalized, 'text', { zone: 'right' });
+      }
+      localStorage.setItem(TEXT_TAB_MIGRATED_KEY, '1');
+      localStorage.setItem(KEY, JSON.stringify(normalized));
+    } else if (raw) {
+      localStorage.setItem(TEXT_TAB_MIGRATED_KEY, '1');
+    }
+  } catch {
+    // 隐私模式等忽略
+  }
+  return normalized;
 }
 
 export function getLayout(): DockLayout {

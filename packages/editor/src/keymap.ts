@@ -39,13 +39,21 @@ const PUNCTUATION: Record<string, string> = {
   Backquote: '`',
 };
 
+const FALLBACK_CHAR: Record<string, string> = {
+  '【': '[',
+  '{': '[',
+  '】': ']',
+  '}': ']',
+};
+
 function baseKey(event: KeyboardEvent): string {
   const code = event.code ?? '';
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   const punctuation = PUNCTUATION[code];
   if (punctuation) return punctuation;
-  return (event.key ?? '').toLowerCase();
+  const raw = event.key ?? '';
+  return FALLBACK_CHAR[raw] ?? raw.toLowerCase();
 }
 
 /** 快捷键表。后加入的绑定优先，所以用户自定义可以覆盖默认值 */
@@ -183,6 +191,8 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
   { key: 'mod+[', command: 'arrange.order', args: 'backward' },
   { key: ']', command: 'arrange.order', args: 'front' },
   { key: '[', command: 'arrange.order', args: 'back' },
+  { key: 'mod+shift+]', command: 'arrange.order', args: 'front' },
+  { key: 'mod+shift+[', command: 'arrange.order', args: 'back' },
   { key: '=', command: 'view.zoomIn' },
   { key: 'shift+=', command: 'view.zoomIn' },
   { key: 'mod+=', command: 'view.zoomIn' },

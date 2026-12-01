@@ -58,10 +58,14 @@ export function DocumentFontsDialog(): ReactNode {
             const kind = origin(usage.family);
             const slot = usage.slots.has('latin') ? 'latin' : 'cjk';
             const substitute = kind === 'missing' ? editor.fonts.substituteOf(usage.family, slot) : null;
+            const actualFamily = kind !== 'missing' ? (editor.fonts.canonical(usage.family) ?? usage.family) : null;
             return (
               <li key={usage.family} className={`document-font${kind === 'missing' ? ' is-missing' : ''}`}>
                 <div className="document-font-text">
-                  <span className="document-font-name">
+                  <span
+                    className="document-font-name"
+                    style={actualFamily ? { fontFamily: `"${actualFamily.replace(/"/g, '')}", sans-serif` } : undefined}
+                  >
                     {kind === 'missing' && <AlertTriangle size={13} className="font-missing-icon" aria-hidden />}
                     {editor.fonts.label(usage.family)}
                   </span>
@@ -97,7 +101,12 @@ export function DocumentFontsDialog(): ReactNode {
               {embedded.map(({ family, faces }) => (
                 <li key={family} className="document-font">
                   <div className="document-font-text">
-                    <span className="document-font-name">{family}</span>
+                    <span
+                      className="document-font-name"
+                      style={{ fontFamily: `"${family.replace(/"/g, '')}", sans-serif` }}
+                    >
+                      {family}
+                    </span>
                     <span className="dialog-hint">{t('fonts.faces', { count: faces })}</span>
                   </div>
                   <button type="button" className="text-btn" onClick={() => removeDocumentFamily(editor, family)}>

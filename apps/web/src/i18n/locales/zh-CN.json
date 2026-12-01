@@ -56,6 +56,7 @@
       "transform": "位置与大小",
       "appearance": "外观",
       "text": "文本",
+      "fonts": "字体",
       "image": "图片调整",
       "animation": "动画",
       "mask": "蒙版",
@@ -301,7 +302,7 @@
     },
     "inspector": {
       "empty": "未选中对象",
-      "emptyHint": "在画布上点选对象，或用上方的工具绘制。",
+      "emptyHint": "在画布上点选对象，或用底部的工具栏绘制。",
       "multiple": "已选中 {{count}} 个对象"
     },
     "theme": {
@@ -331,6 +332,14 @@
     "text": {
       "fontLatin": "西文字体",
       "fontCjk": "中文字体",
+      "openTab": "在「文本」选项卡编辑字体与排版",
+      "dockEmptyHint": "未选中文本：先预览或筛选字体，或点新建文字在画布输入",
+      "dockAddText": "新建文字",
+      "dockTypography": "排版与样式",
+      "changeFont": "换字体",
+      "styleShort": "样式",
+      "firstLineShort": "两字",
+      "hangingShort": "悬挂",
       "size": "字号",
       "bold": "加粗",
       "italic": "斜体",
@@ -347,6 +356,10 @@
       "autoWidth": "自动宽度",
       "fixedWidth": "固定宽度",
       "frozenHint": "这段文字来自 PDF，现在按原文件的字形显示。修改文字或下面的格式后，会换成所选字体重新排版。",
+      "subtabsLabel": "排版与样式分类",
+      "tabChar": "字符",
+      "tabParagraph": "段落",
+      "tabLayout": "排版",
       "decoration": "样式",
       "color": "颜色",
       "mixed": "多种",
@@ -1528,9 +1541,14 @@
       "workspaceReplace": "已经有这个名字的工作区了，存了会换掉它",
       "detach": "在单独的窗口里打开（可以拖到别的屏幕）",
       "attach": "放回主窗口",
-      "popupBlocked": "浏览器拦住了弹出窗口，请允许这个网站打开弹出窗口后再试。"
+      "popupBlocked": "浏览器拦住了弹出窗口，请允许这个网站打开弹出窗口后再试。",
+      "statusNoSelection": "未选中对象",
+      "statusNoText": "未选中文本",
+      "statusSelected": "已选 {{count}} 项",
+      "statusFontCount": "{{count}} 种字体"
     },
     "toolbar": {
+      "label": "工具栏",
       "lockHint": "双击锁住，可以连续画"
     },
     "frame": {
@@ -2374,12 +2392,41 @@
       "newWindow": "新建窗口"
     },
     "fonts": {
-      "search": "搜索字体",
+      "currentTitle": "当前字体",
+      "search": "搜索字体、中文名或拼音首字母…",
+      "clearSearch": "清空搜索",
+      "searchCount": "找到 {{count}} 种字体",
       "noMatch": "没有这个名字的字体",
+      "noDocFonts": "当前文档还没有用到字体",
+      "noRecentFonts": "还没有最近使用的字体",
+      "originRecent": "最近使用",
       "originDocument": "文档里带的字体",
       "originBundled": "随应用带的字体",
       "originLocal": "本机字体",
       "originMissing": "缺少的字体",
+      "quickDocument": "文档字体",
+      "more": "更多…",
+      "badge": {
+        "document": "文档",
+        "bundled": "自带",
+        "local": "系统",
+        "missing": "缺少"
+      },
+      "libraryTitle": "字体库与筛选",
+      "composite": "复合字体",
+      "compositeHint": "分别指定中文字体与西文字体",
+      "copyName": "复制字体名",
+      "copied": "已复制字体名「{{name}}」",
+      "slotLabel": "字体槽位",
+      "filterLabel": "筛选分类",
+      "filter": {
+        "all": "全部",
+        "cjk": "中文",
+        "recent": "最近",
+        "bundled": "内置",
+        "local": "本机",
+        "document": "文档"
+      },
       "origin": {
         "document": "文档里带的",
         "bundled": "随应用带的",

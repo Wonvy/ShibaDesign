@@ -819,8 +819,8 @@ export function createSelectTool(): Tool {
         drag.current = e.world;
         const rect = rectFromPoints(drag.start.x, drag.start.y, e.world.x, e.world.y);
         const candidates = drag.deep ? groupMembersOf(editor, editor.selectableNodes()) : editor.selectableNodes();
-        // 偏好"框选要整个框住"：对象整个在框里才选，否则框到一部分就选
-        const contain = editor.view.marqueeContain;
+        // 参考 CAD：打开"必须完全框住"或者向右拖动（如左上到右下）时完全框住才选，向左拖动经过即选
+        const contain = editor.view.marqueeContain || drag.current.x >= drag.start.x;
         const hits = candidates
           .filter((node) => {
             const b = editor.geometry.worldBounds(node);
@@ -1200,12 +1200,23 @@ export function createSelectTool(): Tool {
       const a = editor.worldToScreen(drag.start.x, drag.start.y);
       const b = editor.worldToScreen(drag.current.x, drag.current.y);
       const rect = rectFromPoints(a.x, a.y, b.x, b.y);
+      const contain = editor.view.marqueeContain || drag.current.x >= drag.start.x;
       ctx.save();
-      ctx.fillStyle = editor.theme.accent;
-      ctx.globalAlpha = 0.1;
-      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = editor.theme.accent;
+      if (contain) {
+        ctx.fillStyle = editor.theme.accent;
+        ctx.globalAlpha = 0.1;
+        ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = editor.theme.accent;
+      } else {
+        // 向左框选：绿色虚线表示"经过即选中"
+        ctx.fillStyle = '#16a34a';
+        ctx.globalAlpha = 0.12;
+        ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#16a34a';
+        ctx.setLineDash([5, 3]);
+      }
       ctx.lineWidth = 1;
       ctx.strokeRect(Math.round(rect.x) + 0.5, Math.round(rect.y) + 0.5, Math.round(rect.w), Math.round(rect.h));
       ctx.restore();

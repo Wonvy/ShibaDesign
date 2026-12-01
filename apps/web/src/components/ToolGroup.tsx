@@ -46,8 +46,18 @@ export function ToolGroup({ group }: { group: ToolbarGroup }): ReactNode {
     const close = (event: PointerEvent): void => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    };
     document.addEventListener('pointerdown', close);
-    return () => document.removeEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
   }, [open]);
 
   const current = group.tools.find((item) => item.tool === choice) ?? group.tools[0]!;

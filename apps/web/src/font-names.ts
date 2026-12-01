@@ -68,7 +68,72 @@ export const FONT_ALIASES: Readonly<Record<string, readonly string[]>> = {
   '맑은 고딕': ['Malgun Gothic'],
   굴림: ['Gulim'],
   바탕: ['Batang'],
+  // 现代常见中文字体（本机或导入时常用中英文写法互查）
+  阿里巴巴普惠体: ['Alibaba PuHuiTi', 'Alibaba PuHuiTi 2.0', 'Alibaba PuHuiTi 3.0'],
+  'Alibaba PuHuiTi': ['阿里巴巴普惠体'],
+  鸿蒙黑体: ['HarmonyOS Sans SC', 'HarmonyOS Sans'],
+  小米兰亭: ['MiSans', 'MiLanProVF'],
+  霞鹜文楷: ['LXGW WenKai', 'LXGW WenKai Screen'],
+  得意黑: ['Smiley Sans'],
+  站酷快乐体: ['ZCOOL KuaiLe'],
+  站酷文艺体: ['ZCOOL XiaoWei'],
+  更纱黑体: ['Sarasa Gothic SC', 'Sarasa UI SC'],
+  文泉驿微米黑: ['WenQuanYi Micro Hei'],
+  方正黑体: ['FZHei-B01', 'FZHei-B01S'],
+  方正书宋: ['FZShuSong-Z01', 'FZShuSong-Z01S'],
+  方正楷体: ['FZKai-Z03', 'FZKai-Z03S'],
+  方正仿宋: ['FZFangSong-Z02', 'FZFangSong-Z02S'],
+  汉仪旗黑: ['HYQiHei'],
+  思源柔黑: ['GenJyuuGothic'],
 };
+
+const HAN_CHAR = /[\u3400-\u9fff]/;
+
+const reverseAliases = new Map<string, string[]>();
+for (const [alias, targets] of Object.entries(FONT_ALIASES)) {
+  for (const target of targets) {
+    const key = target.toLowerCase();
+    let list = reverseAliases.get(key);
+    if (!list) {
+      list = [];
+      reverseAliases.set(key, list);
+    }
+    if (!list.includes(alias)) list.push(alias);
+  }
+}
+
+/**
+ * 汇总指向同一个家族名的全部别名（来自静态别名表与字体文件自身携带的多语言名字），
+ * 去重并排除与家族名本身大小写相同的项。
+ */
+export function aliasesForFamily(familyName: string, extraAliases?: readonly string[]): string[] {
+  const lowerSelf = familyName.toLowerCase();
+  const seen = new Set<string>([lowerSelf]);
+  const out: string[] = [];
+  const push = (item: string): void => {
+    const clean = item.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  for (const alias of extraAliases ?? []) push(alias);
+  for (const alias of reverseAliases.get(lowerSelf) ?? []) push(alias);
+  return out;
+}
+
+/**
+ * 若家族主名不含汉字（例如 "Noto Sans SC"、"Microsoft YaHei"），返回它的第一个中文别名
+ * （如 "思源黑体"、"微软雅黑"），用于中文界面下作为主/副展示名称。
+ */
+export function preferredChineseAlias(familyName: string, extraAliases?: readonly string[]): string | null {
+  if (HAN_CHAR.test(familyName)) return null;
+  for (const alias of aliasesForFamily(familyName, extraAliases)) {
+    if (HAN_CHAR.test(alias)) return alias;
+  }
+  return null;
+}
 
 /** 能按名字找字体的东西（FontManager） */
 export interface FontNames {

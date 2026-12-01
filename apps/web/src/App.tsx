@@ -6,7 +6,6 @@ import { DockHost } from './dock/DockHost';
 import { pickAndPlaceImages } from './files';
 import { FileMenu } from './components/FileMenu';
 import { TitleBar } from './components/TitleBar';
-import { TopBar } from './components/TopBar';
 import { installClipboard } from './clipboard';
 import { installDesktop } from './desktop/install';
 import { GuideDialog } from './components/GuideDialog';
@@ -85,8 +84,7 @@ function Workspace(): ReactNode {
 
   return (
     <div className="app">
-      <TitleBar />
-      <TopBar onPlay={play} />
+      <TitleBar onPlay={play} />
       <DockHost />
       <FileMenu />
       <Toasts />

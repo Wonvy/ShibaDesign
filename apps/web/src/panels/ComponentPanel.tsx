@@ -29,13 +29,17 @@ import {
 } from './ComponentProps';
 import type { PanelProps } from './registry';
 
-/** 组件面板对这个选区有没有话说 */
-export function showComponentPanel(editor: Editor, nodes: readonly SceneNode[]): boolean {
+/** 当前选区是否已是组件、实例、变体集或主组件内层 */
+export function hasComponentContext(editor: Editor, nodes: readonly SceneNode[]): boolean {
   return (
-    editor.commands.canRun('component.create') ||
     nodes.some((n) => isComponent(n) || isInstance(n) || isInstanceCopy(n) || isComponentSet(n)) ||
     (nodes.length === 1 && layerInMain(editor, nodes[0]!) !== null)
   );
+}
+
+/** 只有已是组件上下文时才在右侧展开组件分区；普通对象的"创建组件"放在顶部栏快捷图标 */
+export function showComponentPanel(editor: Editor, nodes: readonly SceneNode[]): boolean {
+  return hasComponentContext(editor, nodes);
 }
 
 /** 这个节点（连同里面的东西）改过几项 */

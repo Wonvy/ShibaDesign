@@ -32,10 +32,38 @@ describe('快捷键匹配', () => {
     expect(keyOf(key({ key: 'v' }))).toBe('v');
   });
 
-  it('默认绑定：Shift+1 适应画面、Shift+0 缩放到 100%', () => {
+  it('默认绑定：Shift+1 适应画面、Shift+0 缩放到 100%，以及 Ctrl+Shift+[/]（含中文括号）置底置顶', () => {
     const keymap = new Keymap().add(...DEFAULT_BINDINGS);
     expect(keymap.match(key({ key: '!', code: 'Digit1', shiftKey: true }))?.command).toBe('view.zoomToFit');
     expect(keymap.match(key({ key: ')', code: 'Digit0', shiftKey: true }))?.command).toBe('view.zoom100');
+    expect(keymap.match(key({ key: '}', code: 'BracketRight', ctrlKey: true, shiftKey: true }))).toMatchObject({
+      command: 'arrange.order',
+      args: 'front',
+    });
+    expect(keymap.match(key({ key: '】', code: 'BracketRight', ctrlKey: true, shiftKey: true }))).toMatchObject({
+      command: 'arrange.order',
+      args: 'front',
+    });
+    expect(keymap.match(key({ key: '】', ctrlKey: true, shiftKey: true }))).toMatchObject({
+      command: 'arrange.order',
+      args: 'front',
+    });
+    expect(keymap.match(key({ key: '{', code: 'BracketLeft', ctrlKey: true, shiftKey: true }))).toMatchObject({
+      command: 'arrange.order',
+      args: 'back',
+    });
+    expect(keymap.match(key({ key: '【', ctrlKey: true, shiftKey: true }))).toMatchObject({
+      command: 'arrange.order',
+      args: 'back',
+    });
+    expect(keymap.match(key({ key: ']', code: 'BracketRight' }))).toMatchObject({
+      command: 'arrange.order',
+      args: 'front',
+    });
+    expect(keymap.match(key({ key: '[', code: 'BracketLeft' }))).toMatchObject({
+      command: 'arrange.order',
+      args: 'back',
+    });
   });
 });
 

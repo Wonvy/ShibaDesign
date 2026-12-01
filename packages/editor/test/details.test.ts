@@ -55,23 +55,29 @@ describe('选择的细节', () => {
     expect(s.editor.selection).toEqual([group]);
   });
 
-  it('框选要整个框住：打开后只选整个在框里的', () => {
+  it('CAD 方向框选：左上往右下完全框住才选，右下往左上经过即选；开启强制完全框选后始终全包才选', () => {
     const s = scene(ck, [
       [100, 100, 50, 50],
       [200, 100, 50, 50],
     ]);
     const select = s.editor.tools.get('select')!;
-    const marquee = () => {
-      select.onPointerDown!(pointer({ x: 90, y: 90 }), s.editor);
-      select.onPointerMove!(pointer({ x: 160, y: 120 }), s.editor);
-      select.onPointerMove!(pointer({ x: 220, y: 160 }), s.editor);
-      select.onPointerUp!(pointer({ x: 220, y: 160 }, { down: false }), s.editor);
+    const dragMarquee = (x1: number, y1: number, x2: number, y2: number) => {
+      select.onPointerDown!(pointer({ x: x1, y: y1 }), s.editor);
+      select.onPointerMove!(pointer({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }), s.editor);
+      select.onPointerMove!(pointer({ x: x2, y: y2 }), s.editor);
+      select.onPointerUp!(pointer({ x: x2, y: y2 }, { down: false }), s.editor);
     };
-    marquee();
+    // 左上 -> 右下：只完整框住了 rects[0]，rects[1] 仅压到左半边不算选中
+    dragMarquee(90, 90, 220, 160);
+    expect(s.editor.selection).toEqual([s.rects[0]]);
+    // 右下 -> 左上：经过即选，两个都选中
+    s.editor.select([]);
+    dragMarquee(220, 160, 90, 90);
     expect(s.editor.selection).toEqual([s.rects[0], s.rects[1]]);
+    // 开启偏好 marqueeContain 后，哪怕右下 -> 左上也必须完全框住
     s.editor.select([]);
     s.editor.setView({ marqueeContain: true });
-    marquee();
+    dragMarquee(220, 160, 90, 90);
     expect(s.editor.selection).toEqual([s.rects[0]]);
   });
 });

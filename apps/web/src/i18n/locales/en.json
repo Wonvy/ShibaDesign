@@ -56,6 +56,7 @@
       "transform": "Position & size",
       "appearance": "Appearance",
       "text": "Text",
+      "fonts": "Fonts",
       "image": "Image adjustments",
       "animation": "Animation",
       "mask": "Mask",
@@ -301,7 +302,7 @@
     },
     "inspector": {
       "empty": "Nothing selected",
-      "emptyHint": "Click an object on the canvas, or draw one with the tools above.",
+      "emptyHint": "Click an object on the canvas, or draw one with the toolbar below.",
       "multiple": "{{count}} objects selected"
     },
     "theme": {
@@ -332,6 +333,14 @@
     "text": {
       "fontLatin": "Latin font",
       "fontCjk": "Chinese font",
+      "openTab": "Edit fonts & typography in Text tab",
+      "dockEmptyHint": "No text selected — filter fonts below or add text on canvas",
+      "dockAddText": "Add text",
+      "dockTypography": "Typography & Styles",
+      "changeFont": "Fonts",
+      "styleShort": "Style",
+      "firstLineShort": "2 em",
+      "hangingShort": "Hang",
       "size": "Size",
       "bold": "Bold",
       "italic": "Italic",
@@ -348,6 +357,10 @@
       "autoWidth": "Auto width",
       "fixedWidth": "Fixed width",
       "frozenHint": "This text comes from a PDF and is shown with its original glyphs. Once you edit the text or change the formatting below, it is re-laid out in the selected fonts.",
+      "subtabsLabel": "Typography sections",
+      "tabChar": "Character",
+      "tabParagraph": "Paragraph",
+      "tabLayout": "Layout",
       "decoration": "Style",
       "color": "Color",
       "mixed": "Mixed",
@@ -1539,9 +1552,16 @@
       "workspaceReplace": "A workspace with this name exists and will be replaced",
       "detach": "Open in a separate window (drag it to another screen)",
       "attach": "Put back in the main window",
-      "popupBlocked": "The browser blocked the pop-up window. Allow pop-ups for this site and try again."
+      "popupBlocked": "The browser blocked the pop-up window. Allow pop-ups for this site and try again.",
+      "statusNoSelection": "No selection",
+      "statusNoText": "No text selected",
+      "statusSelected_one": "1 selected",
+      "statusSelected": "{{count}} selected",
+      "statusFontCount_one": "1 font",
+      "statusFontCount": "{{count}} fonts"
     },
     "toolbar": {
+      "label": "Toolbar",
       "lockHint": "Double-click to keep it on"
     },
     "frame": {
@@ -2411,12 +2431,42 @@
       "newWindow": "New Window"
     },
     "fonts": {
-      "search": "Search fonts",
+      "currentTitle": "Current font",
+      "search": "Search fonts, aliases or initials…",
+      "clearSearch": "Clear search",
+      "searchCount_one": "1 font",
+      "searchCount": "{{count}} fonts",
       "noMatch": "No font with that name",
+      "noDocFonts": "No fonts in this document yet",
+      "noRecentFonts": "No recent fonts yet",
+      "originRecent": "Recent",
       "originDocument": "In this document",
       "originBundled": "Built in",
       "originLocal": "On this computer",
       "originMissing": "Missing",
+      "quickDocument": "Document fonts",
+      "more": "More…",
+      "badge": {
+        "document": "Doc",
+        "bundled": "Built-in",
+        "local": "System",
+        "missing": "Missing"
+      },
+      "libraryTitle": "Font Library & Filter",
+      "composite": "Composite",
+      "compositeHint": "Set Chinese and Latin fonts separately",
+      "copyName": "Copy font name",
+      "copied": "Copied font “{{name}}”",
+      "slotLabel": "Font slot",
+      "filterLabel": "Filter fonts",
+      "filter": {
+        "all": "All",
+        "cjk": "CJK",
+        "recent": "Recent",
+        "bundled": "Built-in",
+        "local": "Local",
+        "document": "Document"
+      },
       "origin": {
         "document": "In this document",
         "bundled": "Built in",
