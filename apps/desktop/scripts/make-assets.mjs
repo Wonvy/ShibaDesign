@@ -322,7 +322,7 @@ function drawAppIcon(canvas, { mac }) {
     p.setColor(ck.Color(15, 23, 42, 0.08));
   });
   canvas.drawRRect(ck.RRectXY(ck.XYWHRect(inset + 1, inset + 1, side - 2, side - 2), radius - 1, radius - 1), border);
-  drawMascot(canvas, 152, 152, 720);
+  drawMascot(canvas, 168, 168, 688);
   for (const object of [blur, shadow, gradient, plate, border]) object.delete();
 }
 
@@ -380,8 +380,8 @@ function drawDocumentIcon(canvas, { small = false }) {
   const flap = paint((p) => p.setColor(color([226, 232, 240])));
   canvas.drawPath(corner, flap);
   canvas.drawPath(corner, edge);
-  const size = small ? 520 : 460;
-  drawMascot(canvas, (1024 - size) / 2, small ? 350 : 390, size);
+  const size = small ? 480 : 420;
+  drawMascot(canvas, (1024 - size) / 2, small ? 370 : 410, size);
   for (const object of [page, corner, white, edge, flap]) object.delete();
 }
 
@@ -497,7 +497,7 @@ const sidebar = render(164, 314, (canvas) => {
   canvas.drawRRect(ck.RRectXY(ck.XYWHRect(46, 33, 72, 72), 18, 18), badgeShadow);
   const white = paint((p) => p.setColor(ck.WHITE));
   canvas.drawRRect(ck.RRectXY(ck.XYWHRect(46, 30, 72, 72), 18, 18), white);
-  drawMascot(canvas, 50, 34, 64);
+  drawMascot(canvas, 52, 36, 60);
   text(canvas, 'ShibaDesign', { x: 0, y: 114, width: 164, size: 17, weight: 600, rgb: [255, 255, 255] });
   for (const object of [gradient, background, faint, badgeBlur, badgeShadow, white]) object.delete();
 });
