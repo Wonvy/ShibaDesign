@@ -790,10 +790,13 @@ button {
 }
 
 .brand-mark {
-  width: 16px;
-  height: 16px;
-  border-radius: 5px 5px 5px 1px;
-  background: var(--accent);
+  width: 20px;
+  height: 20px;
+  display: block;
+  flex: none;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
 }
 
 .group {
@@ -1304,6 +1307,26 @@ button {
   margin: 8px 0 0;
 }
 
+.empty-action {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel-action-row {
+  margin-top: 8px;
+  display: flex;
+}
+
+.panel-action-row > .text-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
 .section {
   padding: 14px 16px 16px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
@@ -1380,6 +1403,19 @@ button {
 
 .transform-actions {
   margin-top: 8px;
+}
+
+.field-grid .transform-actions {
+  margin-top: 0;
+  align-items: center;
+  height: 30px;
+  gap: 4px;
+}
+
+.field-grid .transform-actions .icon-btn {
+  flex: 1;
+  width: auto;
+  height: 30px;
 }
 
 .row-divider {
@@ -2633,8 +2669,24 @@ button {
   width: 92px;
 }
 
-.about-name {
+.about-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-bottom: 2px;
+}
+
+.about-icon {
+  width: 32px;
+  height: 32px;
+  display: block;
+  flex: none;
+  object-fit: contain;
+  user-select: none;
+}
+
+.about-name {
+  margin: 0;
   font-size: 18px;
 }
 
@@ -2927,7 +2979,9 @@ button {
 }
 
 .layer-row.is-component .layer-icon,
-.layer-row.is-component .layer-name {
+.layer-row.is-component .layer-name,
+.layer-row.is-component .layer-thumb-badge,
+.layer-row.is-component .layer-thumb-fallback {
   color: var(--component);
 }
 
@@ -4029,17 +4083,101 @@ button.template-card:hover,
   flex-direction: column;
 }
 
-.layers-search {
+.layers-toolbar {
+  position: relative;
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 10px 6px;
+}
+
+.layers-search {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
   height: 32px;
-  margin: 8px 10px 6px;
+  margin: 0;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: 7px;
   color: var(--text-dim);
+}
+
+.layers-view-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.layers-view-btn:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.layers-view-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.layers-view-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 136px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.layers-view-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+}
+
+.layers-view-item:hover {
+  background: var(--panel-2);
+}
+
+.layers-view-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.layers-view-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
 }
 
 .layers-search .field-input {
@@ -4171,6 +4309,69 @@ button.template-card:hover,
 
 .layer-row.is-drop-into {
   box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* 缩略图视图：仿 Photoshop 在左侧展示实时缩略图（小 / 大两档） */
+.layers-list.is-view-thumb-sm .layer-row {
+  height: 40px;
+}
+
+.layers-list.is-view-thumb-lg .layer-row {
+  height: 56px;
+}
+
+.layer-thumb {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: var(--thumb-checker-b);
+  background-image: repeating-conic-gradient(var(--thumb-checker-a) 0% 25%, var(--thumb-checker-b) 0% 50%);
+  background-size: 8px 8px;
+  overflow: hidden;
+}
+
+.layer-thumb.is-empty {
+  background: var(--panel-2);
+}
+
+.layers-list.is-view-thumb-lg .layer-thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 5px;
+}
+
+.layer-thumb canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+}
+
+.layer-thumb-fallback {
+  color: var(--text-dim);
+}
+
+.layer-thumb-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  color: var(--text-dim);
 }
 
 /* ───────── 幻灯片条：多选、拖动、插入、标记、网格 ───────── */

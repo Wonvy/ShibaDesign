@@ -5,6 +5,7 @@ export {
   lfx2Block,
   lsctBlock,
   luniBlock,
+  lyidBlock,
   postscriptName,
   socoBlock,
   tyshBlock,

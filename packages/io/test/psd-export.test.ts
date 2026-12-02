@@ -22,6 +22,7 @@ import {
   writePsd,
   type PsdLayerInput,
 } from '../src';
+import { DescriptorReader, parseEngineData } from '../src/psd/descriptor';
 import { encodePng } from '../src/pdf/png';
 
 const fill = (w: number, h: number, r: number, g: number, b: number, a: number): Uint8Array => {
@@ -270,5 +271,67 @@ describe('写出 PSD (packages/io)', () => {
     const modesIn = await importPsd(modesPsd);
     const modeNodes = Object.values(modesIn.document.nodes).filter((n) => n.type === 'rect') as RectNode[];
     expect(modeNodes.map((n) => n.blendMode)).toEqual(allModes);
+  });
+
+  it('TySh 写入标准 Rctn 边界、带小数点 EngineData 浮点数、DocumentResources 与末尾 \\r 长度匹配', () => {
+    expect(postscriptName('MicrosoftYaHei', 400, false)).toBe('MicrosoftYaHei');
+    expect(postscriptName('Microsoft YaHei', 700, false)).toBe('MicrosoftYaHei-Bold');
+
+    const block = tyshBlock({
+      text: 'ABC\n',
+      transform: [1, 0, 0, 1, 10, 20],
+      shapeType: 0,
+      boxWidth: 60,
+      boxHeight: 24,
+      bounds: [0, -18, 60, 6],
+      runs: [
+        {
+          length: 4,
+          postscriptFont: 'Inter-Regular',
+          fontSize: 20,
+          lineHeight: 1.5,
+          letterSpacing: 0,
+          color: rgba(1, 1, 1),
+        },
+      ],
+      paragraphs: [{ length: 4, align: 'left' }],
+    });
+
+    const reader = new DescriptorReader(block);
+    reader.u16();
+    for (let i = 0; i < 6; i++) reader.f64();
+    reader.u16();
+    expect(reader.u32()).toBe(16);
+    const desc = reader.descriptor();
+    expect(desc.TextIndex).toBe(0);
+    expect((desc.bounds as { _class: string })._class).toBe('Rctn');
+    expect((desc.boundingBox as { _class: string })._class).toBe('Rctn');
+
+    const engineBytes = desc.EngineData as Uint8Array;
+    const ascii = new TextDecoder('latin1').decode(engineBytes);
+    expect(ascii).toContain('/ResourceDict');
+    expect(ascii).toContain('/DocumentResources');
+    expect(ascii).toContain('/AlternateGlyphRun');
+    expect(ascii).toContain('/FontSize 20.0');
+    expect(ascii).toContain('/Leading 30.0');
+    expect(ascii).toContain('/HorizontalScale 1.0');
+    expect(ascii).toContain('/PointBase [ 0.0 0.0 ]');
+    expect(ascii).toContain('/Values [ 1.0 1.0 1.0 1.0 ]');
+
+    const parsedEngine = parseEngineData(engineBytes) as {
+      EngineDict: {
+        Editor: { Text: string };
+        StyleRun: { RunLengthArray: number[] };
+        ParagraphRun: { RunLengthArray: number[] };
+      };
+      ResourceDict: { FontSet: { Name: string }[] };
+      DocumentResources: { FontSet: { Name: string }[] };
+    };
+    expect(parsedEngine.ResourceDict.FontSet.map((f) => f.Name)).toContain('AdobeInvisFont');
+    expect(parsedEngine.DocumentResources.FontSet.map((f) => f.Name)).toContain('AdobeInvisFont');
+    const textLen = parsedEngine.EngineDict.Editor.Text.length;
+    expect(textLen).toBe(5); // 'ABC\r\r'
+    expect(parsedEngine.EngineDict.StyleRun.RunLengthArray.reduce((a, b) => a + b, 0)).toBe(textLen);
+    expect(parsedEngine.EngineDict.ParagraphRun.RunLengthArray.reduce((a, b) => a + b, 0)).toBe(textLen);
   });
 });

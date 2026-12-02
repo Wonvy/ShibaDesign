@@ -14,6 +14,7 @@ import { CommandPalette } from './menus/CommandPalette';
 import { ContextMenuHost } from './menus/ContextMenuHost';
 import { AnchorRadiusDialogHost } from './components/AnchorRadiusDialog';
 import { CornerPopover } from './components/CornerPopover';
+import { ArrangeArtboardsDialogHost } from './components/ArrangeArtboardsDialog';
 import { OffsetPathDialogHost } from './components/OffsetPathDialog';
 import { AboutDialog } from './menus/AboutDialog';
 import { DocumentFontsDialog } from './components/DocumentFontsDialog';
@@ -90,6 +91,7 @@ function Workspace(): ReactNode {
       <Toasts />
       <PasswordDialogHost />
       <ContextMenuHost />
+      <ArrangeArtboardsDialogHost />
       <OffsetPathDialogHost />
       <AnchorRadiusDialogHost />
       <CornerPopover />

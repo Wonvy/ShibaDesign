@@ -3,6 +3,7 @@ export * from './matrix';
 export * from './rect';
 export * from './store';
 export * from './tree';
+export * from './artboard-arrange';
 export * from './align';
 export * from './color';
 export * from './assets';

@@ -400,42 +400,41 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
               </p>
             )}
 
-            <div className="text-cell">
-              <select
-                className="select"
-                aria-label={t('text.weight')}
-                value={mixed.has('fontWeight') ? MIXED : String(style.fontWeight)}
-                onChange={(e) => {
-                  if (e.target.value !== MIXED) setChars({ fontWeight: Number(e.target.value) }, { refocus: true });
-                }}
-              >
-                {mixed.has('fontWeight') && <option value={MIXED}>—</option>}
-                {[...weights]
-                  .sort((a, b) => a - b)
-                  .map((w) => (
-                    <option key={w} value={String(w)}>
-                      {weightLabel(w)}
-                    </option>
-                  ))}
-              </select>
-              {weightRange && (
-                <span
-                  className="weight-exact"
-                  title={t('text.weightExact', { min: weightRange[0], max: weightRange[1] })}
-                >
-                  <NumberField
-                    label=""
-                    value={style.fontWeight}
-                    mixed={mixed.has('fontWeight')}
-                    min={weightRange[0]}
-                    max={weightRange[1]}
-                    onCommit={(value) => setChars({ fontWeight: Math.round(value) }, { refocus: true })}
-                  />
-                </span>
-              )}
-            </div>
-
             <div className="text-grid-2">
+              <div className="text-cell">
+                <select
+                  className="select"
+                  aria-label={t('text.weight')}
+                  value={mixed.has('fontWeight') ? MIXED : String(style.fontWeight)}
+                  onChange={(e) => {
+                    if (e.target.value !== MIXED) setChars({ fontWeight: Number(e.target.value) }, { refocus: true });
+                  }}
+                >
+                  {mixed.has('fontWeight') && <option value={MIXED}>—</option>}
+                  {[...weights]
+                    .sort((a, b) => a - b)
+                    .map((w) => (
+                      <option key={w} value={String(w)}>
+                        {weightLabel(w)}
+                      </option>
+                    ))}
+                </select>
+                {weightRange && (
+                  <span
+                    className="weight-exact"
+                    title={t('text.weightExact', { min: weightRange[0], max: weightRange[1] })}
+                  >
+                    <NumberField
+                      label=""
+                      value={style.fontWeight}
+                      mixed={mixed.has('fontWeight')}
+                      min={weightRange[0]}
+                      max={weightRange[1]}
+                      onCommit={(value) => setChars({ fontWeight: Math.round(value) }, { refocus: true })}
+                    />
+                  </span>
+                )}
+              </div>
               <div className="text-cell">
                 <NumberField
                   label={t('text.size')}
@@ -448,18 +447,19 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
                 />
                 <NumberVarPicker editor={editor} nodes={nodes} target="fontSize" label={t('text.size')} />
               </div>
-              <div className="text-cell">
-                <NumberField
-                  label={t('text.letterSpacing')}
-                  value={style.letterSpacing}
-                  mixed={mixed.has('letterSpacing')}
-                  min={-100}
-                  max={500}
-                  onCommit={(v) => setChars({ letterSpacing: v })}
-                  onCommitBy={(next) => editor.commands.run('text.style', { map: { key: 'letterSpacing', next } })}
-                />
-                <NumberVarPicker editor={editor} nodes={nodes} target="letterSpacing" label={t('text.letterSpacing')} />
-              </div>
+            </div>
+
+            <div className="text-cell">
+              <NumberField
+                label={t('text.letterSpacing')}
+                value={style.letterSpacing}
+                mixed={mixed.has('letterSpacing')}
+                min={-100}
+                max={500}
+                onCommit={(v) => setChars({ letterSpacing: v })}
+                onCommitBy={(next) => editor.commands.run('text.style', { map: { key: 'letterSpacing', next } })}
+              />
+              <NumberVarPicker editor={editor} nodes={nodes} target="letterSpacing" label={t('text.letterSpacing')} />
             </div>
 
             <div className="text-icon-strip">

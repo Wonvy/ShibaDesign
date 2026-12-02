@@ -205,3 +205,106 @@ describe('在画布上选中蒙版', () => {
     expect(s.editor.selection).toEqual([group]);
   });
 });
+
+describe('画布模式下重新排列画板', () => {
+  it('只在画布视图且至少有两个未锁定画板时可用', () => {
+    const s = scene(ck, []);
+    // 只有 1 个画板：画布视图下缺第 2 个画板
+    expect(s.editor.commands.canRun('artboard.arrange')).toBe(false);
+    expect(s.editor.commands.reason('artboard.arrange')).toBe('needTwoArtboards');
+
+    const b = addBoard(s, 1200);
+    s.store.transact('lock', (tx) => tx.update(b, { locked: true }));
+    expect(s.editor.commands.canRun('artboard.arrange')).toBe(false);
+    expect(s.editor.commands.reason('artboard.arrange')).toBe('needTwoArtboards');
+
+    s.store.transact('unlock', (tx) => tx.update(b, { locked: false }));
+    expect(s.editor.commands.canRun('artboard.arrange')).toBe(true);
+
+    // 切到幻灯片视图后，即使有多个画板也不可用
+    s.editor.setViewMode('slides');
+    expect(s.editor.commands.canRun('artboard.arrange')).toBe(false);
+    expect(s.editor.commands.reason('artboard.arrange')).toBe('canvasOnly');
+  });
+
+  it('按默认顺序、位置、名称排列，并只重排未锁定或指定画板', () => {
+    const s = scene(ck, [[10, 20, 100, 100]]);
+    s.editor.setViewMode('canvas');
+    const rectId = s.rects[0]!;
+    const a = s.board;
+    const b = addBoard(s, 2000);
+    const c = addBoard(s, 500);
+    const d = addBoard(s, 1500);
+    // 给四块画板设名字和散乱坐标
+    s.store.transact('setup', (tx) => {
+      tx.update(a, { name: 'Board 10', transform: translation(800, 500) });
+      tx.update(b, { name: 'Board 2', transform: translation(100, 400) });
+      tx.update(c, { name: 'Board 1', transform: translation(400, 50) });
+      tx.update(d, { name: 'Locked', locked: true, transform: translation(3000, 3000) });
+    });
+    s.store.sealHistory();
+
+    // 1. 按默认顺序（幻灯片播放顺序：a, b, c），按行网格 2 列，跳过锁定的 d
+    s.editor.commands.run('artboard.arrange', { layout: 'gridRow', perLine: 2, spacingX: 50, spacingY: 60 });
+    // 起点取未锁定三块画板的外框左上角 (100, 50)
+    expect([a, b, c].map((id) => [s.store.get(id)!.transform[4], s.store.get(id)!.transform[5]])).toEqual([
+      [100, 50],
+      [1150, 50],
+      [100, 710],
+    ]);
+    // 画板里的矩形跟随画板在画布上移动，一步撤销能全部复原
+    expect(world(s, rectId)).toEqual({ x: 110, y: 70, w: 100, h: 100 });
+    expect(s.store.get(d)!.transform[4]).toBe(3000);
+
+    s.store.undo();
+    expect([s.store.get(a)!.transform[4], s.store.get(a)!.transform[5]]).toEqual([800, 500]);
+    expect(world(s, rectId)).toEqual({ x: 810, y: 520, w: 100, h: 100 });
+
+    // 2. 按名称自然排序：Board 1 -> Board 2 -> Board 10
+    s.editor.commands.run('artboard.arrange', { layout: 'row', order: 'name', spacingX: 100, spacingY: 0 });
+    expect([c, b, a].map((id) => [s.store.get(id)!.transform[4], s.store.get(id)!.transform[5]])).toEqual([
+      [100, 50],
+      [1200, 50],
+      [2300, 50],
+    ]);
+
+    // 3. 只排指定的两块，并测试按当前位置排序
+    s.store.transact('move b c', (tx) => {
+      tx.update(a, { transform: translation(0, 0) });
+      tx.update(b, { transform: translation(500, 200) });
+      tx.update(c, { transform: translation(200, 200) });
+    });
+    s.editor.commands.run('artboard.arrange', {
+      ids: [b, c],
+      layout: 'column',
+      order: 'position',
+      spacingX: 0,
+      spacingY: 40,
+    });
+    // a 没在 ids 里保持原地；c 在左、b 在右，所以竖排时 c 在前、b 在后
+    expect([s.store.get(a)!.transform[4], s.store.get(a)!.transform[5]]).toEqual([0, 0]);
+    expect([c, b].map((id) => [s.store.get(id)!.transform[4], s.store.get(id)!.transform[5]])).toEqual([
+      [200, 200],
+      [200, 840],
+    ]);
+  });
+
+  it('预览使用合并键且可整体放弃回退', () => {
+    const s = scene(ck, []);
+    s.editor.setViewMode('canvas');
+    const b = addBoard(s, 1500);
+    s.store.sealHistory();
+    const key = s.editor.newMergeKey('arrange artboards preview');
+
+    s.editor.commands.run('artboard.arrange', {
+      layout: 'column',
+      spacingX: 80,
+      spacingY: 100,
+      preview: key,
+    });
+    expect([s.store.get(b)!.transform[4], s.store.get(b)!.transform[5]]).toEqual([0, 700]);
+
+    s.editor.store.abandon(key);
+    expect([s.store.get(b)!.transform[4], s.store.get(b)!.transform[5]]).toEqual([1500, 0]);
+  });
+});

@@ -32,7 +32,10 @@ export type ThemeVar =
   /** 表达式输入框的上色：字符串、数、注释（#204） */
   | '--code-string'
   | '--code-number'
-  | '--code-comment';
+  | '--code-comment'
+  /** 图层缩略图透明棋盘格 */
+  | '--thumb-checker-a'
+  | '--thumb-checker-b';
 
 export const THEMES: ThemeDef[] = [
   {
@@ -56,6 +59,8 @@ export const THEMES: ThemeDef[] = [
       '--code-string': '#15803d',
       '--code-number': '#b45309',
       '--code-comment': '#8a919c',
+      '--thumb-checker-a': '#e2e5ea',
+      '--thumb-checker-b': '#f6f7f9',
     },
     canvas: {
       background: rgba(0.905, 0.912, 0.925),
@@ -90,6 +95,8 @@ export const THEMES: ThemeDef[] = [
       '--code-string': '#86d993',
       '--code-number': '#f2b366',
       '--code-comment': '#7d848f',
+      '--thumb-checker-a': '#6c7078',
+      '--thumb-checker-b': '#888d96',
     },
     canvas: {
       background: rgba(0.085, 0.09, 0.1),

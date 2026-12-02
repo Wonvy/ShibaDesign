@@ -412,3 +412,72 @@ describe('连续缩放的快速快照与重绘', () => {
     }
   });
 });
+
+describe('图层缩略图选项（forceVisible / useDrawnBounds）', () => {
+  const corner = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y, handle: 'corner' as const });
+
+  it('隐藏节点默认全透明，传 forceVisible 时照常画出；水平直线传 useDrawnBounds 能画出描边', () => {
+    const store = DocStore.create();
+    const registry = registerBuiltinNodeTypes(new NodeTypeRegistry());
+    const geometry = new GeometryCache(ck, store, registry);
+    const renderer = new Renderer(
+      ck,
+      {} as HTMLCanvasElement,
+      store,
+      registry,
+      geometry,
+      new ImageCache(ck, new AssetStore()),
+    );
+    const ids = store.transact('scene', (tx) => {
+      const hidden = tx.create(
+        createNode('rect', {
+          parent: store.root.id,
+          index: 'a0',
+          seq: 1,
+          visible: false,
+          size: [40, 40],
+          cornerRadius: 0,
+          fill: solid(rgba(1, 0, 0)),
+          stroke: null,
+        }),
+      );
+      const line = tx.create(
+        createNode('path', {
+          parent: store.root.id,
+          index: 'a1',
+          seq: 1,
+          size: [40, 0],
+          subpaths: [{ closed: false, anchors: [corner(0, 0), corner(40, 0)] }],
+          fillRule: 'nonzero',
+          fill: null,
+          stroke: { color: rgba(0, 1, 0), width: 4 },
+        }),
+      );
+      return { hidden: hidden.id, line: line.id };
+    });
+
+    try {
+      const defaultHidden = renderer.renderToBitmap(ids.hidden, 40, 40)!;
+      const centerIdx = (20 * defaultHidden.width + 20) * 4;
+      expect(defaultHidden.data[centerIdx + 3]).toBe(0);
+
+      const forcedHidden = renderer.renderToBitmap(ids.hidden, 40, 40, { forceVisible: true })!;
+      expect([
+        forcedHidden.data[centerIdx],
+        forcedHidden.data[centerIdx + 1],
+        forcedHidden.data[centerIdx + 2],
+        forcedHidden.data[centerIdx + 3],
+      ]).toEqual([255, 0, 0, 255]);
+
+      expect(renderer.renderToBitmap(ids.line, 40, 40)).toBeNull();
+      const lineThumb = renderer.renderToBitmap(ids.line, 40, 40, { useDrawnBounds: true })!;
+      expect(lineThumb.width).toBeGreaterThan(0);
+      expect(lineThumb.height).toBeGreaterThan(0);
+      const mid = (Math.floor(lineThumb.height / 2) * lineThumb.width + Math.floor(lineThumb.width / 2)) * 4;
+      expect(lineThumb.data[mid + 1]).toBeGreaterThan(200);
+      expect(lineThumb.data[mid + 3]).toBeGreaterThan(200);
+    } finally {
+      renderer.dispose();
+    }
+  });
+});

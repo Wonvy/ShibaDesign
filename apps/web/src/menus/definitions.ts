@@ -47,6 +47,7 @@ import { displayName } from '../names';
 import { openFileDialog } from '../components/FileMenu';
 import { layerIcon } from '../components/layer-icon';
 import { openAnchorRadiusDialog } from '../components/AnchorRadiusDialog';
+import { openArrangeArtboardsDialog } from '../components/ArrangeArtboardsDialog';
 import { openOffsetPathDialog } from '../components/OffsetPathDialog';
 import { requestSectionRename, setSectionCollapsed, slidesForMenu } from '../components/SlideStrip';
 import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
@@ -431,6 +432,7 @@ export function registerBuiltinMenus(): void {
       'separator',
       cmd('artboard.toggleSlide', id, { labelKey: isSlide ? 'menu.unmakeSlide' : 'menu.makeSlide' }),
       cmd('artboard.fitContent', id, { labelKey: 'menu.fitContent' }),
+      cmd('artboard.arrange', undefined, { run: () => openArrangeArtboardsDialog(true) }),
       'separator',
       {
         id: 'artboard.background',
@@ -478,6 +480,7 @@ export function registerBuiltinMenus(): void {
     cmd('edit.selectAll'),
     'separator',
     cmd('artboard.add', undefined, { labelKey: 'menu.newArtboard' }),
+    cmd('artboard.arrange', undefined, { run: () => openArrangeArtboardsDialog(true) }),
     'separator',
     sub('zoom', 'menu.zoom', () => [
       cmd('view.zoomIn'),
@@ -931,6 +934,7 @@ export function registerBuiltinMenus(): void {
 
   registerMenu('bar.object', (ctx) => [
     ...arrangeItems(ctx),
+    cmd('artboard.arrange', undefined, { run: () => openArrangeArtboardsDialog(true) }),
     'separator',
     ...structureItems(ctx),
     'separator',

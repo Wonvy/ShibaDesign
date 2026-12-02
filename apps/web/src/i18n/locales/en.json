@@ -125,7 +125,13 @@
         "artboard": "Artboards"
       },
       "ghostMore": "{{count}} more",
-      "ghostCopy": "+ Copy"
+      "ghostCopy": "+ Copy",
+      "viewMode": "Layer panel view",
+      "viewModes": {
+        "compact": "Compact list",
+        "thumbSm": "Small thumbnails",
+        "thumbLg": "Large thumbnails"
+      }
     },
     "align": {
       "left": "Align left",
@@ -1494,6 +1500,7 @@
       "showSlide": "Unhide slide",
       "moveLayers": "Move layers",
       "reorderSlides": "Reorder slides",
+      "arrangeArtboards": "Rearrange Artboards…",
       "scaleUniform": "Scale proportionally",
       "layoutGrids": "Layout grids",
       "copyAsCss": "Copy as CSS",
@@ -1852,6 +1859,7 @@
       "place_frame": "Place frame",
       "fit_artboard": "Fit artboard",
       "move_slide": "Reorder slides",
+      "arrange_artboards": "Rearrange artboards",
       "hide_slide": "Hide slide",
       "toggle_slide": "Toggle slide",
       "move_to_slide": "Move to slide",
@@ -2044,7 +2052,9 @@
       "notText": "The selection isn't text",
       "needTextAndShape": "Select one text and one shape",
       "notOnPath": "The selected text isn't on a path",
-      "noImage": "The selection has no image"
+      "noImage": "The selection has no image",
+      "canvasOnly": "Only available in Canvas view",
+      "needTwoArtboards": "Need at least two unlocked artboards"
     },
     "about": {
       "menu": "About ShibaDesign",
@@ -2517,6 +2527,31 @@
       "closeTab": "Close Tab",
       "closeConfirm": "“{{name}}” has unsaved changes. Close this tab anyway?",
       "maxTabs": "You can open at most {{max}} tabs at once"
+    },
+    "arrangeArtboards": {
+      "title": "Rearrange Artboards",
+      "apply": "Arrange",
+      "cancel": "Cancel",
+      "scope": "Scope",
+      "scopeAll": "All artboards",
+      "scopeSelected": "Selected ({{count}})",
+      "layout": "Layout",
+      "layoutGridRow": "Grid by row",
+      "layoutGridCol": "Grid by column",
+      "layoutRow": "Single row",
+      "layoutColumn": "Single column",
+      "columns": "Columns",
+      "rows": "Rows",
+      "spacingX": "Horizontal spacing",
+      "spacingY": "Vertical spacing",
+      "order": "Order",
+      "orderDefault": "Default",
+      "orderPosition": "By position",
+      "orderName": "By name",
+      "align": "Alignment",
+      "alignStart": "Start",
+      "alignCenter": "Center",
+      "alignEnd": "End"
     }
   }
 }

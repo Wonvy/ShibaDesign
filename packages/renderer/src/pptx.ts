@@ -91,8 +91,12 @@ export async function exportPptx(
     first.type === 'artboard'
       ? { x: 0, y: 0, w: first.size[0], h: first.size[1] }
       : transformRect(worldTransform(context.store, first.id), context.geometry.drawnBounds(first));
-  const slideW = Math.max(1, Math.round(firstBounds.w) || DEFAULT_SLIDE_SIZE[0]);
-  const slideH = Math.max(1, Math.round(firstBounds.h) || DEFAULT_SLIDE_SIZE[1]);
+  const rawW = Math.max(1, Math.round(firstBounds.w) || DEFAULT_SLIDE_SIZE[0]);
+  const rawH = Math.max(1, Math.round(firstBounds.h) || DEFAULT_SLIDE_SIZE[1]);
+  // OOXML 幻灯片宽高上限为 51206400 EMU（56 英寸 = 5376 px），超过时等比缩小
+  const scaleDown = Math.min(1, 5376 / rawW, 5376 / rawH);
+  const slideW = Math.max(1, Math.round(rawW * scaleDown));
+  const slideH = Math.max(1, Math.round(rawH * scaleDown));
 
   const exporter = new PptxExporter(context);
   const slides: PptxSlide[] = [];
@@ -579,8 +583,8 @@ class PptxExporter {
         const st = run.style;
         pRuns.push({
           text: segment,
-          latinFont: st.fontFamily.latin,
-          cjkFont: st.fontFamily.cjk,
+          latinFont: this.resolveFontName(st.fontFamily.latin, 'Inter'),
+          cjkFont: this.resolveFontName(st.fontFamily.cjk, 'Noto Sans SC'),
           fontSize: st.fontSize,
           bold: st.fontWeight >= 600,
           italic: Boolean(st.italic),
@@ -595,8 +599,8 @@ class PptxExporter {
       if (pRuns.length === 0) {
         pRuns.push({
           text: '',
-          latinFont: node.style.fontFamily.latin,
-          cjkFont: node.style.fontFamily.cjk,
+          latinFont: this.resolveFontName(node.style.fontFamily.latin, 'Inter'),
+          cjkFont: this.resolveFontName(node.style.fontFamily.cjk, 'Noto Sans SC'),
           fontSize: node.style.fontSize,
           bold: node.style.fontWeight >= 600,
           italic: Boolean(node.style.italic),
@@ -629,6 +633,13 @@ class PptxExporter {
       paragraphs: pptxParas,
       ...(ptEffects.length > 0 ? { effects: ptEffects } : {}),
     };
+  }
+
+  /** 把内部内嵌字体标识（"asset:..."）解析成真正可读的字体名字，避免写进 OOXML typeface */
+  private resolveFontName(raw: string, fallback: string): string {
+    const label = this.c.fonts.label(raw).trim();
+    if (!label || label.startsWith('asset:')) return fallback;
+    return label;
   }
 
   private shapeGeometry(node: SceneNode, local: Rect): PptxGeometry {

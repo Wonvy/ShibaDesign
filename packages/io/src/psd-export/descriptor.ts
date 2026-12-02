@@ -24,9 +24,10 @@ function writeKey(w: PsdBinaryWriter, key: string): void {
 }
 
 function writeUnicode(w: PsdBinaryWriter, text: string): void {
-  // Photoshop 期望末尾带 \0 时也可以不带，但长度含字数；我们的解析器会去掉末尾 \0
-  w.u32(text.length);
+  // Photoshop ActionDescriptor 的 TEXT 与类名长度包含末尾的 UTF-16 NUL 终止符
+  w.u32(text.length + 1);
   for (let i = 0; i < text.length; i++) w.u16(text.charCodeAt(i));
+  w.u16(0);
 }
 
 function writeValue(w: PsdBinaryWriter, val: DescVal): void {
@@ -101,7 +102,17 @@ export class EngineSymbol {
   constructor(readonly name: string) {}
 }
 
-export type EngineOut = number | boolean | string | EngineSymbol | EngineOut[] | { [key: string]: EngineOut };
+/** 显式标明是 EngineData 浮点数，序列化时必定带上小数点（如 1.0），避免被 CoolType 当成整数拒收 */
+export class EngineFloat {
+  constructor(readonly value: number) {}
+}
+
+export function engineFloat(value: number): EngineFloat {
+  return new EngineFloat(value);
+}
+
+export type EngineOut =
+  number | boolean | string | EngineFloat | EngineSymbol | EngineOut[] | { [key: string]: EngineOut };
 
 /** 把 EngineData 结构写成带 UTF-16BE 字符串的 PostScript 式字节流 */
 export function writeEngineData(root: EngineOut): Uint8Array {
@@ -123,10 +134,19 @@ export function writeEngineData(root: EngineOut): Uint8Array {
     out.push(0x29); // )
   };
   const write = (v: EngineOut, indent: string): void => {
+    if (v instanceof EngineFloat) {
+      if (!Number.isFinite(v.value)) {
+        pushAscii('0.0');
+      } else {
+        const rounded = Math.round(v.value * 100000) / 100000;
+        const normalized = Object.is(rounded, -0) ? 0 : rounded;
+        const text = String(normalized);
+        pushAscii(text.includes('.') ? text : `${text}.0`);
+      }
+      return;
+    }
     if (typeof v === 'number') {
-      if (!Number.isFinite(v)) pushAscii('0');
-      else if (Number.isInteger(v)) pushAscii(String(v));
-      else pushAscii(String(Math.round(v * 100000) / 100000));
+      pushAscii(Number.isFinite(v) ? String(Math.round(v)) : '0');
       return;
     }
     if (typeof v === 'boolean') {

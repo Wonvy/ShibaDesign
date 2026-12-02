@@ -299,9 +299,6 @@ export function writePptx(deck: PptxDeck): Uint8Array {
     return `../media/${fileName}`;
   };
 
-  let idSeq = 2;
-  const nextId = (): number => idSeq++;
-
   const hasNotes = deck.slides.some((s) => (s.notes ?? '').trim().length > 0);
   const slideOverrides: string[] = [];
   const presRels = new RelBag();
@@ -316,6 +313,9 @@ export function writePptx(deck: PptxDeck): Uint8Array {
 
   deck.slides.forEach((slide, i) => {
     const n = i + 1;
+    // 每页各自从 2 开始分配形状 id，1 留给根 spTree
+    let idSeq = 2;
+    const nextId = (): number => idSeq++;
     const slidePath = `ppt/slides/slide${n}.xml`;
     const slideRels = new RelBag();
     slideRels.add(REL_TYPE.slideLayout, '../slideLayouts/slideLayout1.xml');
@@ -436,8 +436,41 @@ interface SlideContext {
   nextId(): number;
 }
 
+const MAX_SLIDE_EMU = 51206400; // OOXML 幻灯片最大边长（56 英寸）
+const MIN_SLIDE_EMU = 914400; // OOXML 幻灯片最小边长（1 英寸）
+
+function clampInt(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return min;
+  return Math.max(min, Math.min(max, Math.round(v)));
+}
+
+/** OOXML ST_TextTypeface 最长 31 字符且不能含控制字符 */
+function safeTypeface(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  return name
+    .replace(/[\u0000-\u001f]/g, '')
+    .trim()
+    .slice(0, 31);
+}
+
+function gradStopsXml(stops: readonly GradientStop[]): string {
+  const list =
+    stops.length >= 2
+      ? stops
+      : stops.length === 1
+        ? [
+            { offset: 0, color: stops[0]!.color },
+            { offset: 1, color: stops[0]!.color },
+          ]
+        : [
+            { offset: 0, color: { r: 0, g: 0, b: 0, a: 1 } },
+            { offset: 1, color: { r: 0, g: 0, b: 0, a: 1 } },
+          ];
+  return list.map((s) => tag('a:gs', { pos: pct100k(s.offset) }, colorXml(s.color))).join('');
+}
+
 function colorXml(color: Color): string {
-  const alpha = Math.max(0, Math.min(1, color.a));
+  const alpha = Number.isFinite(color.a) ? Math.max(0, Math.min(1, color.a)) : 1;
   const mods = alpha < 0.9999 ? tag('a:alpha', { val: pct100k(alpha) }) : '';
   return tag('a:srgbClr', { val: hexRgb(color.r, color.g, color.b) }, mods);
 }
@@ -450,7 +483,7 @@ function fillXml(fill: PptxFill | undefined, ctx: SlideContext): string {
     case 'solid':
       return tag('a:solidFill', {}, colorXml(fill.color));
     case 'linear': {
-      const gs = fill.stops.map((s) => tag('a:gs', { pos: pct100k(s.offset) }, colorXml(s.color))).join('');
+      const gs = gradStopsXml(fill.stops);
       return tag(
         'a:gradFill',
         { rotWithShape: '1' },
@@ -458,7 +491,7 @@ function fillXml(fill: PptxFill | undefined, ctx: SlideContext): string {
       );
     }
     case 'radial': {
-      const gs = fill.stops.map((s) => tag('a:gs', { pos: pct100k(s.offset) }, colorXml(s.color))).join('');
+      const gs = gradStopsXml(fill.stops);
       const cx = pct100k(fill.cx);
       const cy = pct100k(fill.cy);
       const fillToRect = tag('a:fillToRect', { l: cx, t: cy, r: 100000 - cx, b: 100000 - cy });
@@ -472,7 +505,9 @@ function fillXml(fill: PptxFill | undefined, ctx: SlideContext): string {
       const target = ctx.registerMedia(fill.image);
       const rId = ctx.rels.add(REL_TYPE.image, target);
       const alphaMod =
-        fill.alpha !== undefined && fill.alpha < 0.9999 ? tag('a:alphaModFix', { amt: pct100k(fill.alpha) }) : '';
+        fill.alpha !== undefined && Number.isFinite(fill.alpha) && fill.alpha < 0.9999
+          ? tag('a:alphaModFix', { amt: pct100k(fill.alpha) })
+          : '';
       return tag(
         'a:blipFill',
         { dpi: '0', rotWithShape: '1' },
@@ -515,10 +550,15 @@ function geometryXml(geom: PptxGeometry, w: number, h: number): string {
     case 'custom': {
       const scale = 100;
       const paths = geom.paths
+        .filter((p) => p.cmds.length > 0)
         .map((p) => {
-          const pw = Math.max(1, Math.round(p.w * scale));
-          const ph = Math.max(1, Math.round(p.h * scale));
-          const pt = (x: number, y: number) => tag('a:pt', { x: Math.round(x * scale), y: Math.round(y * scale) });
+          const pw = Math.max(1, Number.isFinite(p.w) ? Math.round(p.w * scale) : 1);
+          const ph = Math.max(1, Number.isFinite(p.h) ? Math.round(p.h * scale) : 1);
+          const pt = (x: number, y: number) =>
+            tag('a:pt', {
+              x: Number.isFinite(x) ? Math.round(x * scale) : 0,
+              y: Number.isFinite(y) ? Math.round(y * scale) : 0,
+            });
           const cmds = p.cmds
             .map((cmd) => {
               switch (cmd.op) {
@@ -538,6 +578,7 @@ function geometryXml(geom: PptxGeometry, w: number, h: number): string {
           return tag('a:path', { w: pw, h: ph, ...(p.fill ? {} : { fill: 'none' }) }, cmds);
         })
         .join('');
+      if (!paths) return tag('a:prstGeom', { prst: 'rect' }, tag('a:avLst'));
       return tag(
         'a:custGeom',
         {},
@@ -553,15 +594,15 @@ function geometryXml(geom: PptxGeometry, w: number, h: number): string {
 }
 
 function strokeXml(stroke: PptxStroke | undefined, ctx: SlideContext): string {
-  if (!stroke || stroke.width <= 0) return '';
+  if (!stroke || !Number.isFinite(stroke.width) || stroke.width <= 0) return '';
   const cap = stroke.cap === 'round' ? 'rnd' : stroke.cap === 'square' ? 'sq' : 'flat';
   let body = fillXml(stroke.fill, ctx);
   if (stroke.dash && stroke.dash.length > 0) {
     const pairs: string[] = [];
     for (let i = 0; i < stroke.dash.length; i += 2) {
-      const d = Math.max(1000, Math.round(((stroke.dash[i] ?? 1) / stroke.width) * 100000));
-      const sp = Math.max(1000, Math.round(((stroke.dash[i + 1] ?? stroke.dash[i] ?? 1) / stroke.width) * 100000));
-      pairs.push(tag('a:ds', { d, sp }));
+      const rawD = ((stroke.dash[i] ?? 1) / stroke.width) * 100000;
+      const rawSp = ((stroke.dash[i + 1] ?? stroke.dash[i] ?? 1) / stroke.width) * 100000;
+      pairs.push(tag('a:ds', { d: clampInt(rawD, 1000, 10000000), sp: clampInt(rawSp, 1000, 10000000) }));
     }
     body += tag('a:custDash', {}, pairs.join(''));
   } else {
@@ -569,28 +610,35 @@ function strokeXml(stroke: PptxStroke | undefined, ctx: SlideContext): string {
   }
   if (stroke.join === 'round') body += tag('a:round');
   else if (stroke.join === 'bevel') body += tag('a:bevel');
-  else body += tag('a:miter', { lim: Math.round((stroke.miterLimit ?? 4) * 100000) });
+  else {
+    const lim = stroke.miterLimit !== undefined && Number.isFinite(stroke.miterLimit) ? stroke.miterLimit : 4;
+    body += tag('a:miter', { lim: clampInt(lim * 100000, 100000, 10000000) });
+  }
   if (stroke.head && ARROW_MAP[stroke.head] !== 'none') {
     body += tag('a:headEnd', { type: ARROW_MAP[stroke.head], w: 'med', len: 'med' });
   }
   if (stroke.tail && ARROW_MAP[stroke.tail] !== 'none') {
     body += tag('a:tailEnd', { type: ARROW_MAP[stroke.tail], w: 'med', len: 'med' });
   }
-  return tag('a:ln', { w: Math.max(1, emu(stroke.width)), cap, cmpd: 'sng', algn: 'ctr' }, body);
+  return tag('a:ln', { w: clampInt(emu(stroke.width), 1, 20116800), cap, cmpd: 'sng', algn: 'ctr' }, body);
 }
 
 function effectsXml(effects: readonly PptxEffect[] | undefined, w: number, h: number): string {
   if (!effects || effects.length === 0) return '';
   const items = effects
     .map((e) => {
-      const dist = Math.round(Math.hypot(e.x, e.y) * 9525);
-      const dir = pptxAngle((Math.atan2(e.y, e.x) * 180) / Math.PI);
+      const ex = Number.isFinite(e.x) ? e.x : 0;
+      const ey = Number.isFinite(e.y) ? e.y : 0;
+      const dist = Math.max(0, emu(Math.hypot(ex, ey)));
+      const dir = pptxAngle((Math.atan2(ey, ex) * 180) / Math.PI);
       const blurRad = Math.max(0, emu(e.blur));
       if (e.type === 'innerShadow') {
         return tag('a:innerShdw', { blurRad, dist, dir }, colorXml(e.color));
       }
-      const spread = e.spread ?? 0;
-      const scale = spread !== 0 ? Math.round((1 + (spread * 4) / Math.max(1, w + h)) * 100000) : undefined;
+      const spread = e.spread !== undefined && Number.isFinite(e.spread) ? e.spread : 0;
+      const denom = Number.isFinite(w + h) ? Math.max(1, w + h) : 1;
+      const rawScale = (1 + (spread * 4) / denom) * 100000;
+      const scale = spread !== 0 && Number.isFinite(rawScale) ? clampInt(rawScale, 1000, 1000000) : undefined;
       return tag(
         'a:outerShdw',
         {
@@ -610,14 +658,18 @@ function effectsXml(effects: readonly PptxEffect[] | undefined, w: number, h: nu
 
 function runPropsXml(tagName: 'a:rPr' | 'a:endParaRPr', run: PptxTextRun, ctx: SlideContext): string {
   const baseline = run.script === 'super' ? 30000 : run.script === 'sub' ? -25000 : undefined;
-  const spc = run.letterSpacing ? hundredthPt(run.letterSpacing) : undefined;
+  const rawSpc = run.letterSpacing ? hundredthPt(run.letterSpacing) : 0;
+  const spc = rawSpc !== 0 && Number.isFinite(rawSpc) ? clampInt(rawSpc, -400000, 400000) : undefined;
   let inner = '';
   if (run.gradient) inner += fillXml(run.gradient, ctx);
   else if (run.color) inner += tag('a:solidFill', {}, colorXml(run.color));
   else inner += tag('a:noFill');
-  if (run.latinFont) inner += tag('a:latin', { typeface: run.latinFont });
-  if (run.cjkFont) inner += tag('a:ea', { typeface: run.cjkFont });
-  if (run.link && isSafeLinkUrl(run.link)) {
+  const latin = run.latinFont ? safeTypeface(run.latinFont) : '';
+  const ea = run.cjkFont ? safeTypeface(run.cjkFont) : '';
+  if (latin) inner += tag('a:latin', { typeface: latin });
+  if (ea) inner += tag('a:ea', { typeface: ea });
+  // a:endParaRPr 在 OOXML 规范中不承载可点击超链接，只在正文 a:rPr 上挂载
+  if (tagName === 'a:rPr' && run.link && isSafeLinkUrl(run.link)) {
     const rId = ctx.rels.add(REL_TYPE.hyperlink, run.link, true);
     inner += tag('a:hlinkClick', { 'r:id': rId });
   }
@@ -625,12 +677,12 @@ function runPropsXml(tagName: 'a:rPr' | 'a:endParaRPr', run: PptxTextRun, ctx: S
     tagName,
     {
       lang: /[\u3400-\u9fff]/.test(run.text) ? 'zh-CN' : 'en-US',
-      sz: Math.max(100, hundredthPt(run.fontSize)),
+      sz: clampInt(hundredthPt(run.fontSize), 100, 400000),
       ...(run.bold ? { b: '1' } : { b: '0' }),
       ...(run.italic ? { i: '1' } : { i: '0' }),
       ...(run.underline ? { u: 'sng' } : {}),
       ...(run.strikethrough ? { strike: 'sngStrike' } : {}),
-      ...(spc ? { spc } : {}),
+      ...(spc !== undefined ? { spc } : {}),
       ...(baseline !== undefined ? { baseline } : {}),
       dirty: '0',
     },
@@ -724,39 +776,41 @@ function elementXml(el: PptxElement, ctx: SlideContext): string {
       );
       const ps = el.paragraphs
         .map((p) => {
-          const spcPct = Math.max(50000, Math.round((p.lineHeight / 1.2) * 100000));
+          const spcPct = clampInt((p.lineHeight / 1.2) * 100000, 50000, 13200000);
           let pPrInner = tag('a:lnSpc', {}, tag('a:spcPct', { val: spcPct }));
-          if (p.spaceBefore && p.spaceBefore > 0) {
-            pPrInner += tag('a:spcBef', {}, tag('a:spcPts', { val: hundredthPt(p.spaceBefore) }));
+          if (p.spaceBefore && Number.isFinite(p.spaceBefore) && p.spaceBefore > 0) {
+            pPrInner += tag('a:spcBef', {}, tag('a:spcPts', { val: clampInt(hundredthPt(p.spaceBefore), 0, 158400) }));
           }
-          if (p.spaceAfter && p.spaceAfter > 0) {
-            pPrInner += tag('a:spcAft', {}, tag('a:spcPts', { val: hundredthPt(p.spaceAfter) }));
+          if (p.spaceAfter && Number.isFinite(p.spaceAfter) && p.spaceAfter > 0) {
+            pPrInner += tag('a:spcAft', {}, tag('a:spcPts', { val: clampInt(hundredthPt(p.spaceAfter), 0, 158400) }));
           }
           if (p.list === 'bullet') {
             pPrInner += tag('a:buChar', { char: p.bullet ?? '•' });
           } else if (p.list === 'number') {
             pPrInner += tag('a:buAutoNum', {
               type: 'arabicPeriod',
-              ...(p.listStart && p.listStart > 1 ? { startAt: p.listStart } : {}),
+              ...(p.listStart && p.listStart > 1 ? { startAt: clampInt(p.listStart, 1, 32767) } : {}),
             });
           } else {
             pPrInner += tag('a:buNone');
           }
+          const marL = p.indent && Number.isFinite(p.indent) ? clampInt(emu(p.indent), 0, MAX_SLIDE_EMU) : 0;
+          const indent =
+            p.firstLine && Number.isFinite(p.firstLine) ? clampInt(emu(p.firstLine), -MAX_SLIDE_EMU, MAX_SLIDE_EMU) : 0;
           const pPr = tag(
             'a:pPr',
             {
               algn: ALIGN_MAP[p.align],
-              ...(p.level ? { lvl: p.level } : {}),
-              ...(p.indent ? { marL: emu(p.indent) } : {}),
-              ...(p.firstLine ? { indent: emu(p.firstLine) } : {}),
+              ...(p.level ? { lvl: clampInt(p.level, 0, 8) } : {}),
+              ...(marL ? { marL } : {}),
+              ...(indent ? { indent } : {}),
             },
             pPrInner,
           );
           const runs = p.runs
             .filter((r) => r.text.length > 0)
-            .map((r) =>
-              tag('a:r', {}, runPropsXml('a:rPr', r, ctx) + `<a:t xml:space="preserve">${escXml(r.text)}</a:t>`),
-            )
+            // DrawingML 的 a:t 在 dml-main.xsd 中为纯 xsd:string，不能带 xml:space="preserve" 属性
+            .map((r) => tag('a:r', {}, runPropsXml('a:rPr', r, ctx) + `<a:t>${escXml(r.text)}</a:t>`))
             .join('');
           const last = p.runs[p.runs.length - 1];
           const endPr = last
@@ -825,8 +879,8 @@ function presentationXml(
   masterRId: string,
   notesMasterRId: string | null,
 ): string {
-  const cx = Math.max(914400, emu(width));
-  const cy = Math.max(914400, emu(height));
+  const cx = clampInt(emu(width), MIN_SLIDE_EMU, MAX_SLIDE_EMU);
+  const cy = clampInt(emu(height), MIN_SLIDE_EMU, MAX_SLIDE_EMU);
   const masters = tag('p:sldMasterIdLst', {}, tag('p:sldMasterId', { id: '2147483648', 'r:id': masterRId }));
   const notesMasters = notesMasterRId
     ? tag('p:notesMasterIdLst', {}, tag('p:notesMasterId', { 'r:id': notesMasterRId }))
@@ -858,6 +912,7 @@ function slideMasterXml(): string {
         ),
       ),
   );
+  const masterBg = tag('p:bg', {}, tag('p:bgRef', { idx: '1001' }, tag('a:schemeClr', { val: 'bg1' })));
   const clrMap = tag('p:clrMap', {
     bg1: 'lt1',
     tx1: 'dk1',
@@ -883,7 +938,7 @@ function slideMasterXml(): string {
   return `${xmlDecl()}\n${tag(
     'p:sldMaster',
     { 'xmlns:a': NS_A, 'xmlns:r': NS_R, 'xmlns:p': NS_P },
-    tag('p:cSld', {}, spTree) + clrMap + layouts + txStyles,
+    tag('p:cSld', {}, masterBg + spTree) + clrMap + layouts + txStyles,
   )}`;
 }
 
@@ -959,11 +1014,8 @@ function notesSlideXml(notes: string): string {
       tag(
         'a:p',
         {},
-        tag(
-          'a:r',
-          {},
-          tag('a:rPr', { lang: 'zh-CN', dirty: '0' }) + `<a:t xml:space="preserve">${escXml(line)}</a:t>`,
-        ) + tag('a:endParaRPr', { lang: 'zh-CN', dirty: '0' }),
+        tag('a:r', {}, tag('a:rPr', { lang: 'zh-CN', dirty: '0' }) + `<a:t>${escXml(line)}</a:t>`) +
+          tag('a:endParaRPr', { lang: 'zh-CN', dirty: '0' }),
       ),
     )
     .join('');
@@ -1038,22 +1090,40 @@ function themeXml(): string {
           tag('a:cs', { typeface: '' }),
       ),
   );
+  // dml-main.xsd 规定 fmtScheme 里的四组样式列表各至少包含 3 项（minOccurs="3"）
+  const schemeGradFill = (topTint: string, botShade: string) =>
+    tag(
+      'a:gradFill',
+      { rotWithShape: '1' },
+      tag(
+        'a:gsLst',
+        {},
+        tag('a:gs', { pos: '0' }, tag('a:schemeClr', { val: 'phClr' }, tag('a:tint', { val: topTint }))) +
+          tag('a:gs', { pos: '100000' }, tag('a:schemeClr', { val: 'phClr' }, tag('a:shade', { val: botShade }))),
+      ) + tag('a:lin', { ang: '5400000', scaled: '0' }),
+    );
+  const schemeSolidFill = tag('a:solidFill', {}, tag('a:schemeClr', { val: 'phClr' }));
+  const schemeLn = (w: string) =>
+    tag('a:ln', { w, cap: 'flat', cmpd: 'sng', algn: 'ctr' }, schemeSolidFill + tag('a:prstDash', { val: 'solid' }));
+  const schemeEffect = tag('a:effectStyle', {}, tag('a:effectLst'));
   const fmtScheme = tag(
     'a:fmtScheme',
     { name: 'Shiba' },
-    tag('a:fillStyleLst', {}, tag('a:solidFill', {}, tag('a:schemeClr', { val: 'phClr' }))) +
+    tag('a:fillStyleLst', {}, schemeSolidFill + schemeGradFill('50000', '100000') + schemeGradFill('80000', '90000')) +
+      tag('a:lnStyleLst', {}, schemeLn('9525') + schemeLn('25400') + schemeLn('38100')) +
+      tag('a:effectStyleLst', {}, schemeEffect + schemeEffect + schemeEffect) +
       tag(
-        'a:lnStyleLst',
+        'a:bgFillStyleLst',
         {},
-        tag('a:ln', { w: '9525' }, tag('a:solidFill', {}, tag('a:schemeClr', { val: 'phClr' }))),
-      ) +
-      tag('a:effectStyleLst', {}, tag('a:effectStyle', {}, tag('a:effectLst'))) +
-      tag('a:bgFillStyleLst', {}, tag('a:solidFill', {}, tag('a:schemeClr', { val: 'phClr' }))),
+        schemeSolidFill + schemeGradFill('95000', '100000') + schemeGradFill('40000', '80000'),
+      ),
   );
   return `${xmlDecl()}\n${tag(
     'a:theme',
     { 'xmlns:a': NS_A, name: 'Shiba Theme' },
-    tag('a:themeElements', {}, clrScheme + fontScheme + fmtScheme),
+    tag('a:themeElements', {}, clrScheme + fontScheme + fmtScheme) +
+      tag('a:objectDefaults') +
+      tag('a:extraClrSchemeLst'),
   )}`;
 }
 
@@ -1075,15 +1145,19 @@ function corePropsXml(title: string, creator: string): string {
     {
       'xmlns:cp': 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties',
       'xmlns:dc': 'http://purl.org/dc/elements/1.1/',
+      'xmlns:dcterms': 'http://purl.org/dc/terms/',
+      'xmlns:dcmitype': 'http://purl.org/dc/dcmitype/',
+      'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
     },
     tag('dc:title', {}, escXml(title)) + tag('dc:creator', {}, escXml(creator)),
   )}`;
 }
 
 function appPropsXml(slides: number): string {
+  // extended-properties.xsd 序列要求 Slides 在 Application 之前
   return `${xmlDecl()}\n${tag(
     'Properties',
     { xmlns: 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties' },
-    tag('Application', {}, 'ShibaDesign') + tag('Slides', {}, String(slides)),
+    tag('Slides', {}, String(slides)) + tag('Application', {}, 'ShibaDesign'),
   )}`;
 }

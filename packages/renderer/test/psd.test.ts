@@ -364,4 +364,65 @@ describe('导出 PSD (packages/renderer)', () => {
 
     env.dispose();
   });
+
+  it('带 PDF 外观与内嵌字体的横向文字导出为可编辑 TySh 图层，且字体名还原为实际字族名', async () => {
+    const store = DocStore.create();
+    const assets = new AssetStore();
+    const env = makeEnv(store, assets);
+    env.fonts.setResolver((name: string) =>
+      name === 'asset:yahei'
+        ? {
+            name,
+            label: 'MicrosoftYaHei',
+            faces: [{ chunk: 'all', weight: 400, italic: false, load: async () => new ArrayBuffer(0) }],
+          }
+        : null,
+    );
+
+    const add = <T extends SceneNode>(node: T): T => store.transact('add', (tx) => tx.create(node)) as T;
+    const on = (parent: string) => ({ parent, index: store.indexOnTop(parent), seq: 1 });
+    const board = add(
+      createNode('artboard', {
+        ...on(store.root.id),
+        size: [200, 100],
+        fill: solid(rgba(1, 1, 1)),
+        deck: null,
+      }),
+    ) as ArtboardNode;
+
+    const pdfText = add(
+      createNode('text', {
+        ...on(board.id),
+        name: '一对一辅导',
+        transform: [1, 0, 0, 1, 20, 20],
+        size: [140, 28],
+        text: '一对一辅导',
+        style: {
+          fontFamily: { latin: 'asset:yahei', cjk: 'Noto Sans SC' },
+          fontSize: 20,
+          fontWeight: 400,
+          lineHeight: 1.2,
+          letterSpacing: 0,
+        },
+        align: 'left',
+        sizing: 'auto',
+        fill: solid(rgba(0, 0, 0)),
+        appearance: { runs: [], basis: 'mock', baseline: 0 },
+      }),
+    ) as TextNode;
+
+    await ensureTextFonts(env.fonts, pdfText);
+    const psdBytes = await exportPsd(env.context, board.id, { scale: 1 });
+    const imported = await importPsd(psdBytes, { keepMissingFonts: true });
+    expect(imported.report.issues.text).toBe(0);
+
+    const reText = Object.values(imported.document.nodes).find((n) => n.type === 'text' && n.name === '一对一辅导') as
+      TextNode | undefined;
+    expect(reText).toBeDefined();
+    expect(reText!.text).toBe('一对一辅导');
+    // importPsd 会把 MicrosoftYaHei 还原成标准家族名 "Microsoft Ya Hei"，不带 asset: 前缀
+    expect(reText!.style.fontFamily.cjk).toBe('Microsoft Ya Hei');
+
+    env.dispose();
+  });
 });

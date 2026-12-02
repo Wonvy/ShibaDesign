@@ -1,4 +1,4 @@
-import { RotateCw } from 'lucide-react';
+import { LayoutGrid, RotateCw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artboardOf, rotationOf, topLevelOnly } from '@shiba/core';
@@ -11,6 +11,7 @@ import {
   textBoxOf,
   translateNode,
 } from '@shiba/editor';
+import { openArrangeArtboardsDialog } from '../components/ArrangeArtboardsDialog';
 import { IconButton, NumberField } from '../ui/controls';
 import { ConstraintFields, constrainable } from './ConstraintFields';
 import { ItemLayoutFields, inAutoLayout } from './LayoutFields';
@@ -58,6 +59,7 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
   const { store } = editor;
   // 用缩放工具（K）时：画框里的东西整体缩放还是按约束变
   const tool = useEditorState((st) => st.tool);
+  const viewMode = useEditorState((st) => st.viewMode);
   const byConstraints = useEditorState((st) => st.view.scaleByConstraints);
   const bounds = editor.selectionBounds();
   const frame = editor.selectionFrame();
@@ -102,6 +104,20 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
 
   const corners = roundable(nodes);
 
+  const transformActions = (
+    <div className="button-row transform-actions">
+      <IconButton title={t('transform.rotate90')} onClick={() => editor.commands.run('arrange.rotate', 90)}>
+        <RotateCw size={16} />
+      </IconButton>
+      <IconButton title={t('transform.flipH')} onClick={() => editor.commands.run('arrange.flip', 'horizontal')}>
+        <FlipIcon />
+      </IconButton>
+      <IconButton title={t('transform.flipV')} onClick={() => editor.commands.run('arrange.flip', 'vertical')}>
+        <FlipIcon vertical />
+      </IconButton>
+    </div>
+  );
+
   return (
     <>
       <div className="field-grid">
@@ -130,12 +146,15 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
           onCommit={(v) => (tool === 'scale' ? scaleTo(v / height) : resizeTo(width, v))}
         />
         {frame.rotatable && single && (
-          <NumberField
-            label={t('prop.rotation')}
-            value={angle}
-            suffix="°"
-            onCommit={(v) => editor.commands.run('arrange.rotate', v - angle)}
-          />
+          <>
+            <NumberField
+              label={t('prop.rotation')}
+              value={angle}
+              suffix="°"
+              onCommit={(v) => editor.commands.run('arrange.rotate', v - angle)}
+            />
+            {transformActions}
+          </>
         )}
       </div>
       {(canBindNumber(editor, nodes, 'width') || canBindNumber(editor, nodes, 'height')) && (
@@ -193,19 +212,17 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
       {constrainable(editor, nodes) && (!inAutoLayout(editor, nodes) || nodes.every((n) => n.layoutIgnore)) && (
         <ConstraintFields editor={editor} nodes={nodes} />
       )}
-      {frame.rotatable && (
-        <div className="button-row transform-actions">
-          <IconButton title={t('transform.rotate90')} onClick={() => editor.commands.run('arrange.rotate', 90)}>
-            <RotateCw size={16} />
-          </IconButton>
-          <IconButton title={t('transform.flipH')} onClick={() => editor.commands.run('arrange.flip', 'horizontal')}>
-            <FlipIcon />
-          </IconButton>
-          <IconButton title={t('transform.flipV')} onClick={() => editor.commands.run('arrange.flip', 'vertical')}>
-            <FlipIcon vertical />
-          </IconButton>
-        </div>
-      )}
+      {frame.rotatable && !single && transformActions}
+      {viewMode === 'canvas' &&
+        nodes.every((n) => n.type === 'artboard') &&
+        editor.commands.canRun('artboard.arrange') && (
+          <div className="panel-action-row">
+            <button type="button" className="text-btn text-btn-small" onClick={() => openArrangeArtboardsDialog(true)}>
+              <LayoutGrid size={14} />
+              {t('menu.arrangeArtboards')}
+            </button>
+          </div>
+        )}
     </>
   );
 }

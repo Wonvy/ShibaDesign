@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import pkg from '../../package.json';
+import appIconUrl from '../assets/app-icon.png';
 import { desktopBridge } from '../desktop/bridge';
 import { formatBytes } from '../export-helpers';
 import { persistState, requestPersist, type PersistState } from '../storage/persist';
@@ -84,7 +85,10 @@ export function AboutDialog(): ReactNode {
           if (event.key === 'Escape') close();
         }}
       >
-        <h2 className="dialog-title about-name">ShibaDesign</h2>
+        <div className="about-header">
+          <img className="about-icon" src={appIconUrl} alt="" aria-hidden="true" draggable={false} />
+          <h2 className="dialog-title about-name">ShibaDesign</h2>
+        </div>
         <p className="about-version">{t('about.version', { version: pkg.version })}</p>
         <p>{t(desktop ? 'desktop.tagline' : 'about.tagline')}</p>
         <dl className="about-facts">

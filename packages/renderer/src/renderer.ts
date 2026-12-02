@@ -56,6 +56,13 @@ import { toSkBlendMode, toSkColor, toSkMatrix } from './skia';
 import { applyDissolve, extraBlender } from './blend';
 import { activeMatteId, applyMatte } from './matte';
 
+export interface ThumbnailOptions {
+  /** 即使节点自身隐藏（visible === false）也照常渲染内容（图层面板缩略图用） */
+  forceVisible?: boolean;
+  /** 按画出来的范围（含描边与效果）计算外框，避免直线（localBounds 高或宽为 0）和粗描边被切掉 */
+  useDrawnBounds?: boolean;
+}
+
 /** 屏幕坐标 = 世界坐标 × zoom + (x, y)，单位是 CSS 像素 */
 export interface Camera {
   x: number;
@@ -452,12 +459,21 @@ export class Renderer {
    * 把一个节点单独画成位图（缩略图用）。
    * 节点被放在原点，等比缩放到不超过给定尺寸。
    */
-  renderToBitmap(id: NodeId, maxWidth: number, maxHeight: number): Bitmap | null {
+  renderToBitmap(id: NodeId, maxWidth: number, maxHeight: number, options: ThumbnailOptions = {}): Bitmap | null {
     const node = this.store.get(id);
     if (!node) return null;
-    const bounds = this.geometry.localBounds(node);
+    const local = this.geometry.localBounds(node);
+    const drawn = options.useDrawnBounds && node.type !== 'artboard' ? this.geometry.drawnBounds(node) : null;
+    const bounds = drawn && drawn.w > 0 && drawn.h > 0 ? drawn : local;
     if (bounds.w <= 0 || bounds.h <= 0) return null;
-    const raster = this.rasterize(node, bounds, Math.min(maxWidth / bounds.w, maxHeight / bounds.h));
+    const prevForceVisible = this.forceVisibleNode;
+    if (options.forceVisible) this.forceVisibleNode = id;
+    let raster: { surface: Surface; width: number; height: number } | null;
+    try {
+      raster = this.rasterize(node, bounds, Math.min(maxWidth / bounds.w, maxHeight / bounds.h));
+    } finally {
+      this.forceVisibleNode = prevForceVisible;
+    }
     if (!raster) return null;
     const { ck } = this;
     const image = raster.surface.makeImageSnapshot();

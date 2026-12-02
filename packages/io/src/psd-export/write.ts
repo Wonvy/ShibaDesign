@@ -1,6 +1,6 @@
 import type { BlendMode } from '@shiba/core';
 import { PsdBinaryWriter, encodeChannel, encodeMergedChannels } from './binary';
-import { PSD_BLEND_KEYS, lsctBlock, luniBlock } from './blocks';
+import { PSD_BLEND_KEYS, lsctBlock, luniBlock, lyidBlock } from './blocks';
 
 /**
  * 写完整的 PSD 文件（版本 1，8 位 RGB + Alpha，4 字节对齐与 PackBits RLE 压缩）。
@@ -92,7 +92,8 @@ export function writePsd(doc: PsdExportDocument): Uint8Array {
         // 负的图层数表示合并图像的第 4 通道（Alpha）是真实透明度（Photoshop 规范）
         w.i16(-doc.layers.length);
         const channelBlobs: Uint8Array[] = [];
-        for (const layer of doc.layers) {
+        for (let layerIndex = 0; layerIndex < doc.layers.length; layerIndex++) {
+          const layer = doc.layers[layerIndex]!;
           const top = Math.round(layer.top);
           const left = Math.round(layer.left);
           const bottom = Math.round(layer.bottom);
@@ -171,6 +172,10 @@ export function writePsd(doc: PsdExportDocument): Uint8Array {
             // 组头 / 组底边
             if (layer.section === 1 || layer.section === 2 || layer.section === 3) {
               writeBlock(w, 'lsct', lsctBlock(layer.section, layer.section === 3 ? undefined : blendKey));
+            }
+            // 图层 id（lyid）：Photoshop 用唯一 id 绑定图层与文字/样式资源
+            if (!layer.blocks?.some(([key]) => key === 'lyid')) {
+              writeBlock(w, 'lyid', lyidBlock(layerIndex + 1));
             }
             // 其他 8BIM 附加信息块
             for (const [key, data] of layer.blocks ?? []) {

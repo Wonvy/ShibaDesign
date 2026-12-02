@@ -1,5 +1,17 @@
-import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, LockOpen, Search, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Image as ImageIcon,
+  List,
+  Lock,
+  LockOpen,
+  Search,
+  Sparkles,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ancestors,
@@ -17,12 +29,32 @@ import { displayName } from '../names';
 import { onRenameRequest } from '../ui/rename';
 import { layerIcon } from './layer-icon';
 
+type LayerIcon = ReturnType<typeof layerIcon>;
+import {
+  LAYER_VIEW_MODES,
+  isThumbContainer,
+  layerThumbPixelSize,
+  leafThumbKey,
+  loadLayerViewMode,
+  saveLayerViewMode,
+  shouldShowThumbBadge,
+  type LayerViewMode,
+} from './layer-view';
+
 /** 每一层缩进多少像素 */
 const INDENT = 14;
 /** 拖动挪出多远才算开始拖 */
 const DRAG_START = 4;
 /** 拖到折叠的组上停多久自动展开 */
 const EXPAND_DELAY = 600;
+/** 缩略图连续变化时的重绘防抖（毫秒） */
+const THUMB_DELAY = 150;
+
+const VIEW_MODE_LABEL_KEY: Record<LayerViewMode, string> = {
+  compact: 'layers.viewModes.compact',
+  'thumb-sm': 'layers.viewModes.thumbSm',
+  'thumb-lg': 'layers.viewModes.thumbLg',
+};
 
 interface Row {
   node: SceneNode;
@@ -96,6 +128,7 @@ export function LayersPanel(): ReactNode {
   const editor = useEditor();
   const { t } = useTranslation();
   const version = useEditorState((s) => s.docVersion);
+  const resourceEpoch = useEditorState((s) => s.resourceEpoch);
   const selection = useEditorState((s) => s.selection);
   const viewMode = useEditorState((s) => s.viewMode);
   const activeArtboardId = useEditorState((s) => s.activeArtboardId);
@@ -103,12 +136,37 @@ export function LayersPanel(): ReactNode {
   const [collapsed, setCollapsed] = useState<ReadonlySet<NodeId>>(new Set());
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<LayerKind>('all');
+  const [layerView, setLayerView] = useState<LayerViewMode>(() => loadLayerViewMode());
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const searching = query.trim() !== '' || kind !== 'all';
   const [drop, setDrop] = useState<DropSpot | null>(null);
   /** 拖动时跟着鼠标的拖影：拖的是哪几层、鼠标在哪（按住 Alt 时标上"复制"） */
   const [ghost, setGhost] = useState<{ ids: NodeId[]; x: number; y: number; copy: boolean } | null>(null);
   const anchor = useRef<NodeId | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(event.target as Node)) setViewMenuOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') setViewMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [viewMenuOpen]);
+
+  const selectLayerView = (next: LayerViewMode): void => {
+    setLayerView(next);
+    saveLayerViewMode(next);
+    setViewMenuOpen(false);
+  };
 
   const rootId = viewMode === 'slides' ? activeArtboardId : editor.store.root.id;
   const rows = useMemo(
@@ -337,33 +395,63 @@ export function LayersPanel(): ReactNode {
 
   return (
     <div className="layers-panel" role="tabpanel">
-      <label className="layers-search">
-        <Search size={13} />
-        <input
-          className="field-input"
-          placeholder={t('layers.search')}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') setQuery('');
-          }}
-          aria-label={t('layers.search')}
-        />
-        <select
-          className="layers-kind"
-          value={kind}
-          aria-label={t('layers.kind')}
-          title={t('layers.kind')}
-          onChange={(event) => setKind(event.target.value as LayerKind)}
+      <div className="layers-toolbar" ref={viewMenuRef}>
+        <label className="layers-search">
+          <Search size={13} />
+          <input
+            className="field-input"
+            placeholder={t('layers.search')}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setQuery('');
+            }}
+            aria-label={t('layers.search')}
+          />
+          <select
+            className="layers-kind"
+            value={kind}
+            aria-label={t('layers.kind')}
+            title={t('layers.kind')}
+            onChange={(event) => setKind(event.target.value as LayerKind)}
+          >
+            {LAYER_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {t(`layers.kinds.${k}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className={`layers-view-btn${layerView !== 'compact' ? ' is-active' : ''}`}
+          title={t('layers.viewMode')}
+          aria-label={t('layers.viewMode')}
+          aria-haspopup="menu"
+          aria-expanded={viewMenuOpen}
+          onClick={() => setViewMenuOpen((open) => !open)}
         >
-          {LAYER_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {t(`layers.kinds.${k}`)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="panel-body layers-list" ref={listRef} tabIndex={0} onKeyDown={onKeyDown}>
+          {layerView === 'compact' ? <List size={14} /> : <ImageIcon size={14} />}
+        </button>
+        {viewMenuOpen && (
+          <div className="layers-view-menu" role="menu" aria-label={t('layers.viewMode')}>
+            {LAYER_VIEW_MODES.map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="menuitemradio"
+                aria-checked={layerView === m}
+                className={`layers-view-item${layerView === m ? ' is-active' : ''}`}
+                onClick={() => selectLayerView(m)}
+              >
+                <span className="layers-view-check">{layerView === m && <Check size={12} />}</span>
+                <span>{t(VIEW_MODE_LABEL_KEY[m])}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className={`panel-body layers-list is-view-${layerView}`} ref={listRef} tabIndex={0} onKeyDown={onKeyDown}>
         {rows.length === 0 && <p className="empty-note">{t(searching ? 'layers.noMatch' : 'layers.empty')}</p>}
         {rows.map(({ node, depth, hasChildren }, index) => {
           const Icon = layerIcon(editor, node);
@@ -371,6 +459,18 @@ export function LayersPanel(): ReactNode {
           // 主组件、实例和实例里的东西用组件色标出来
           const tone = isComponent(node) || isInstance(node) || node.source !== undefined ? ' is-component' : '';
           const animated = hasAnimation(editor, node);
+          const thumb =
+            layerView === 'compact' ? null : (
+              <LayerThumb
+                editor={editor}
+                node={node}
+                mode={layerView}
+                docVersion={version}
+                resourceEpoch={resourceEpoch}
+                listRef={listRef}
+                Icon={Icon}
+              />
+            );
           return (
             <div
               key={node.id}
@@ -396,19 +496,22 @@ export function LayersPanel(): ReactNode {
                 {hasChildren && (collapsed.has(node.id) ? <ChevronRight size={12} /> : <ChevronDown size={12} />)}
               </button>
               {renaming === node.id ? (
-                <input
-                  className="field-input layer-rename"
-                  defaultValue={name}
-                  autoFocus
-                  aria-label={t('layers.renameHint')}
-                  onFocus={(e) => e.target.select()}
-                  onBlur={(e) => rename(node.id, e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                    if (e.key === 'Escape') setRenaming(null);
-                    e.stopPropagation();
-                  }}
-                />
+                <>
+                  {thumb}
+                  <input
+                    className="field-input layer-rename"
+                    defaultValue={name}
+                    autoFocus
+                    aria-label={t('layers.renameHint')}
+                    onFocus={(e) => e.target.select()}
+                    onBlur={(e) => rename(node.id, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      if (e.key === 'Escape') setRenaming(null);
+                      e.stopPropagation();
+                    }}
+                  />
+                </>
               ) : (
                 <button
                   type="button"
@@ -419,7 +522,7 @@ export function LayersPanel(): ReactNode {
                   onClick={(event) => click(event, node, index)}
                   onDoubleClick={() => setRenaming(node.id)}
                 >
-                  <Icon size={14} className="layer-icon" />
+                  {thumb ?? <Icon size={14} className="layer-icon" />}
                   <span className="layer-name">{name}</span>
                   {animated && <Sparkles size={11} className="layer-badge" aria-label={t('layers.animated')} />}
                 </button>
@@ -455,6 +558,104 @@ export function LayersPanel(): ReactNode {
       </div>
       {ghost && <DragGhost editor={editor} ids={ghost.ids} x={ghost.x} y={ghost.y} copy={ghost.copy} />}
     </div>
+  );
+}
+
+function LayerThumb(props: {
+  editor: Editor;
+  node: SceneNode;
+  mode: LayerViewMode;
+  docVersion: number;
+  resourceEpoch: number;
+  listRef: RefObject<HTMLDivElement | null>;
+  Icon: LayerIcon;
+}): ReactNode {
+  const { editor, node, mode, docVersion, resourceEpoch, listRef, Icon } = props;
+  const boxRef = useRef<HTMLSpanElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
+  const [hasBitmap, setHasBitmap] = useState(false);
+  const drawnKeyRef = useRef<string | null>(null);
+  const drawnNodeRef = useRef<SceneNode | null>(null);
+  const drawnMetaRef = useRef<{ epoch: number; px: number } | null>(null);
+  const hasRenderedRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true);
+      return;
+    }
+    const el = boxRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setNear(entries.some((entry) => entry.isIntersecting));
+      },
+      { root: listRef.current, rootMargin: '120px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [listRef]);
+
+  useEffect(() => {
+    if (!near) return;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const px = layerThumbPixelSize(mode, dpr);
+    if (px <= 0) return;
+
+    const container = isThumbContainer(node);
+    if (
+      !container &&
+      drawnNodeRef.current === node &&
+      drawnMetaRef.current?.epoch === resourceEpoch &&
+      drawnMetaRef.current?.px === px
+    ) {
+      return;
+    }
+    const nextKey = container
+      ? `c:${docVersion}|${resourceEpoch}|${px}`
+      : `l:${leafThumbKey(node)}|${resourceEpoch}|${px}`;
+    if (drawnKeyRef.current === nextKey) {
+      drawnNodeRef.current = node;
+      drawnMetaRef.current = { epoch: resourceEpoch, px };
+      return;
+    }
+
+    const draw = (): void => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const bitmap = editor.renderThumbnail(node.id, px, px, { forceVisible: true, useDrawnBounds: true });
+      if (!bitmap) {
+        canvas.width = 0;
+        canvas.height = 0;
+        setHasBitmap(false);
+      } else {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        canvas.getContext('2d')?.putImageData(new ImageData(bitmap.data, bitmap.width, bitmap.height), 0, 0);
+        setHasBitmap(true);
+      }
+      drawnKeyRef.current = nextKey;
+      drawnNodeRef.current = node;
+      drawnMetaRef.current = { epoch: resourceEpoch, px };
+      hasRenderedRef.current = true;
+    };
+
+    const immediate = !hasRenderedRef.current || drawnMetaRef.current?.px !== px;
+    const timer = setTimeout(draw, immediate ? 0 : THUMB_DELAY);
+    return () => clearTimeout(timer);
+  }, [editor, node, mode, docVersion, resourceEpoch, near]);
+
+  return (
+    <span ref={boxRef} className={`layer-thumb${hasBitmap ? '' : ' is-empty'}`} aria-hidden="true">
+      <canvas ref={canvasRef} style={hasBitmap ? undefined : { display: 'none' }} />
+      {!hasBitmap && <Icon size={mode === 'thumb-lg' ? 18 : 14} className="layer-thumb-fallback" />}
+      {hasBitmap && shouldShowThumbBadge(node) && (
+        <span className="layer-thumb-badge">
+          <Icon size={9} />
+        </span>
+      )}
+    </span>
   );
 }
 

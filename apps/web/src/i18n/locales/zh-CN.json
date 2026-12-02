@@ -125,7 +125,13 @@
         "artboard": "画板"
       },
       "ghostMore": "还有 {{count}} 个",
-      "ghostCopy": "+ 复制"
+      "ghostCopy": "+ 复制",
+      "viewMode": "切换图层视图",
+      "viewModes": {
+        "compact": "紧凑列表",
+        "thumbSm": "小缩略图",
+        "thumbLg": "大缩略图"
+      }
     },
     "align": {
       "left": "左对齐",
@@ -1483,6 +1489,7 @@
       "showSlide": "取消隐藏幻灯片",
       "moveLayers": "移动图层",
       "reorderSlides": "调整幻灯片顺序",
+      "arrangeArtboards": "重新排列画板…",
       "scaleUniform": "等比缩放",
       "layoutGrids": "版面网格",
       "copyAsCss": "复制为 CSS",
@@ -1837,6 +1844,7 @@
       "place_frame": "放画框",
       "fit_artboard": "画板适应内容",
       "move_slide": "调整幻灯片顺序",
+      "arrange_artboards": "重新排列画板",
       "hide_slide": "隐藏幻灯片",
       "toggle_slide": "设为幻灯片",
       "move_to_slide": "移到幻灯片",
@@ -2028,7 +2036,9 @@
       "notText": "选中的不是文字",
       "needTextAndShape": "要选中一个文本和一个形状",
       "notOnPath": "选中的文字没有沿路径排列",
-      "noImage": "选中的对象没有图片"
+      "noImage": "选中的对象没有图片",
+      "canvasOnly": "只能在画布视图里用",
+      "needTwoArtboards": "文档里至少要有两个未锁定的画板"
     },
     "about": {
       "menu": "关于 ShibaDesign",
@@ -2472,6 +2482,31 @@
       "closeTab": "关闭标签页",
       "closeConfirm": "“{{name}}”有未保存的修改，确定要关闭这个标签页吗？",
       "maxTabs": "最多同时打开 {{max}} 个标签页"
+    },
+    "arrangeArtboards": {
+      "title": "重新排列画板",
+      "apply": "排列",
+      "cancel": "取消",
+      "scope": "范围",
+      "scopeAll": "全部画板",
+      "scopeSelected": "选中的画板（{{count}}）",
+      "layout": "排布方式",
+      "layoutGridRow": "按行网格",
+      "layoutGridCol": "按列网格",
+      "layoutRow": "单行",
+      "layoutColumn": "单列",
+      "columns": "列数",
+      "rows": "行数",
+      "spacingX": "水平间距",
+      "spacingY": "垂直间距",
+      "order": "排列顺序",
+      "orderDefault": "默认顺序",
+      "orderPosition": "按当前位置",
+      "orderName": "按名称",
+      "align": "对齐方式",
+      "alignStart": "靠左上",
+      "alignCenter": "居中",
+      "alignEnd": "靠右下"
     }
   }
 }

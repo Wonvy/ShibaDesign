@@ -115,6 +115,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'artboard.toggleSkip': 'menu.hideSlide',
   'node.moveTo': 'menu.moveLayers',
   'artboard.reorder': 'menu.reorderSlides',
+  'artboard.arrange': 'menu.arrangeArtboards',
 
   'text.toggle|"bold"': 'text.bold',
   'text.toggle|"italic"': 'text.italic',

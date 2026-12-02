@@ -2,6 +2,7 @@ import { Maximize, Minus, Play, Plus, X } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ViewMode } from '@shiba/editor';
+import appIconUrl from '../assets/app-icon.png';
 import { useEditor, useEditorState } from '../editor/context';
 import { MenuBar } from '../menus/MenuBar';
 import { useTabs, useTabsSnapshot } from '../tabs/context';
@@ -32,7 +33,7 @@ export function TitleBar(props: { onPlay: () => void }): ReactNode {
   return (
     <div className="titlebar">
       <div className="brand">
-        <span className="brand-mark" aria-hidden="true" />
+        <img className="brand-mark" src={appIconUrl} alt="" aria-hidden="true" draggable={false} />
         <span className="brand-name">ShibaDesign</span>
       </div>
 

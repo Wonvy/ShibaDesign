@@ -328,4 +328,60 @@ describe('导出 PPTX (packages/renderer)', () => {
     reEnv.dispose();
     env.dispose();
   });
+
+  it('超大画板导出时等比缩小到 OOXML 上限内，并解析文档内嵌字体标签', async () => {
+    const store = DocStore.create();
+    const assets = new AssetStore();
+    const env = makeRendererContext(store, assets);
+    env.fonts.setResolver((name) =>
+      name === 'asset:embedded-yahei'
+        ? {
+            name,
+            label: 'MicrosoftYaHei',
+            faces: [{ chunk: 'all', weight: 400, italic: false, load: async () => new ArrayBuffer(0) }],
+          }
+        : null,
+    );
+
+    const add = <T extends SceneNode>(node: T): T => store.transact('add', (tx) => tx.create(node)) as T;
+    const on = (parent: string) => ({ parent, index: store.indexOnTop(parent), seq: 1 });
+    const hugeBoard = add(
+      createNode('artboard', {
+        ...on(store.root.id),
+        size: [8000, 4000],
+        fill: solid(rgba(1, 1, 1)),
+        deck: { order: 'a0', notes: '' },
+      }),
+    ) as ArtboardNode;
+    add(
+      createNode('text', {
+        ...on(hugeBoard.id),
+        transform: [1, 0, 0, 1, 40, 40],
+        size: [400, 80],
+        text: '测试字体',
+        style: {
+          fontFamily: { latin: 'asset:embedded-yahei', cjk: 'Noto Sans SC' },
+          fontSize: 32,
+          fontWeight: 400,
+          lineHeight: 1.2,
+          letterSpacing: 0,
+        },
+        align: 'left',
+        sizing: 'auto',
+        fill: solid(rgba(0, 0, 0)),
+      }),
+    );
+
+    const pptx = await exportPptx(env.context, [hugeBoard.id]);
+    const imported = await importPptx(pptx, { keepMissingFonts: true });
+    const nodes = Object.values(imported.document.nodes) as SceneNode[];
+    const reBoard = nodes.find((n) => n.type === 'artboard') as ArtboardNode;
+    expect(reBoard.size[0]).toBeLessThanOrEqual(5376);
+    expect(reBoard.size[1]).toBeLessThanOrEqual(5376);
+    const reText = nodes.find((n) => n.type === 'text') as TextNode;
+    expect(reText.style.fontFamily.latin).toBe('MicrosoftYaHei');
+    expect(reText.style.fontFamily.latin).not.toContain('asset:');
+
+    env.dispose();
+  });
 });

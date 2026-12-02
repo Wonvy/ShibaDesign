@@ -66,6 +66,7 @@ import { insertIcon } from './icon';
 import { copyImageAdjustments, pasteImageAdjustments, placeImage, setImageFill, setImageMatte } from './image';
 import { createMask, releaseMask, setMaskMode, toggleMask } from './mask';
 import {
+  arrangeArtboards,
   fitArtboard,
   moveNodes,
   moveSlide,
@@ -292,6 +293,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(reorderSlides)
     .register(toggleSkip)
     .register(setSlideSection)
+    .register(arrangeArtboards)
     .register(addEffectStyle)
     .register(applyEffectStyle)
     .register(updateEffectStyle)
@@ -327,7 +329,7 @@ export { CommandRegistry } from './command';
 export { REASON_IDS, type ReasonId } from './reasons';
 export type { DistributeGapArgs, OrderMode } from './arrange';
 export type { SameKind } from './select';
-export type { MoveNodesArgs, ReorderSlidesArgs, SlideMove } from './organize';
+export type { ArrangeArtboardsArgs, MoveNodesArgs, ReorderSlidesArgs, SlideMove } from './organize';
 export { playableSlides } from './organize';
 export type { ViewToggle } from './view';
 export { cloneNodes } from './edit';

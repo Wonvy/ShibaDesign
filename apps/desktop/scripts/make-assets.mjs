@@ -1,20 +1,21 @@
-import { readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * 画安装包要用的全部图片，放进 build/（打包时 electron-builder 从这里取），用 `npm run assets -w @shiba/desktop` 重新生成。
- * 用渲染引擎（CanvasKit）画，字用 fontsource 的 Inter 和思源黑体，不用另装画图的工具；画出来的文件进仓库。
+ * 画安装包和网页端要用的全部图标与安装界面图片，放进 build/（打包时 electron-builder 从这里取）以及 apps/web/，
+ * 用 `npm run assets -w @shiba/desktop` 重新生成。
+ * 基于 3D 柴犬主图 build/icon-source.png 和 build/icon-source.ico，用渲染引擎（CanvasKit）按平台尺寸合成，
+ * 文字用 fontsource 的 Inter 和思源黑体，不用另装画图的工具；生成的文件进仓库。
  *
- * - 应用图标：界面左上角那个标记（apps/web/src/styles.css 的 .brand-mark：强调色的方块，左下角是尖的），放大了反过来画，
- *   蓝底上一个白的标记。macOS 的四周按系统的网格留白（icon.icns），Windows、Linux 的几乎占满（icon.ico、icons/*.png），
- *   小尺寸单独画、不是从大图缩下来的，16 像素也清楚
- * - .shiba 文件的图标：一张折了角的白纸，中间是蓝色的标记（document.icns、document.ico；Linux 的桌面环境用自己的文档图标）
+ * - 应用图标：macOS 按系统网格留白、放在浅白圆角底板上（icon.png、icon.icns），Windows 直接复用多尺寸的 icon-source.ico，
+ *   Linux 使用透明底多尺寸 PNG（icons/*.png），同时输出网页端图标（apps/web/public/icon.png、apps/web/src/assets/app-icon.png）
+ * - .shiba 文件的图标：折了角的白纸，中间是 3D 柴犬图标（document.icns、document.ico；Linux 用系统自带文档图标）
  * - Windows 安装程序的图片：欢迎页、完成页左边的竖条（installerSidebar.bmp，164 × 314），其他页右上角的小图（installerHeader.bmp，150 × 57）
  * - macOS 的 dmg 窗口背景（background.png 和两倍图 background@2x.png，640 × 400）：箭头和中英两句"拖到应用程序文件夹"
  *
- * 安装程序的图片上不写字（安装程序的文字由它自己按系统语言换），dmg 的背景换不了语言，中英文都写上。
+ * 安装程序的图片上不写产品以外的文字（安装程序的文字由它自己按系统语言换），dmg 的背景换不了语言，中英文都写上。
  */
 
 const require = createRequire(import.meta.url);
@@ -22,8 +23,16 @@ const CanvasKitInit = require('canvaskit-wasm');
 const bin = path.dirname(require.resolve('canvaskit-wasm/bin/canvaskit.wasm'));
 const ck = await CanvasKitInit({ locateFile: (file) => path.join(bin, file) });
 
-const out = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../build');
+const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
+const out = path.resolve(scriptsDir, '../build');
+const webRoot = path.resolve(scriptsDir, '../../web');
 mkdirSync(out, { recursive: true });
+
+const mascotBytes = readFileSync(path.join(out, 'icon-source.png'));
+const mascot = ck.MakeImageFromEncoded(mascotBytes);
+if (!mascot) {
+  throw new Error('无法解码 build/icon-source.png');
+}
 
 const BLUE_LIGHT = [59, 130, 246];
 const BLUE = [37, 99, 235];
@@ -267,59 +276,57 @@ function blueGradient(top, bottom, from = BLUE_LIGHT, to = BLUE_DARK) {
   return ck.Shader.MakeLinearGradient([0, top], [0, bottom], [color(from), color(to)], [0, 1], ck.TileMode.Clamp);
 }
 
-/** 标记：圆角 5/16，左下角 1/16（和界面里一样的比例） */
-function drawMark(canvas, x, y, size, fill) {
-  const round = (size * 5) / 16;
-  const sharp = size / 16;
-  canvas.drawRRect(
-    Float32Array.of(x, y, x + size, y + size, round, round, round, round, round, round, sharp, sharp),
-    fill,
+/** 绘制 3D 柴犬主图，保持透明通道并以线性+Mipmap 采样平滑缩放到指定正方形区域 */
+function drawMascot(canvas, x, y, size) {
+  canvas.drawImageRectOptions(
+    mascot,
+    [0, 0, mascot.width(), mascot.height()],
+    [x, y, x + size, y + size],
+    ck.FilterMode.Linear,
+    ck.MipmapMode.Linear,
+    null,
   );
 }
 
 /**
  * 应用图标，画在 1024 × 1024 的坐标里。
- * mac：按 macOS 的网格，底板 824 见方、四周留 100（系统按这个大小摆，和别的应用一样大），带一点投影；
- * 别的系统：底板占满到 32，小尺寸时（small）不要投影、标记画大一点
+ * mac：按 macOS 的网格，底板 824 见方、四周留 100，浅白圆角底板配淡灰边框与柔和投影，让主图在浅色与深色程序坞都清楚；
+ * 别的系统：保持透明背景，主图铺满到四周留 16 像素，保留立体剪影不裁切
  */
-function drawAppIcon(canvas, { mac, small = false }) {
-  const inset = mac ? 100 : small ? 0 : 32;
-  const side = 1024 - inset * 2;
-  const radius = mac ? 186 : side * 0.225;
-  if (mac) {
-    const blur = ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, 14, true);
-    const shadow = paint((p) => {
-      p.setColor(ck.Color(15, 23, 42, 0.28));
-      p.setMaskFilter(blur);
-    });
-    canvas.drawRRect(ck.RRectXY(ck.XYWHRect(inset, inset + 16, side, side), radius, radius), shadow);
-    shadow.delete();
-    blur.delete();
+function drawAppIcon(canvas, { mac }) {
+  if (!mac) {
+    drawMascot(canvas, 16, 16, 992);
+    return;
   }
-  const gradient = blueGradient(inset, inset + side);
-  const plate = paint((p) => p.setShader(gradient));
-  canvas.drawRRect(ck.RRectXY(ck.XYWHRect(inset, inset, side, side), radius, radius), plate);
-  plate.delete();
-  gradient.delete();
-  // 底板上沿一道很淡的高光，让它不那么平
-  const shine = ck.Shader.MakeLinearGradient(
+  const inset = 100;
+  const side = 1024 - inset * 2;
+  const radius = 186;
+  const blur = ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, 14, true);
+  const shadow = paint((p) => {
+    p.setColor(ck.Color(15, 23, 42, 0.24));
+    p.setMaskFilter(blur);
+  });
+  canvas.drawRRect(ck.RRectXY(ck.XYWHRect(inset, inset + 16, side, side), radius, radius), shadow);
+  const gradient = ck.Shader.MakeLinearGradient(
     [0, inset],
-    [0, inset + side * 0.5],
-    [ck.Color(255, 255, 255, 0.16), ck.Color(255, 255, 255, 0)],
+    [0, inset + side],
+    [color([255, 255, 255]), color([241, 245, 249])],
     [0, 1],
     ck.TileMode.Clamp,
   );
-  const gloss = paint((p) => p.setShader(shine));
-  canvas.drawRRect(ck.RRectXY(ck.XYWHRect(inset, inset, side, side), radius, radius), gloss);
-  gloss.delete();
-  shine.delete();
-  const mark = small ? side * 0.56 : side * 0.485;
-  const white = paint((p) => p.setColor(ck.WHITE));
-  drawMark(canvas, (1024 - mark) / 2, (1024 - mark) / 2, mark, white);
-  white.delete();
+  const plate = paint((p) => p.setShader(gradient));
+  canvas.drawRRect(ck.RRectXY(ck.XYWHRect(inset, inset, side, side), radius, radius), plate);
+  const border = paint((p) => {
+    p.setStyle(ck.PaintStyle.Stroke);
+    p.setStrokeWidth(2);
+    p.setColor(ck.Color(15, 23, 42, 0.08));
+  });
+  canvas.drawRRect(ck.RRectXY(ck.XYWHRect(inset + 1, inset + 1, side - 2, side - 2), radius - 1, radius - 1), border);
+  drawMascot(canvas, 152, 152, 720);
+  for (const object of [blur, shadow, gradient, plate, border]) object.delete();
 }
 
-/** .shiba 文件的图标：折了右上角的白纸，中间是蓝色的标记。1024 坐标 */
+/** .shiba 文件的图标：折了右上角的白纸，中间是 3D 柴犬图标。1024 坐标 */
 function drawDocumentIcon(canvas, { small = false }) {
   const left = small ? 150 : 186;
   const right = 1024 - left;
@@ -373,11 +380,9 @@ function drawDocumentIcon(canvas, { small = false }) {
   const flap = paint((p) => p.setColor(color([226, 232, 240])));
   canvas.drawPath(corner, flap);
   canvas.drawPath(corner, edge);
-  const size = small ? 470 : 380;
-  const gradient = blueGradient(0, 1024);
-  const blue = paint((p) => p.setShader(gradient));
-  drawMark(canvas, (1024 - size) / 2, small ? 410 : 450, size, blue);
-  for (const object of [page, corner, white, edge, flap, blue, gradient]) object.delete();
+  const size = small ? 520 : 460;
+  drawMascot(canvas, (1024 - size) / 2, small ? 350 : 390, size);
+  for (const object of [page, corner, white, edge, flap]) object.delete();
 }
 
 /** 在设计稿里拖动一条曲线的样子：控制柄、锚点。安装程序竖条上的装饰 */
@@ -421,9 +426,15 @@ function save(name, data) {
   written.push(`${name}  ${data.length} 字节`);
 }
 
-// 以前的版本只有一张 icon.png，由 electron-builder 转换；现在各个格式都自己画
-const appIcon = (size, mac) =>
-  render(size, size, (canvas) => drawAppIcon(canvas, { mac, small: !mac && size <= 48 }), size / 1024);
+function saveWeb(relPath, data) {
+  const target = path.join(webRoot, relPath);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, data);
+  written.push(`../web/${relPath}  ${data.length} 字节`);
+}
+
+// macOS 与 Linux 图标由主图按平台规格合成，Windows icon.ico 直接复用用户提供的多尺寸 icon-source.ico
+const appIcon = (size, mac) => render(size, size, (canvas) => drawAppIcon(canvas, { mac }), size / 1024);
 const documentIcon = (size) =>
   render(size, size, (canvas) => drawDocumentIcon(canvas, { small: size <= 48 }), size / 1024);
 
@@ -432,17 +443,27 @@ save(
   'icon.icns',
   icns((size) => appIcon(size, true)),
 );
-save('icon.ico', ico([16, 24, 32, 48, 64, 128, 256].map((size) => appIcon(size, false))));
+const sourceIco = path.join(out, 'icon-source.ico');
+save(
+  'icon.ico',
+  existsSync(sourceIco)
+    ? readFileSync(sourceIco)
+    : ico([16, 24, 32, 48, 64, 128, 256].map((size) => appIcon(size, false))),
+);
 rmSync(path.join(out, 'icons'), { recursive: true, force: true });
 mkdirSync(path.join(out, 'icons'));
 for (const size of [16, 24, 32, 48, 64, 128, 256, 512, 1024]) {
   save(`icons/${size}x${size}.png`, appIcon(size, false).png);
 }
 
+// 网页端与标题栏图标
+saveWeb('public/icon.png', appIcon(256, false).png);
+saveWeb('src/assets/app-icon.png', appIcon(64, false).png);
+
 save('document.icns', icns(documentIcon));
 save('document.ico', ico([16, 24, 32, 48, 64, 128, 256].map(documentIcon)));
 
-// 安装程序左边的竖条：蓝色渐变，上面是标记和名字，下面一条正在编辑的曲线
+// 安装程序左边的竖条：蓝色渐变，上面是白色圆角徽章里的 3D 柴犬图标和名字，下面一条正在编辑的曲线
 const sidebar = render(164, 314, (canvas) => {
   const gradient = ck.Shader.MakeLinearGradient(
     [0, 0],
@@ -468,22 +489,25 @@ const sidebar = render(164, 314, (canvas) => {
     ],
     { stroke: ck.Color(255, 255, 255, 0.85), handle: ck.Color(255, 255, 255, 0.55), width: 2 },
   );
+  const badgeBlur = ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, 4, true);
+  const badgeShadow = paint((p) => {
+    p.setColor(ck.Color(15, 23, 42, 0.2));
+    p.setMaskFilter(badgeBlur);
+  });
+  canvas.drawRRect(ck.RRectXY(ck.XYWHRect(46, 33, 72, 72), 18, 18), badgeShadow);
   const white = paint((p) => p.setColor(ck.WHITE));
-  drawMark(canvas, 58, 46, 48, white);
-  text(canvas, 'ShibaDesign', { x: 0, y: 108, width: 164, size: 17, weight: 600, rgb: [255, 255, 255] });
-  for (const object of [gradient, background, faint, white]) object.delete();
+  canvas.drawRRect(ck.RRectXY(ck.XYWHRect(46, 30, 72, 72), 18, 18), white);
+  drawMascot(canvas, 50, 34, 64);
+  text(canvas, 'ShibaDesign', { x: 0, y: 114, width: 164, size: 17, weight: 600, rgb: [255, 255, 255] });
+  for (const object of [gradient, background, faint, badgeBlur, badgeShadow, white]) object.delete();
 });
 save('installerSidebar.bmp', bmp(sidebar));
 
-// 安装程序其他页右上角：白底上一个小图标
+// 安装程序其他页右上角：白底上一个 3D 柴犬小图标
 const header = render(150, 57, (canvas) => {
   const white = paint((p) => p.setColor(ck.WHITE));
   canvas.drawRect(ck.XYWHRect(0, 0, 150, 57), white);
-  canvas.save();
-  canvas.translate(102, 8.5);
-  canvas.scale(40 / 1024, 40 / 1024);
-  drawAppIcon(canvas, { mac: false, small: true });
-  canvas.restore();
+  drawMascot(canvas, 98, 6.5, 44);
   white.delete();
 });
 save('installerHeader.bmp', bmp(header));
@@ -547,5 +571,6 @@ function drawDmgBackground(canvas) {
 save('background.png', render(DMG.width, DMG.height, drawDmgBackground).png);
 save('background@2x.png', render(DMG.width * 2, DMG.height * 2, drawDmgBackground, 2).png);
 
+mascot.delete();
 fonts.delete();
 console.log(written.join('\n'));

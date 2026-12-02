@@ -2,6 +2,7 @@ import {
   IDENTITY,
   activeEffects,
   applyToPoint,
+  documentFontAsset,
   hasShapeStyle,
   invert,
   maskParts,
@@ -25,6 +26,7 @@ import {
   MAX_PSD_SIDE,
   PSD_BLEND_KEYS,
   gdflBlock,
+  isCjkFamily,
   lfx2Block,
   postscriptName,
   socoBlock,
@@ -383,7 +385,8 @@ class PsdSceneExporter {
   }
 
   private buildTysh(node: TextNode): Uint8Array | null {
-    if (node.onPath || node.vertical || node.appearance || node.fillGradient) return null;
+    // 沿路径排列与竖排暂不支持写成原生横向 TySh；PDF 保留外观的文字和渐变填充文字照常写成可编辑文字图层
+    if (node.onPath || node.vertical) return null;
     if (!node.text.trim()) return null;
 
     const toBoard = multiply(this.invBoardWorld, worldTransform(this.c.store, node.id));
@@ -404,17 +407,32 @@ class PsdSceneExporter {
       toCanvas[5],
     ];
 
+    const resolveFont = (fontFamily: { latin: string; cjk: string }, isCjk: boolean): string => {
+      const latinRaw = fontFamily.latin;
+      if (documentFontAsset(latinRaw)) {
+        const latinLabel = this.c.fonts.label(latinRaw).trim();
+        if (latinLabel && !latinLabel.startsWith('asset:') && (!isCjk || isCjkFamily(latinLabel))) {
+          return latinLabel;
+        }
+      }
+      const raw = isCjk ? fontFamily.cjk : latinRaw;
+      const label = this.c.fonts.label(raw).trim();
+      if (label && !label.startsWith('asset:')) return label;
+      return isCjk ? 'Noto Sans SC' : 'Inter';
+    };
+
     const runs: PsdTextRun[] = [];
     const cjkChar = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
+    const gradientColor = node.fillGradient?.stops[0]?.color;
     for (const r of styleRuns(node)) {
-      const seg = node.text.slice(r.start, r.end);
+      const seg = node.text.slice(r.start, r.end).replace(/\r\n?/g, '\n');
       // 按中西文切分片段，使 Photoshop 与本地双字体排版保持一致
       let start = 0;
       while (start < seg.length) {
         const isCjk = cjkChar.test(seg[start]!);
         let end = start + 1;
         while (end < seg.length && cjkChar.test(seg[end]!) === isCjk) end++;
-        const family = isCjk ? r.style.fontFamily.cjk : r.style.fontFamily.latin;
+        const family = resolveFont(r.style.fontFamily, isCjk);
         runs.push({
           length: end - start,
           postscriptFont: postscriptName(family, r.style.fontWeight, Boolean(r.style.italic)),
@@ -424,14 +442,14 @@ class PsdSceneExporter {
           letterSpacing: r.style.letterSpacing * linScale,
           underline: r.style.underline,
           strikethrough: r.style.strikethrough,
-          color: r.style.color ?? { r: 0, g: 0, b: 0, a: 1 },
+          color: r.style.color ?? gradientColor ?? { r: 0, g: 0, b: 0, a: 1 },
         });
         start = end;
       }
     }
 
     const paras = paragraphStyles(node);
-    const lines = node.text.split('\n');
+    const lines = node.text.replace(/\r\n?/g, '\n').split('\n');
     const psdParas: PsdTextParagraph[] = lines.map((line, i) => {
       const p = paras[i]!;
       return {

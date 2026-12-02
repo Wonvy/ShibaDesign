@@ -193,4 +193,85 @@ describe('写出 PPTX (packages/io)', () => {
     expect(group.type).toBe('group');
     expect(childrenOf(group.id)[0]?.type).toBe('ellipse');
   });
+
+  it('生成的 OOXML 满足 Schema 结构要求并对超大尺寸和字体名做边界保护', () => {
+    const bytes = writePptx({
+      title: 'OOXML 合规校验',
+      width: 9000,
+      height: 6000,
+      slides: [
+        {
+          name: '第一页',
+          notes: '带前后空格的备注 ',
+          elements: [
+            {
+              kind: 'text',
+              xfrm: { x: 20, y: 20, w: 300, h: 60 },
+              wrap: true,
+              paragraphs: [
+                {
+                  align: 'left',
+                  lineHeight: 1.2,
+                  runs: [
+                    {
+                      text: '  Hello  ',
+                      latinFont: 'VeryLongFontFamilyNameThatExceeds31CharactersLimit',
+                      cjkFont: 'Noto Sans SC',
+                      fontSize: 24,
+                      link: 'https://example.com',
+                      color: rgba(0, 0, 0),
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const dec = new TextDecoder();
+    const entries = unzipSync(bytes);
+    for (const [name, data] of Object.entries(entries)) {
+      if (!name.endsWith('.xml') && !name.endsWith('.rels')) continue;
+      const xml = dec.decode(data);
+      expect(xml).not.toContain('NaN');
+      expect(xml).not.toContain('Infinity');
+      expect(xml).not.toContain('xml:space="preserve"');
+    }
+
+    // theme1.xml 里的 fmtScheme 四组样式均至少有 3 项，且包含 objectDefaults 与 extraClrSchemeLst
+    const theme = dec.decode(entries['ppt/theme/theme1.xml']!);
+    expect(theme).toContain('<a:objectDefaults/>');
+    expect(theme).toContain('<a:extraClrSchemeLst/>');
+    const fillMatch = /<a:fillStyleLst>([\s\S]*?)<\/a:fillStyleLst>/.exec(theme)?.[1] ?? '';
+    expect((fillMatch.match(/<a:(?:solidFill|gradFill)\b/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    const lnMatch = /<a:lnStyleLst>([\s\S]*?)<\/a:lnStyleLst>/.exec(theme)?.[1] ?? '';
+    expect((lnMatch.match(/<a:ln\b/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    const effectMatch = /<a:effectStyleLst>([\s\S]*?)<\/a:effectStyleLst>/.exec(theme)?.[1] ?? '';
+    expect((effectMatch.match(/<a:effectStyle>/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    const bgMatch = /<a:bgFillStyleLst>([\s\S]*?)<\/a:bgFillStyleLst>/.exec(theme)?.[1] ?? '';
+    expect((bgMatch.match(/<a:(?:solidFill|gradFill)\b/g) ?? []).length).toBeGreaterThanOrEqual(3);
+
+    // slideMaster1.xml 包含 <p:bg>
+    const master = dec.decode(entries['ppt/slideMasters/slideMaster1.xml']!);
+    expect(master).toContain('<p:bg>');
+
+    // app.xml 中 Slides 在 Application 之前
+    const appXml = dec.decode(entries['docProps/app.xml']!);
+    expect(appXml.indexOf('<Slides>')).toBeLessThan(appXml.indexOf('<Application>'));
+
+    // presentation.xml 尺寸上限为 51206400 EMU
+    const presXml = dec.decode(entries['ppt/presentation.xml']!);
+    const sldSz = /<p:sldSz cx="(\d+)" cy="(\d+)"\/>/.exec(presXml)!;
+    expect(Number(sldSz[1])).toBe(51206400);
+    expect(Number(sldSz[2])).toBe(51206400);
+
+    // slide1.xml 中 typeface 不超 31 字符且 endParaRPr 不含 hlinkClick
+    const slide1 = dec.decode(entries['ppt/slides/slide1.xml']!);
+    const typeface = /<a:latin typeface="([^"]+)"\/>/.exec(slide1)![1]!;
+    expect(typeface.length).toBeLessThanOrEqual(31);
+    const endPara = /<a:endParaRPr[\s\S]*?(?:<\/a:endParaRPr>|\/>)/.exec(slide1)![0]!;
+    expect(endPara).not.toContain('hlinkClick');
+  });
 });

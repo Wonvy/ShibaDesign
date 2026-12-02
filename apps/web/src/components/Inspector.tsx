@@ -1,4 +1,4 @@
-import { Component, ExternalLink } from 'lucide-react';
+import { Component, ExternalLink, LayoutGrid } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
@@ -8,6 +8,7 @@ import { hasComponentContext } from '../panels/ComponentPanel';
 import { findTab } from '../dock/layout';
 import { focusPanel, showPanel, useDockLayout } from '../dock/store';
 import { Section } from '../ui/controls';
+import { openArrangeArtboardsDialog } from './ArrangeArtboardsDialog';
 import { FramePresets } from './FramePresets';
 import { PencilOptions } from './PencilOptions';
 
@@ -55,6 +56,12 @@ export function Inspector(): ReactNode {
         <div className="empty">
           <strong>{t('inspector.empty')}</strong>
           <p>{t('inspector.emptyHint')}</p>
+          {viewMode === 'canvas' && editor.commands.canRun('artboard.arrange') && (
+            <button type="button" className="text-btn empty-action" onClick={() => openArrangeArtboardsDialog(true)}>
+              <LayoutGrid size={14} />
+              {t('menu.arrangeArtboards')}
+            </button>
+          )}
         </div>
       </aside>
     );

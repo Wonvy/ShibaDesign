@@ -57,6 +57,7 @@ import {
   type FrameStats,
   type Ghost,
   type PaintPart,
+  type ThumbnailOptions,
 } from '@shiba/renderer';
 import type { PdfExportContext, PdfExportOptions } from '@shiba/renderer/pdf';
 import type { PptxExportOptions } from '@shiba/renderer/pptx';
@@ -1754,8 +1755,8 @@ export class Editor {
    * 把一个节点画成缩略图。缩略图画在离屏的位图上，不需要挂载：没挂载的编辑器（比如给模板画预览时临时建的）
    * 用一个只做离屏绘制的渲染器。没有 DOM 的环境里、编辑器又没挂载时返回 null
    */
-  renderThumbnail(id: NodeId, maxWidth: number, maxHeight: number): Bitmap | null {
-    return this.thumbnailRenderer()?.renderToBitmap(id, maxWidth, maxHeight) ?? null;
+  renderThumbnail(id: NodeId, maxWidth: number, maxHeight: number, options?: ThumbnailOptions): Bitmap | null {
+    return this.thumbnailRenderer()?.renderToBitmap(id, maxWidth, maxHeight, options) ?? null;
   }
 
   private thumbnailRenderer(): Renderer | null {

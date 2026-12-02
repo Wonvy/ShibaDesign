@@ -16,6 +16,7 @@ import {
 import { PsdBinaryWriter } from './binary';
 import {
   EngineSymbol,
+  engineFloat,
   rgbDesc,
   versionedDescriptor,
   writeDescriptor,
@@ -72,6 +73,10 @@ export function lsctBlock(section: 1 | 2 | 3, blendKey?: string): Uint8Array {
   w.u32(section);
   if (blendKey) w.ascii('8BIM').ascii(blendKey);
   return w.done();
+}
+
+export function lyidBlock(id: number): Uint8Array {
+  return new PsdBinaryWriter().u32(id).done();
 }
 
 /** 矢量蒙版（vmsk）：8.24 定点数坐标（先 y 后 x，按画布高、宽比例） */
@@ -294,8 +299,22 @@ export interface PsdTextInput {
   paragraphs: readonly PsdTextParagraph[];
 }
 
+/** 常见内置常规体就是家族名本身的中文字体 PostScript 名（不带 -Regular） */
+const PLAIN_REGULAR_FACES = new Set([
+  'MicrosoftYaHei',
+  'SimSun',
+  'SimHei',
+  'KaiTi',
+  'FangSong',
+  'NSimSun',
+  'DengXian',
+  'YouYuan',
+  'LiSu',
+]);
+
 export function postscriptName(family: string, weight: number, italic: boolean): string {
   const clean = family.replace(/\s+/g, '') || 'Inter';
+  if (clean.includes('-')) return clean;
   const w =
     weight >= 850
       ? 'Black'
@@ -311,12 +330,14 @@ export function postscriptName(family: string, weight: number, italic: boolean):
                 ? 'Light'
                 : 'Regular';
   const style = w === 'Regular' ? (italic ? 'Italic' : 'Regular') : italic ? `${w}Italic` : w;
+  if (style === 'Regular' && PLAIN_REGULAR_FACES.has(clean)) return clean;
   return `${clean}-${style}`;
 }
 
 export function tyshBlock(input: PsdTextInput): Uint8Array {
-  const rawText = input.text.replace(/\r?\n/g, '\r');
-  const fullText = rawText.endsWith('\r') ? rawText : `${rawText}\r`;
+  const rawText = input.text.replace(/\r\n?/g, '\r');
+  // CoolType 要求文本与所有 RunLengthArray 总和末尾都包含一个结尾的 '\r'
+  const fullText = `${rawText}\r`;
 
   // 收集字体表
   const fontIndex = new Map<string, number>();
@@ -337,17 +358,17 @@ export function tyshBlock(input: PsdTextInput): Uint8Array {
 
   const makeStyleSheet = (run: PsdTextRun): Record<string, EngineOut> => ({
     Font: registerFont(run.postscriptFont, Boolean(run.isCjk)),
-    FontSize: run.fontSize,
+    FontSize: engineFloat(run.fontSize),
     FauxBold: Boolean(run.fauxBold),
     FauxItalic: Boolean(run.fauxItalic),
     AutoLeading: false,
-    Leading: run.fontSize * run.lineHeight,
-    HorizontalScale: 1,
-    VerticalScale: 1,
+    Leading: engineFloat(run.fontSize * run.lineHeight),
+    HorizontalScale: engineFloat(1),
+    VerticalScale: engineFloat(1),
     Tracking: run.fontSize > 0 ? Math.round((run.letterSpacing / run.fontSize) * 1000) : 0,
     AutoKerning: true,
     Kerning: 0,
-    BaselineShift: 0,
+    BaselineShift: engineFloat(0),
     FontCaps: 0,
     FontBaseline: 0,
     Underline: Boolean(run.underline),
@@ -355,85 +376,164 @@ export function tyshBlock(input: PsdTextInput): Uint8Array {
     Ligatures: true,
     DLigatures: false,
     NoBreak: false,
-    FillColor: { Type: 1, Values: [run.color.a, run.color.r, run.color.g, run.color.b] },
-    StrokeColor: { Type: 1, Values: [1, 0, 0, 0] },
+    FillColor: {
+      Type: 1,
+      Values: [engineFloat(run.color.a), engineFloat(run.color.r), engineFloat(run.color.g), engineFloat(run.color.b)],
+    },
+    StrokeColor: {
+      Type: 1,
+      Values: [engineFloat(1), engineFloat(0), engineFloat(0), engineFloat(0)],
+    },
     FillFlag: true,
     StrokeFlag: false,
     FillFirst: true,
-    OutlineWidth: 1,
+    YUnderline: 1,
+    OutlineWidth: engineFloat(1),
+    CharacterDirection: 0,
+    HindiNumbers: false,
+    Kashida: 1,
+    DiacriticPos: 2,
   });
 
+  const fallbackRun: PsdTextRun = {
+    length: fullText.length,
+    postscriptFont: 'Inter-Regular',
+    fontSize: 16,
+    lineHeight: 1.2,
+    letterSpacing: 0,
+    color: { r: 0, g: 0, b: 0, a: 1 },
+  };
+  const activeRuns = input.runs.length > 0 ? input.runs : [fallbackRun];
   const styleRunArray: EngineOut[] = [];
   const styleRunLengths: number[] = [];
   let covered = 0;
-  for (let i = 0; i < input.runs.length; i++) {
-    const r = input.runs[i]!;
-    const len = i === input.runs.length - 1 ? Math.max(1, fullText.length - covered) : r.length;
+  for (let i = 0; i < activeRuns.length && covered < fullText.length; i++) {
+    const r = activeRuns[i]!;
+    const remaining = fullText.length - covered;
+    const len = i === activeRuns.length - 1 ? remaining : Math.min(remaining, Math.max(0, Math.round(r.length)));
     if (len <= 0) continue;
     covered += len;
     styleRunLengths.push(len);
     styleRunArray.push({ StyleSheet: { StyleSheetData: makeStyleSheet(r) } });
   }
-  if (styleRunArray.length === 0) {
-    styleRunLengths.push(fullText.length);
-    styleRunArray.push({
-      StyleSheet: {
-        StyleSheetData: makeStyleSheet({
-          length: fullText.length,
-          postscriptFont: 'Inter-Regular',
-          fontSize: 16,
-          lineHeight: 1.2,
-          letterSpacing: 0,
-          color: { r: 0, g: 0, b: 0, a: 1 },
-        }),
-      },
-    });
+  if (covered < fullText.length) {
+    const rem = fullText.length - covered;
+    const last = styleRunLengths.length - 1;
+    if (last >= 0) {
+      styleRunLengths[last] = styleRunLengths[last]! + rem;
+    } else {
+      styleRunLengths.push(rem);
+      styleRunArray.push({ StyleSheet: { StyleSheetData: makeStyleSheet(activeRuns[0]!) } });
+    }
   }
 
+  const justMap: Record<TextAlign, number> = { left: 0, right: 1, center: 2, justify: 3 };
+  const makeParagraphProperties = (p: PsdTextParagraph): Record<string, EngineOut> => ({
+    Justification: justMap[p.align],
+    FirstLineIndent: engineFloat(p.firstLine ?? 0),
+    StartIndent: engineFloat(p.indent ?? 0),
+    EndIndent: engineFloat(0),
+    SpaceBefore: engineFloat(p.spaceBefore ?? 0),
+    SpaceAfter: engineFloat(p.spaceAfter ?? 0),
+    AutoHyphenate: false,
+    HyphenatedWordSize: 6,
+    PreHyphen: 2,
+    PostHyphen: 2,
+    ConsecutiveHyphens: 8,
+    Zone: engineFloat(36),
+    WordSpacing: [engineFloat(0.8), engineFloat(1), engineFloat(1.33)],
+    LetterSpacing: [engineFloat(0), engineFloat(0), engineFloat(0)],
+    GlyphSpacing: [engineFloat(1), engineFloat(1), engineFloat(1)],
+    AutoLeading: engineFloat(1.2),
+    LeadingType: 0,
+    Hanging: false,
+    Burasagari: false,
+    KinsokuOrder: 0,
+    EveryLineComposer: false,
+  });
+
+  const activeParas: readonly PsdTextParagraph[] =
+    input.paragraphs.length > 0 ? input.paragraphs : [{ length: fullText.length, align: 'left' }];
   const paraRunArray: EngineOut[] = [];
   const paraRunLengths: number[] = [];
   let pCovered = 0;
-  const justMap: Record<TextAlign, number> = { left: 0, right: 1, center: 2, justify: 3 };
-  for (let i = 0; i < input.paragraphs.length; i++) {
-    const p = input.paragraphs[i]!;
-    const len = i === input.paragraphs.length - 1 ? Math.max(1, fullText.length - pCovered) : p.length;
+  for (let i = 0; i < activeParas.length && pCovered < fullText.length; i++) {
+    const p = activeParas[i]!;
+    const remaining = fullText.length - pCovered;
+    const len = i === activeParas.length - 1 ? remaining : Math.min(remaining, Math.max(0, Math.round(p.length)));
     if (len <= 0) continue;
     pCovered += len;
     paraRunLengths.push(len);
     paraRunArray.push({
       ParagraphSheet: {
         DefaultStyleSheet: 0,
-        Properties: {
-          Justification: justMap[p.align],
-          FirstLineIndent: p.firstLine ?? 0,
-          StartIndent: p.indent ?? 0,
-          EndIndent: 0,
-          SpaceBefore: p.spaceBefore ?? 0,
-          SpaceAfter: p.spaceAfter ?? 0,
-          AutoHyphenate: false,
-          LeadingType: 0,
-        },
+        Properties: makeParagraphProperties(p),
       },
     });
+  }
+  if (pCovered < fullText.length) {
+    const rem = fullText.length - pCovered;
+    const last = paraRunLengths.length - 1;
+    if (last >= 0) {
+      paraRunLengths[last] = paraRunLengths[last]! + rem;
+    } else {
+      paraRunLengths.push(rem);
+      paraRunArray.push({
+        ParagraphSheet: {
+          DefaultStyleSheet: 0,
+          Properties: makeParagraphProperties(activeParas[0]!),
+        },
+      });
+    }
   }
 
   const cookie: Record<string, EngineOut> = {
     ShapeType: input.shapeType,
-    PointBase: [0, 0],
-    Base: { TransformPoint0: [1, 0], TransformPoint1: [0, 1], TransformPoint2: [0, 0] },
-    ...(input.shapeType === 1 ? { BoxBounds: [0, 0, input.boxHeight, input.boxWidth] } : {}),
+    PointBase: [engineFloat(0), engineFloat(0)],
+    Base: {
+      TransformPoint0: [engineFloat(1), engineFloat(0)],
+      TransformPoint1: [engineFloat(0), engineFloat(1)],
+      TransformPoint2: [engineFloat(0), engineFloat(0)],
+    },
+    ...(input.shapeType === 1
+      ? { BoxBounds: [engineFloat(0), engineFloat(0), engineFloat(input.boxHeight), engineFloat(input.boxWidth)] }
+      : {}),
   };
 
-  const defaultStyleSheetData = makeStyleSheet(
-    input.runs[0] ?? {
-      length: fullText.length,
-      postscriptFont: 'Inter-Regular',
-      fontSize: 16,
-      lineHeight: 1.2,
-      letterSpacing: 0,
-      color: { r: 0, g: 0, b: 0, a: 1 },
-    },
-  );
+  const defaultStyleSheetData = makeStyleSheet(activeRuns[0]!);
+  if (!fontIndex.has('AdobeInvisFont')) {
+    fontSet.push({
+      Name: 'AdobeInvisFont',
+      Script: 0,
+      FontType: 0,
+      Synthetic: 0,
+    });
+  }
+
+  const resourceDict: Record<string, EngineOut> = {
+    KinsokuSet: [
+      { Name: 'PhotoshopKinsokuHard', NoStart: '', NoEnd: '', Keep: '', Hanging: '', PredefinedTag: 0 },
+      { Name: 'PhotoshopKinsokuSoft', NoStart: '', NoEnd: '', Keep: '', Hanging: '', PredefinedTag: 0 },
+    ],
+    MojiKumiSet: [
+      { InternalName: 'Photoshop6MojiKumiSet1' },
+      { InternalName: 'Photoshop6MojiKumiSet2' },
+      { InternalName: 'Photoshop6MojiKumiSet3' },
+      { InternalName: 'Photoshop6MojiKumiSet4' },
+    ],
+    TheNormalStyleSheet: 0,
+    TheNormalParagraphSheet: 0,
+    ParagraphSheetSet: [
+      { Name: 'Normal RGB', DefaultStyleSheet: 0, Properties: makeParagraphProperties(activeParas[0]!) },
+    ],
+    StyleSheetSet: [{ Name: 'Normal RGB', StyleSheetData: defaultStyleSheetData }],
+    FontSet: fontSet,
+    SuperscriptSize: engineFloat(0.583),
+    SuperscriptPosition: engineFloat(0.333),
+    SubscriptSize: engineFloat(0.583),
+    SubscriptPosition: engineFloat(0.333),
+    SmallCapSize: engineFloat(0.7),
+  };
 
   const engineBytes = writeEngineData({
     EngineDict: {
@@ -455,7 +555,15 @@ export function tyshBlock(input: PsdTextInput): Uint8Array {
         RunLengthArray: styleRunLengths,
         IsJoinable: 2,
       },
-      GridInfo: { GridIsOn: false, GridLeading: 0, GridLeadingFill: 0, GridColor: { Type: 1, Values: [0, 0, 0, 0] } },
+      GridInfo: {
+        GridIsOn: false,
+        GridLeading: engineFloat(22),
+        GridLeadingFillColor: {
+          Type: 1,
+          Values: [engineFloat(0), engineFloat(0), engineFloat(0), engineFloat(1)],
+        },
+        AlignLineHeightToGridFlags: false,
+      },
       AntiAlias: 4,
       UseFractionalGlyphWidths: true,
       Rendered: {
@@ -472,23 +580,29 @@ export function tyshBlock(input: PsdTextInput): Uint8Array {
           ],
         },
       },
+      AlternateGlyphRun: {
+        DefaultRunData: { Glyph: 0 },
+        RunArray: [],
+        RunLengthArray: [fullText.length],
+        IsJoinable: 1,
+      },
     },
-    ResourceDict: {
-      KinsokuSet: [{ Name: 'PhotoshopKinsokuHard', NoStart: '', NoEnd: '', Keep: '', Hanging: '' }],
-      MojiKumiSet: [{ InternalName: 'Photoshop6MojiKumiNone' }],
-      TheNormalStyleSheet: 0,
-      TheNormalParagraphSheet: 0,
-      ParagraphSheetSet: [{ Name: 'Normal RGB', DefaultStyleSheet: 0, Properties: {} }],
-      StyleSheetSet: [{ Name: 'Normal RGB', StyleSheetData: defaultStyleSheetData }],
-      FontSet: fontSet,
-      SuperscriptSize: 0.583,
-      SuperscriptPosition: 0.333,
-      SubscriptSize: 0.583,
-      SubscriptPosition: 0.333,
-    },
+    ResourceDict: resourceDict,
+    // Photoshop 不同版本会从 DocumentResources 或 ResourceDict 取字体和样式表
+    DocumentResources: resourceDict,
   });
 
   const [bLeft, bTop, bRight, bBottom] = input.bounds;
+  const rctnDesc = (): DescVal => [
+    'Objc',
+    'Rctn',
+    {
+      'Top ': ['UntF', '#Pnt', bTop],
+      Left: ['UntF', '#Pnt', bLeft],
+      Btom: ['UntF', '#Pnt', bBottom],
+      Rght: ['UntF', '#Pnt', bRight],
+    },
+  ];
   const w = new PsdBinaryWriter();
   w.u16(1); // TySh 版本 1
   for (const v of input.transform) w.f64(v);
@@ -499,26 +613,9 @@ export function tyshBlock(input: PsdTextInput): Uint8Array {
     textGridding: ['enum', 'textGridding', 'None'],
     Ornt: ['enum', 'Ornt', 'Hrzn'],
     AntA: ['enum', 'Annt', 'antiAliasCrisp'],
-    bounds: [
-      'Objc',
-      'bounds',
-      {
-        Left: ['UntF', '#Pnt', bLeft],
-        'Top ': ['UntF', '#Pnt', bTop],
-        Rght: ['UntF', '#Pnt', bRight],
-        Btom: ['UntF', '#Pnt', bBottom],
-      },
-    ],
-    boundingBox: [
-      'Objc',
-      'boundingBox',
-      {
-        Left: ['UntF', '#Pnt', bLeft],
-        'Top ': ['UntF', '#Pnt', bTop],
-        Rght: ['UntF', '#Pnt', bRight],
-        Btom: ['UntF', '#Pnt', bBottom],
-      },
-    ],
+    TextIndex: ['long', 0],
+    bounds: rctnDesc(),
+    boundingBox: rctnDesc(),
     EngineData: ['tdta', engineBytes],
   });
   // Warp 版本 (u16=1) + 描述符版本 (u32=16) + warp 描述符 + 4 × f64 边界
@@ -529,6 +626,9 @@ export function tyshBlock(input: PsdTextInput): Uint8Array {
     warpPerspective: ['doub', 0],
     warpPerspectiveOther: ['doub', 0],
     warpRotate: ['enum', 'Ornt', 'Hrzn'],
+    bounds: rctnDesc(),
+    uOrder: ['long', 4],
+    vOrder: ['long', 4],
   });
   w.f64(bLeft).f64(bTop).f64(bRight).f64(bBottom);
   return w.done();

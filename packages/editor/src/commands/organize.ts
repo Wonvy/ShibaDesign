@@ -1,6 +1,8 @@
 import {
+  artboards,
   breaksComponentRules,
   cloneSubtree,
+  computeArtboardArrangement,
   descendants,
   invert,
   isDescendantOf,
@@ -8,6 +10,7 @@ import {
   isInstanceCopy,
   keysBetween,
   nextSeq,
+  sortArtboardsByPosition,
   sortByZOrder,
   keyBetween,
   MAX_SECTION_NAME,
@@ -18,6 +21,10 @@ import {
   translation,
   unionRects,
   worldTransform,
+  type ArtboardArrangeAlign,
+  type ArtboardArrangeLayout,
+  type ArtboardArrangeOrder,
+  type ArtboardBox,
   type ArtboardNode,
   type NodeId,
   type NodeType,
@@ -351,5 +358,116 @@ export const setSlideSection: Command<{ slideId: NodeId; name: string | null }> 
       tx.update(slideId, { deck: clean === null ? deck : { ...deck, section: clean } }),
     );
     editor.store.sealHistory();
+  },
+};
+
+export interface ArrangeArtboardsArgs {
+  layout: ArtboardArrangeLayout;
+  /** 网格排布时每行（gridRow）或每列（gridCol）的画板数 */
+  perLine?: number;
+  spacingX: number;
+  spacingY: number;
+  order?: ArtboardArrangeOrder;
+  align?: ArtboardArrangeAlign;
+  /** 只排这些画板；省略时排文档里全部未锁定的画板 */
+  ids?: readonly NodeId[];
+  /** 对话框实时预览用的合并键，不封历史、不自动缩放视口 */
+  preview?: string;
+}
+
+/** 用固定的英文环境做自然排序，避免 Windows 和 Linux 系统区域不同导致单测或结果漂移 */
+const NATURAL_COLLATOR = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+
+function arrangeTargets(editor: Editor, ids?: readonly NodeId[]): ArtboardNode[] {
+  if (!ids) return artboards(editor.store).filter((b) => !b.locked);
+  const seen = new Set<NodeId>();
+  const out: ArtboardNode[] = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = editor.store.get(id);
+    if (node?.type === 'artboard' && !node.locked) out.push(node);
+  }
+  return out;
+}
+
+function orderArtboards(editor: Editor, targets: readonly ArtboardNode[], order: ArtboardArrangeOrder): ArtboardNode[] {
+  const { store } = editor;
+  if (order === 'position') {
+    const byId = new Map(targets.map((b) => [b.id, b]));
+    const boxes: ArtboardBox[] = targets.map((b) => ({
+      id: b.id,
+      x: b.transform[4],
+      y: b.transform[5],
+      w: b.size[0],
+      h: b.size[1],
+    }));
+    return sortArtboardsByPosition(boxes).map((box) => byId.get(box.id)!);
+  }
+  if (order === 'name') {
+    return [...targets].sort((a, b) => {
+      const aName = a.name?.trim() ?? '';
+      const bName = b.name?.trim() ?? '';
+      if (aName && bName) return NATURAL_COLLATOR.compare(aName, bName) || a.seq - b.seq;
+      if (aName) return -1;
+      if (bName) return 1;
+      return a.seq - b.seq;
+    });
+  }
+  // 默认顺序：先按幻灯片播放顺序，再放非幻灯片画板（按文档层序）
+  const wanted = new Set(targets.map((b) => b.id));
+  const slideBoards = slides(store).filter((b) => wanted.has(b.id));
+  const slideIds = new Set(slideBoards.map((b) => b.id));
+  const others = artboards(store).filter((b) => wanted.has(b.id) && !slideIds.has(b.id));
+  return [...slideBoards, ...others];
+}
+
+/** 画布模式下重新排列画板：只改画板的平移分量，里面的元素、参考线、网格和动画位置自动跟着走 */
+export const arrangeArtboards: Command<ArrangeArtboardsArgs | undefined> = {
+  id: 'artboard.arrange',
+  enabled: (editor, args) => editor.viewMode === 'canvas' && arrangeTargets(editor, args?.ids).length >= 2,
+  run(editor, args) {
+    if (editor.viewMode !== 'canvas') return;
+    const targets = arrangeTargets(editor, args?.ids);
+    if (targets.length < 2) return;
+    const ordered = orderArtboards(editor, targets, args?.order ?? 'default');
+    const boxes: ArtboardBox[] = ordered.map((b) => ({
+      id: b.id,
+      x: b.transform[4],
+      y: b.transform[5],
+      w: b.size[0],
+      h: b.size[1],
+    }));
+    const positions = computeArtboardArrangement(boxes, {
+      layout: args?.layout ?? 'gridRow',
+      perLine: args?.perLine ?? 3,
+      spacingX: args?.spacingX ?? 80,
+      spacingY: args?.spacingY ?? 80,
+      align: args?.align ?? 'start',
+    });
+    const updates = ordered.flatMap((board) => {
+      const pos = positions.get(board.id);
+      if (!pos) return [];
+      const dx = Math.abs(pos.x - board.transform[4]);
+      const dy = Math.abs(pos.y - board.transform[5]);
+      return dx > 1e-6 || dy > 1e-6 ? [{ board, pos }] : [];
+    });
+    if (updates.length === 0) return;
+
+    const preview = args?.preview;
+    editor.store.transact(
+      'arrange artboards',
+      (tx) => {
+        for (const { board, pos } of updates) {
+          const t = board.transform;
+          tx.update(board.id, { transform: [t[0], t[1], t[2], t[3], pos.x, pos.y] as const });
+        }
+      },
+      preview ? { mergeKey: preview } : undefined,
+    );
+    if (!preview) {
+      editor.store.sealHistory();
+      editor.zoomToFit();
+    }
   },
 };

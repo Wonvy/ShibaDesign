@@ -48,6 +48,8 @@ export const REASON_IDS = [
   'needTextAndShape',
   'notOnPath',
   'noImage',
+  'canvasOnly',
+  'needTwoArtboards',
 ] as const;
 export type ReasonId = (typeof REASON_IDS)[number];
 
@@ -168,4 +170,5 @@ export const DEFAULT_REASONS: Record<string, ReasonFn> = {
   'image.pasteAdjustments': (editor) => need('noImage', hasImage)(editor) ?? 'nothingCopied',
   'image.resetRatio': need('noImage', hasImage),
   'image.matte': need('noImage', hasImage),
+  'artboard.arrange': (editor) => (editor.viewMode !== 'canvas' ? 'canvasOnly' : 'needTwoArtboards'),
 };
