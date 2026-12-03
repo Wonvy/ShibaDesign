@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,10 +6,11 @@ import { fileURLToPath } from 'node:url';
 /**
  * 画安装包和网页端要用的全部图标与安装界面图片，放进 build/（打包时 electron-builder 从这里取）以及 apps/web/，
  * 用 `npm run assets -w @shiba/desktop` 重新生成。
- * 基于 3D 柴犬主图 build/icon-source.png 和 build/icon-source.ico，用渲染引擎（CanvasKit）按平台尺寸合成，
+ * 基于 3D 柴犬主图 build/icon-source.png，用渲染引擎（CanvasKit）按平台尺寸合成，
  * 文字用 fontsource 的 Inter 和思源黑体，不用另装画图的工具；生成的文件进仓库。
  *
- * - 应用图标：macOS 按系统网格留白、放在浅白圆角底板上（icon.png、icon.icns），Windows 直接复用多尺寸的 icon-source.ico，
+ * - 应用图标：macOS 按系统网格留白、放在浅白圆角底板上（icon.png、icon.icns），Windows（icon.ico）和网页（favicon.ico）
+ *   统一生成标准多尺寸 ICO（16~128 为 32 位 BMP 含透明遮罩，256 为 PNG，确保 NSIS 安装/卸载程序与 Windows 外壳兼容），
  *   Linux 使用透明底多尺寸 PNG（icons/*.png），同时输出网页端图标（apps/web/public/icon.png、apps/web/src/assets/app-icon.png）
  * - .shiba 文件的图标：折了角的白纸，中间是 3D 柴犬图标（document.icns、document.ico；Linux 用系统自带文档图标）
  * - Windows 安装程序的图片：欢迎页、完成页左边的竖条（installerSidebar.bmp，164 × 314），其他页右上角的小图（installerHeader.bmp，150 × 57）
@@ -103,23 +104,29 @@ function ico(images) {
   const entries = images.map((image) => {
     if (image.width >= 256) return image.png;
     const { width, height, rgba } = image;
-    const mask = Math.ceil(width / 32) * 4 * height;
+    const maskRow = Math.ceil(width / 32) * 4;
+    const mask = maskRow * height;
     const data = Buffer.alloc(40 + width * height * 4 + mask);
     data.writeUInt32LE(40, 0);
     data.writeInt32LE(width, 4);
-    // 高度写两倍：后面还有一层黑白的遮罩
+    // 高度写两倍：后面还有一层 1-bit AND 透明遮罩
     data.writeInt32LE(height * 2, 8);
     data.writeUInt16LE(1, 12);
     data.writeUInt16LE(32, 14);
     data.writeUInt32LE(width * height * 4 + mask, 20);
+    const maskStart = 40 + width * height * 4;
     for (let y = 0; y < height; y++) {
       const target = 40 + (height - 1 - y) * width * 4;
+      const maskTarget = maskStart + (height - 1 - y) * maskRow;
       for (let x = 0; x < width; x++) {
         const i = (y * width + x) * 4;
         data[target + x * 4] = rgba[i + 2];
         data[target + x * 4 + 1] = rgba[i + 1];
         data[target + x * 4 + 2] = rgba[i];
         data[target + x * 4 + 3] = rgba[i + 3];
+        if (rgba[i + 3] === 0) {
+          data[maskTarget + (x >> 3)] |= 0x80 >> (x & 7);
+        }
       }
     }
     return data;
@@ -291,11 +298,11 @@ function drawMascot(canvas, x, y, size) {
 /**
  * 应用图标，画在 1024 × 1024 的坐标里。
  * mac：按 macOS 的网格，底板 824 见方、四周留 100，浅白圆角底板配淡灰边框与柔和投影，让主图在浅色与深色程序坞都清楚；
- * 别的系统：保持透明背景，主图铺满到四周留 16 像素，保留立体剪影不裁切
+ * 别的系统：保持透明背景，1:1 铺满用户提供的紧凑主图，避免小尺寸额外缩边
  */
 function drawAppIcon(canvas, { mac }) {
   if (!mac) {
-    drawMascot(canvas, 16, 16, 992);
+    drawMascot(canvas, 0, 0, 1024);
     return;
   }
   const inset = 100;
@@ -433,7 +440,7 @@ function saveWeb(relPath, data) {
   written.push(`../web/${relPath}  ${data.length} 字节`);
 }
 
-// macOS 与 Linux 图标由主图按平台规格合成，Windows icon.ico 直接复用用户提供的多尺寸 icon-source.ico
+// 所有平台与应用图标均由 build/icon-source.png 统一合成，ICO 小尺寸写 32 位 BMP 兼容 NSIS 与 Windows 外壳
 const appIcon = (size, mac) => render(size, size, (canvas) => drawAppIcon(canvas, { mac }), size / 1024);
 const documentIcon = (size) =>
   render(size, size, (canvas) => drawDocumentIcon(canvas, { small: size <= 48 }), size / 1024);
@@ -443,13 +450,8 @@ save(
   'icon.icns',
   icns((size) => appIcon(size, true)),
 );
-const sourceIco = path.join(out, 'icon-source.ico');
-save(
-  'icon.ico',
-  existsSync(sourceIco)
-    ? readFileSync(sourceIco)
-    : ico([16, 24, 32, 48, 64, 128, 256].map((size) => appIcon(size, false))),
-);
+const appIco = ico([16, 24, 32, 48, 64, 128, 256].map((size) => appIcon(size, false)));
+save('icon.ico', appIco);
 rmSync(path.join(out, 'icons'), { recursive: true, force: true });
 mkdirSync(path.join(out, 'icons'));
 for (const size of [16, 24, 32, 48, 64, 128, 256, 512, 1024]) {
@@ -457,6 +459,7 @@ for (const size of [16, 24, 32, 48, 64, 128, 256, 512, 1024]) {
 }
 
 // 网页端与标题栏图标
+saveWeb('public/favicon.ico', appIco);
 saveWeb('public/icon.png', appIcon(256, false).png);
 saveWeb('src/assets/app-icon.png', appIcon(64, false).png);
 
