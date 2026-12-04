@@ -506,6 +506,15 @@ button {
   border-bottom: 1px solid var(--border);
 }
 
+/* 应用图标和菜单栏：鼠标移到这一块时菜单各栏展开（TitleBar.tsx） */
+.titlebar-start {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  flex: none;
+  gap: 4px;
+}
+
 .titlebar .brand,
 .titlebar .menubar {
   flex: none;
@@ -516,15 +525,32 @@ button {
   margin-right: 2px;
 }
 
+/* "画布 / 幻灯片"切换：放在中间一栏的正上方，left 是 TitleBar.tsx 量出来的中心 */
+.titlebar {
+  position: relative;
+}
+
+.titlebar > .titlebar-view-switch {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/*
+ * 打开的项目的标签条（components/DocTabs.tsx）：在中间一栏（画布）的最上面，28 像素高。
+ * 扁平的标签，没有边框和圆角，当前的那个文字变亮、底下一条强调色；关闭按钮只在当前和鼠标移上去的标签上显示（位置一直留着，宽度不跳）
+ */
 .tabbar {
   display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  flex: 0 1 auto;
+  align-items: stretch;
+  flex: none;
+  height: 28px;
   min-width: 0;
-  padding-top: 6px;
+  padding: 0 4px;
   overflow-x: auto;
   scrollbar-width: none;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
 }
 
 .tabbar::-webkit-scrollbar {
@@ -535,34 +561,35 @@ button {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  min-width: 96px;
-  max-width: 200px;
-  height: 36px;
-  padding: 0 10px 0 12px;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: 8px 8px 0 0;
-  background: transparent;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 64px;
+  max-width: 180px;
+  padding: 0 4px 0 10px;
   color: var(--text-dim);
+  font-size: 12px;
   cursor: pointer;
+  user-select: none;
 }
 
 .doc-tab:hover {
-  background: color-mix(in srgb, var(--panel-2) 70%, transparent);
+  background: var(--panel-2);
   color: var(--text);
 }
 
 .doc-tab.is-active {
-  background: var(--panel-2);
   color: var(--text);
-  font-weight: 500;
-  border-color: var(--border);
-  box-shadow: inset 0 2px 0 var(--accent);
-  /* 压住底边线，保持当前标签视觉锚点 */
-  margin-bottom: -1px;
-  padding-bottom: 1px;
+}
+
+.doc-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
 }
 
 .doc-tab.is-drop-target {
@@ -575,7 +602,6 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
 }
 
 .doc-tab-close {
@@ -583,20 +609,25 @@ button {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--text-dim);
-  opacity: 0.65;
+  visibility: hidden;
+}
+
+.doc-tab.is-active .doc-tab-close,
+.doc-tab:hover .doc-tab-close,
+.doc-tab-close:focus-visible {
+  visibility: visible;
 }
 
 .doc-tab-close:hover {
   background: var(--panel-3);
   color: var(--text);
-  opacity: 1;
 }
 
 .tab-add {
@@ -605,18 +636,18 @@ button {
   justify-content: center;
   flex: none;
   align-self: center;
-  width: 26px;
-  height: 26px;
-  margin-bottom: 2px;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: var(--text-dim);
 }
 
 .tab-add:hover {
-  background: var(--panel-3);
+  background: var(--panel-2);
   color: var(--text);
 }
 
@@ -647,23 +678,250 @@ button {
   height: 28px;
 }
 
+/*
+ * 画布上的悬浮工具栏（components/FloatingToolbar.tsx）：贴在画布的一条边上（is-top / is-bottom / is-left / is-right），
+ * --toolbar-offset 是沿着这条边的位置（0 开头、1 末尾、0.5 正中），--toolbar-margin 是离边多远（显示标尺时远一些）。
+ * 这里的算法和 components/toolbar-placement.ts 的 placementOrigin 一样。拖动时改成跟着指针的 left / top（行内样式）
+ */
 .floating-toolbar {
+  --toolbar-offset: 0.5;
+  --toolbar-margin: 16px;
   position: absolute;
-  left: 50%;
-  bottom: 16px;
   z-index: 6;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  gap: 4px;
+  padding: 3px 5px 3px 2px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   backdrop-filter: blur(12px);
+  /* 淡淡的一层：浮在画布上看得出来就行 */
   box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.28),
-    0 2px 6px rgba(0, 0, 0, 0.16);
-  transform: translateX(-50%);
+    0 1px 2px rgba(0, 0, 0, 0.05),
+    0 4px 12px rgba(0, 0, 0, 0.07);
+}
+
+.floating-toolbar.is-top,
+.floating-toolbar.is-bottom,
+.floating-toolbar-ghost.is-top,
+.floating-toolbar-ghost.is-bottom {
+  left: calc(var(--toolbar-margin) + var(--toolbar-offset) * (100% - 2 * var(--toolbar-margin)));
+  transform: translateX(calc(var(--toolbar-offset) * -100%));
+}
+
+.floating-toolbar.is-left,
+.floating-toolbar.is-right,
+.floating-toolbar-ghost.is-left,
+.floating-toolbar-ghost.is-right {
+  top: calc(var(--toolbar-margin) + var(--toolbar-offset) * (100% - 2 * var(--toolbar-margin)));
+  transform: translateY(calc(var(--toolbar-offset) * -100%));
+}
+
+.floating-toolbar.is-top,
+.floating-toolbar-ghost.is-top {
+  top: var(--toolbar-margin);
+}
+
+.floating-toolbar.is-bottom,
+.floating-toolbar-ghost.is-bottom {
+  bottom: var(--toolbar-margin);
+}
+
+.floating-toolbar.is-left,
+.floating-toolbar-ghost.is-left {
+  left: var(--toolbar-margin);
+}
+
+.floating-toolbar.is-right,
+.floating-toolbar-ghost.is-right {
+  right: var(--toolbar-margin);
+}
+
+/* 贴在左右两边时竖着排 */
+.floating-toolbar.is-vertical {
+  flex-direction: column;
+  padding: 2px 3px 5px;
+}
+
+.floating-toolbar.is-vertical .floating-toolbar-group {
+  flex-direction: column;
+}
+
+.floating-toolbar.is-vertical .floating-toolbar-sep {
+  width: 16px;
+  height: 1px;
+  margin: 2px 0;
+}
+
+/*
+ * 最前面的手柄：按住拖动，双击放回上边正中。鼠标移到工具栏上（拖动时、手柄有焦点时）才显示；
+ * 藏着时只是透明，位置还留着，显示出来时工具栏不跳
+ */
+.floating-toolbar-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 12px;
+  height: 28px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: grab;
+  touch-action: none;
+}
+
+.floating-toolbar.is-vertical .floating-toolbar-grip {
+  width: 28px;
+  height: 12px;
+}
+
+.floating-toolbar:hover .floating-toolbar-grip,
+.floating-toolbar.is-dragging .floating-toolbar-grip,
+.floating-toolbar-grip:focus-visible {
+  opacity: 1;
+}
+
+.floating-toolbar-grip:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.floating-toolbar.is-dragging,
+.floating-toolbar.is-dragging .floating-toolbar-grip {
+  cursor: grabbing;
+}
+
+.floating-toolbar.is-dragging {
+  z-index: 7;
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.06),
+    0 8px 20px rgba(0, 0, 0, 0.12);
+}
+
+/* 拖动时松手会贴到的地方 */
+.floating-toolbar-ghost {
+  --toolbar-offset: 0.5;
+  --toolbar-margin: 16px;
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  border: 2px dashed var(--accent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  pointer-events: none;
+}
+
+/*
+ * 工具栏最后的"更多"（components/MoreTools.tsx）：一个大面板，一格一格排着工具和命令，每行 6 格。
+ * 面板挂在整个工具栏上（.more-tools 不定位），朝画布里面展开：贴上边时往下，贴下边时往上，贴左右时往旁边；
+ * 横着时靠工具栏的左端对齐，工具栏在后半段时靠右端
+ */
+.more-tools-panel {
+  position: absolute;
+  z-index: 20;
+  width: 444px;
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.06),
+    0 12px 28px rgba(0, 0, 0, 0.12);
+  cursor: default;
+}
+
+.floating-toolbar.is-top .more-tools-panel {
+  top: calc(100% + 8px);
+  left: 0;
+}
+
+.floating-toolbar.is-bottom .more-tools-panel {
+  bottom: calc(100% + 8px);
+  left: 0;
+}
+
+.floating-toolbar.is-far:not(.is-vertical) .more-tools-panel {
+  left: auto;
+  right: 0;
+}
+
+.floating-toolbar.is-left .more-tools-panel {
+  left: calc(100% + 8px);
+  bottom: 0;
+}
+
+.floating-toolbar.is-right .more-tools-panel {
+  right: calc(100% + 8px);
+  bottom: 0;
+}
+
+.more-tools-heading {
+  margin: 6px 2px 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.more-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+}
+
+.more-tools-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 54px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+}
+
+.more-tools-item > span {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.more-tools-item:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.more-tools-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.more-tools-item.is-active > span {
+  color: var(--accent);
+}
+
+.more-tools-item:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* 工具栏不在底部时，底部正中的提示（修饰键、画布上的说明）不用再给它让位置 */
+.canvas-host:has(> .floating-toolbar:not(.is-bottom)) .modifier-hints,
+.canvas-host:has(> .floating-toolbar:not(.is-bottom)) .canvas-notice {
+  bottom: 16px;
 }
 
 .floating-toolbar-group {
@@ -675,28 +933,22 @@ button {
 .floating-toolbar-sep {
   flex: none;
   width: 1px;
-  height: 20px;
+  height: 16px;
   margin: 0 2px;
   background: var(--border);
 }
 
 .floating-toolbar .icon-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-}
-
-@media (max-width: 1240px) {
-  .titlebar .brand-name {
-    display: none;
-  }
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
 }
 
 /*
  * 桌面版标题标签栏与窗口合成一条：
  * - macOS（hiddenInset）：左边给红绿灯让出位置
  * - Windows（hidden）：右边自绘最小化、最大化/还原、关闭按钮，紧贴右上角
- * 标题栏空白处和品牌图标能拖动窗口（双击放大），上面的标签、按钮、菜单不拖
+ * 标题栏空白处能拖动窗口（双击放大），上面的按钮、菜单、应用图标不拖
  */
 :root[data-desktop='darwin'] .titlebar,
 :root[data-desktop='win32'] .titlebar {
@@ -716,13 +968,15 @@ button {
   -webkit-app-region: no-drag;
 }
 
-:root[data-desktop='darwin'] .titlebar > .brand,
 :root[data-desktop='darwin'] .titlebar > .titlebar-drag,
-:root[data-desktop='win32'] .titlebar > .brand,
 :root[data-desktop='win32'] .titlebar > .titlebar-drag {
   -webkit-app-region: drag;
 }
 
+/*
+ * 标题栏左边那一块（应用图标、☰、菜单各栏展开以后占的地方）不拖动窗口：鼠标移上去要展开菜单，
+ * Electron 里能拖的地方收不到鼠标的移入移出。拖窗口用中间的空白
+ */
 .window-controls {
   display: flex;
   align-items: stretch;
@@ -820,13 +1074,6 @@ button {
 .spacer {
   flex: 1 1 0;
   min-width: 0;
-}
-
-.zoom-value {
-  min-width: 46px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-dim);
 }
 
 .icon-btn,
@@ -1678,18 +1925,6 @@ button {
 
 .toast-warning {
   border-color: var(--accent);
-}
-
-/* 窗口较窄时收起品牌名，把位置让给标签条 */
-@media (max-width: 1080px) {
-  .brand {
-    gap: 0;
-    margin-right: 0;
-  }
-
-  .brand-name {
-    display: none;
-  }
 }
 
 /* ───────── 动画面板 ───────── */
@@ -2715,6 +2950,49 @@ button {
   color: var(--accent);
 }
 
+/* 设置（menus/SettingsDialog.tsx）：主题是一排分段按钮，语言是一列单选，导入的语言包后面有移除按钮 */
+.settings .dialog-field > .segmented {
+  display: flex;
+  margin: 4px 0 0;
+}
+
+.settings .dialog-field > .segmented button {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-locale {
+  display: flex;
+  align-items: center;
+}
+
+.settings-locale > .dialog-option {
+  flex: 1;
+}
+
+.settings-locale-name {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-pack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 8px 0;
+}
+
+.settings-pack > .text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.settings-hint {
+  margin: 6px 8px 0;
+}
+
 /* 本地草稿一行：说明、申请保留的按钮、被拒时的提示，从上往下排 */
 .about-storage {
   display: flex;
@@ -3348,31 +3626,43 @@ button.template-card:hover,
 /* ───────── 菜单栏、右键菜单、子菜单 ───────── */
 
 .menubar {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
 }
 
+/*
+ * 菜单各栏：平时看不见（只显示 ☰），鼠标移到标题栏左边那一块（应用图标、☰ 和各栏展开以后占的地方，标题栏那么高）
+ * 时在 ☰ 右边展开，浮在标题栏上、不挤动别的东西。
+ * 看不见的时候只是透明，各栏所在的那一块照样收得到鼠标的移入（TitleBar.tsx 的 titlebar-start 靠它展开），
+ * 里面的按钮这时点不到；标题栏也量得到它展开以后有多宽（"画布 / 幻灯片"切换不压到它）
+ */
 .menubar-full {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  z-index: 3;
   display: flex;
   align-items: center;
   gap: 1px;
+  /* 上下各 7 像素：和 42 像素高的标题栏一样高，鼠标在这一块的上沿、下沿也算 */
+  padding: 7px 4px 7px 2px;
+  background: var(--panel);
+  opacity: 0;
+  transform: translate(-6px, -50%);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
 }
 
-.menubar-compact {
-  position: relative;
-  display: none;
+.menubar-full:not(.is-revealed) > * {
+  pointer-events: none;
 }
 
-/* 窗口窄时菜单栏收进一个按钮，每一栏变成子菜单，给标签条让位置 */
-@media (max-width: 1240px) {
-  .menubar-full {
-    display: none;
-  }
-
-  .menubar-compact {
-    display: block;
-  }
+.menubar-full.is-revealed {
+  opacity: 1;
+  transform: translate(0, -50%);
 }
 
 .menubar-item {
@@ -3396,6 +3686,16 @@ button.template-card:hover,
 .menubar-popover {
   left: 0;
   top: calc(100% + 4px);
+}
+
+/* 标题栏最右边的导出按钮（components/ExportMenu.tsx）：菜单靠右对齐，不伸出窗口 */
+.export-menu {
+  position: relative;
+}
+
+.export-menu .export-menu-popover {
+  left: auto;
+  right: 0;
 }
 
 .menu-list {
@@ -3659,6 +3959,59 @@ button.template-card:hover,
   flex: none;
 }
 
+/* 中间一栏最下面的状态栏（components/CanvasStatusBar.tsx）：和右栏的状态栏一样高、一样的样子，右边是缩放 */
+.canvas-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  height: 26px;
+  padding: 0 6px 0 12px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-status-left {
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-status-right {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+}
+
+.canvas-status-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.canvas-status-btn:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.canvas-status-zoom {
+  width: auto;
+  min-width: 40px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
 .dock-status-left {
   flex: 1;
   min-width: 0;
@@ -3792,6 +4145,20 @@ button.template-card:hover,
   align-self: stretch;
 }
 
+/* 停靠在两边、下面的面板：一组里的几个选项卡平分宽度（文字居中，放不下时省略号）。浮动窗不平分，标题栏留着空白好拖 */
+.dock-zone .dock-tabs > .dock-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.dock-zone .dock-tabs > .dock-tabs-fill {
+  flex: none;
+}
+
 .dock-actions {
   display: flex;
   gap: 2px;
@@ -3886,6 +4253,25 @@ button.template-card:hover,
 
 .dock-strip-bottom .dock-strip-tab {
   padding: 2px 8px;
+}
+
+/* 大图标（在细边上右键切换，dock/strip-label.ts）：细边宽 40 像素，图标 22 像素 */
+.dock-strip-tab.is-large {
+  padding: 7px 4px;
+  border-radius: 7px;
+}
+
+.dock-strip-bottom .dock-strip-tab.is-large {
+  padding: 3px 10px;
+  font-size: 13px;
+}
+
+/* 只显示名字：左右两边的竖着写 */
+.dock-strip-left .dock-strip-tab.is-text,
+.dock-strip-right .dock-strip-tab.is-text {
+  padding: 8px 2px;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.04em;
 }
 
 .dock-strip-tab:hover {
@@ -4575,10 +4961,39 @@ button.template-card:hover,
   min-width: 190px;
 }
 
+/* 工具栏上工具组的弹出菜单朝画布里面展开；靠末尾时从另一头对齐，不伸出画布 */
 .floating-toolbar .tool-group-popover {
   top: auto;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 8px);
   left: 0;
+}
+
+.floating-toolbar.is-top .tool-group-popover {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
+.floating-toolbar.is-far:not(.is-vertical) .tool-group-popover {
+  left: auto;
+  right: 0;
+}
+
+.floating-toolbar.is-left .tool-group-popover {
+  top: 0;
+  bottom: auto;
+  left: calc(100% + 8px);
+}
+
+.floating-toolbar.is-right .tool-group-popover {
+  top: 0;
+  bottom: auto;
+  left: auto;
+  right: calc(100% + 8px);
+}
+
+.floating-toolbar.is-vertical.is-far .tool-group-popover {
+  top: auto;
+  bottom: 0;
 }
 
 .arrow-controls {

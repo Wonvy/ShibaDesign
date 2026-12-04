@@ -17,6 +17,7 @@ import { CornerPopover } from './components/CornerPopover';
 import { ArrangeArtboardsDialogHost } from './components/ArrangeArtboardsDialog';
 import { OffsetPathDialogHost } from './components/OffsetPathDialog';
 import { AboutDialog } from './menus/AboutDialog';
+import { SettingsDialog } from './menus/SettingsDialog';
 import { DocumentFontsDialog } from './components/DocumentFontsDialog';
 import { usePencilTolerancePersistence } from './components/PencilOptions';
 import { installMenus } from './menus/install';
@@ -99,6 +100,7 @@ function Workspace(): ReactNode {
       {overlay === 'palette' && <CommandPalette />}
       {overlay === 'shortcuts' && <ShortcutSheet />}
       {overlay === 'about' && <AboutDialog />}
+      {overlay === 'settings' && <SettingsDialog />}
       {overlay === 'fonts' && <DocumentFontsDialog />}
       <AnimationPreviewHost />
       {presenting !== null && <Presenter startSlide={presenting} onClose={stop} />}

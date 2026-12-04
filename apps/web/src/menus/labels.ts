@@ -176,6 +176,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'help.commandPalette': 'menu.commandPalette',
   'help.shortcuts': 'menu.shortcuts',
   'help.about': 'about.menu',
+  'app.settings': 'settings.menu',
   'text.addFonts': 'fonts.addFilesMenu',
   'text.documentFonts': 'fonts.documentFontsMenu',
   'help.checkForUpdates': 'desktop.checkForUpdates',
@@ -200,7 +201,8 @@ export function commandGroup(command: string): string {
   if (prefix === 'text') return command === 'text.outline' ? 'object' : 'text';
   if (prefix === 'view' || prefix === 'dock') return 'view';
   if (prefix === 'present') return 'present';
-  if (prefix === 'help') return 'help';
+  // 设置（app.settings）和命令面板、快捷键表放在一起
+  if (prefix === 'help' || prefix === 'app') return 'help';
   return 'object';
 }
 

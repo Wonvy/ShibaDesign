@@ -13,10 +13,14 @@ import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CanvasHost } from '../components/CanvasHost';
+import { CanvasStatusBar } from '../components/CanvasStatusBar';
+import { DocTabs } from '../components/DocTabs';
 import { useFontList } from '../components/FontPicker';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
+import { setCenterColumn } from './center-column';
+import { useStripLabel } from './strip-label';
 import { beginTabPointer, useTabDrag } from './drag';
 import {
   activateTab,
@@ -40,8 +44,13 @@ import { clampToViewport, getLayout, setLayout, useDockLayout } from './store';
 
 /** 浮动窗贴边的距离 */
 const SNAP = 8;
-/** 收起的停靠区那条细边的宽度 */
+/** 收起的停靠区那条细边的宽度；显示大图标时宽一些 */
 const STRIP = 28;
+const STRIP_LARGE = 40;
+/** 鼠标停在收起的停靠区的图标上多久弹出那个面板（很快划过去的不弹） */
+const HOVER_OPEN_DELAY = 100;
+/** 鼠标离开图标条和弹出的面板多久收回去：从图标挪到面板上要经过一点空隙，不能一离开就收 */
+const HOVER_CLOSE_DELAY = 300;
 
 /**
  * 工作区：左栏、画布（下面是下方停靠区）、右栏，以及浮在上面的浮动窗。
@@ -50,6 +59,27 @@ const STRIP = 28;
 export function DockHost(): ReactNode {
   const layout = useDockLayout();
   const viewMode = useEditorState((s) => s.viewMode);
+  const centerRef = useRef<HTMLDivElement>(null);
+
+  // 中间一栏的位置报给标题栏（"画布 / 幻灯片"切换放在它的正上方，见 center-column.ts）
+  useEffect(() => {
+    const element = centerRef.current;
+    if (!element) return;
+    const report = (): void => {
+      const box = element.getBoundingClientRect();
+      setCenterColumn({ left: box.left, width: box.width });
+    };
+    report();
+    // 左右两栏拖宽拖窄、收起展开时中间一栏的宽度跟着变；窗口变大变小时位置也可能变
+    const observer = new ResizeObserver(report);
+    observer.observe(element);
+    window.addEventListener('resize', report);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', report);
+      setCenterColumn(null);
+    };
+  }, []);
 
   // 切到幻灯片视图时，幻灯片面板在某一组里但没在看的话切过去
   useEffect(() => {
@@ -76,9 +106,13 @@ export function DockHost(): ReactNode {
   return (
     <div className="workspace dock-workspace">
       {!layout.hidden && <DockZone zone="left" layout={layout} />}
-      <div className="dock-center">
+      <div className="dock-center" ref={centerRef}>
+        {/* 打开的几个项目的标签：跟着画布，在中间一栏的最上面；隐藏界面（⌘\）时和面板一起藏起来 */}
+        {!layout.hidden && <DocTabs />}
         <CanvasHost />
         {!layout.hidden && !hideBottomNotesStrip && <DockZone zone="bottom" layout={layout} />}
+        {/* 中间一栏最下面的状态栏（缩放这些看图的工具），和右栏的状态栏在同一行 */}
+        {!layout.hidden && <CanvasStatusBar />}
       </div>
       {!layout.hidden && <DockZone zone="right" layout={layout} />}
       {!layout.hidden && <FloatingLayer layout={layout} />}
@@ -172,18 +206,73 @@ function RightDockStatusBar({ groups }: { groups: readonly TabGroup[] }): ReactN
 }
 
 /**
- * 收起的停靠区：一条图标（Photoshop 的做法，下方停靠区图标后面带名字）。点一个图标在旁边临时展开那个面板，
- * 盖在画布上、不挤占画布；点外面、按 Esc、再点一次图标收回去。临时展开的面板上有"固定展开"，把整个停靠区展开
+ * 收起的停靠区：一条图标（Photoshop 的做法，下方停靠区图标后面带名字），旁边临时展开的面板盖在画布上、不挤占画布，
+ * 面板上有"固定展开"，把整个停靠区展开。鼠标停在图标上就弹出那个面板（不用点），在图标之间挪动换成别的面板，
+ * 离开图标条和面板一会儿就收回去。点一下图标、在面板里点过（要打字、开下拉菜单），面板就钉住，
+ * 离开也不收，点外面、按 Esc、点 × 或者再点一下图标才收。触屏和键盘还是点一下开、再点一下关。
+ * 在细边上右键可以换成只显示面板的名字（左右两边竖着写，见 strip-label.ts），点到某个面板时还能把它展开
  */
 function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): ReactNode {
   const { t } = useTranslation();
+  const editor = useEditor();
+  const labelMode = useStripLabel();
+  const strip = labelMode === 'large' ? STRIP_LARGE : STRIP;
   const data = layout.zones[zone];
   const horizontal = zone === 'bottom';
   const [peek, setPeek] = useState<string | null>(null);
+  /** 钉住了：鼠标离开也不收 */
+  const [pinned, setPinned] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabs = data.groups.flatMap((g) => g.tabs);
   const shown = peek && tabs.includes(peek) ? peek : null;
+
+  const clearTimers = (): void => {
+    if (openTimer.current) clearTimeout(openTimer.current);
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    openTimer.current = null;
+    closeTimer.current = null;
+  };
+  useEffect(() => clearTimers, []);
+
+  const close = (): void => {
+    clearTimers();
+    setPeek(null);
+    setPinned(false);
+  };
+
+  /** 鼠标停到一个图标上：没开着时稍等一下再弹，开着别的（没钉住）时马上换 */
+  const hoverOpen = (tab: string): void => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+    if (shown) {
+      if (shown !== tab && !pinned) setPeek(tab);
+      return;
+    }
+    if (openTimer.current) clearTimeout(openTimer.current);
+    openTimer.current = setTimeout(() => {
+      openTimer.current = null;
+      setPeek(tab);
+      setPinned(false);
+    }, HOVER_OPEN_DELAY);
+  };
+
+  /** 鼠标离开图标条或面板：没钉住、没按着键（比如正拖着滑块）时过一会儿收 */
+  const hoverLeave = (event: ReactPointerEvent): void => {
+    if (event.pointerType !== 'mouse') return;
+    if (openTimer.current) clearTimeout(openTimer.current);
+    openTimer.current = null;
+    if (pinned || event.buttons !== 0) return;
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(close, HOVER_CLOSE_DELAY);
+  };
+
+  const hoverBack = (): void => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+  };
 
   useEffect(() => {
     if (!shown) return;
@@ -192,10 +281,10 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
       if (target && (flyoutRef.current?.contains(target) || stripRef.current?.contains(target))) return;
       // 菜单、对话框这类浮在上面的东西里点不算外面
       if (target instanceof Element && target.closest('.menu-list, .dialog-backdrop')) return;
-      setPeek(null);
+      close();
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setPeek(null);
+      if (event.key === 'Escape') close();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
@@ -212,7 +301,14 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
         ref={stripRef}
         className={`dock-strip dock-strip-${zone}`}
         data-dock-strip={zone}
-        style={horizontal ? { height: STRIP } : { width: STRIP }}
+        style={horizontal ? { height: strip } : { width: strip }}
+        onPointerEnter={hoverBack}
+        onPointerLeave={hoverLeave}
+        onContextMenu={(event) => {
+          // 点到的是哪个面板（点在空白处时没有）
+          const tab = (event.target as Element).closest<HTMLElement>('[data-dock-tab]')?.dataset.dockTab;
+          openPanelMenu(event, editor, 'dock.strip', tab);
+        }}
       >
         {tabs.map((tab) => {
           const Icon = getDockPanel(tab)?.icon ?? PanelTop;
@@ -220,14 +316,23 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
             <button
               key={tab}
               type="button"
-              className={`dock-strip-tab${shown === tab ? ' is-active' : ''}`}
-              title={title(tab)}
+              className={`dock-strip-tab${shown === tab ? ' is-active' : ''}${labelMode === 'icon' ? '' : ` is-${labelMode}`}`}
+              data-dock-tab={tab}
               aria-label={title(tab)}
               aria-pressed={shown === tab}
-              onClick={() => setPeek(shown === tab ? null : tab)}
+              onPointerEnter={(event) => {
+                if (event.pointerType === 'mouse') hoverOpen(tab);
+              }}
+              onClick={() => {
+                // 点一下钉住；已经钉住的再点一下收回去
+                clearTimers();
+                if (shown === tab && pinned) return close();
+                setPeek(tab);
+                setPinned(true);
+              }}
             >
-              <Icon size={16} />
-              {horizontal && <span>{title(tab)}</span>}
+              {labelMode !== 'text' && <Icon size={labelMode === 'large' ? 22 : 16} />}
+              {(horizontal || labelMode === 'text') && <span>{title(tab)}</span>}
             </button>
           );
         })}
@@ -236,9 +341,13 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
         <div
           ref={flyoutRef}
           className={`dock-flyout dock-flyout-${zone}`}
-          style={horizontal ? { height: data.size, bottom: STRIP } : { width: data.size, [zone]: STRIP }}
+          style={horizontal ? { height: data.size, bottom: strip } : { width: data.size, [zone]: strip }}
           role="dialog"
           aria-label={title(shown)}
+          onPointerEnter={hoverBack}
+          onPointerLeave={hoverLeave}
+          // 在面板里点过（打字、开下拉菜单、拖滑块）就钉住，鼠标挪出去也不收
+          onPointerDownCapture={() => setPinned(true)}
         >
           <div className="dock-tabs">
             <span className="dock-tab is-active">{title(shown)}</span>
@@ -250,7 +359,7 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
                 title={t('dock.expandZone')}
                 aria-label={t('dock.expandZone')}
                 onClick={() => {
-                  setPeek(null);
+                  close();
                   setLayout(activateTab(getLayout(), shown));
                 }}
               >
@@ -261,7 +370,7 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
                 className="dock-action"
                 title={t('dock.closePeek')}
                 aria-label={t('dock.closePeek')}
-                onClick={() => setPeek(null)}
+                onClick={close}
               >
                 <X size={14} />
               </button>

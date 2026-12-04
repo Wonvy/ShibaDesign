@@ -311,6 +311,11 @@
       "emptyHint": "Click an object on the canvas, or draw one with the toolbar below.",
       "multiple": "{{count}} objects selected"
     },
+    "settings": {
+      "menu": "Settings…",
+      "title": "Settings",
+      "done": "Done"
+    },
     "theme": {
       "label": "Theme",
       "system": "Match system",
@@ -1548,6 +1553,9 @@
       "unpin": "Unpin and follow the selection",
       "original": "Hold to see the original",
       "expandZone": "Keep expanded",
+      "stripIcons": "Small icons",
+      "stripLarge": "Large icons",
+      "stripText": "Text only",
       "closePeek": "Hide",
       "saveWorkspace": "Save workspace…",
       "deleteWorkspace": "Delete workspace",
@@ -1568,8 +1576,13 @@
       "statusFontCount": "{{count}} fonts"
     },
     "toolbar": {
+      "more": "More tools",
+      "sectionTools": "All tools",
+      "sectionObject": "Insert & object",
+      "sectionAlign": "Align & distribute",
       "label": "Toolbar",
-      "lockHint": "Double-click to keep it on"
+      "lockHint": "Double-click to keep it on",
+      "move": "Drag to move the toolbar; it snaps to the nearest edge. Double-click to put it back at the top"
     },
     "frame": {
       "wrap": "Wrap in frame",
@@ -1637,6 +1650,7 @@
       "variablesNative": "Variables used (values from the first mode; other modes are noted in comments)"
     },
     "export": {
+      "menu": "Export",
       "none": "Nothing has export settings yet. Add some in the Export section of the properties panel.",
       "exporting": "Exporting {{count}} files…",
       "all": "Export all (by export settings)…",

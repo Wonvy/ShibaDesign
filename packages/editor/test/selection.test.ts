@@ -279,6 +279,7 @@ describe('快捷键表', () => {
       'node.rename',
       'help.commandPalette',
       'help.shortcuts',
+      'app.settings',
       'dock.show',
       'dock.toggleHidden',
       'image.pick',

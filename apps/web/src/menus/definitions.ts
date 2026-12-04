@@ -54,6 +54,7 @@ import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
 import { RULER_UNITS, type ViewToggle } from '@shiba/editor';
 import {
   WORKSPACE_PRESETS,
+  activateTab,
   closeTab,
   findTab,
   isTabVisible,
@@ -63,6 +64,7 @@ import {
   type ZoneId,
 } from '../dock/layout';
 import { listDockPanels } from '../dock/registry';
+import { getStripLabel, setStripLabel } from '../dock/strip-label';
 import { desktopBridge } from '../desktop/bridge';
 import {
   applyWorkspace,
@@ -865,6 +867,55 @@ export function registerBuiltinMenus(): void {
 
   // ───────────── 顶部菜单栏 ─────────────
 
+  /** 导出的那些项：文件菜单里有，标题栏最右边的导出按钮（components/ExportMenu.tsx）弹出的也是这些 */
+  const exportEntries = (ctx: MenuContext): MenuEntry[] => [
+    { id: 'file.exportPdf', labelKey: 'file.exportPdf', run: (c: MenuContext) => void exportPdf(c.editor) },
+    // 有隐藏的幻灯片时：也可以不带它们，和演示时一样
+    ...(hasHiddenSlides(ctx.editor.store)
+      ? [
+          {
+            id: 'file.exportPdfPlayable',
+            labelKey: 'file.exportPdfPlayable',
+            run: (c: MenuContext) => void exportPdf(c.editor, true),
+          },
+        ]
+      : []),
+    // 符合标准的 PDF：长期存档（PDF/A-2b）、印刷（PDF/X-4，按 SWOP 的印刷条件）
+    {
+      id: 'file.exportPdfA',
+      labelKey: 'file.exportPdfA',
+      run: (c: MenuContext) => void exportPdf(c.editor, false, 'pdfa-2b'),
+    },
+    {
+      id: 'file.exportPdfX',
+      labelKey: 'file.exportPdfX',
+      run: (c: MenuContext) => void exportPdf(c.editor, false, 'pdfx-4'),
+    },
+    { id: 'file.exportAi', labelKey: 'file.exportAi', run: (c: MenuContext) => void exportAi(c.editor) },
+    { id: 'file.exportPptx', labelKey: 'file.exportPptx', run: (c: MenuContext) => void exportPptx(c.editor) },
+    { id: 'file.exportPsd', labelKey: 'file.exportPsd', run: () => openFileDialog('psd') },
+    { id: 'file.exportSvg', labelKey: 'file.exportSvg', run: () => openFileDialog('svg') },
+    {
+      id: 'file.exportPng',
+      labelKey: 'file.exportPng',
+      shortcut: 'mod+shift+e',
+      run: (c: MenuContext) => void exportImage(c.editor, 'png', 1),
+    },
+    {
+      id: 'file.exportPng2x',
+      labelKey: 'file.exportPng2x',
+      run: (c: MenuContext) => void exportImage(c.editor, 'png', 2),
+    },
+    { id: 'file.exportJpeg', labelKey: 'file.exportJpeg', run: () => openFileDialog('jpeg') },
+    { id: 'file.exportHtml', labelKey: 'file.exportHtml', run: (c: MenuContext) => void exportHtml(c.editor) },
+    { id: 'file.sendToPhone', labelKey: 'file.sendToPhone', run: (c: MenuContext) => void sendToPhone(c.editor) },
+    { id: 'file.exportVideo', labelKey: 'file.exportVideo', run: () => openFileDialog('video') },
+    'separator',
+    { id: 'file.exportAll', labelKey: 'export.all', run: (c: MenuContext) => void exportBySettings(c.editor) },
+  ];
+
+  registerMenu('bar.export', (ctx) => exportEntries(ctx));
+
   registerMenu('bar.file', (ctx) => [
     { id: 'file.new', labelKey: 'file.new', run: () => openFileDialog('new') },
     { id: 'file.newTab', labelKey: 'tab.newTab', shortcut: 'mod+t', command: 'file.newTab' },
@@ -879,37 +930,10 @@ export function registerBuiltinMenus(): void {
     { id: 'file.saveAsTemplate', labelKey: 'file.saveAsTemplate', run: () => openFileDialog('template') },
     { id: 'file.closeTab', labelKey: 'tab.closeTab', shortcut: 'mod+w', command: 'file.closeTab' },
     'separator',
-    { id: 'file.exportPdf', labelKey: 'file.exportPdf', run: (c) => void exportPdf(c.editor) },
-    // 有隐藏的幻灯片时：也可以不带它们，和演示时一样
-    ...(hasHiddenSlides(ctx.editor.store)
-      ? [
-          {
-            id: 'file.exportPdfPlayable',
-            labelKey: 'file.exportPdfPlayable',
-            run: (c: MenuContext) => void exportPdf(c.editor, true),
-          },
-        ]
-      : []),
-    // 符合标准的 PDF：长期存档（PDF/A-2b）、印刷（PDF/X-4，按 SWOP 的印刷条件）
-    { id: 'file.exportPdfA', labelKey: 'file.exportPdfA', run: (c) => void exportPdf(c.editor, false, 'pdfa-2b') },
-    { id: 'file.exportPdfX', labelKey: 'file.exportPdfX', run: (c) => void exportPdf(c.editor, false, 'pdfx-4') },
-    { id: 'file.exportAi', labelKey: 'file.exportAi', run: (c) => void exportAi(c.editor) },
-    { id: 'file.exportPptx', labelKey: 'file.exportPptx', run: (c) => void exportPptx(c.editor) },
-    { id: 'file.exportPsd', labelKey: 'file.exportPsd', run: () => openFileDialog('psd') },
-    { id: 'file.exportSvg', labelKey: 'file.exportSvg', run: () => openFileDialog('svg') },
-    {
-      id: 'file.exportPng',
-      labelKey: 'file.exportPng',
-      shortcut: 'mod+shift+e',
-      run: (c) => void exportImage(c.editor, 'png', 1),
-    },
-    { id: 'file.exportPng2x', labelKey: 'file.exportPng2x', run: (c) => void exportImage(c.editor, 'png', 2) },
-    { id: 'file.exportJpeg', labelKey: 'file.exportJpeg', run: () => openFileDialog('jpeg') },
-    { id: 'file.exportHtml', labelKey: 'file.exportHtml', run: (c) => void exportHtml(c.editor) },
-    { id: 'file.sendToPhone', labelKey: 'file.sendToPhone', run: (c) => void sendToPhone(c.editor) },
-    { id: 'file.exportVideo', labelKey: 'file.exportVideo', run: () => openFileDialog('video') },
+    ...exportEntries(ctx),
     'separator',
-    { id: 'file.exportAll', labelKey: 'export.all', run: (c) => void exportBySettings(c.editor) },
+    // 主题、界面语言（以前是标题栏右边的两个按钮）
+    cmd('app.settings', undefined, { shortcut: 'mod+,' }),
   ]);
 
   registerMenu('bar.edit', (ctx) => [
@@ -1051,6 +1075,41 @@ export function registerBuiltinMenus(): void {
       },
       'separator',
       { id: 'tab.reset', labelKey: 'dock.reset', run: resetLayout },
+    ];
+  });
+
+  // 收起的停靠区那条细边上右键：显示小图标、大图标还是名字；点到某个面板时可以把整个停靠区展开
+  registerMenu('dock.strip', (ctx) => {
+    const tab = ctx.subject;
+    return [
+      {
+        id: 'strip.icons',
+        labelKey: 'dock.stripIcons',
+        checked: () => getStripLabel() === 'icon',
+        run: () => setStripLabel('icon'),
+      },
+      {
+        id: 'strip.large',
+        labelKey: 'dock.stripLarge',
+        checked: () => getStripLabel() === 'large',
+        run: () => setStripLabel('large'),
+      },
+      {
+        id: 'strip.text',
+        labelKey: 'dock.stripText',
+        checked: () => getStripLabel() === 'text',
+        run: () => setStripLabel('text'),
+      },
+      ...(tab
+        ? [
+            'separator' as const,
+            {
+              id: 'strip.expand',
+              labelKey: 'dock.expandZone',
+              run: () => setLayout(activateTab(getLayout(), tab)),
+            },
+          ]
+        : []),
     ];
   });
 

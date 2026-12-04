@@ -1,17 +1,21 @@
-import { Menu as MenuIcon } from 'lucide-react';
+import { FilePlus2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { openFileDialog } from '../components/FileMenu';
 import { useEditor } from '../editor/context';
 import { selectionContext } from './context';
 import { MENU_BAR } from './definitions';
-import { buildMenu, type MenuContext, type MenuEntry } from './model';
+import { buildMenu, type MenuContext } from './model';
 import { MenuList } from './MenuList';
 
 /**
- * 顶部菜单栏：文件、编辑、对象、文字、视图、帮助。窗口窄时收进一个按钮，每一栏变成子菜单。
- * 打开一栏以后，鼠标移到别的栏上直接切过去（和系统菜单栏一样）
+ * 顶部菜单栏：文件、编辑、对象、文字、视图、窗口、帮助。平时只显示一个"新建"按钮，各栏藏着；
+ * 鼠标移到标题栏左边那一块（应用图标、新建按钮和各栏展开以后占的地方，见 TitleBar.tsx）时各栏在新建按钮右边展开（expanded），
+ * 浮在标题栏上、不挤动别的东西。触屏上点一下那一块也会展开。
+ * 打开一栏以后，鼠标移到别的栏上直接切过去（和系统菜单栏一样）；开着菜单时 onOpenChange 告诉标题栏别把各栏收回去
  */
-export function MenuBar(): ReactNode {
+export function MenuBar(props: { expanded: boolean; onOpenChange: (open: boolean) => void }): ReactNode {
+  const { expanded, onOpenChange } = props;
   const editor = useEditor();
   const { t } = useTranslation();
   const [open, setOpen] = useState<string | null>(null);
@@ -25,6 +29,8 @@ export function MenuBar(): ReactNode {
     setCtx(id ? selectionContext(editor) : null);
   };
 
+  useEffect(() => onOpenChange(open !== null), [open, onOpenChange]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent): void => {
@@ -37,35 +43,19 @@ export function MenuBar(): ReactNode {
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [open]);
 
-  /** 窄窗口时的那个按钮：每一栏是一个子菜单 */
-  const compactEntries = (): MenuEntry[] =>
-    MENU_BAR.map((bar) => ({ id: bar.id, labelKey: bar.labelKey, submenu: (c: MenuContext) => buildMenu(bar.id, c) }));
-
   return (
     <div className="menubar" ref={rootRef} role="menubar">
-      <div className="menubar-compact">
-        <button
-          type="button"
-          className={`menu-trigger${open === 'compact' ? ' is-active' : ''}`}
-          aria-label={t('menu.menu')}
-          title={t('menu.menu')}
-          aria-haspopup="menu"
-          aria-expanded={open === 'compact'}
-          onClick={() => show(open === 'compact' ? null : 'compact')}
-        >
-          <MenuIcon size={16} />
-        </button>
-        {open === 'compact' && ctx && (
-          <MenuList
-            entries={compactEntries()}
-            ctx={ctx}
-            onDone={() => setOpen(null)}
-            autoFocus={keyboard.current}
-            className="menubar-popover"
-          />
-        )}
-      </div>
-      <div className="menubar-full">
+      {/* 以前这里是 ☰（点开是一个菜单，每一栏是子菜单）；各栏改成鼠标移过来就展开以后，这个位置放"新建" */}
+      <button
+        type="button"
+        className="menu-trigger menubar-new"
+        title={t('file.new')}
+        aria-label={t('file.new')}
+        onClick={() => openFileDialog('new')}
+      >
+        <FilePlus2 size={16} />
+      </button>
+      <div className={`menubar-full${expanded ? ' is-revealed' : ''}`}>
         {MENU_BAR.map((bar, index) => (
           <div key={bar.id} className="menubar-item">
             <button
@@ -76,7 +66,7 @@ export function MenuBar(): ReactNode {
               aria-expanded={open === bar.id}
               onClick={() => show(open === bar.id ? null : bar.id)}
               onMouseEnter={() => {
-                if (open && open !== bar.id && open !== 'compact') show(bar.id);
+                if (open && open !== bar.id) show(bar.id);
               }}
               onKeyDown={(event) => {
                 if (event.key === 'ArrowDown') {

@@ -311,6 +311,11 @@
       "emptyHint": "在画布上点选对象，或用底部的工具栏绘制。",
       "multiple": "已选中 {{count}} 个对象"
     },
+    "settings": {
+      "menu": "设置…",
+      "title": "设置",
+      "done": "完成"
+    },
     "theme": {
       "label": "主题",
       "system": "跟随系统",
@@ -1537,6 +1542,9 @@
       "unpin": "取消固定，跟着选区走",
       "original": "按住看原图",
       "expandZone": "固定展开",
+      "stripIcons": "小图标",
+      "stripLarge": "大图标",
+      "stripText": "只显示文字",
       "closePeek": "收回",
       "saveWorkspace": "存为工作区…",
       "deleteWorkspace": "删除工作区",
@@ -1555,8 +1563,13 @@
       "statusFontCount": "{{count}} 种字体"
     },
     "toolbar": {
+      "more": "更多工具",
+      "sectionTools": "全部工具",
+      "sectionObject": "插入和对象",
+      "sectionAlign": "对齐和分布",
       "label": "工具栏",
-      "lockHint": "双击锁住，可以连续画"
+      "lockHint": "双击锁住，可以连续画",
+      "move": "拖动移动工具栏，松手时吸到最近的边上；双击放回上边正中"
     },
     "frame": {
       "wrap": "用画框包起来",
@@ -1624,6 +1637,7 @@
       "variablesNative": "用到的变量（第一个模式的值，别的模式不一样的写在注释里）"
     },
     "export": {
+      "menu": "导出",
       "none": "没有设置了导出的对象。先在属性面板的“导出”一节里加导出设置。",
       "exporting": "正在导出 {{count}} 个文件…",
       "all": "导出全部（按导出设置）…",

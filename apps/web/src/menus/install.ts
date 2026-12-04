@@ -48,6 +48,7 @@ export function installMenus(editor: Editor): () => void {
     .register({ id: 'help.commandPalette', run: () => openOverlay('palette') })
     .register({ id: 'help.shortcuts', run: () => openOverlay('shortcuts') })
     .register({ id: 'help.about', run: () => openOverlay('about') })
+    .register({ id: 'app.settings', run: () => openOverlay('settings') })
     .register({ id: 'text.documentFonts', run: () => openOverlay('fonts') })
     .register({ id: 'text.addFonts', run: (e) => pickFontFiles(e) });
 

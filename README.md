@@ -32,7 +32,7 @@
 - **Photos** — adjustments, curves, sharpen and blur, filter presets, `.cube` color lookup tables, and background removal that runs on your computer, with a brush to touch up the mask.
 - **Animation and presenting** — entrance, emphasis and exit effects, motion paths, keyframes with a curve editor and After Effects–style expressions, Smart transitions between slides, background music and sound effects. Present full screen with a presenter view.
 - **Open and export** — open and edit PDFs; open SVG, Illustrator (AI), PowerPoint (PPTX) and Photoshop (PSD) files; export PNG, JPEG, SVG, PDF (links, bookmarks, accessibility tags, PDF/A, PDF/X), Illustrator (AI), PowerPoint (PPTX) and Photoshop (PSD), or a self-contained web page, MP4 or GIF of your presentation.
-- **Make it yours** — multiple project tabs, English and Chinese interface (export a language pack, translate it, import it back), light and dark themes, panels you can dock or float, a command palette and your own keyboard shortcuts.
+- **Make it yours** — multiple project tabs, English and Chinese interface (export a language pack from Settings, translate it, import it back), light and dark themes, panels you can dock or float (collapsed ones open when you hover), a canvas toolbar you can drag to any edge, a command palette and your own keyboard shortcuts.
 
 ## Download
 

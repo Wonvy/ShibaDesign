@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { MenuContext } from './model';
 
 /**
- * 浮在界面上面的几样东西的开关：右键菜单、命令面板、快捷键表、关于。
+ * 浮在界面上面的几样东西的开关：右键菜单、命令面板、快捷键表、关于、设置。
  * 放在模块里而不是 React 状态里，这样命令（不在组件里）也能打开它们
  */
 
@@ -16,7 +16,7 @@ export interface OpenContextMenu {
   keyboard?: boolean;
 }
 
-export type OverlayKind = 'palette' | 'shortcuts' | 'about' | 'fonts';
+export type OverlayKind = 'palette' | 'shortcuts' | 'about' | 'fonts' | 'settings';
 
 let contextMenu: OpenContextMenu | null = null;
 let overlay: OverlayKind | null = null;
@@ -46,7 +46,7 @@ export function useContextMenu(): OpenContextMenu | null {
   return useSyncExternalStore(subscribe, () => contextMenu);
 }
 
-/** 打开命令面板、快捷键表、关于或文档里的字体；null 关掉 */
+/** 打开命令面板、快捷键表、关于、设置或文档里的字体；null 关掉 */
 export function openOverlay(kind: OverlayKind | null): void {
   overlay = kind;
   contextMenu = null;
