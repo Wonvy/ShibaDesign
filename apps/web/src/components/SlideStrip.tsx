@@ -1,13 +1,26 @@
 import { ChevronDown, ChevronRight, Copy, EyeOff, Plus, Shuffle, Sparkles, Trash2 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { slideSections, slides, type ArtboardNode, type NodeId, type SlideSection } from '@shiba/core';
 import { useEditor, useEditorState } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
+import { putBitmap, queueThumbnail, subtreeStamp, thumbnailPixels, useNearViewport } from '../ui/thumbnails';
 import { LayoutMenu } from './LayoutMenu';
 
+/** 缩略图最大画多大；平时按显示出来的宽度乘屏幕像素比画（thumbnailPixels），窄的幻灯片条画得小、快得多 */
 const THUMB_SIZE = 360;
+/** 改了以后等多久再重画（连续拖动时停下来才画） */
 const THUMB_DELAY = 150;
 /** 拖动挪出多远才算开始拖 */
 const DRAG_START = 5;
@@ -121,36 +134,69 @@ function SectionHeader(props: { section: SlideSection; collapsed: boolean; renam
   );
 }
 
-function SlideThumb(props: {
+/** 幻灯片条里每一页的操作：幻灯片条给一份一直不变的（不然每次重画都是新函数，每一页都跟着重画） */
+interface SlideActions {
+  pointerDown(event: React.PointerEvent, slide: ArtboardNode): void;
+  click(event: React.MouseEvent, slide: ArtboardNode, index: number): void;
+  insertAfter(slide: ArtboardNode): void;
+}
+
+/**
+ * 幻灯片条里的一页。用 memo 包着：别的页改了、幻灯片条重画时，这一页的东西（stamp、位置、选中）没变就不重画。
+ * 以前每一页都订阅文档的版本号，30 页的演示稿改一个形状，30 页全部重画（开发版里每次 50 毫秒上下）
+ */
+const SlideThumb = memo(function SlideThumb(props: {
   slide: ArtboardNode;
   index: number;
   active: boolean;
   picked: boolean;
   dropBefore: boolean;
   dropAfter: boolean;
-  onPointerDown: (event: React.PointerEvent) => void;
-  onClick: (event: React.MouseEvent) => void;
-  onInsertAfter: () => void;
+  /** 这一页内容的版本（subtreeStamp）：只有这一页里的东西改了才变 */
+  stamp: string;
+  actions: SlideActions;
+  /** 幻灯片条滚动的那个容器：滚到附近才画缩略图 */
+  listRef: RefObject<HTMLDivElement | null>;
 }): ReactNode {
   const editor = useEditor();
   const { t } = useTranslation();
-  const version = useEditorState((s) => s.docVersion);
   const resourceEpoch = useEditorState((s) => s.resourceEpoch);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const thumbRef = useRef<HTMLButtonElement>(null);
+  const near = useNearViewport(thumbRef, props.listRef);
+  const [width, setWidth] = useState(0);
+  /** 现在画着的是哪个版本（子树的版本、资源、大小）；一样就不重画 */
+  const drawn = useRef<string | null>(null);
   const { slide } = props;
 
+  const { stamp } = props;
+  const px = thumbnailPixels(width, typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1, THUMB_SIZE);
+
+  // 幻灯片条拖宽拖窄时按新的宽度画
   useEffect(() => {
-    // 文档连续变化（比如拖动）时只在停下来之后重画一次缩略图
-    const timer = setTimeout(() => {
-      const canvas = canvasRef.current;
-      const bitmap = editor.renderThumbnail(slide.id, THUMB_SIZE, THUMB_SIZE);
-      if (!canvas || !bitmap) return;
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      canvas.getContext('2d')?.putImageData(new ImageData(bitmap.data, bitmap.width, bitmap.height), 0, 0);
-    }, THUMB_DELAY);
-    return () => clearTimeout(timer);
-  }, [editor, slide.id, version, resourceEpoch]);
+    const element = thumbRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!near) return;
+    const key = `${stamp}|${resourceEpoch}|${px}`;
+    if (drawn.current === key) return;
+    // 第一次马上排上；后来的修改（比如拖动）停下来再画
+    return queueThumbnail(
+      `slide:${slide.id}`,
+      () => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        putBitmap(canvas, editor.renderThumbnail(slide.id, px, px));
+        drawn.current = key;
+      },
+      { delay: drawn.current === null ? 0 : THUMB_DELAY, visible: () => near },
+    );
+  }, [editor, slide.id, stamp, resourceEpoch, px, near]);
 
   const name = displayName(slide, t);
   const deck = slide.deck!;
@@ -174,14 +220,15 @@ function SlideThumb(props: {
         </span>
       </span>
       <button
+        ref={thumbRef}
         type="button"
         className="slide-thumb"
         aria-label={name}
         aria-current={props.active}
         tabIndex={-1}
         style={{ aspectRatio: `${slide.size[0]} / ${slide.size[1]}` }}
-        onPointerDown={props.onPointerDown}
-        onClick={props.onClick}
+        onPointerDown={(event) => props.actions.pointerDown(event, slide)}
+        onClick={(event) => props.actions.click(event, slide, props.index)}
       >
         <canvas ref={canvasRef} />
       </button>
@@ -209,13 +256,13 @@ function SlideThumb(props: {
         title={t('slide.insertAfter')}
         aria-label={`${t('slide.insertAfter')}: ${name}`}
         tabIndex={-1}
-        onClick={props.onInsertAfter}
+        onClick={() => props.actions.insertAfter(slide)}
       >
         <Plus size={12} />
       </button>
     </div>
   );
-}
+});
 
 /**
  * 幻灯片条：按播放顺序列出所有画板的缩略图。
@@ -243,6 +290,10 @@ export function SlideStrip(): ReactNode {
   }, [deck, sections, sectionState.collapsed]);
   const anchor = useRef<NodeId | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // 每一页内容的版本：只有这一页里的东西（或者根页面上的样式、变量）改了才变，别的页改了那一页不重画
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stamps = useMemo(() => new Map(deck.map((s) => [s.id, subtreeStamp(editor.store, s.id)])), [editor, version]);
 
   // 多选里的页被删掉了就去掉；记到模块里给右键菜单用
   const live = picked.filter((id) => deck.some((s) => s.id === id));
@@ -380,6 +431,18 @@ export function SlideStrip(): ReactNode {
     }
   };
 
+  // 给每一页的操作：一直是同一个对象（memo 的页才不会因为它重画），调的时候用最新的那几个函数
+  const latest = useRef({ startDrag, click, insertAfter });
+  latest.current = { startDrag, click, insertAfter };
+  const actions = useMemo<SlideActions>(
+    () => ({
+      pointerDown: (event, slide) => latest.current.startDrag(event, slide),
+      click: (event, slide, index) => latest.current.click(event, slide, index),
+      insertAfter: (slide) => latest.current.insertAfter(slide),
+    }),
+    [],
+  );
+
   return (
     <div className="panel slide-strip">
       <div className="panel-toolbar">
@@ -415,15 +478,15 @@ export function SlideStrip(): ReactNode {
                   return (
                     <SlideThumb
                       key={slide.id}
+                      listRef={listRef}
                       slide={slide}
                       index={index}
                       active={slide.id === activeId}
                       picked={live.includes(slide.id)}
                       dropBefore={drop === index}
                       dropAfter={drop === index + 1 && shown.at(-1) === slide}
-                      onPointerDown={(event) => startDrag(event, slide)}
-                      onClick={(event) => click(event, slide, index)}
-                      onInsertAfter={() => insertAfter(slide)}
+                      stamp={stamps.get(slide.id) ?? ''}
+                      actions={actions}
                     />
                   );
                 })}

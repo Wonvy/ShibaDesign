@@ -33,6 +33,7 @@ import { displayName } from '../names';
 import { nextStyleName as nextName } from '../panels/StylePickers';
 import { StyleList } from './StyleList';
 import { ModeSwatches, VariablesSection } from './VariablesSection';
+import { putBitmap, queueThumbnail, subtreeStamp, useNearViewport } from '../ui/thumbnails';
 
 /** 拖组件到画布上时 dataTransfer 里用的类型，CanvasHost 认这个 */
 export const COMPONENT_DRAG_TYPE = 'application/x-shiba-component';
@@ -45,25 +46,35 @@ const IconLibrary = lazy(() => import('./IconLibrary'));
 const THUMB_SIZE = 72;
 const THUMB_DELAY = 150;
 
-/** 主组件的小缩略图 */
+/**
+ * 主组件的小缩略图：只在这个组件里的东西改了时重画（subtreeStamp），滚到附近才画，排队空闲时画（ui/thumbnails.ts）
+ */
 function ComponentThumb({ id }: { id: string }): ReactNode {
   const editor = useEditor();
   const version = useEditorState((s) => s.docVersion);
   const resourceEpoch = useEditorState((s) => s.resourceEpoch);
   const ref = useRef<HTMLCanvasElement>(null);
+  const boxRef = useRef<HTMLSpanElement>(null);
+  const near = useNearViewport(boxRef);
+  const drawn = useRef<string | null>(null);
+  const stamp = useMemo(() => subtreeStamp(editor.store, id), [editor, id, version]);
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const canvas = ref.current;
-      const bitmap = editor.renderThumbnail(id, THUMB_SIZE, THUMB_SIZE);
-      if (!canvas || !bitmap) return;
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      canvas.getContext('2d')?.putImageData(new ImageData(bitmap.data, bitmap.width, bitmap.height), 0, 0);
-    }, THUMB_DELAY);
-    return () => clearTimeout(timer);
-  }, [editor, id, version, resourceEpoch]);
+    if (!near) return;
+    const key = `${stamp}|${resourceEpoch}`;
+    if (drawn.current === key) return;
+    return queueThumbnail(
+      `component:${id}`,
+      () => {
+        const canvas = ref.current;
+        if (!canvas) return;
+        putBitmap(canvas, editor.renderThumbnail(id, THUMB_SIZE, THUMB_SIZE));
+        drawn.current = key;
+      },
+      { delay: drawn.current === null ? 0 : THUMB_DELAY, visible: () => near },
+    );
+  }, [editor, id, stamp, resourceEpoch, near]);
   return (
-    <span className="asset-thumb-box">
+    <span className="asset-thumb-box" ref={boxRef}>
       <canvas ref={ref} />
     </span>
   );

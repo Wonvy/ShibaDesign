@@ -40,6 +40,7 @@ import {
   shouldShowThumbBadge,
   type LayerViewMode,
 } from './layer-view';
+import { queueThumbnail, subtreeStamp } from '../ui/thumbnails';
 
 /** 每一层缩进多少像素 */
 const INDENT = 14;
@@ -612,8 +613,9 @@ function LayerThumb(props: {
     ) {
       return;
     }
+    // 画板、画框、编组按它这一棵子树的版本算（以前按整个文档的版本号，别处改了也重画）
     const nextKey = container
-      ? `c:${docVersion}|${resourceEpoch}|${px}`
+      ? `c:${subtreeStamp(editor.store, node.id)}|${resourceEpoch}|${px}`
       : `l:${leafThumbKey(node)}|${resourceEpoch}|${px}`;
     if (drawnKeyRef.current === nextKey) {
       drawnNodeRef.current = node;
@@ -641,9 +643,9 @@ function LayerThumb(props: {
       hasRenderedRef.current = true;
     };
 
+    // 排队画（ui/thumbnails.ts）：空闲时一张一张画，看得见的先画，不一次画一大堆
     const immediate = !hasRenderedRef.current || drawnMetaRef.current?.px !== px;
-    const timer = setTimeout(draw, immediate ? 0 : THUMB_DELAY);
-    return () => clearTimeout(timer);
+    return queueThumbnail(`layer:${node.id}`, draw, { delay: immediate ? 0 : THUMB_DELAY, visible: () => near });
   }, [editor, node, mode, docVersion, resourceEpoch, near]);
 
   return (
