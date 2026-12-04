@@ -15,6 +15,7 @@
     "start": "node scripts/build.mjs && electron .",
     "smoke": "node scripts/build.mjs && electron scripts/smoke.mjs",
     "check-packaged": "node scripts/check-packaged.mjs",
+    "check-thumbnail": "node scripts/build.mjs && node scripts/check-thumbnail.mjs",
     "assets": "node scripts/make-assets.mjs",
     "screenshot": "node scripts/build.mjs && electron scripts/screenshot.mjs",
     "dist": "node scripts/build.mjs && electron-builder --config electron-builder.yml --publish never"

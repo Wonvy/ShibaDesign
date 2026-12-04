@@ -64,7 +64,7 @@
 安装包还没有代码签名，第一次打开时系统会拦一下：
 
 - **macOS**：打开 `.dmg`，把 ShibaDesign 拖进"应用程序"文件夹。第一次打开时提示"无法验证开发者"：到"系统设置 → 隐私与安全性"，拉到最下面点"仍要打开"。
-- **Windows**：SmartScreen 提示"Windows 已保护你的电脑"时，点"更多信息"→"仍要运行"。安装程序的文字跟着系统语言。
+- **Windows**：SmartScreen 提示"Windows 已保护你的电脑"时，点"更多信息"→"仍要运行"。安装程序的文字跟着系统语言。装好并打开过一次 ShibaDesign 以后，资源管理器里的 .shiba 文件显示封面的缩略图。
 - **Linux**：AppImage 先加上可执行权限：`chmod +x ShibaDesign-linux-*.AppImage`。
 
 ### 更新

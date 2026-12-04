@@ -27,6 +27,7 @@ npm run dev -w @shiba/desktop             # 界面来自开发服务器（先开
 npm run smoke -w @shiba/desktop           # 冒烟测试：真的开起来走一遍（先 npm run build）
 npm run dist -w @shiba/desktop            # 打当前系统的安装包（先 npm run build）
 npm run check-packaged -w @shiba/desktop  # 把打好的包启动一下
+npm run check-thumbnail -w @shiba/desktop # Windows 资源管理器用的 .shiba 缩略图处理程序（只在 Windows 上）
 npm run assets -w @shiba/desktop          # 重新画图标、安装界面的图片
 npm run screenshot -w @shiba/desktop      # 重新截 README 的截图（先 npm run build）
 ```
@@ -38,7 +39,7 @@ npm run screenshot -w @shiba/desktop      # 重新截 README 的截图（先 npm
 - 单元测试在 Node 里跑（`packages/*/test`，以及 `apps/web/test` 里不依赖浏览器的部分），CanvasKit（`canvaskit-wasm`）和 fontsource 的字体文件直接从 `node_modules` 读，可以真的排版、渲染、导出。导出类的功能尽量和画布逐像素比较，写明差异有多大、差在哪。
 - 能在浏览器里看到的改动要实际打开看。开发版里 `window.shiba` 是编辑器实例，可以在控制台里造数据、调命令、导出。
 - 只在 Chromium 内核的浏览器里验证过的，在文档里写明。
-- 改了桌面版（`apps/desktop`，或者 `apps/web/src/desktop`、`files.ts` 里打开保存的部分）要跑冒烟测试；改了打包配置要打一次包、跑 `check-packaged`。本机只能验证当前这个系统，别的系统靠 `.github/workflows/release.yml`（改了桌面版推到 `main` 时会跑，只打包不发布）。
+- 改了桌面版（`apps/desktop`，或者 `apps/web/src/desktop`、`files.ts` 里打开保存的部分）要跑冒烟测试；改了缩略图处理程序（`apps/desktop/thumbnail`）在 Windows 上跑 `check-thumbnail`（要走资源管理器的那条路加 `-- --shell`，并且要在没提权的终端里跑，见 architecture.md"资源管理器里的缩略图"）；改了打包配置要打一次包、跑 `check-packaged`。本机只能验证当前这个系统，别的系统靠 `.github/workflows/release.yml`（改了桌面版推到 `main` 时会跑，只打包不发布）。
 
 ## 代码约定（详见 docs/development.md 的"几条约定"）
 

@@ -52,7 +52,7 @@ import { compilePresentation } from './present/compile';
 import type { TemplateDef } from './templates/builtin';
 import { addTemplate, templateFile, type TemplateMeta } from './templates/library';
 import { BLANK_PRESETS, blankDocument, type BlankPreset } from './templates/presets';
-import { bitmapToPng, coverOf, documentThumbnail } from './templates/preview';
+import { bitmapToPng, COVER_OPTIONS, coverOf, documentThumbnail } from './templates/preview';
 import { VideoUnsupportedError, type VideoSettings } from './present/video-settings';
 import {
   ensurePermission,
@@ -928,7 +928,7 @@ async function coverThumbnail(editor: Editor): Promise<Uint8Array | null> {
     const cover = coverOf(editor.store);
     if (!cover) return null;
     await editor.fontsReady(cover);
-    const bitmap = editor.renderThumbnail(cover, TEMPLATE_THUMB, TEMPLATE_THUMB);
+    const bitmap = editor.renderThumbnail(cover, TEMPLATE_THUMB, TEMPLATE_THUMB, COVER_OPTIONS);
     const blob = bitmap ? await bitmapToPng(bitmap) : null;
     return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   } catch (error) {

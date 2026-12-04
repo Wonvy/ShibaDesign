@@ -109,6 +109,12 @@ jobs:
         shell: bash
         run: $RUN_WITH_DISPLAY npm run smoke -w @shiba/desktop
 
+      # Windows 资源管理器用的 .shiba 缩略图处理程序：拿造出来的各种文件调一遍（apps/desktop/scripts/check-thumbnail.ps1）。
+      # 冒烟测试里已经拿桌面版存出来的真文件取过一次缩略图
+      - name: 缩略图处理程序（Windows）
+        if: runner.os == 'Windows'
+        run: npm run check-thumbnail -w @shiba/desktop
+
       - name: 打安装包
         run: npm run dist -w @shiba/desktop -- ${{ matrix.target }}
 

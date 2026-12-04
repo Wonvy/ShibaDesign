@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +34,8 @@ import { FileTokens } from './file-tokens';
 import { applyMenu } from './menu';
 import { filesFromArgv, isOpenable, isWritable, OPENABLE_EXTENSIONS, WRITABLE_EXTENSIONS } from './open-files';
 import { registerAppScheme, serveApp } from './serve';
+import { ensureThumbnailHandler, notifyArguments } from './thumbnail-handler';
+import { windowsUninstaller } from './update-policy';
 import { Updates } from './updates';
 import { MIN_SIZE, parseWindowState, restoreWindow } from './window-bounds';
 import { cascade, MAX_WINDOWS, nextWindowId, openTarget, parseWindowList, windowUrl } from './windows';
@@ -50,6 +53,7 @@ import { cascade, MAX_WINDOWS, nextWindowId, openTarget, parseWindowList, window
  *   退出时开着的窗口下次照样开，平时关掉一个（还有别的开着）时它的草稿扔掉
  * - 只开一个实例：再启动一次（比如又双击了一个文件）时把文件交给已经开着的那个
  * - 自动更新（updates.ts）：查到新版本、下载好了告诉界面，用户点"重启"时走一遍关窗口（问保存）再装
+ * - Windows 资源管理器里 .shiba 文件显示封面的缩略图：启动后登记缩略图处理程序（thumbnail-handler.ts）
  *
  * 界面跑在沙箱里，没有 Node；它发来的每条消息都先检查是不是哪个文档窗口里我们自己的页面发的、参数对不对。
  */
@@ -137,6 +141,40 @@ function writeJson(name: string, value: unknown): void {
   } catch (error) {
     console.warn(`[shiba] ${name} 没存上`, error);
   }
+}
+
+/** 启动后过一会儿再登记缩略图处理程序：不和开窗口、加载界面抢 */
+const THUMBNAIL_HANDLER_DELAY = 5000;
+
+/**
+ * Windows 资源管理器里 .shiba 文件显示封面的缩略图：把缩略图处理程序登记到当前用户名下（thumbnail-handler.ts）。
+ * 只在安装程序装的那一份里做（旁边有卸载程序）：免安装的压缩包没登记 .shiba，卸载时也没人去删登记
+ */
+function registerThumbnailHandler(): void {
+  if (process.platform !== 'win32' || !app.isPackaged || !existsSync(windowsUninstaller(process.execPath))) return;
+  const local = process.env.LOCALAPPDATA;
+  if (!local) return;
+  const system32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  // 写全路径：不按 PATH 找，免得跑到别人放的同名程序
+  const run = (file: string, args: readonly string[]): Promise<string> =>
+    new Promise((resolve, reject) => {
+      execFile(file, args, { windowsHide: true, timeout: 20_000 }, (error, stdout) =>
+        error ? reject(error) : resolve(stdout),
+      );
+    });
+  ensureThumbnailHandler({
+    source: path.join(process.resourcesPath, 'thumbnail', 'ShibaThumbnail.dll'),
+    folder: path.join(local, APP_NAME, 'thumbnail'),
+    reg: (args) => run(path.join(system32, 'reg.exe'), args),
+    notify: async (dll) => {
+      await run(path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), notifyArguments(dll));
+    },
+  }).then(
+    (result) => {
+      if (result === 'registered') console.info('[shiba] 登记了 .shiba 的缩略图处理程序');
+    },
+    (error: unknown) => console.warn('[shiba] .shiba 的缩略图处理程序没登记上', error),
+  );
 }
 
 const TOKENS_FILE = 'opened-files.json';
@@ -728,6 +766,7 @@ function main(): void {
     const files = startupFiles;
     startupFiles = [];
     parseWindowList(readJson(WINDOWS_FILE)).forEach((id, i) => createWindow(id, i === 0 ? files : []));
+    setTimeout(registerThumbnailHandler, THUMBNAIL_HANDLER_DELAY);
     app.on('activate', () => {
       if (slots.size === 0) createWindow(nextWindowId([]));
       else focusSlot(currentSlot());

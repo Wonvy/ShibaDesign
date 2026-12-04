@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
 
 /**
@@ -330,6 +332,13 @@ async function run() {
   if (process.platform === 'darwin') {
     check('标题栏知道是哪个文件', window.getRepresentedFilename() === saved, window.getRepresentedFilename());
   }
+  // 存出来的文件带着封面的缩略图（画的矩形直接在画布上、没有画板时，封面是整个页面）；
+  // Windows 上再用缩略图处理程序（资源管理器用的那个）从这个文件里取一遍
+  check('存出来的文件里有封面的缩略图', readFileSync(saved).includes('thumbnail.png'));
+  if (process.platform === 'win32') {
+    const result = readThumbnailOnWindows(saved);
+    check('缩略图处理程序取得出这个文件的缩略图', result.ok, result.detail);
+  }
 
   // 5. 系统交来一个文件（macOS 的 open-file；别的系统是再启动一次带着路径，走 second-instance）
   copyFileSync(saved, second);
@@ -530,6 +539,29 @@ async function run() {
   // 运行器上没有显卡时浏览器自己会报几条建不了 WebGL 的错（界面会改用处理器画），那里只列出来、不算没通过
   if (process.env.CI) console.log(`界面的报错 ${consoleErrors.length} 条：${consoleErrors.slice(0, 5).join(' | ')}`);
   else check('界面没有报错', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+}
+
+/** 用编好的缩略图处理程序（dist/thumbnail/ShibaThumbnail.dll）从文件里取缩略图，见 check-thumbnail.ps1 */
+function readThumbnailOnWindows(file) {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const system32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  const run = spawnSync(
+    path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    [
+      ...[
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        path.join(here, 'check-thumbnail.ps1'),
+      ],
+      ...['-Dll', path.join(here, '..', 'dist', 'thumbnail', 'ShibaThumbnail.dll'), '-Files', file, '-FilesOnly'],
+    ],
+    { encoding: 'utf8', timeout: 60000 },
+  );
+  const output = `${run.stdout ?? ''}${run.stderr ?? ''}`.trim();
+  return { ok: run.status === 0, detail: output.split(/\r?\n/).slice(-3).join(' | ') };
 }
 
 // 关了窗口主进程会退出应用：在它真的退出之前把结果报出来

@@ -10,9 +10,11 @@ directories:
   output: release
   buildResources: build
 
-# 安装包里的程序只有打好的主进程和预加载脚本（dist，见 scripts/build.mjs），不带 node_modules
+# 安装包里的程序只有打好的主进程和预加载脚本（dist，见 scripts/build.mjs），不带 node_modules。
+# dist/thumbnail 是 Windows 的缩略图处理程序，不进 asar，见下面的 win.extraResources
 files:
   - dist/**
+  - '!dist/thumbnail/**'
   - package.json
 asar: true
 npmRebuild: false
@@ -45,7 +47,8 @@ publish:
   repo: ShibaDesign
   releaseType: release
 
-# 双击 .shiba 文件用我们打开，文件显示 .shiba 的图标（document.icns / document.ico）。
+# 双击 .shiba 文件用我们打开，文件显示 .shiba 的图标（document.icns / document.ico）；
+# Windows 上装好、打开过一次以后资源管理器里显示封面的缩略图（见 win.extraResources）。
 # 只登记自己的格式：PDF、SVG 这些登记了的话，Windows 上会把别人的默认程序抢过来
 fileAssociations:
   - ext: shiba
@@ -110,6 +113,12 @@ dmg:
 
 win:
   icon: build/icon.ico
+  # .shiba 在资源管理器里的缩略图处理程序（scripts/build.mjs 在 Windows 上编出来）。放在 resources/thumbnail，
+  # 程序启动时复制一份到 %LOCALAPPDATA% 再登记（src/thumbnail-handler.ts），安装目录里的这一份不会被资源管理器占着。
+  # 和上面的 extraResources 合在一起，不是替换
+  extraResources:
+    - from: dist/thumbnail/ShibaThumbnail.dll
+      to: thumbnail/ShibaThumbnail.dll
   target:
     - target: nsis
       arch: [x64, arm64]

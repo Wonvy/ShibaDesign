@@ -64,7 +64,7 @@ All versions, checksums (`SHA256SUMS.txt`) and release notes are on the [release
 The apps aren't code-signed yet, so your system asks once before opening them:
 
 - **macOS** — open the `.dmg` and drag ShibaDesign into **Applications**. The first time you open it, macOS says it can't verify the developer: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
-- **Windows** — if SmartScreen says _"Windows protected your PC"_, click **More info** → **Run anyway**. The installer follows your Windows language.
+- **Windows** — if SmartScreen says _"Windows protected your PC"_, click **More info** → **Run anyway**. The installer follows your Windows language. Once you have opened ShibaDesign, `.shiba` files show their cover as a thumbnail in File Explorer.
 - **Linux** — make the AppImage executable first: `chmod +x ShibaDesign-linux-*.AppImage`.
 
 ### Updates
