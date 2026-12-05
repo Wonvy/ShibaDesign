@@ -11,6 +11,7 @@ import { fitCurve } from '../curve-fit';
 import type { Editor } from '../editor';
 import { normalizePath } from '../path-edit';
 import { createPathFromAnchors } from './pen';
+import { PENCIL_CURSOR } from './cursors';
 import type { Tool } from './tool';
 
 /** 拟合允许偏离多远（屏幕像素）的默认值，可以调（Editor.pencilTolerance） */
@@ -123,7 +124,7 @@ export function createPencilTool(): Tool {
 
   return {
     id: 'pencil',
-    cursor: 'crosshair',
+    cursor: PENCIL_CURSOR,
 
     onDeactivate() {
       reset();

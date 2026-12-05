@@ -575,6 +575,7 @@ export function registerBuiltinMenus(): void {
   registerMenu('canvas.ruler', () => [
     toggle('rulers'),
     rulerUnitItems(),
+    'separator',
     toggle('guidesLocked'),
     cmd('guides.clearAll'),
   ]);
@@ -721,6 +722,7 @@ export function registerBuiltinMenus(): void {
 
   registerMenu('slide.empty', () => [
     cmd('artboard.add', undefined, { labelKey: 'slide.add' }),
+    'separator',
     cmd('edit.paste', undefined, { shortcut: 'mod+v' }),
   ]);
 
@@ -745,7 +747,9 @@ export function registerBuiltinMenus(): void {
     const id = ctx.subject ?? '';
     return [
       cmd('component.place', { componentId: id }, { labelKey: 'component.place' }),
+      'separator',
       renameAsset(id),
+      'separator',
       {
         id: 'component.goTo',
         labelKey: 'component.goToMain',
@@ -911,6 +915,7 @@ export function registerBuiltinMenus(): void {
   // ───────────── 顶部菜单栏 ─────────────
 
   /** 导出的那些项：文件菜单里有，标题栏最右边的导出按钮（components/ExportMenu.tsx）弹出的也是这些 */
+  // 导出菜单（导出按钮和文件菜单共用）：按导出成什么分组——PDF、给别的设计软件的、图片、网页和视频、按导出设置
   const exportEntries = (ctx: MenuContext): MenuEntry[] => [
     { id: 'file.exportPdf', labelKey: 'file.exportPdf', run: (c: MenuContext) => void exportPdf(c.editor) },
     // 有隐藏的幻灯片时：也可以不带它们，和演示时一样
@@ -934,10 +939,12 @@ export function registerBuiltinMenus(): void {
       labelKey: 'file.exportPdfX',
       run: (c: MenuContext) => void exportPdf(c.editor, false, 'pdfx-4'),
     },
+    'separator',
     { id: 'file.exportAi', labelKey: 'file.exportAi', run: (c: MenuContext) => void exportAi(c.editor) },
     { id: 'file.exportPptx', labelKey: 'file.exportPptx', run: (c: MenuContext) => void exportPptx(c.editor) },
     { id: 'file.exportPsd', labelKey: 'file.exportPsd', run: () => openFileDialog('psd') },
     { id: 'file.exportSvg', labelKey: 'file.exportSvg', run: () => openFileDialog('svg') },
+    'separator',
     {
       id: 'file.exportPng',
       labelKey: 'file.exportPng',
@@ -950,6 +957,7 @@ export function registerBuiltinMenus(): void {
       run: (c: MenuContext) => void exportImage(c.editor, 'png', 2),
     },
     { id: 'file.exportJpeg', labelKey: 'file.exportJpeg', run: () => openFileDialog('jpeg') },
+    'separator',
     { id: 'file.exportHtml', labelKey: 'file.exportHtml', run: (c: MenuContext) => void exportHtml(c.editor) },
     { id: 'file.sendToPhone', labelKey: 'file.sendToPhone', run: (c: MenuContext) => void sendToPhone(c.editor) },
     { id: 'file.exportVideo', labelKey: 'file.exportVideo', run: () => openFileDialog('video') },

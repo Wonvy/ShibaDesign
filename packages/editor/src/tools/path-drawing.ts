@@ -2,6 +2,7 @@ import type { Anchor, Point } from '@shiba/core';
 import type { Editor } from '../editor';
 import type { PointerInfo } from '../types';
 import { snapPoint, snapToPoints } from '../snap';
+import { PEN_CURSOR } from './cursors';
 import type { Tool } from './tool';
 
 const CLOSE_RADIUS = 8;
@@ -87,7 +88,8 @@ export function createPathDrawingTool(options: PathDrawingOptions): Tool {
 
   return {
     id: options.id,
-    cursor: 'crosshair',
+    // 笔尖的样子，一眼看得出在画路径；按 Caps Lock 换成十字（见 cursors.ts）
+    cursor: PEN_CURSOR,
     dragHint: () => (dragging ? 'pen' : null),
 
     onActivate(editor) {

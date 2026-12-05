@@ -1,4 +1,5 @@
 import type { Editor } from './editor';
+import { preciseCursor } from './tools/cursors';
 import type { PointerInfo } from './types';
 
 /** 触屏上按住多久算长按（弹右键菜单），毫秒 */
@@ -22,6 +23,8 @@ export class InputController {
   }
   private panning: { x: number; y: number } | null = null;
   private spaceHeld = false;
+  /** Caps Lock 开着：图形光标换成十字（精确模式，见 tools/cursors.ts） */
+  private capsLock = false;
   private cursor = 'default';
   /** 最后一次指针事件的位置，按下或松开修饰键时用它把新的修饰键状态告诉工具 */
   private lastPointer: { clientX: number; clientY: number; button: number } | null = null;
@@ -75,10 +78,23 @@ export class InputController {
   }
 
   private applyCursor(): void {
-    this.element.style.cursor = this.panning ? 'grabbing' : this.spaceHeld ? 'grab' : this.cursor;
+    const tool = preciseCursor(this.cursor, this.capsLock);
+    this.element.style.cursor = this.panning ? 'grabbing' : this.spaceHeld ? 'grab' : tool;
+  }
+
+  /**
+   * 键盘、鼠标事件上都读得到 Caps Lock 现在是开是关（没有单独的"按下了 Caps Lock"事件可听，
+   * 按一下以后要等下一个事件才知道，所以每个事件都看一眼）。变了就换光标
+   */
+  private readCapsLock(event: KeyboardEvent | PointerEvent | MouseEvent): void {
+    const on = event.getModifierState?.('CapsLock') ?? false;
+    if (on === this.capsLock) return;
+    this.capsLock = on;
+    this.applyCursor();
   }
 
   private info(event: PointerEvent | MouseEvent): PointerInfo {
+    this.readCapsLock(event);
     this.lastPointer = { clientX: event.clientX, clientY: event.clientY, button: event.button };
     return this.infoAt(event.clientX, event.clientY, event, event.button);
   }
@@ -325,6 +341,7 @@ export class InputController {
   };
 
   private onKeyDown = (event: KeyboardEvent): void => {
+    this.readCapsLock(event);
     if (isEditable(event.target) || (event.isComposing && !event.ctrlKey && !event.metaKey)) return;
     const target = this.editor.keyboardTarget;
     if (target) {
@@ -377,6 +394,7 @@ export class InputController {
   };
 
   private onKeyUp = (event: KeyboardEvent): void => {
+    this.readCapsLock(event);
     if (isModifier(event.key)) this.refreshModifiers(event);
     if (event.key === ' ') {
       this.spaceHeld = false;
