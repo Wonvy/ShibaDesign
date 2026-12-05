@@ -1,4 +1,4 @@
-import type { SceneNode } from './model';
+import type { ImageLink, NodeId, SceneNode } from './model';
 import type { DocStore } from './store';
 
 /**
@@ -147,11 +147,29 @@ export function documentFontAsset(family: string | undefined): string | null {
   return family?.startsWith(DOCUMENT_FONT_PREFIX) ? family.slice(DOCUMENT_FONT_PREFIX.length) || null : null;
 }
 
+/** 文档里链接的原图：编号 → 链接（几处用到同一个原图时取第一个）和用到它的对象 */
+export function linkedImages(store: DocStore): Map<string, { link: ImageLink; nodes: NodeId[] }> {
+  const out = new Map<string, { link: ImageLink; nodes: NodeId[] }>();
+  for (const node of store.all()) {
+    const link = 'fill' in node && node.fill?.type === 'image' ? node.fill.link : undefined;
+    if (!link) continue;
+    const entry = out.get(link.id);
+    if (entry) entry.nodes.push(node.id);
+    else out.set(link.id, { link, nodes: [node.id] });
+  }
+  return out;
+}
+
 /** 文档里实际用到的资源 id */
 export function referencedAssetIds(store: DocStore): Set<string> {
   const ids = new Set<string>();
   for (const node of store.all()) for (const id of assetIdsOf(node)) ids.add(id);
   return ids;
+}
+
+/** 内容的指纹：SHA-256 的前 40 位十六进制。资源 id 就是它；链接的图片拿它看原图改过没有 */
+export function contentHash(bytes: Uint8Array): Promise<string> {
+  return hashBytes(bytes);
 }
 
 async function hashBytes(bytes: Uint8Array): Promise<string> {

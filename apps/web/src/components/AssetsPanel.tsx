@@ -1,5 +1,5 @@
 import { Crosshair, LayoutGrid as GridIcon, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
@@ -39,9 +39,6 @@ import { putBitmap, queueThumbnail, subtreeStamp, useNearViewport } from '../ui/
 export const COMPONENT_DRAG_TYPE = 'application/x-shiba-component';
 /** 从图标库拖到画布上的图标名 */
 export const ICON_DRAG_TYPE = 'application/x-shiba-icon';
-
-/** 图标库用到时才加载（两千多个图标的索引不放进主包） */
-const IconLibrary = lazy(() => import('./IconLibrary'));
 
 const THUMB_SIZE = 72;
 const THUMB_DELAY = 150;
@@ -620,12 +617,6 @@ export function AssetsPanel(): ReactNode {
           </div>
         ))}
         <p className="panel-hint">{t('library.hint')}</p>
-      </section>
-      <section className="asset-section">
-        <h3 className="asset-heading">{t('icons.title')}</h3>
-        <Suspense fallback={<p className="empty-note">{t('icons.loading')}</p>}>
-          <IconLibrary />
-        </Suspense>
       </section>
     </div>
   );

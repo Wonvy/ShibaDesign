@@ -4,12 +4,15 @@ import { useTranslation } from 'react-i18next';
 import type { Editor } from '@shiba/editor';
 import type { FontOrigin } from '@shiba/renderer';
 import { useEditor } from '../editor/context';
-import { aliasesForFamily, preferredChineseAlias } from '../font-names';
+import { displayFontNames } from '../font-names';
 import { loadRecentFonts, recordRecentFont, searchFonts, type FontSearchCandidate } from '../font-search';
 import { addFontFiles, FONT_FILE_ACCEPT, fontSourcesOf, type FontSources } from '../font-sources';
 import { i18n } from '../i18n';
 import { openOverlay } from '../menus/overlays';
 import { toast } from '../ui/toast';
+import { useFontInfoCard } from './FontInfoCard';
+
+export { displayFontNames };
 
 /** 行高与列表可视高度（本机字体可能上千种，保持虚拟滚动） */
 const ROW = 32;
@@ -40,30 +43,6 @@ export function useFontList(editor: Editor): number {
     [editor],
   );
   return useSyncExternalStore(subscribe, () => editor.fonts.epoch * 100000 + editor.fonts.revision);
-}
-
-/** 按当前界面语言决定主/副显示名称 */
-export function displayFontNames(
-  name: string,
-  label: string,
-  zhUi: boolean,
-  extraAliases?: readonly string[],
-): { primary: string; secondary?: string; aliases: string[] } {
-  const aliases = aliasesForFamily(name, extraAliases);
-  if (zhUi) {
-    const zhAlias = preferredChineseAlias(name, extraAliases);
-    if (zhAlias) {
-      return {
-        primary: zhAlias,
-        secondary: label,
-        aliases,
-      };
-    }
-  }
-  return {
-    primary: label,
-    aliases,
-  };
 }
 
 /** 把命中字符下标数组渲染成带高亮标记的片段 */
@@ -223,6 +202,7 @@ export function FontList(props: {
   const ref = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const card = useFontInfoCard();
   const { onClose, onEscape } = props;
   const zhUi = i18nInst.language.startsWith('zh');
 
@@ -450,7 +430,11 @@ export function FontList(props: {
         className="font-list-rows"
         role="listbox"
         style={{ height: listHeight }}
-        onScroll={(e) => setScroll(e.currentTarget.scrollTop)}
+        onScroll={(e) => {
+          setScroll(e.currentTarget.scrollTop);
+          card.hide();
+        }}
+        onMouseLeave={card.hide}
       >
         <div style={{ height: rows.length * ROW, position: 'relative' }}>
           {rows.slice(first, last).map((row, i) => {
@@ -474,11 +458,15 @@ export function FontList(props: {
                 aria-selected={selected}
                 className={`font-list-row${isActiveRow ? ' is-active' : ''}${selected ? ' is-selected' : ''}`}
                 style={style}
-                onMouseEnter={() => {
+                onMouseEnter={(event) => {
                   const idx = fonts.indexOf(row);
                   if (idx >= 0) setActive(idx);
+                  card.show(row.name, row.origin, event.currentTarget);
                 }}
-                onClick={() => pickFont(row.name)}
+                onClick={() => {
+                  card.hide();
+                  pickFont(row.name);
+                }}
               >
                 <span className="font-row-check" aria-hidden>
                   {row.origin === 'missing' ? (
@@ -511,6 +499,7 @@ export function FontList(props: {
         </div>
         {fonts.length === 0 && <p className="menu-hint font-list-empty">{t('fonts.noMatch')}</p>}
       </div>
+      {card.card}
       {props.footer !== false && <FontSourceFooter editor={editor} sources={sources} onDone={onClose} />}
     </div>
   );

@@ -9,7 +9,16 @@ import {
   type PageNode,
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
-import { FontFormatError, extractFace, isWoff2, parseSfnt, readFontFaces, type FontLookup } from '@shiba/io';
+import {
+  FontFormatError,
+  extractFace,
+  isWoff2,
+  parseSfnt,
+  readFontDetails,
+  readFontFaces,
+  type FontDetails,
+  type FontLookup,
+} from '@shiba/io';
 import type { FontFamilySource } from '@shiba/renderer';
 import { fontLookup } from './font-names';
 import { FALLBACK_FONTS, substituteFont } from './fonts';
@@ -17,6 +26,13 @@ import { i18n } from './i18n';
 import { openOverlay } from './menus/overlays';
 import { toast } from './ui/toast';
 import { LocalFonts, UnsupportedFontError, type LocalFamily } from './local-fonts';
+import { LocalFontNames, representativeFace } from './local-font-names';
+
+/** 本机字体的中文名：几个标签页（几个编辑器）共用一份，只在后台读一遍 */
+let sharedLocalNames: LocalFontNames | null = null;
+function localFontNames(): LocalFontNames {
+  return (sharedLocalNames ??= new LocalFontNames());
+}
 
 /**
  * 字体的三个来源合到一起登记进 FontManager：随应用带的（registerFonts 先登记好）、本机装的（local-fonts.ts）、
@@ -41,6 +57,11 @@ export class FontSources {
   private readonly unusable = loadUnusable();
   /** 打开别的文件时按字体名找字体，见 font-names.ts */
   readonly lookup: FontLookup;
+  /** 本机字体的中文名（后台读名字表，见 local-font-names.ts） */
+  private readonly localNames = localFontNames();
+  /** 悬停字体时显示的详细信息，按家族名和它的指纹记着 */
+  private readonly detailCache = new Map<string, Promise<FontDetails | null>>();
+  private scanTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly editor: Editor) {
     this.bundled = new Set([...editor.fonts.familyNames(), ...FALLBACK_FONTS]);
@@ -50,7 +71,13 @@ export class FontSources {
   /** 开始：登记文档里带的字体，去读本机字体（允许过的话）；启动时恢复的草稿、以后每次打开文件都查一下缺不缺字体 */
   start(): void {
     this.sync();
-    this.offs.push(this.local.subscribe(() => this.sync()));
+    this.offs.push(
+      this.local.subscribe(() => {
+        this.sync();
+        this.scanNames();
+      }),
+    );
+    this.offs.push(this.localNames.subscribe(() => this.sync()));
     const { store } = this.editor;
     this.offs.push(
       store.subscribe((change) => {
@@ -115,6 +142,51 @@ export class FontSources {
 
   dispose(): void {
     for (const off of this.offs.splice(0)) off();
+    if (this.scanTimer !== null) clearTimeout(this.scanTimer);
+  }
+
+  /**
+   * 读到本机字体列表以后，过几秒（别和启动抢）在后台读还没读过的字体的中文名。
+   * 几个标签页共用一份结果，同时只读一轮
+   */
+  private scanNames(): void {
+    if (this.local.state !== 'ready' || this.scanTimer !== null) return;
+    this.scanTimer = setTimeout(() => {
+      this.scanTimer = null;
+      const families = this.local.families.filter((family) => !this.unusable.has(unusableKey(family)));
+      void this.localNames.scan(families, (postscriptName) => this.local.readFile(postscriptName));
+    }, 3000);
+  }
+
+  /**
+   * 悬停字体时显示的详细信息（版本、厂商、设计师、版权）：本机字体读系统给的文件，文档里带的读资源库里的文件，
+   * 都只读最接近常规的那一个字体。随应用带的、读不了的给 null
+   */
+  details(name: string): Promise<FontDetails | null> {
+    const info = this.editor.fonts.familyInfos().find((f) => f.name === name);
+    if (!info || info.origin === 'bundled') return Promise.resolve(null);
+    const key = `${name}\n${this.registered.get(name) ?? ''}`;
+    let cached = this.detailCache.get(key);
+    if (!cached) {
+      cached = this.readDetails(name, info.origin).catch(() => null);
+      this.detailCache.set(key, cached);
+    }
+    return cached;
+  }
+
+  private async readDetails(name: string, origin: 'local' | 'document'): Promise<FontDetails | null> {
+    if (origin === 'local') {
+      const family = this.local.families.find((f) => f.name === name);
+      const face = family ? representativeFace(family) : null;
+      if (!face) return null;
+      return readFontDetails(await this.local.readFile(face.postscriptName), face.postscriptName);
+    }
+    const entries = documentFamilies(this.editor.store.root as PageNode).get(name) ?? [];
+    const entry = [...entries].sort(
+      (a, b) => Math.abs(a.weight - 400) + (a.italic ? 1000 : 0) - (Math.abs(b.weight - 400) + (b.italic ? 1000 : 0)),
+    )[0];
+    const bytes = entry ? this.editor.assets.get(entry.assetId) : null;
+    return bytes ? readFontDetails(bytes) : null;
   }
 
   /** 字体清单变了（本机字体读到了、文档里的字体增删了）时通知：字体菜单重新列 */
@@ -132,11 +204,14 @@ export class FontSources {
       if (this.unusable.has(unusableKey(family))) continue;
       for (const face of family.faces) this.postscript.set(face.postscriptName, family.name);
       if (this.bundled.has(family.name)) continue;
+      const chinese = this.localNames.get(family);
       wanted.set(family.name, {
         signature: `local:${family.faces.map((f) => f.postscriptName).join(',')}`,
         source: {
           name: family.name,
           origin: 'local',
+          // 中文名（后台从字体文件里读到的）：中文界面显示它，按它搜得到，别的文件里写中文名也认得出
+          aliases: chinese ? [chinese] : [],
           faces: family.faces.map((face) => ({
             chunk: 'all',
             weight: face.weight,
@@ -181,7 +256,11 @@ export class FontSources {
       changed = true;
     }
     for (const [name, { signature, source }] of wanted) {
-      if (this.registered.has(name)) continue;
+      if (this.registered.has(name)) {
+        // 登记过的本机字体后来读到了中文名：只换别名，不重新登记（已经加载的字体文件照用）
+        if (source.origin === 'local' && fonts.setFamilyAliases(name, source.aliases ?? [])) changed = true;
+        continue;
+      }
       fonts.addFamily(source);
       this.registered.set(name, signature);
       changed = true;

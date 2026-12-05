@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
+import { chineseFamilyName, readFontDetails } from '../src/font/details';
 import { extractFace, findFaceIndex, outlineFormat, parseFontStyle, readFontFaces } from '../src/font/info';
 import { FontFormatError, buildSfnt, parseSfnt, toSfnt } from '../src/font/sfnt';
 
@@ -43,6 +44,54 @@ function collection(fonts: Uint8Array[]): Uint8Array {
     at += directories[i]!;
   });
   return out;
+}
+
+/** 名字表里的一条，测试里自己写：Windows 平台（3）按 UTF-16 写，Mac 平台（1）的英文按单字节写 */
+interface TestName {
+  platform?: number;
+  language: number;
+  id: number;
+  text: string;
+}
+
+function nameTable(records: readonly TestName[]): Uint8Array {
+  const encoded = records.map((record) => {
+    const platform = record.platform ?? 3;
+    if (platform === 1) return [...record.text].map((ch) => ch.charCodeAt(0));
+    const out: number[] = [];
+    for (const ch of record.text) out.push(ch.charCodeAt(0) >> 8, ch.charCodeAt(0) & 0xff);
+    return out;
+  });
+  const header = 6 + records.length * 12;
+  const out = new Uint8Array(header + encoded.reduce((sum, e) => sum + e.length, 0));
+  const view = new DataView(out.buffer);
+  view.setUint16(2, records.length);
+  view.setUint16(4, header);
+  let offset = 0;
+  records.forEach((record, i) => {
+    const at = 6 + i * 12;
+    const platform = record.platform ?? 3;
+    view.setUint16(at, platform);
+    view.setUint16(at + 2, platform === 3 ? 1 : 0);
+    view.setUint16(at + 4, record.language);
+    view.setUint16(at + 6, record.id);
+    view.setUint16(at + 8, encoded[i]!.length);
+    view.setUint16(at + 10, offset);
+    out.set(encoded[i]!, header + offset);
+    offset += encoded[i]!.length;
+  });
+  return out;
+}
+
+/** 把字体文件的名字表换成自己写的 */
+function withNames(font: Uint8Array, records: readonly TestName[]): Uint8Array {
+  const sfnt = toSfnt(font);
+  const parsed = parseSfnt(sfnt);
+  const tables = [...parsed.tables].map(([tag, t]) => ({
+    tag,
+    data: tag === 'name' ? nameTable(records) : sfnt.slice(t.offset, t.offset + t.length),
+  }));
+  return buildSfnt(new DataView(sfnt.buffer, sfnt.byteOffset).getUint32(0), tables);
 }
 
 describe('字体文件的名字和样式', () => {
@@ -120,5 +169,106 @@ describe('样式名 → 字重、正斜体、变体', () => {
     ['Semilight', 350, false, ''],
   ])('%s', (style, weight, italic, variant) => {
     expect(parseFontStyle(style)).toEqual({ weight, italic, variant });
+  });
+});
+
+describe('字体的详细信息（中文名、版本、厂商）', () => {
+  const EN = 0x409;
+  const ZH_CN = 0x804;
+  const ZH_TW = 0x404;
+  const base = fontsource('inter/files/inter-latin-400-normal.woff');
+
+  it('读出中英文家族名、版本（去掉 Version）、厂商、设计师、版权', () => {
+    const font = withNames(base, [
+      { language: EN, id: 1, text: 'FZShuTi' },
+      { language: ZH_CN, id: 1, text: '方正舒体' },
+      { language: EN, id: 5, text: 'Version 5.10' },
+      { language: EN, id: 8, text: 'Founder' },
+      { language: ZH_CN, id: 8, text: '方正' },
+      { language: EN, id: 9, text: 'Someone' },
+      { language: EN, id: 0, text: '(c) Founder 2003' },
+      { language: EN, id: 6, text: 'FZShuTi' },
+    ]);
+    const details = readFontDetails(font);
+    expect(details.families).toEqual([{ english: 'FZShuTi', chinese: '方正舒体' }]);
+    expect(details.version).toBe('5.10');
+    expect(details.manufacturer).toEqual({ english: 'Founder', chinese: '方正' });
+    expect(details.designer).toEqual({ english: 'Someone', chinese: null });
+    expect(details.copyright.english).toBe('(c) Founder 2003');
+    expect(details.variable).toBe(false);
+    expect(chineseFamilyName(details, 'FZShuTi')).toBe('方正舒体');
+    expect(chineseFamilyName(details, 'fzshuti')).toBe('方正舒体');
+  });
+
+  it('16 号排版家族名优先；1 号带字重的名字（"Light"）对得上时用 1 号的中文名；变体词照抄', () => {
+    const details = readFontDetails(
+      withNames(base, [
+        { language: EN, id: 16, text: 'Microsoft YaHei' },
+        { language: ZH_CN, id: 16, text: '微软雅黑' },
+        { language: EN, id: 1, text: 'Microsoft YaHei Light' },
+        { language: ZH_CN, id: 1, text: '微软雅黑 Light' },
+      ]),
+    );
+    expect(details.families.map((f) => f.english)).toEqual(['Microsoft YaHei', 'Microsoft YaHei Light']);
+    expect(chineseFamilyName(details, 'Microsoft YaHei')).toBe('微软雅黑');
+    expect(chineseFamilyName(details, 'Microsoft YaHei Light')).toBe('微软雅黑 Light');
+    expect(chineseFamilyName(details, 'Microsoft YaHei Condensed')).toBe('微软雅黑 Condensed');
+    // 对不上的名字不猜
+    expect(chineseFamilyName(details, 'Arial')).toBeNull();
+  });
+
+  it('简体没有时用繁体；中文那条写的还是英文时不算中文名；对上的名字没有中文时不借别的名字', () => {
+    expect(
+      readFontDetails(
+        withNames(base, [
+          { language: EN, id: 1, text: 'Microsoft JhengHei' },
+          { language: ZH_TW, id: 1, text: '微軟正黑體' },
+        ]),
+      ).families,
+    ).toEqual([{ english: 'Microsoft JhengHei', chinese: '微軟正黑體' }]);
+    expect(
+      readFontDetails(
+        withNames(base, [
+          { language: EN, id: 1, text: 'Arial' },
+          { language: ZH_CN, id: 1, text: 'Arial' },
+        ]),
+      ).families,
+    ).toEqual([{ english: 'Arial', chinese: null }]);
+    const ui = readFontDetails(
+      withNames(base, [
+        { language: EN, id: 16, text: 'Microsoft YaHei' },
+        { language: ZH_CN, id: 16, text: '微软雅黑' },
+        { language: EN, id: 1, text: 'Microsoft YaHei UI' },
+      ]),
+    );
+    expect(chineseFamilyName(ui, 'Microsoft YaHei UI')).toBeNull();
+  });
+
+  it('Mac 平台的英文名也认；字体集合里按 PostScript 名找那一个', () => {
+    const regular = withNames(base, [
+      { platform: 1, language: 0, id: 1, text: 'Kaiti SC' },
+      { language: ZH_CN, id: 1, text: '楷体-简' },
+      { language: EN, id: 6, text: 'STKaiti-SC-Regular' },
+    ]);
+    const bold = withNames(fontsource('inter/files/inter-latin-700-normal.woff'), [
+      { language: EN, id: 1, text: 'Kaiti SC Black' },
+      { language: ZH_CN, id: 1, text: '楷体-简 黑' },
+      { language: EN, id: 6, text: 'STKaiti-SC-Black' },
+    ]);
+    const ttc = collection([regular, bold]);
+    expect(readFontDetails(ttc).families[0]).toEqual({ english: 'Kaiti SC', chinese: '楷体-简' });
+    expect(readFontDetails(ttc, 'STKaiti-SC-Black').families[0]).toEqual({
+      english: 'Kaiti SC Black',
+      chinese: '楷体-简 黑',
+    });
+    // 找不到时用第一个
+    expect(readFontDetails(ttc, 'Nope').families[0]!.english).toBe('Kaiti SC');
+  });
+
+  it('坏文件抛 FontFormatError，不崩', () => {
+    expect(() => readFontDetails(new Uint8Array([0x74, 0x74, 0x63, 0x66, 0, 1, 0, 0, 0, 0, 0, 0]))).toThrow(
+      FontFormatError,
+    );
+    expect(() => readFontDetails(new Uint8Array(8))).toThrow(FontFormatError);
   });
 });

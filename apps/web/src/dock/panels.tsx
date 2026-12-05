@@ -3,17 +3,22 @@ import {
   Code,
   History,
   Image,
+  Images,
   Layers,
+  Link2,
+  MousePointerClick,
   PanelTop,
   Pin,
   PinOff,
   Presentation,
   Shapes,
   SlidersHorizontal,
+  Smile,
+  Sparkles,
   StickyNote,
   Type,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ImageFill, NodeId, SceneNode } from '@shiba/core';
 import { AssetsPanel } from '../components/AssetsPanel';
@@ -21,6 +26,8 @@ import { HistoryPanel } from '../components/HistoryPanel';
 import { InspectPanel } from '../components/InspectPanel';
 import { Inspector } from '../components/Inspector';
 import { LayersPanel } from '../components/LayersPanel';
+import { LinksPanel } from '../components/LinksPanel';
+import { PhotoLibrary } from '../components/PhotoLibrary';
 import { SlideStrip } from '../components/SlideStrip';
 import { TextDockPanel } from '../components/TextDockPanel';
 import { TimelinePanel } from '../components/TimelinePanel';
@@ -30,7 +37,28 @@ import { SlideNotes } from '../panels/AnimationPanel';
 import { ImagePanel } from '../panels/ImagePanel';
 import { registerDockPanel, registerDockPanelFactory } from './registry';
 
-/** 注册内置的面板：幻灯片、图层、资源、属性、检查、备注、时间轴、图片调整，以及属性栏里弹出来的各个分区 */
+/** 图标库用到时才加载（两千多个图标的索引不放进主包） */
+const IconLibrary = lazy(() => import('../components/IconLibrary'));
+
+/** 右栏的"图标"选项卡：以前是资源面板最下面的一节 */
+function IconsPanel(): ReactNode {
+  const { t } = useTranslation();
+  return (
+    <div className="panel-body icons-panel">
+      <Suspense fallback={<p className="empty-note">{t('icons.loading')}</p>}>
+        <IconLibrary />
+      </Suspense>
+    </div>
+  );
+}
+
+/** 属性栏的分区弹出来成为选项卡时用的图标；没写的用通用的面板图标 */
+const SECTION_ICONS: Record<string, ComponentType<{ size?: number }>> = {
+  animation: Sparkles,
+  prototype: MousePointerClick,
+};
+
+/** 注册内置的面板：幻灯片、图层、资源、属性、动画、字体、图标、图片、链接、检查、备注、时间轴、图片调整，以及属性栏里弹出来的各个分区 */
 export function registerBuiltinDockPanels(): void {
   registerDockPanel({
     id: 'slides',
@@ -66,6 +94,28 @@ export function registerBuiltinDockPanels(): void {
     component: TextDockPanel,
     defaultPlace: { zone: 'right' },
     icon: Type,
+  });
+  registerDockPanel({
+    id: 'icons',
+    titleKey: 'panel.icons',
+    component: IconsPanel,
+    defaultPlace: { zone: 'right' },
+    icon: Smile,
+  });
+  registerDockPanel({
+    id: 'photos',
+    titleKey: 'panel.photos',
+    component: PhotoLibrary,
+    defaultPlace: { zone: 'right' },
+    icon: Images,
+  });
+  // 链接的图片（像 Illustrator 的链接面板）：默认不在布局里，窗口菜单、提示里的"查看"打开
+  registerDockPanel({
+    id: 'links',
+    titleKey: 'panel.links',
+    component: LinksPanel,
+    defaultPlace: { zone: 'right' },
+    icon: Link2,
   });
   registerDockPanel({
     id: 'inspect',
@@ -113,7 +163,7 @@ export function registerBuiltinDockPanels(): void {
       component: () => <InspectorSection panelId={panelId} />,
       defaultPlace: 'float',
       floatSize: { w: 300, h: 380 },
-      icon: PanelTop,
+      icon: SECTION_ICONS[panelId] ?? PanelTop,
     };
   });
 }

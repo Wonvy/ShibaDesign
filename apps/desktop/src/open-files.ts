@@ -10,12 +10,22 @@ export const OPENABLE_EXTENSIONS = ['.shiba', '.pdf', '.ai', '.pptx', '.psd', '.
 /** 保存时能写回去的只有自己的格式：PDF、.ai、PPTX 这些是转换成一份新文档打开的，原文件不动 */
 export const WRITABLE_EXTENSIONS = ['.shiba'] as const;
 
+/**
+ * 能链接的图片（"置入链接的图片"，见 main.ts 的 pickLinkedImages）：界面按令牌读原图，看改过没有。
+ * 只认位图；SVG 放进来是拆成可以编辑的对象，不是一张图片，不能链接
+ */
+export const LINKABLE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif'] as const;
+
 function hasExtension(file: string, extensions: readonly string[]): boolean {
   return extensions.includes(path.extname(file).toLowerCase());
 }
 
 export function isOpenable(file: string): boolean {
   return hasExtension(file, OPENABLE_EXTENSIONS);
+}
+
+export function isLinkable(file: string): boolean {
+  return hasExtension(file, LINKABLE_EXTENSIONS);
 }
 
 export function isWritable(file: string): boolean {

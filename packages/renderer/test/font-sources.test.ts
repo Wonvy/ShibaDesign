@@ -106,6 +106,19 @@ describe('按名字认字体', () => {
     expect(fonts.isMissing('INTER')).toBe(false);
   });
 
+  it('本机字体后来读到了中文名：换别名不重新登记，按中文名也认得出；一样的别名不算变', () => {
+    const { fonts } = setup();
+    fonts.addFamily({ name: 'FZShuTi', origin: 'local', faces: [] });
+    expect(fonts.canonical('方正舒体')).toBeNull();
+    const revision = fonts.revision;
+    expect(fonts.setFamilyAliases('FZShuTi', ['方正舒体'])).toBe(true);
+    expect(fonts.revision).toBeGreaterThan(revision);
+    expect(fonts.canonical('方正舒体')).toBe('FZShuTi');
+    expect(fonts.familyInfos().find((f) => f.name === 'FZShuTi')!.aliases).toEqual(['方正舒体']);
+    expect(fonts.setFamilyAliases('FZShuTi', ['方正舒体'])).toBe(false);
+    expect(fonts.setFamilyAliases('Nope', ['x'])).toBe(false);
+  });
+
   it('字体菜单按来源分组：随应用带的、本机的、文档里带的；字重含斜体的', () => {
     const { fonts } = setup();
     fonts.addFamily({

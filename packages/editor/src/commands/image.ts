@@ -7,6 +7,7 @@ import {
   translation,
   type ImageFill,
   type ImageFit,
+  type ImageLink,
   type ImageLook,
   type ImageMatte,
   type NodeId,
@@ -25,10 +26,10 @@ const MAX_COVERAGE = 0.8;
  * 把资源库里的一张图片放到画布上。
  * 图片不是单独的节点类型：放上去的是一个用这张图片作填充的矩形，之后可以改圆角、换成别的形状作蒙版。
  */
-export const placeImage: Command<{ assetId: string; at?: Point }> = {
+export const placeImage: Command<{ assetId: string; at?: Point; link?: ImageLink }> = {
   id: 'image.place',
   enabled: (editor, args) => editor.assets.has(args.assetId),
-  run(editor, { assetId, at }) {
+  run(editor, { assetId, at, link }) {
     const meta = editor.assets.meta(assetId);
     if (!meta) return;
     const { store } = editor;
@@ -56,7 +57,7 @@ export const placeImage: Command<{ assetId: string; at?: Point }> = {
       ...(meta.name ? { name: stripExtension(meta.name) } : {}),
       transform: translation(origin.x, origin.y),
       size: [width, height],
-      fill: { type: 'image', assetId, fit: 'cover' },
+      fill: { type: 'image', assetId, fit: 'cover', ...(link ? { link } : {}) },
       stroke: null,
       cornerRadius: 0,
     });
@@ -68,14 +69,82 @@ export const placeImage: Command<{ assetId: string; at?: Point }> = {
 };
 
 /** 把选中形状的填充换成一张图片 */
-export const setImageFill: Command<{ assetId: string; fit?: ImageFit }> = {
+export const setImageFill: Command<{ assetId: string; fit?: ImageFit; link?: ImageLink }> = {
   id: 'image.setFill',
   enabled: (editor, args) => editor.assets.has(args.assetId) && editor.selectedNodes().some(canHoldImage),
-  run(editor, { assetId, fit }) {
+  run(editor, { assetId, fit, link }) {
     editor.updateSelection('image fill', (node) => {
       if (!canHoldImage(node)) return null;
       const current = 'fill' in node && node.fill?.type === 'image' ? node.fill.fit : 'cover';
-      return { fill: { type: 'image', assetId, fit: fit ?? current } };
+      return { fill: { type: 'image', assetId, fit: fit ?? current, ...(link ? { link } : {}) } };
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 文档里链接到某个原图的图片（编号相同） */
+function linkedTo(editor: Editor, linkId: string): { id: NodeId; fill: ImageFill }[] {
+  const out: { id: NodeId; fill: ImageFill }[] = [];
+  for (const node of editor.store.all()) {
+    const fill = imageFillOf(node);
+    if (fill?.link?.id === linkId) out.push({ id: node.id, fill });
+  }
+  return out;
+}
+
+/**
+ * 链接的原图改过了，换成新的那张：链接到它的图片都换（一步撤销），调色、滤镜、在形状里的位置都留着。
+ * 新图要先放进资源库（assetId），hash 是原图新内容的指纹
+ */
+export const updateImageLink: Command<{ linkId: string; assetId: string; hash: string }> = {
+  id: 'image.updateLink',
+  enabled: (editor, args) => editor.assets.has(args.assetId) && linkedTo(editor, args.linkId).length > 0,
+  run(editor, { linkId, assetId, hash }) {
+    const targets = linkedTo(editor, linkId);
+    editor.store.transact('update link', (tx) => {
+      for (const { id, fill } of targets) {
+        tx.update(id, { fill: { ...fill, assetId, link: { ...fill.link!, hash } } });
+      }
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/** 重新链接：链接到某个原图的图片都换成另一个文件（新的链接和图片） */
+export const relinkImage: Command<{ linkId: string; link: ImageLink; assetId: string }> = {
+  id: 'image.relink',
+  enabled: (editor, args) => editor.assets.has(args.assetId) && linkedTo(editor, args.linkId).length > 0,
+  run(editor, { linkId, link, assetId }) {
+    const targets = linkedTo(editor, linkId);
+    editor.store.transact('relink image', (tx) => {
+      for (const { id, fill } of targets) tx.update(id, { fill: { ...fill, assetId, link } });
+    });
+    editor.store.sealHistory();
+  },
+};
+
+/**
+ * 嵌入：去掉链接，图片就是文档里存的那张（以后原图怎么改都不管了）。给了 linkId 时是链接到它的所有图片，
+ * 不给时是选中的图片
+ */
+export const embedImage: Command<{ linkId?: string } | undefined> = {
+  id: 'image.embed',
+  enabled: (editor, args) =>
+    args?.linkId
+      ? linkedTo(editor, args.linkId).length > 0
+      : editor.selectedNodes().some((node) => imageFillOf(node)?.link !== undefined),
+  run(editor, args) {
+    const targets = args?.linkId
+      ? linkedTo(editor, args.linkId)
+      : editor.selectedNodes().flatMap((node) => {
+          const fill = imageFillOf(node);
+          return fill?.link ? [{ id: node.id, fill }] : [];
+        });
+    editor.store.transact('embed image', (tx) => {
+      for (const { id, fill } of targets) {
+        const { link: _link, ...rest } = fill;
+        tx.update(id, { fill: rest });
+      }
     });
     editor.store.sealHistory();
   },

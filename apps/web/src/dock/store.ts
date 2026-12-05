@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import {
   DEFAULT_LAYOUT,
+  addRightTabs,
   clampFloating,
   normalize,
   openTab,
@@ -73,7 +74,37 @@ function load(): DockLayout {
   } catch {
     // 隐私模式等忽略
   }
-  return normalized;
+  return addNewRightTabs(raw, normalized);
+}
+
+/** 2026-12 加的右栏选项卡（动画、图标、图片）补过没有 */
+const RIGHT_TABS_MIGRATED_KEY = 'shiba.dock.rightTabs2';
+
+/**
+ * 存过布局的用户：一次性把右栏新加的选项卡（动画、图标、图片）补上（addRightTabs）。补过一次以后用户关掉了也不再补。
+ * 两边收不收起是用户自己的，不改（新的默认是两边都收成图标条，重置布局能看到）
+ */
+function addNewRightTabs(raw: unknown, layout: DockLayout): DockLayout {
+  try {
+    if (!raw || localStorage.getItem(RIGHT_TABS_MIGRATED_KEY)) return layout;
+    localStorage.setItem(RIGHT_TABS_MIGRATED_KEY, '1');
+  } catch {
+    return layout;
+  }
+  const next = addRightTabs(
+    layout,
+    ['inspector:animation', 'icons', 'photos'].filter((tab) => isKnownPanel(tab)),
+  );
+  if (next !== layout) save(next);
+  return next;
+}
+
+function save(value: DockLayout): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(value));
+  } catch {
+    // 存不了就只在这次打开里有效
+  }
 }
 
 export function getLayout(): DockLayout {

@@ -21,6 +21,7 @@ import {
   orderSelection,
 } from './arrange';
 import { addArtboard, deleteArtboard, duplicateActiveArtboard, placeFrame } from './artboard';
+import { matchSize, swapPosition, swapText } from './match';
 import { createBoolean, releaseBoolean, setBooleanOp } from './boolean';
 import {
   createComponent,
@@ -63,7 +64,16 @@ import {
 import { importLibraryCommand } from './library';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
 import { insertIcon } from './icon';
-import { copyImageAdjustments, pasteImageAdjustments, placeImage, setImageFill, setImageMatte } from './image';
+import {
+  copyImageAdjustments,
+  embedImage,
+  pasteImageAdjustments,
+  placeImage,
+  relinkImage,
+  setImageFill,
+  setImageMatte,
+  updateImageLink,
+} from './image';
 import { createMask, releaseMask, setMaskMode, toggleMask } from './mask';
 import {
   arrangeArtboards,
@@ -175,6 +185,9 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(distributeSelection)
     .register(distributeGapSelection)
     .register(orderSelection)
+    .register(matchSize)
+    .register(swapPosition)
+    .register(swapText)
     .register(createBoolean)
     .register(releaseBoolean)
     .register(setBooleanOp)
@@ -188,6 +201,9 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(setViewMode)
     .register(placeImage)
     .register(setImageFill)
+    .register(updateImageLink)
+    .register(relinkImage)
+    .register(embedImage)
     .register(copyImageAdjustments)
     .register(pasteImageAdjustments)
     .register(setImageMatte)
@@ -328,6 +344,8 @@ export type { Command } from './command';
 export { CommandRegistry } from './command';
 export { REASON_IDS, type ReasonId } from './reasons';
 export type { DistributeGapArgs, OrderMode } from './arrange';
+export type { MatchAxis } from './match';
+export { matchReference } from './match';
 export type { SameKind } from './select';
 export type { ArrangeArtboardsArgs, MoveNodesArgs, ReorderSlidesArgs, SlideMove } from './organize';
 export { playableSlides } from './organize';

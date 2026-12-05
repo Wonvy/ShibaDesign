@@ -100,7 +100,10 @@ export function Inspector(): ReactNode {
             typeof panel.defaultCollapsed === 'function'
               ? panel.defaultCollapsed(props)
               : Boolean(panel.defaultCollapsed);
-          return findTab(layout, dockIdOf(panel.id)) ? (
+          const docked = findTab(layout, dockIdOf(panel.id));
+          // 这一节是停靠区里单独的选项卡（比如右栏的"动画"）：这里不再出现
+          if (docked?.kind === 'zone') return null;
+          return docked ? (
             // 这一节弹出成了浮动面板：这里只留一行，点它把面板找回来
             <button
               key={panel.id}

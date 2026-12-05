@@ -42,6 +42,15 @@ import {
   supportsRecentFiles,
 } from '../files';
 import { i18n } from '../i18n';
+import {
+  canLinkImages,
+  linkSelectedImage,
+  placeLinkedImages,
+  relinkImages,
+  selectedLinkIds,
+  updateLinks,
+} from '../links/actions';
+import { linkMonitorOf } from '../links/monitor';
 import { historyName } from '../history';
 import { displayName } from '../names';
 import { openFileDialog } from '../components/FileMenu';
@@ -184,7 +193,18 @@ function arrangeItems(ctx: MenuContext): MenuEntry[] {
       cmd('arrange.align', 'vcenter'),
       cmd('arrange.align', 'bottom'),
       ...(multi
-        ? (['separator', cmd('arrange.distribute', 'hspacing'), cmd('arrange.distribute', 'vspacing')] as MenuEntry[])
+        ? ([
+            'separator',
+            cmd('arrange.distribute', 'hspacing'),
+            cmd('arrange.distribute', 'vspacing'),
+            'separator',
+            cmd('arrange.matchSize', 'width'),
+            cmd('arrange.matchSize', 'height'),
+            cmd('arrange.matchSize', 'both'),
+            'separator',
+            cmd('arrange.swapPosition'),
+            cmd('arrange.swapText'),
+          ] as MenuEntry[])
         : []),
       ...keyObjectItems(ctx),
     ]),
@@ -276,6 +296,28 @@ function imageItems(ctx: MenuContext): MenuEntry[] {
       },
       { id: 'image.replace', labelKey: 'image.replace', run: () => void pickImageFill(ctx.editor) },
       cmd('image.resetRatio'),
+      'separator',
+      // 链接的原图（links/actions.ts）
+      {
+        id: 'image.linkFile',
+        labelKey: 'links.linkSelected',
+        run: () => void linkSelectedImage(ctx.editor),
+        enabled: () => canLinkImages(),
+      },
+      {
+        id: 'image.updateLink',
+        labelKey: 'links.update',
+        run: () => void updateLinks(ctx.editor, selectedLinkIds(ctx.editor)),
+        enabled: () => selectedLinkIds(ctx.editor).some((id) => linkMonitorOf(ctx.editor)?.state(id) === 'modified'),
+      },
+      {
+        id: 'image.relink',
+        labelKey: 'links.relink',
+        run: () => void relinkImages(ctx.editor, selectedLinkIds(ctx.editor)[0]!),
+        enabled: () => canLinkImages() && selectedLinkIds(ctx.editor).length === 1,
+      },
+      cmd('image.embed'),
+      { id: 'image.links', labelKey: 'links.showPanel', run: () => showPanel('links') },
       'separator',
       cmd('image.copyAdjustments'),
       cmd('image.pasteAdjustments'),
@@ -924,6 +966,12 @@ export function registerBuiltinMenus(): void {
     { id: 'file.open', labelKey: 'file.open', shortcut: 'mod+o', run: (c) => void openDocument(c.editor) },
     ...(supportsRecentFiles() ? [sub('file.recent', 'file.openRecent', recentItems)] : []),
     { id: 'file.placeImage', labelKey: 'image.place', command: 'image.pick' },
+    {
+      id: 'file.placeLinked',
+      labelKey: 'links.place',
+      run: (c) => void placeLinkedImages(c.editor),
+      enabled: () => canLinkImages(),
+    },
     'separator',
     { id: 'file.save', labelKey: 'file.save', shortcut: 'mod+s', run: (c) => void saveDocument(c.editor) },
     { id: 'file.saveAs', labelKey: 'file.saveAs', shortcut: 'mod+shift+s', run: (c) => void saveDocumentAs(c.editor) },

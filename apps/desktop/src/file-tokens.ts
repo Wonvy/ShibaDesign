@@ -22,6 +22,11 @@ export interface TokenEntry {
 }
 
 export const TOKEN_LIMIT = 64;
+/**
+ * 链接的图片的令牌最多记这么多个（存在 linked-images.json，和打开的文件分开记）：文档里记着令牌，
+ * 去掉了的令牌对应的图片在链接面板里显示"找不到"，要重新链接，所以给得多
+ */
+export const LINK_TOKEN_LIMIT = 4096;
 const TOKEN_PATTERN = /^[\w-]{8,64}$/;
 
 export class FileTokens {
@@ -63,9 +68,14 @@ export class FileTokens {
 
   /**
    * 从存下来的内容恢复。存的文件也按不可信输入处理：不是数组、缺字段、路径不是绝对路径、
-   * 扩展名不是我们能打开的、令牌重复的条目都丢掉，不报错
+   * 扩展名不对（accepts 说了算，默认是我们能打开的文件）、令牌重复的条目都丢掉，不报错
    */
-  static fromJSON(data: unknown, limit = TOKEN_LIMIT, mint: () => string = randomUUID): FileTokens {
+  static fromJSON(
+    data: unknown,
+    limit = TOKEN_LIMIT,
+    mint: () => string = randomUUID,
+    accepts: (file: string) => boolean = isOpenable,
+  ): FileTokens {
     const tokens = new FileTokens(limit, mint);
     if (!Array.isArray(data)) return tokens;
     const seenTokens = new Set<string>();
@@ -74,7 +84,7 @@ export class FileTokens {
       if (!item || typeof item !== 'object') continue;
       const { token, path: file, at } = item as Record<string, unknown>;
       if (typeof token !== 'string' || !TOKEN_PATTERN.test(token) || seenTokens.has(token)) continue;
-      if (typeof file !== 'string' || !path.isAbsolute(file) || file.includes('\0') || !isOpenable(file)) continue;
+      if (typeof file !== 'string' || !path.isAbsolute(file) || file.includes('\0') || !accepts(file)) continue;
       if (path.resolve(file) !== file || seenPaths.has(file)) continue;
       seenTokens.add(token);
       seenPaths.add(file);

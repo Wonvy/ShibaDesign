@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { DESKTOP_FILE_ROUTE } from '../../web/src/desktop/bridge';
+import { DESKTOP_FILE_ROUTE, DESKTOP_LINK_ROUTE } from '../../web/src/desktop/bridge';
 
 /**
  * 桌面版里界面的网址：app://shiba/…，对应到安装包里的 web 文件夹（就是 apps/web 构建出来的那一份）。
@@ -14,6 +14,8 @@ export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 export const APP_URL = `${APP_ORIGIN}/`;
 /** 系统交给我们打开的文件，网页按令牌从这里读（见 file-tokens.ts）：app://shiba/.file/<令牌> */
 export const FILE_ROUTE = DESKTOP_FILE_ROUTE;
+/** 链接的图片的原图，按链接的令牌读：app://shiba/.link/<令牌> */
+export const LINK_ROUTE = DESKTOP_LINK_ROUTE;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -73,7 +75,10 @@ export const CONTENT_SECURITY_POLICY = [
   "img-src 'self' data: blob:",
   "font-src 'self' data: blob:",
   "media-src 'self' data: blob:",
-  "connect-src 'self' data: blob:",
+  // 右栏的"图片"和"图标"选项卡要连的几个网站：免费商用图片的几个源（apps/web/src/photos/providers.ts 的
+  // photoHosts()）和在线开源图标库（api.iconify.design）。只放开这些，别的一概连不出去；
+  // 那边加了新的源，这里也要加
+  `connect-src 'self' data: blob: https://api.openverse.org https://pixabay.com https://cdn.pixabay.com https://api.pexels.com https://*.pexels.com https://api.unsplash.com https://*.unsplash.com https://api.flickr.com https://*.staticflickr.com https://commons.wikimedia.org https://upload.wikimedia.org https://thumb.wikimedia.org https://api.si.edu https://ids.si.edu https://api.iconify.design`,
   "worker-src 'self' blob:",
   "frame-src 'none'",
   "object-src 'none'",
@@ -94,11 +99,20 @@ export function isAppUrl(url: string, devOrigin: string | null = null): boolean 
 
 /** 网址里要读的是哪个令牌的文件；不是读文件的网址时是 null */
 export function fileTokenOf(url: string): string | null {
+  return routeTokenOf(url, FILE_ROUTE);
+}
+
+/** 网址里要读的是哪个链接的原图；不是读原图的网址时是 null */
+export function linkTokenOf(url: string): string | null {
+  return routeTokenOf(url, LINK_ROUTE);
+}
+
+function routeTokenOf(url: string, route: string): string | null {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== `${APP_SCHEME}:` || parsed.host !== APP_HOST) return null;
-    if (!parsed.pathname.startsWith(FILE_ROUTE)) return null;
-    const token = decodeURIComponent(parsed.pathname.slice(FILE_ROUTE.length));
+    if (!parsed.pathname.startsWith(route)) return null;
+    const token = decodeURIComponent(parsed.pathname.slice(route.length));
     return /^[\w-]{8,64}$/.test(token) ? token : null;
   } catch {
     return null;

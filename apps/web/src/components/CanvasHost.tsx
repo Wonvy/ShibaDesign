@@ -1,8 +1,11 @@
 import { useEffect, useRef, type DragEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ancestors, canSwapInstance, isInstance, type Point, type SceneNode } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { useEditor } from '../editor/context';
 import { isDocumentFile, isImageFile, openDroppedDocument, pickImageFill, placeImageFiles } from '../files';
+import { PHOTO_DRAG_TYPE, insertPhoto, photoFromDrag } from '../photos/insert';
+import { toast } from '../ui/toast';
 import { COMPONENT_DRAG_TYPE, ICON_DRAG_TYPE } from './AssetsPanel';
 import { CanvasNotice } from './CanvasNotice';
 import { FloatingToolbar } from './FloatingToolbar';
@@ -22,6 +25,7 @@ function instanceUnder(editor: Editor, world: Point, componentId: string | null)
 /** 编辑器画布的容器。编辑器自己在里面创建和管理 canvas 元素 */
 export function CanvasHost(): ReactNode {
   const editor = useEditor();
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -45,7 +49,13 @@ export function CanvasHost(): ReactNode {
 
   const onDragOver = (event: DragEvent<HTMLDivElement>): void => {
     const types = event.dataTransfer.types;
-    if (!types.includes('Files') && !types.includes(COMPONENT_DRAG_TYPE) && !types.includes(ICON_DRAG_TYPE)) return;
+    if (
+      !types.includes('Files') &&
+      !types.includes(COMPONENT_DRAG_TYPE) &&
+      !types.includes(ICON_DRAG_TYPE) &&
+      !types.includes(PHOTO_DRAG_TYPE)
+    )
+      return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
     // 按住 Alt 拖组件：停在实例上时描出那个实例，松手就把它换成这个组件（拖的时候读不到拖的是哪个组件，只看下面是不是实例）
@@ -64,6 +74,13 @@ export function CanvasHost(): ReactNode {
       const box = event.currentTarget.getBoundingClientRect();
       const at = editor.screenToWorld(event.clientX - box.left, event.clientY - box.top);
       void import('./IconLibrary').then((m) => m.insertIconByName(editor, icon, at));
+      return;
+    }
+    const photo = photoFromDrag(event.dataTransfer.getData(PHOTO_DRAG_TYPE));
+    if (photo) {
+      event.preventDefault();
+      const at = worldAt(event);
+      void insertPhoto(editor, photo, at).catch(() => toast(t('photos.insertFailed'), 'error'));
       return;
     }
     const componentId = event.dataTransfer.getData(COMPONENT_DRAG_TYPE);

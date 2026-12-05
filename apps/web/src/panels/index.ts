@@ -2,7 +2,7 @@ import { hasShapeStyle, isInstanceCopy } from '@shiba/core';
 import { animationTargetOf, slideLayerOf } from '@shiba/editor';
 import { AnimationPanel } from './AnimationPanel';
 import { AppearancePanel } from './AppearancePanel';
-import { AlignPanel, BooleanPanel, MaskPanel, OrderPanel } from './ArrangePanels';
+import { ArrangePanel, BooleanPanel, MaskPanel } from './ArrangePanels';
 import { ComponentPanel, showComponentPanel } from './ComponentPanel';
 import { EffectsPanel } from './EffectsPanel';
 import { ExportPanel } from './ExportPanel';
@@ -26,7 +26,8 @@ function hasNodeAnimation({ editor, nodes }: PanelProps): boolean {
 
 /** 注册内置的属性面板。顺序由 order 决定：高频编辑置顶，低频或未启用的属性默认折叠 */
 export function registerBuiltinPanels(): void {
-  registerPanel({ id: 'align', titleKey: 'panel.align', order: 10, component: AlignPanel });
+  // 排列：对齐、分布、统一大小与交换、层序和编组（以前层序是单独收起来的一节）。id 还叫 align，收起状态、弹出的面板照旧
+  registerPanel({ id: 'align', titleKey: 'panel.arrange', order: 10, component: ArrangePanel });
   registerPanel({ id: 'transform', titleKey: 'panel.transform', order: 20, component: TransformPanel });
   registerPanel({
     id: 'frame',
@@ -85,14 +86,6 @@ export function registerBuiltinPanels(): void {
     when: ({ nodes }) => nodes.every((n) => n.type === 'frame' || n.type === 'artboard'),
     defaultCollapsed: ({ nodes }) => !nodes.some((n) => 'layoutGrids' in n && (n.layoutGrids?.length ?? 0) > 0),
     component: LayoutGridPanel,
-  });
-  registerPanel({
-    id: 'order',
-    titleKey: 'panel.order',
-    order: 60,
-    when: ({ nodes }) => nodes.some((n) => n.type !== 'artboard'),
-    defaultCollapsed: true,
-    component: OrderPanel,
   });
   registerPanel({
     id: 'path',

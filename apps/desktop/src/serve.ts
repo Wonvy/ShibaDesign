@@ -8,13 +8,17 @@ import {
   contentType,
   fileTokenOf,
   FILE_ROUTE,
+  LINK_ROUTE,
+  linkTokenOf,
   resolveAsset,
   RESPONSE_HEADERS,
 } from './assets';
 import type { FileTokens } from './file-tokens';
+import { isLinkable } from './open-files';
 
 /**
- * app:// 协议：界面的文件从安装包里的 web 文件夹发，系统交给我们打开的文件按令牌发（app://shiba/.file/<令牌>）。
+ * app:// 协议：界面的文件从安装包里的 web 文件夹发，系统交给我们打开的文件按令牌发（app://shiba/.file/<令牌>），
+ * 链接的图片的原图按链接的令牌发（app://shiba/.link/<令牌>）。
  * 网址怎么对应到文件、带哪些头在 assets.ts（不依赖 Electron，有单测），这里只管接到 Electron 上。
  */
 
@@ -46,15 +50,27 @@ function reply(status: number): Response {
 }
 
 /**
- * 开始按 app:// 发文件，应用就绪以后调。root 是界面文件所在的文件夹。
+ * 开始按 app:// 发文件，应用就绪以后调。root 是界面文件所在的文件夹，links 是链接的图片的令牌。
  * devOrigin 是开发服务器的来源（不是开发时为 null）：只有读用户文件的响应对它放行，界面的文件开发时不从这里走
  */
-export function serveApp(root: string, tokens: FileTokens, devOrigin: string | null): void {
+export function serveApp(root: string, tokens: FileTokens, links: FileTokens, devOrigin: string | null): void {
   protocol.handle(APP_SCHEME, async (request) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return reply(405);
-    const token = fileTokenOf(request.url);
-    const wantsFile = new URL(request.url).pathname.startsWith(FILE_ROUTE);
-    const file = wantsFile ? (token ? tokens.pathOf(token) : null) : resolveAsset(root, request.url);
+    const pathname = new URL(request.url).pathname;
+    const wantsLink = pathname.startsWith(LINK_ROUTE);
+    const wantsFile = wantsLink || pathname.startsWith(FILE_ROUTE);
+    let file: string | null;
+    if (wantsLink) {
+      const token = linkTokenOf(request.url);
+      const linked = token ? links.pathOf(token) : null;
+      // 记着的表里只有图片，再查一遍扩展名
+      file = linked && isLinkable(linked) ? linked : null;
+    } else if (wantsFile) {
+      const token = fileTokenOf(request.url);
+      file = token ? tokens.pathOf(token) : null;
+    } else {
+      file = resolveAsset(root, request.url);
+    }
     if (!file) return reply(404);
     try {
       const info = await stat(file);

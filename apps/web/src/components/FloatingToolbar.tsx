@@ -16,6 +16,7 @@ import {
   isVertical,
   parsePlacement,
   placementForKey,
+  placementSide,
   sizeOnEdge,
   snapPlacement,
   type Point,
@@ -46,6 +47,13 @@ function savePlacement(placement: ToolbarPlacement | null): void {
   }
 }
 
+/** 位置交给 CSS 的变量：贴边时是沿边的比例，停在中间时是左上角的比例（见 styles.css） */
+function placementVars(placement: ToolbarPlacement): Record<string, number> {
+  return placement.edge === 'free'
+    ? { '--toolbar-x': placement.x, '--toolbar-y': placement.y }
+    : { '--toolbar-offset': placement.offset };
+}
+
 interface Drag {
   pointerId: number;
   /** 按下时指针的位置（屏幕坐标），挪够 DRAG_THRESHOLD 才开始拖 */
@@ -69,8 +77,8 @@ interface DragView {
 
 /**
  * 画布上的悬浮胶囊工具栏：绘图工具、撤销重做，最后是"更多"（MoreTools.tsx）；双击绘图工具锁住，可以连续画。
- * 默认在画布上边正中。按住最前面的手柄可以拖到别处，拖的时候虚线框是松手后的位置，松手时吸到离指针最近的那条边上
- * （贴在左右两边时竖着排），沿着边放在松手的地方，离正中近时放正中；位置记在浏览器里，双击手柄放回上边正中，
+ * 默认在画布上边正中。按住最前面的手柄可以拖到画布里任何地方：松手时离某条边很近就吸到那条边上（贴左右两边时竖着排，
+ * 虚线框是吸过去以后的位置），沿着边放在松手的地方，离正中近时放正中；不近就停在松手的地方（横着排）；位置记在浏览器里，双击手柄放回上边正中，
  * 手柄有焦点时按方向键贴到那一边的正中。工具组的弹出菜单朝画布里面展开。显示标尺时离边远一些，不盖住标尺
  */
 export function FloatingToolbar(): ReactNode {
@@ -130,7 +138,7 @@ export function FloatingToolbar(): ReactNode {
       d.area,
     );
     const handle = { x: event.clientX - d.host.x, y: event.clientY - d.host.y };
-    setDragView({ origin, target: snapPlacement(handle, d.area, d.horizontal, d.margin) });
+    setDragView({ origin, target: snapPlacement(origin, d.size, handle, d.area, d.horizontal, d.margin) });
   };
 
   const onGripUp = (event: PointerEvent<HTMLButtonElement>): void => {
@@ -147,31 +155,38 @@ export function FloatingToolbar(): ReactNode {
   };
 
   const vertical = isVertical(placement.edge);
+  const side = placementSide(placement);
   const className = [
     'floating-toolbar',
     `is-${placement.edge}`,
     vertical ? 'is-vertical' : '',
-    placement.offset > 0.5 ? 'is-far' : '',
+    side.far ? 'is-far' : '',
+    side.lower ? 'is-lower' : '',
     dragView ? 'is-dragging' : '',
   ]
     .filter(Boolean)
     .join(' ');
-  const position = { '--toolbar-offset': placement.offset, '--toolbar-margin': `${margin}px` } as CSSProperties;
+  const position = { ...placementVars(placement), '--toolbar-margin': `${margin}px` } as CSSProperties;
   const style: CSSProperties = dragView
     ? { ...position, left: dragView.origin.x, top: dragView.origin.y, right: 'auto', bottom: 'auto', transform: 'none' }
     : position;
-  const ghost = dragView && drag.current ? sizeOnEdge(drag.current.horizontal, dragView.target.edge) : null;
+  // 虚线框：松手后要贴到边上，或者要换方向（从左右两边拖到中间变成横着）时才画；停在中间、方向不变时就是现在的位置
+  const target = dragView?.target;
+  const ghost =
+    target && drag.current && (target.edge !== 'free' || vertical)
+      ? sizeOnEdge(drag.current.horizontal, target.edge)
+      : null;
   const Grip = vertical ? GripHorizontal : GripVertical;
 
   return (
     <>
-      {dragView && ghost && (
+      {target && ghost && (
         <div
-          className={`floating-toolbar-ghost is-${dragView.target.edge}`}
+          className={`floating-toolbar-ghost is-${target.edge}`}
           aria-hidden="true"
           style={
             {
-              '--toolbar-offset': dragView.target.offset,
+              ...placementVars(target),
               '--toolbar-margin': `${margin}px`,
               width: ghost.w,
               height: ghost.h,

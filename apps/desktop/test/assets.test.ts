@@ -1,7 +1,15 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DESKTOP_ORIGIN, desktopFileUrl } from '../../web/src/desktop/bridge';
-import { APP_ORIGIN, contentType, fileTokenOf, isAppUrl, resolveAsset, RESPONSE_HEADERS } from '../src/assets';
+import { DESKTOP_ORIGIN, desktopFileUrl, desktopLinkUrl } from '../../web/src/desktop/bridge';
+import {
+  APP_ORIGIN,
+  contentType,
+  fileTokenOf,
+  isAppUrl,
+  linkTokenOf,
+  resolveAsset,
+  RESPONSE_HEADERS,
+} from '../src/assets';
 
 describe('app:// 网址对应到界面的文件', () => {
   const root = path.posix.resolve('/opt/ShibaDesign/resources/web');
@@ -116,5 +124,13 @@ describe('读文件的网址里的令牌', () => {
     expect(fileTokenOf('app://shiba/.file/aaaaaaaa/bbbbbbbb')).toBeNull();
     expect(fileTokenOf('app://other/.file/0b8f1c5e-9a51-4d0c-8a53-0c6f3f1f7a11')).toBeNull();
     expect(fileTokenOf('nope')).toBeNull();
+  });
+
+  it('链接的图片走另一条路，两边的令牌不混用', () => {
+    const token = '0b8f1c5e-9a51-4d0c-8a53-0c6f3f1f7a11';
+    expect(linkTokenOf(desktopLinkUrl(token))).toBe(token);
+    expect(fileTokenOf(desktopLinkUrl(token))).toBeNull();
+    expect(linkTokenOf(desktopFileUrl(token))).toBeNull();
+    expect(linkTokenOf('app://shiba/.link/..%2Fsecret')).toBeNull();
   });
 });

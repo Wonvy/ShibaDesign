@@ -48,6 +48,10 @@
       "slides": "幻灯片"
     },
     "panel": {
+      "links": "链接",
+      "icons": "图标",
+      "photos": "图片",
+      "arrange": "排列",
       "layers": "图层",
       "slides": "幻灯片",
       "align": "对齐与分布",
@@ -310,6 +314,99 @@
       "empty": "未选中对象",
       "emptyHint": "在画布上点选对象，或用底部的工具栏绘制。",
       "multiple": "已选中 {{count}} 个对象"
+    },
+    "arrange": {
+      "rowAlign": "对齐",
+      "rowDistribute": "分布",
+      "rowMatch": "统一",
+      "rowOrder": "层序",
+      "matchWidth": "统一宽度",
+      "matchHeight": "统一高度",
+      "matchSize": "统一大小",
+      "matchHint": "以第一个选中的对象（或对齐基准）为准",
+      "swapPosition": "交换位置",
+      "swapText": "交换文本"
+    },
+    "photos": {
+      "search": "搜索免费商用图片",
+      "hint": "搜索词会发给 {{name}}；用英文搜到的多一些。",
+      "count": "找到 {{count}} 张",
+      "none": "没找到，换个词试试（英文的词搜到的多一些）",
+      "loading": "正在搜…",
+      "more": "加载更多",
+      "error": "连不上 {{name}}，检查一下网络",
+      "limited": "搜得太快了，等一会儿再试",
+      "insertFailed": "图片没下载下来",
+      "tileHint": "点一下放到画布中间，拖到画布上放在松手的地方",
+      "license": {
+        "cc0": "CC0",
+        "pdm": "公有领域",
+        "pixabay": "Pixabay 许可",
+        "pexels": "Pexels 许可",
+        "unsplash": "Unsplash 许可"
+      },
+      "word": {
+        "nature": "自然",
+        "city": "城市",
+        "sky": "天空",
+        "ocean": "海洋",
+        "flower": "花",
+        "texture": "纹理",
+        "food": "美食",
+        "animal": "动物",
+        "architecture": "建筑",
+        "office": "办公"
+      },
+      "source": {
+        "label": "图片来源",
+        "openverse": "来自 Openverse（聚合搜索），只搜 CC0 和公有领域：可以免费商用，不用署名。",
+        "pixabay": "来自 Pixabay，Pixabay 许可：可以免费商用，不用署名。",
+        "pexels": "来自 Pexels，Pexels 许可：可以免费商用，不用署名。",
+        "unsplash": "来自 Unsplash，Unsplash 许可：可以免费商用，按它的条款要署名（作者名已经写进图片的名字里）。",
+        "flickr": "来自 Flickr，只搜 CC0、公有领域和无已知版权限制的：可以免费商用，不用署名。",
+        "wikimedia": "来自 Wikimedia Commons，只留公有领域和 CC0 的：可以免费商用，不用署名。",
+        "smithsonian": "来自史密森尼学会的开放获取藏品，只搜标着 CC0 的：可以免费商用，不用署名。密钥在 api.data.gov 免费申请。"
+      },
+      "keys": "密钥",
+      "keySuffix": "（要密钥）",
+      "keysHint": "下面几家要先去申请一个免费的 API 密钥。密钥存在这台电脑的浏览器里，只发给这家自己的接口，不会写进文档。",
+      "keyApply": "去申请",
+      "keyPlaceholder": "粘贴密钥",
+      "keysDone": "好",
+      "needsKey": "还没填 {{name}} 的密钥，或者密钥不对",
+      "countSome": "这一页 {{count}} 张"
+    },
+    "links": {
+      "place": "置入链接的图片…",
+      "pickerTypes": "图片",
+      "linkSelected": "链接到原图…",
+      "linkSelectedHint": "选一个图片文件换上，并且记着它：原图在别处改了可以更新过来",
+      "update": "更新",
+      "updateAll": "全部更新（{{count}}）",
+      "relink": "重新链接…",
+      "embed": "嵌入（去掉链接）",
+      "allow": "允许",
+      "allowAll": "允许读取原图（{{count}}）",
+      "review": "查看",
+      "showPanel": "链接面板",
+      "selectUses": "选中用到它的对象",
+      "uses": "{{count}} 处用到",
+      "empty": "文档里还没有链接的图片。",
+      "hint": "链接的图片记着原图：原图在别处改了（比如在 Photoshop 里），切回来时会提示更新。文件里照样存着一份图片，原图找不到时照样显示。",
+      "unsupported": "这个浏览器读不了电脑上的原图，不能链接（桌面版、Chrome、Edge 可以），图片只能嵌入",
+      "modifiedOne": "链接的原图「{{name}}」改过了",
+      "modifiedMany": "{{count}} 张链接的原图改过了",
+      "missingOne": "找不到链接的原图「{{name}}」，先用文件里存的那张显示",
+      "missingMany": "找不到 {{count}} 张链接的原图，先用文件里存的显示",
+      "deniedToast": "要允许读取 {{count}} 张链接的原图，才能看它们改过没有",
+      "updateFailed": "有 {{count}} 张原图读不出来，没有更新",
+      "state": {
+        "checking": "检查中…",
+        "ok": "已链接",
+        "modified": "已修改",
+        "missing": "找不到原图",
+        "denied": "要允许读取"
+      }
     },
     "settings": {
       "menu": "设置…",
@@ -1739,7 +1836,19 @@
         "interface": "界面",
         "shapes": "形状",
         "other": "其他"
-      }
+      },
+      "set": "图标库",
+      "localSet": "本机自带（Lucide，断网可用）",
+      "allOnline": "全部在线图标库（搜索）",
+      "searchOnline": "搜索在线图标（英文）",
+      "searchAllHint": "输入一个英文词，在三十几套开源图标里搜",
+      "onlineError": "连不上在线图标库，检查一下网络",
+      "onlineNote": "在线图标来自 Iconify 收录的开源图标库，每一套的许可见上面的下拉框。搜索词会发给 Iconify。",
+      "setNote": "{{name}}，许可：{{license}}。{{extra}}",
+      "needsAttribution": "这一套按它的许可要署名。",
+      "brandNote": "品牌图形的商标归各自公司，用之前自己看清楚。",
+      "insertFailed": "这个图标放不进来",
+      "onlineLoading": "正在找图标…"
     },
     "framePresets": {
       "hintFrame": "在画板上拖出一个画框，或者点一个尺寸放在这一页中间。",
@@ -1757,6 +1866,12 @@
       "document": "文档里的颜色"
     },
     "history": {
+      "update_link": "更新链接的图片",
+      "relink_image": "重新链接图片",
+      "embed_image": "嵌入图片",
+      "match_size": "统一大小",
+      "swap_position": "交换位置",
+      "swap_text": "交换文本",
       "start": "打开时",
       "unnamed": "修改",
       "move": "移动",
@@ -2416,6 +2531,22 @@
       "newWindow": "新建窗口"
     },
     "fonts": {
+      "card": {
+        "origin": "来源",
+        "shownAs": "暂时显示为",
+        "weights": "字重",
+        "weightList": "{{count}} 种{{italic}}：{{names}}",
+        "withItalic": "（含斜体）",
+        "variable": "可变字体",
+        "variableRange": "粗细 {{min}}～{{max}} 之间任意",
+        "yes": "是",
+        "version": "版本",
+        "manufacturer": "厂商",
+        "designer": "设计",
+        "otherNames": "其他名字",
+        "sample": "天地玄黄 宇宙洪荒 AaBbCc 123",
+        "reading": "正在读字体文件里的信息…"
+      },
       "currentTitle": "当前字体",
       "search": "搜索字体、中文名或拼音首字母…",
       "clearSearch": "清空搜索",

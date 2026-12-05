@@ -1,4 +1,4 @@
-import { ClipboardPaste, Copy, Eye, EyeOff, RotateCcw, X } from 'lucide-react';
+import { ClipboardPaste, Copy, Eye, EyeOff, Link2, Link2Off, RefreshCw, Replace, RotateCcw, X } from 'lucide-react';
 import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -22,6 +22,8 @@ import { mattingStatus, removeBackground, startManualMatte, subscribeMatting } f
 import { IconButton, NumberField } from '../ui/controls';
 import { toast } from '../ui/toast';
 import { useEditorState } from '../editor/context';
+import { LinkBadge, useLinkState } from '../components/LinksPanel';
+import { canLinkImages, embedImages, linkSelectedImage, relinkImages, updateLinks } from '../links/actions';
 import { CurveEditor } from './CurveEditor';
 import { FilterPresets } from './FilterPresets';
 import type { PanelProps } from './registry';
@@ -128,6 +130,52 @@ function SliderRow(props: {
  * 替代文字：给看不见的人念的说明（导出 PDF 时是插图的替代文字，导出 SVG 时是 aria-label）。
  * 几张图一起选中时显示第一张的，改了都改；清空就去掉
  */
+/**
+ * 图片链接的原图（像 Illustrator 的"链接"）：链接着时显示原图的文件名和状态，后面是更新、重新链接、嵌入；
+ * 嵌入的图片有一个"链接到原图…"（能链接的浏览器和桌面版）
+ */
+function ImageLinkRow({ editor, fill }: { editor: Editor; fill: ImageFill }): ReactNode {
+  const { t } = useTranslation();
+  const link = fill.link;
+  const state = useLinkState(editor, link?.id);
+  const supported = canLinkImages();
+  if (!link) {
+    if (!supported) return null;
+    return (
+      <button
+        type="button"
+        className="text-btn text-btn-small image-link-add"
+        title={t('links.linkSelectedHint')}
+        onClick={() => void linkSelectedImage(editor)}
+      >
+        <Link2 size={12} />
+        {t('links.linkSelected')}
+      </button>
+    );
+  }
+  return (
+    <div className="image-link-row">
+      <span className="image-link-name" title={link.name}>
+        {link.name}
+      </span>
+      <LinkBadge state={state} />
+      <span className="image-link-tools">
+        {state === 'modified' && (
+          <IconButton title={t('links.update')} onClick={() => void updateLinks(editor, [link.id])}>
+            <RefreshCw size={13} />
+          </IconButton>
+        )}
+        <IconButton title={t('links.relink')} disabled={!supported} onClick={() => void relinkImages(editor, link.id)}>
+          <Replace size={13} />
+        </IconButton>
+        <IconButton title={t('links.embed')} onClick={() => embedImages(editor, link.id)}>
+          <Link2Off size={13} />
+        </IconButton>
+      </span>
+    </div>
+  );
+}
+
 function AltTextField({ editor, nodes }: { editor: Editor; nodes: readonly SceneNode[] }): ReactNode {
   const { t } = useTranslation();
   const value = nodes[0]?.alt ?? '';
@@ -256,11 +304,15 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
       dragging ? `frame:${key}` : undefined,
     );
 
-  // 重置的是调整；去背景的蒙版不算调整，留着（它有自己的"去掉"按钮）
+  // 重置的是调整；去背景的蒙版、链接的原图不算调整，留着（它们有自己的按钮）
   const reset = (): void => {
-    update('reset image', ({ type, assetId, fit, matte }) =>
-      matte ? { type, assetId, fit, matte } : { type, assetId, fit },
-    );
+    update('reset image', ({ type, assetId, fit, matte, link }) => ({
+      type,
+      assetId,
+      fit,
+      ...(matte ? { matte } : {}),
+      ...(link ? { link } : {}),
+    }));
     seal();
   };
 
@@ -307,6 +359,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <div className="image-panel">
+      <ImageLinkRow editor={editor} fill={first} />
       <AltTextField editor={editor} nodes={nodes} />
       <MatteSection editor={editor} nodes={nodes} first={first} update={update} />
       {title('filter', 'adjust.filter')}

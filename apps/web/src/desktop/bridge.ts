@@ -151,6 +151,11 @@ export interface DesktopBridge {
   onOpenFile(listener: (file: DesktopFile) => void): () => void;
   /** 弹系统的"打开"对话框，选一个能打开的文件；取消了是 null */
   pickOpenFile(): Promise<DesktopFile | null>;
+  /**
+   * 弹系统的"打开"对话框选要链接的图片（"置入链接的图片"、重新链接）。给的是链接用的令牌，
+   * 界面按令牌从 desktopLinkUrl 读原图；取消了是空数组。multiple 为 false 时最多一个
+   */
+  pickLinkedImages(multiple: boolean): Promise<DesktopFile[]>;
   /** 弹系统的"存储"对话框，选 .shiba 文件存到哪；取消了是 null。文件到第一次写的时候才有 */
   pickSaveFile(suggestedName: string): Promise<DesktopFile | null>;
   /** 把内容写进令牌对应的文件（只有 .shiba 文件能写）。写不了时拒绝 */
@@ -192,6 +197,7 @@ export const DESKTOP_CHANNELS = {
   openFile: 'desktop:open-file',
   pickOpenFile: 'desktop:pick-open-file',
   pickSaveFile: 'desktop:pick-save-file',
+  pickLinkedImages: 'desktop:pick-linked-images',
   writeFile: 'desktop:write-file',
   setDocumentState: 'desktop:set-document-state',
   setStrings: 'desktop:set-strings',
@@ -226,6 +232,12 @@ export const DESKTOP_FILE_ROUTE = '/.file/';
 
 export function desktopFileUrl(token: string): string {
   return `${DESKTOP_ORIGIN}${DESKTOP_FILE_ROUTE}${encodeURIComponent(token)}`;
+}
+
+/** 链接的图片的原图按令牌从 app://shiba/.link/<令牌> 读（令牌和打开的文件分开发，只发给用户选过的图片） */
+export const DESKTOP_LINK_ROUTE = '/.link/';
+export function desktopLinkUrl(token: string): string {
+  return `${DESKTOP_ORIGIN}${DESKTOP_LINK_ROUTE}${encodeURIComponent(token)}`;
 }
 
 /** 在桌面版里时是那个对象，在浏览器里是 null */

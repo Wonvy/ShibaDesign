@@ -77,24 +77,66 @@ export function newGroupId(prefix = 'g'): string {
   return `${prefix}${Date.now().toString(36)}${(nextId++).toString(36)}`;
 }
 
+/** 右栏默认的选项卡：属性、动画（属性栏的动画一节单独成了选项卡）、字体、图标、图片、检查 */
+export const RIGHT_TABS = ['properties', 'inspector:animation', 'text', 'icons', 'photos', 'inspect'] as const;
+
 export const DEFAULT_LAYOUT: DockLayout = {
   version: 1,
   zones: {
+    // 两边默认收成图标条（鼠标停上去弹出面板），画布更大；工作区预设里是展开的
     left: {
       size: 260,
-      collapsed: false,
+      collapsed: true,
       groups: [{ id: 'left-1', tabs: ['slides', 'layers', 'assets'], active: 'layers', weight: 1 }],
     },
     right: {
       size: 312,
-      collapsed: false,
-      groups: [{ id: 'right-1', tabs: ['properties', 'text', 'inspect'], active: 'properties', weight: 1 }],
+      collapsed: true,
+      groups: [
+        {
+          id: 'right-1',
+          tabs: [...RIGHT_TABS],
+          active: 'properties',
+          weight: 1,
+        },
+      ],
     },
     bottom: { size: 160, collapsed: true, groups: [{ id: 'bottom-1', tabs: ['notes'], active: 'notes', weight: 1 }] },
   },
   floating: [],
   hidden: false,
 };
+
+/**
+ * 给存过的布局补上新加的右栏选项卡（升级时一次性用，见 store.ts）：补进"属性"所在的那一组，
+ * "动画"紧跟在属性后面，别的放在"检查"前面（没有检查就放最后）。已经在布局里的（停靠着、浮动着都算）不补；
+ * 右栏一组都没有时新开一组。两边收不收起不动
+ */
+export function addRightTabs(layout: DockLayout, tabs: readonly string[]): DockLayout {
+  const missing = tabs.filter((tab) => findTab(layout, tab) === null);
+  if (missing.length === 0) return layout;
+  const groups = layout.zones.right.groups;
+  const target = groups.find((g) => g.tabs.includes('properties')) ?? groups[0];
+  if (!target) {
+    let next = layout;
+    for (const tab of missing) next = openTab(next, tab, { zone: 'right' });
+    return next;
+  }
+  const next = [...target.tabs];
+  if (missing.includes('inspector:animation')) {
+    const after = next.indexOf('properties');
+    next.splice(after >= 0 ? after + 1 : next.length, 0, 'inspector:animation');
+  }
+  const inspect = next.indexOf('inspect');
+  next.splice(inspect >= 0 ? inspect : next.length, 0, ...missing.filter((tab) => tab !== 'inspector:animation'));
+  return {
+    ...layout,
+    zones: {
+      ...layout.zones,
+      right: { ...layout.zones.right, groups: groups.map((g) => (g === target ? { ...g, tabs: next } : g)) },
+    },
+  };
+}
 
 /** 某个面板现在在哪里 */
 export type TabLocation =
@@ -212,7 +254,8 @@ export function activateTab(layout: DockLayout, tab: string): DockLayout {
 }
 
 /**
- * 打开一个面板：已经在了就切过去；不在的话放到它默认的地方（某个停靠区的第一组，或者浮动）
+ * 打开一个面板：已经在了就切过去；不在的话放到它默认的地方（某个停靠区的第一组，或者浮动），
+ * 并且切过去（停靠区收成图标条时展开，不然加进去了也看不见）
  */
 export function openTab(
   layout: DockLayout,
@@ -226,7 +269,7 @@ export function openTab(
   const target: DropTarget = first
     ? { kind: 'tabs', group: first.id, index: first.tabs.length }
     : { kind: 'split', zone: place.zone, index: 0 };
-  return { ...moveTab(layout, tab, target), hidden: false };
+  return activateTab({ ...moveTab(layout, tab, target), hidden: false }, tab);
 }
 
 /** 打开或收起一个面板（窗口菜单、⌥ 加数字）：正在显示就关掉，否则打开并切过去 */
@@ -400,13 +443,16 @@ export type WorkspacePreset = (typeof WORKSPACE_PRESETS)[number];
  */
 export function presetLayout(preset: WorkspacePreset, viewport: { width: number; height: number }): DockLayout {
   const base = clone(DEFAULT_LAYOUT);
+  // 工作区预设是做某件事用的，两边展开着
+  base.zones.left.collapsed = false;
+  base.zones.right.collapsed = false;
   if (preset === 'present') {
     base.zones.left.groups = [
       { id: 'left-1', tabs: ['slides'], active: 'slides', weight: 1 },
       { id: 'left-2', tabs: ['layers', 'assets'], active: 'layers', weight: 0.6 },
     ];
     base.zones.right.groups = [
-      { id: 'right-1', tabs: ['properties', 'text', 'inspect'], active: 'properties', weight: 1 },
+      { id: 'right-1', tabs: ['properties', 'text', 'icons', 'photos', 'inspect'], active: 'properties', weight: 1 },
       { id: 'right-2', tabs: ['inspector:animation'], active: 'inspector:animation', weight: 0.8 },
     ];
     base.zones.bottom.collapsed = false;

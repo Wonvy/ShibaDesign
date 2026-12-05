@@ -30,15 +30,26 @@ app.setVersion(JSON.parse(readFileSync(new URL('../package.json', import.meta.ur
 
 const saved = path.join(work, 'smoke.shiba');
 const second = path.join(work, '第二个 文件.shiba');
+/** "置入链接的图片"选的图片（1×1 的 PNG） */
+const linkedImage = path.join(work, '链接 图片.png');
+const LINKED_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
 /** 假的对话框被问到了什么、怎么答的 */
-const asked = { save: 0, open: 0, message: [] };
+const asked = { save: 0, open: 0, link: 0, message: [] };
 /** 询问框下一次答第几个按钮：0 保存，1 不保存，2 取消 */
 let answer = 2;
 dialog.showSaveDialog = async () => {
   asked.save += 1;
   return { canceled: false, filePath: saved };
 };
-dialog.showOpenDialog = async () => {
+dialog.showOpenDialog = async (_window, options) => {
+  // 选要链接的图片的对话框（只列图片）
+  if (options?.filters?.some((filter) => filter.extensions.includes('png'))) {
+    asked.link += 1;
+    return { canceled: false, filePaths: [linkedImage] };
+  }
   asked.open += 1;
   return { canceled: false, filePaths: [second] };
 };
@@ -398,6 +409,29 @@ async function run() {
   await until('打开对话框', () => asked.open === 1, 5000).then(
     () => check('⌘O 弹了系统的打开对话框', true),
     () => check('⌘O 弹了系统的打开对话框', false),
+  );
+
+  // 8½. 链接的图片：选一张图片拿到链接用的令牌（不是路径），按令牌从 app://shiba/.link/ 读得到原图；
+  // 不认识的令牌、拿链接的令牌去读打开的文件，都读不到
+  writeFileSync(linkedImage, LINKED_PNG);
+  const linked = await page(`window.shibaDesktop.pickLinkedImages(false)`);
+  check(
+    '"置入链接的图片"弹了只列图片的打开对话框，给了令牌和文件名',
+    asked.link === 1 && linked.length === 1 && linked[0].name === '链接 图片.png' && !linked[0].token.includes(work),
+    JSON.stringify(linked),
+  );
+  const linkToken = linked[0]?.token ?? 'missing-token';
+  const linkRead = await page(
+    `Promise.all([
+      fetch('app://shiba/.link/' + encodeURIComponent(${JSON.stringify(linkToken)})).then(async (r) => r.ok ? (await r.arrayBuffer()).byteLength : -r.status),
+      fetch('app://shiba/.link/00000000-0000-0000-0000-000000000000').then((r) => r.status),
+      fetch('app://shiba/.file/' + encodeURIComponent(${JSON.stringify(linkToken)})).then((r) => r.status),
+    ])`,
+  );
+  check(
+    '按链接的令牌读得到原图，别的读不到',
+    linkRead[0] === LINKED_PNG.length && linkRead[1] === 404 && linkRead[2] === 404,
+    JSON.stringify(linkRead),
   );
 
   // 9. 关于：系统菜单里的"关于"让界面打开自己的关于对话框

@@ -141,11 +141,16 @@ export class LocalFonts {
     await this.load();
   }
 
-  /** 读一个本机字体的文件。系统给的常常是整个字体集合（.ttc），拆出要的那一个 */
-  async loadFace(postscriptName: string): Promise<ArrayBuffer> {
+  /** 读一个本机字体所在的整个文件（可能是字体集合 .ttc，没拆开）：读名字表用 */
+  async readFile(postscriptName: string): Promise<Uint8Array> {
     const data = this.data.get(postscriptName);
     if (!data) throw new Error(`no local font ${postscriptName}`);
-    const bytes = new Uint8Array(await (await data.blob()).arrayBuffer());
+    return new Uint8Array(await (await data.blob()).arrayBuffer());
+  }
+
+  /** 读一个本机字体的文件。系统给的常常是整个字体集合（.ttc），拆出要的那一个 */
+  async loadFace(postscriptName: string): Promise<ArrayBuffer> {
+    const bytes = await this.readFile(postscriptName);
     const index = findFaceIndex(bytes, postscriptName);
     const face = extractFace(bytes, Math.max(0, index));
     if (!outlineFormat(face)) throw new UnsupportedFontError(`no supported outlines in ${postscriptName}`);

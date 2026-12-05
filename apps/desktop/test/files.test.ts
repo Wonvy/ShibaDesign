@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FileTokens } from '../src/file-tokens';
-import { filesFromArgv, isOpenable, isWritable } from '../src/open-files';
+import { filesFromArgv, isLinkable, isOpenable, isWritable } from '../src/open-files';
 
 const abs = (name: string): string => path.resolve('/home/user/designs', name);
 
@@ -126,6 +126,23 @@ describe('文件令牌', () => {
       { token: 'token-0008', path: abs('f.shiba'), at: 'soon' },
     ]);
     expect(restored.toJSON()).toEqual([good, { token: 'token-0008', path: abs('f.shiba'), at: 0 }]);
+  });
+
+  it('链接的图片另外记：只认图片，别的文件（.shiba、没有扩展名的）丢掉', () => {
+    const restored = FileTokens.fromJSON(
+      [
+        { token: 'token-0001', path: abs('photo.JPG'), at: 3 },
+        { token: 'token-0002', path: abs('a.shiba'), at: 2 },
+        { token: 'token-0003', path: abs('id_rsa'), at: 1 },
+        { token: 'token-0004', path: abs('logo.svg'), at: 1 },
+      ],
+      8,
+      counter(),
+      isLinkable,
+    );
+    expect(restored.toJSON().map((entry) => entry.token)).toEqual(['token-0001']);
+    expect(isLinkable(abs('x.webp'))).toBe(true);
+    expect(isLinkable(abs('x.png.exe'))).toBe(false);
   });
 
   it('读回来的条目比上限多时留最近用过的', () => {

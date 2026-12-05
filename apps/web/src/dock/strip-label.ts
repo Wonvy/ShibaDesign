@@ -1,20 +1,30 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * 收起的停靠区那条细边上显示什么：小图标（默认）、大图标（细边宽一些），或者面板的名字（左右两边竖着写）。
+ * 收起的停靠区那条细边上显示什么：大图标（默认，细边 40 像素宽）、小图标（icon，细边 28 像素），或者面板的名字（左右两边竖着写）。
  * 在细边上右键切换（菜单 dock.strip），记在浏览器里
  */
 export type StripLabel = 'icon' | 'large' | 'text';
 
+/** 没选过时用的：大图标（以前默认是小图标） */
+export const DEFAULT_STRIP_LABEL: StripLabel = 'large';
+
 const KEY = 'shiba.dockStrip';
 const listeners = new Set<() => void>();
 
+/**
+ * 读记在浏览器里的选择。默认改成大图标以后，自己选过小图标、只显示文字的照旧；
+ * 以前没动过的没记（只有换了才记），所以会换成大图标
+ */
+export function parseStripLabel(saved: string | null): StripLabel {
+  return saved === 'icon' || saved === 'large' || saved === 'text' ? saved : DEFAULT_STRIP_LABEL;
+}
+
 function load(): StripLabel {
   try {
-    const saved = localStorage.getItem(KEY);
-    return saved === 'text' || saved === 'large' ? saved : 'icon';
+    return parseStripLabel(localStorage.getItem(KEY));
   } catch {
-    return 'icon';
+    return DEFAULT_STRIP_LABEL;
   }
 }
 

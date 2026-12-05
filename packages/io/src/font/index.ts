@@ -32,4 +32,5 @@ export {
   type VariationAxis,
   type VariationInfo,
 } from './variation';
+export { chineseFamilyName, readFontDetails, type FontDetails, type LocalizedName } from './details';
 export { woff2ToSfnt } from './woff2';

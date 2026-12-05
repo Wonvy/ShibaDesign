@@ -736,6 +736,7 @@ function isFill(value: unknown): boolean {
       if (!isObject(matte) || typeof matte.assetId !== 'string') return false;
       if (matte.hidden !== undefined && typeof matte.hidden !== 'boolean') return false;
     }
+    if (value.link !== undefined && !isImageLink(value.link)) return false;
     return true;
   }
   if (value.type === 'gradient') {
@@ -750,6 +751,20 @@ function isFill(value: unknown): boolean {
     );
   }
   return false;
+}
+
+/** 链接的原图（ImageLink）：编号是令牌那样的短字符串，文件名不长，指纹是 40 位十六进制 */
+function isImageLink(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    typeof value.id === 'string' &&
+    /^[\w-]{1,128}$/.test(value.id) &&
+    typeof value.name === 'string' &&
+    value.name.length > 0 &&
+    value.name.length <= 256 &&
+    typeof value.hash === 'string' &&
+    /^[0-9a-f]{40}$/.test(value.hash)
+  );
 }
 
 function isPoint(value: unknown): boolean {

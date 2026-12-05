@@ -3,6 +3,8 @@ import { AssetStore, DocStore } from '@shiba/core';
 import { createEditor, type Editor } from '@shiba/editor';
 import { loadCanvasKit, type CanvasKit } from '@shiba/renderer';
 import { attachFontSources, type FontSources } from '../font-sources';
+import { reportLinks } from '../links/actions';
+import { attachLinkMonitor } from '../links/monitor';
 import { DEFAULT_FONTS, registerDocumentFonts, registerFonts } from '../fonts';
 import { desktopBridge } from '../desktop/bridge';
 import { isDesktopHandle } from '../desktop/handle';
@@ -412,6 +414,8 @@ function buildSession(
   registerFonts(editor.fonts);
   registerDocumentFonts(editor.fonts, assets);
   const fontSources = attachFontSources(editor);
+  // 链接的图片：打开文档、切回窗口时看原图改过没有（见 links/monitor.ts）
+  const links = attachLinkMonitor(editor, (report) => reportLinks(editor, report));
   editor.images.decoder = createImageDecoder();
   editor.keymap.setOverrides(loadOverrides());
   editor.labelOf = (node) => displayName(node, i18n.t.bind(i18n), store);
@@ -435,6 +439,7 @@ function buildSession(
     draft: draftSession,
     dispose() {
       fontSources.dispose();
+      links.dispose();
       stopDraft();
       offChanges();
       offTheme();

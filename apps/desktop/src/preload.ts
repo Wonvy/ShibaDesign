@@ -33,6 +33,7 @@ const bridge: DesktopBridge = {
   onOpenFile: listen<DesktopFile>(CHANNELS.openFile),
   pickOpenFile: () => ipcRenderer.invoke(CHANNELS.pickOpenFile) as Promise<DesktopFile | null>,
   pickSaveFile: (name) => ipcRenderer.invoke(CHANNELS.pickSaveFile, name) as Promise<DesktopFile | null>,
+  pickLinkedImages: (multiple) => ipcRenderer.invoke(CHANNELS.pickLinkedImages, multiple) as Promise<DesktopFile[]>,
   writeFile: (token, bytes) => ipcRenderer.invoke(CHANNELS.writeFile, token, bytes) as Promise<void>,
   setDocumentState: (state) => ipcRenderer.send(CHANNELS.setDocumentState, state),
   setStrings: (strings) => ipcRenderer.send(CHANNELS.setStrings, strings),

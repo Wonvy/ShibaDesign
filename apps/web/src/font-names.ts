@@ -135,6 +135,30 @@ export function preferredChineseAlias(familyName: string, extraAliases?: readonl
   return null;
 }
 
+/** 按当前界面语言决定主/副显示名称 */
+export function displayFontNames(
+  name: string,
+  label: string,
+  zhUi: boolean,
+  extraAliases?: readonly string[],
+): { primary: string; secondary?: string; aliases: string[] } {
+  const aliases = aliasesForFamily(name, extraAliases);
+  if (zhUi) {
+    const zhAlias = preferredChineseAlias(name, extraAliases);
+    if (zhAlias) {
+      return {
+        primary: zhAlias,
+        secondary: label,
+        aliases,
+      };
+    }
+  }
+  return {
+    primary: label,
+    aliases,
+  };
+}
+
 /** 能按名字找字体的东西（FontManager） */
 export interface FontNames {
   canonical(name: string): string | null;

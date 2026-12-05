@@ -14,6 +14,7 @@ import {
 } from '../font-search';
 import { copyFontName, displayFontNames, renderHighlighted, useFontList } from './FontPicker';
 import { fontSourcesOf } from '../font-sources';
+import { useFontInfoCard } from './FontInfoCard';
 
 const ROW = 32;
 const DEFAULT_LIST_HEIGHT = 420;
@@ -82,6 +83,7 @@ export function TextDockPanel(): ReactNode {
   const [recentNames, setRecentNames] = useState<string[]>(() => loadRecentFonts());
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const card = useFontInfoCard();
 
   useEffect(() => {
     if (!zhUi && filter === 'cjk') setFilter('document');
@@ -444,7 +446,11 @@ export function TextDockPanel(): ReactNode {
         className="font-list-rows text-font-list"
         role="listbox"
         aria-label={t('fonts.libraryTitle')}
-        onScroll={(e) => setScroll(e.currentTarget.scrollTop)}
+        onScroll={(e) => {
+          setScroll(e.currentTarget.scrollTop);
+          card.hide();
+        }}
+        onMouseLeave={card.hide}
       >
         <div style={{ height: rows.length * ROW, position: 'relative' }}>
           {rows.slice(firstVisible, lastVisible).map((row, i) => {
@@ -468,11 +474,15 @@ export function TextDockPanel(): ReactNode {
                 aria-selected={selected}
                 className={`font-list-row${isActiveRow ? ' is-active' : ''}${selected ? ' is-selected' : ''}`}
                 style={style}
-                onMouseEnter={() => {
+                onMouseEnter={(event) => {
                   const idx = fontRows.indexOf(row);
                   if (idx >= 0) setActive(idx);
+                  card.show(row.name, row.origin, event.currentTarget);
                 }}
-                onClick={() => applyFont(row.name)}
+                onClick={() => {
+                  card.hide();
+                  applyFont(row.name);
+                }}
               >
                 <span className="font-row-check" aria-hidden>
                   {row.origin === 'missing' ? (
@@ -518,6 +528,7 @@ export function TextDockPanel(): ReactNode {
         )}
       </div>
 
+      {card.card}
       {localState === 'prompt' && (
         <div className="text-font-local-prompt">
           <button type="button" className="text-btn text-btn-small" onClick={() => void sources?.local.request()}>

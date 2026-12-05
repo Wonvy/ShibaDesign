@@ -278,6 +278,76 @@ button {
   text-overflow: ellipsis;
 }
 
+/* 字体列表里悬停一行时旁边的信息卡（components/FontInfoCard.tsx）：不挡鼠标 */
+.font-card {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.font-card-primary {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.font-card-secondary {
+  margin-top: 2px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.font-card-sample {
+  padding: 8px 0;
+  border-block: 1px solid var(--border);
+  font-size: 20px;
+  line-height: 1.3;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 名称一列按最宽的那个名称排齐 */
+.font-card-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.font-card-row {
+  display: contents;
+}
+
+.font-card-row dt {
+  color: var(--text-dim);
+}
+
+.font-card-row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.font-card-copyright,
+.font-card-loading {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .font-row-sub {
   flex: 1 1 0;
   min-width: 0;
@@ -533,7 +603,16 @@ button {
 .titlebar > .titlebar-view-switch {
   position: absolute;
   top: 50%;
+  /* 跟着窗口宽度变宽，到 176 像素为止；两个按钮一样宽，放不下时字用省略号 */
+  width: clamp(132px, 12vw, 176px);
   transform: translate(-50%, -50%);
+}
+
+.titlebar > .titlebar-view-switch > button {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /*
@@ -562,9 +641,10 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: 0 1 auto;
-  min-width: 64px;
-  max-width: 180px;
+  /* 窗口宽时标签宽一些（到 220 像素为止），标签多了一起变窄；名字放不下时用省略号（.doc-tab-title） */
+  flex: 0 1 clamp(120px, 13vw, 220px);
+  min-width: 72px;
+  max-width: 220px;
   padding: 0 4px 0 10px;
   color: var(--text-dim);
   font-size: 12px;
@@ -685,7 +765,7 @@ button {
  */
 .floating-toolbar {
   --toolbar-offset: 0.5;
-  --toolbar-margin: 16px;
+  --toolbar-margin: 8px;
   position: absolute;
   z-index: 6;
   display: flex;
@@ -736,6 +816,14 @@ button {
 .floating-toolbar.is-right,
 .floating-toolbar-ghost.is-right {
   right: var(--toolbar-margin);
+}
+
+/* 停在画布中间（toolbar-placement.ts 的 FreePlacement）：--toolbar-x、--toolbar-y 是左上角在能放的范围里的比例 */
+.floating-toolbar.is-free,
+.floating-toolbar-ghost.is-free {
+  left: calc(var(--toolbar-x) * 100%);
+  top: calc(var(--toolbar-y) * 100%);
+  transform: translate(calc(var(--toolbar-x) * -100%), calc(var(--toolbar-y) * -100%));
 }
 
 /* 贴在左右两边时竖着排 */
@@ -807,7 +895,7 @@ button {
 /* 拖动时松手会贴到的地方 */
 .floating-toolbar-ghost {
   --toolbar-offset: 0.5;
-  --toolbar-margin: 16px;
+  --toolbar-margin: 8px;
   position: absolute;
   z-index: 5;
   box-sizing: border-box;
@@ -838,12 +926,14 @@ button {
   cursor: default;
 }
 
-.floating-toolbar.is-top .more-tools-panel {
+.floating-toolbar.is-top .more-tools-panel,
+.floating-toolbar.is-free:not(.is-lower) .more-tools-panel {
   top: calc(100% + 8px);
   left: 0;
 }
 
-.floating-toolbar.is-bottom .more-tools-panel {
+.floating-toolbar.is-bottom .more-tools-panel,
+.floating-toolbar.is-free.is-lower .more-tools-panel {
   bottom: calc(100% + 8px);
   left: 0;
 }
@@ -974,7 +1064,7 @@ button {
 }
 
 /*
- * 标题栏左边那一块（应用图标、☰、菜单各栏展开以后占的地方）不拖动窗口：鼠标移上去要展开菜单，
+ * 标题栏左边那一块（应用图标、新建按钮、菜单各栏）不拖动窗口：鼠标移上去要显示菜单，
  * Electron 里能拖的地方收不到鼠标的移入移出。拖窗口用中间的空白
  */
 .window-controls {
@@ -1636,6 +1726,339 @@ button {
 .align-row .row-divider,
 .prop-controls.button-row .row-divider {
   margin: 0 3px;
+}
+
+/*
+ * 属性栏最上面的"排列"（panels/ArrangePanels.tsx 的 ArrangePanel）：一行一类，左边一列写着这一行是什么
+ */
+.arrange-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.arrange-label {
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* 一行放得下：按钮 24 像素、挨得近一些（右栏 300 像素上下宽时对齐一行八个按钮不折行） */
+.arrange-grid .button-row {
+  gap: 1px;
+}
+
+.arrange-grid .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.arrange-grid .row-divider {
+  height: 16px;
+  margin: 0 2px;
+}
+
+.arrange-gap .field {
+  width: 80px;
+  margin: 0 2px;
+}
+
+.arrange-hint {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+}
+
+/* 链接的图片（links/）：链接面板的列表、状态标签、属性栏图片一节里的那一行 */
+.links-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.links-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.links-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.links-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+}
+
+.links-row:hover {
+  background: var(--panel-2);
+}
+
+.links-row-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.links-thumb {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  background: var(--panel-3) center / cover no-repeat;
+}
+
+.links-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.links-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.links-meta {
+  display: flex;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.links-row-tools {
+  display: flex;
+  flex: none;
+}
+
+.link-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.link-badge.is-modified,
+.link-badge.is-denied {
+  color: var(--accent);
+}
+
+.link-badge.is-missing {
+  color: var(--danger);
+}
+
+.image-link-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.image-link-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.image-link-tools {
+  display: flex;
+  flex: none;
+}
+
+.image-link-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+}
+
+/* 右栏的"图标"选项卡（以前是资源面板里的一节） */
+.icons-panel {
+  overflow-y: auto;
+}
+
+/* 右栏的"图片"选项卡（components/PhotoLibrary.tsx）：搜索框、推荐的词、两列缩略图 */
+.photo-library {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+/* 挑图片源的那一行：下拉框加一个"密钥"按钮 */
+.photo-sources {
+  display: flex;
+  gap: 4px;
+}
+
+.photo-sources .select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 填各家 API 密钥的小面板 */
+.photo-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.photo-key-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.photo-key-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-dim);
+}
+
+.photo-keys-done {
+  align-self: flex-end;
+}
+
+.photo-tile.is-failed {
+  opacity: 0.45;
+}
+
+/* 在线图标还没取下来时的空格子 */
+.icon-placeholder {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--panel-3);
+}
+
+.icon-credit {
+  margin-top: 4px;
+}
+
+.icon-set {
+  width: 100%;
+}
+
+.photo-search {
+  position: relative;
+}
+
+.photo-search .field-input {
+  width: 100%;
+  padding-left: 26px;
+}
+
+.photo-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  color: var(--text-dim);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.photo-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.photo-tile {
+  position: relative;
+  display: block;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+
+.photo-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-tile:hover {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.photo-busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  color: var(--accent);
+}
+
+.photo-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.photo-error {
+  color: var(--danger, #d33);
+}
+
+.photo-more {
+  align-self: center;
+}
+
+.photo-credit {
+  margin-top: 4px;
+}
+
+/* 转圈的加载图标 */
+@keyframes shiba-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: shiba-spin 0.9s linear infinite;
 }
 
 /* 对齐面板里按固定间距分布的一行：间距输入框和两个按钮 */
@@ -3633,24 +4056,19 @@ button.template-card:hover,
 }
 
 /*
- * 菜单各栏：平时看不见（只显示 ☰），鼠标移到标题栏左边那一块（应用图标、☰ 和各栏展开以后占的地方，标题栏那么高）
- * 时在 ☰ 右边展开，浮在标题栏上、不挤动别的东西。
- * 看不见的时候只是透明，各栏所在的那一块照样收得到鼠标的移入（TitleBar.tsx 的 titlebar-start 靠它展开），
- * 里面的按钮这时点不到；标题栏也量得到它展开以后有多宽（"画布 / 幻灯片"切换不压到它）
+ * 菜单各栏：平时看不见（只显示"新建"按钮），鼠标移到标题栏左边那一块（应用图标、新建按钮和各栏，TitleBar.tsx 的
+ * titlebar-start）时在新建按钮右边显示出来。
+ * 各栏一直排在标题栏里、占着位置，看不见时只是透明（里面的按钮这时点不到）：这样那一块是标题栏里实实在在的一块，
+ * 桌面版里它不拖动窗口（.titlebar > * 是 no-drag）。以前各栏浮在标题栏上、压在能拖动的空白上面，
+ * Electron 把能拖动的地方当成窗口的标题栏，鼠标移过去网页就收不到了，菜单一出来就收回去、点不到
  */
 .menubar-full {
-  position: absolute;
-  top: 50%;
-  left: 100%;
-  z-index: 3;
   display: flex;
   align-items: center;
   gap: 1px;
-  /* 上下各 7 像素：和 42 像素高的标题栏一样高，鼠标在这一块的上沿、下沿也算 */
-  padding: 7px 4px 7px 2px;
-  background: var(--panel);
+  padding: 0 4px 0 2px;
   opacity: 0;
-  transform: translate(-6px, -50%);
+  transform: translateX(-6px);
   transition:
     opacity 120ms ease,
     transform 120ms ease;
@@ -3662,7 +4080,13 @@ button.template-card:hover,
 
 .menubar-full.is-revealed {
   opacity: 1;
-  transform: translate(0, -50%);
+  transform: none;
+}
+
+/* 菜单弹出来的列表伸到标题栏底边上那一点也不拖动窗口 */
+.menubar-popover,
+.menu-list {
+  -webkit-app-region: no-drag;
 }
 
 .menubar-item {
@@ -4157,6 +4581,23 @@ button.template-card:hover,
 
 .dock-zone .dock-tabs > .dock-tabs-fill {
   flex: none;
+}
+
+.dock-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 一组里选项卡多（DockHost.tsx 的 CROWDED_TABS）：没在看的只有图标，在看的图标加名字、占三份宽 */
+.dock-tabs.is-crowded > .dock-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.dock-zone .dock-tabs.is-crowded > .dock-tab.is-active {
+  flex: 3 1 0;
 }
 
 .dock-actions {
@@ -4968,7 +5409,8 @@ button.template-card:hover,
   left: 0;
 }
 
-.floating-toolbar.is-top .tool-group-popover {
+.floating-toolbar.is-top .tool-group-popover,
+.floating-toolbar.is-free:not(.is-lower) .tool-group-popover {
   top: calc(100% + 8px);
   bottom: auto;
 }

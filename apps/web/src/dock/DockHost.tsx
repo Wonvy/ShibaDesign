@@ -44,6 +44,8 @@ import { clampToViewport, getLayout, setLayout, useDockLayout } from './store';
 
 /** 浮动窗贴边的距离 */
 const SNAP = 8;
+/** 一组里超过这么多个选项卡时，没在看的只显示图标 */
+const CROWDED_TABS = 4;
 /** 收起的停靠区那条细边的宽度；显示大图标时宽一些 */
 const STRIP = 28;
 const STRIP_LARGE = 40;
@@ -444,28 +446,44 @@ function TabBar(props: {
 }): ReactNode {
   const { t } = useTranslation();
   const editor = useEditor();
+  // 一组里选项卡多（右栏默认有六个）时：没在看的只显示图标（名字在提示里），在看的显示图标和名字、占得宽一些
+  const crowded = props.tabs.length > CROWDED_TABS;
   return (
-    <div className="dock-tabs" data-dock-tabs={props.groupId} role="tablist" onPointerDown={props.onTitlePointerDown}>
-      {props.tabs.map((tab) => (
-        <button
-          key={tab}
-          type="button"
-          role="tab"
-          data-dock-tab={tab}
-          aria-selected={tab === props.active}
-          className={`dock-tab${tab === props.active ? ' is-active' : ''}`}
-          onPointerDown={(event) => {
-            event.stopPropagation();
-            beginTabPointer(tab, event);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') setLayout(activateTab(getLayout(), tab));
-          }}
-          onContextMenu={(event) => openPanelMenu(event, editor, 'dock.tab', tab)}
-        >
-          {t(getDockPanel(tab)?.titleKey ?? tab)}
-        </button>
-      ))}
+    <div
+      className={`dock-tabs${crowded ? ' is-crowded' : ''}`}
+      data-dock-tabs={props.groupId}
+      role="tablist"
+      onPointerDown={props.onTitlePointerDown}
+    >
+      {props.tabs.map((tab) => {
+        const def = getDockPanel(tab);
+        const title = t(def?.titleKey ?? tab);
+        const Icon = def?.icon ?? PanelTop;
+        const active = tab === props.active;
+        return (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            data-dock-tab={tab}
+            aria-selected={active}
+            aria-label={title}
+            title={crowded && !active ? title : undefined}
+            className={`dock-tab${active ? ' is-active' : ''}`}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              beginTabPointer(tab, event);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') setLayout(activateTab(getLayout(), tab));
+            }}
+            onContextMenu={(event) => openPanelMenu(event, editor, 'dock.tab', tab)}
+          >
+            {crowded && <Icon size={14} />}
+            {(!crowded || active) && <span className="dock-tab-label">{title}</span>}
+          </button>
+        );
+      })}
       <div className="dock-tabs-fill" />
       {props.actions && (
         <div className="dock-actions" onPointerDown={(event) => event.stopPropagation()}>

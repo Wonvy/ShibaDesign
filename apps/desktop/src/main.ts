@@ -30,9 +30,17 @@ import {
   type DesktopWindowState,
 } from '../../web/src/desktop/bridge';
 import { APP_URL, isAppUrl } from './assets';
-import { FileTokens } from './file-tokens';
+import { FileTokens, LINK_TOKEN_LIMIT } from './file-tokens';
 import { applyMenu } from './menu';
-import { filesFromArgv, isOpenable, isWritable, OPENABLE_EXTENSIONS, WRITABLE_EXTENSIONS } from './open-files';
+import {
+  filesFromArgv,
+  isLinkable,
+  isOpenable,
+  isWritable,
+  LINKABLE_EXTENSIONS,
+  OPENABLE_EXTENSIONS,
+  WRITABLE_EXTENSIONS,
+} from './open-files';
 import { registerAppScheme, serveApp } from './serve';
 import { ensureThumbnailHandler, notifyArguments } from './thumbnail-handler';
 import { windowsUninstaller } from './update-policy';
@@ -112,6 +120,8 @@ const slots = new Map<number, Slot>();
 let lastFocused: Slot | null = null;
 let strings: DesktopStrings | null = null;
 let tokens = new FileTokens();
+/** 链接的图片的令牌（和打开的文件分开记，见 pickLinkedImages） */
+let linkTokens = new FileTokens(LINK_TOKEN_LIMIT);
 let updates: Updates | null = null;
 /** 正在退出（⌘Q、装更新）：窗口一个个关，关完了退出；这时不改 windows.json，下次照样开这几个窗口 */
 let quitting = false;
@@ -178,6 +188,7 @@ function registerThumbnailHandler(): void {
 }
 
 const TOKENS_FILE = 'opened-files.json';
+const LINKS_FILE = 'linked-images.json';
 const WINDOW_FILE = 'window-state.json';
 /** 开着的文档窗口的编号（退出时开着的那几个，下次打开时照样开） */
 const WINDOWS_FILE = 'windows.json';
@@ -221,6 +232,27 @@ async function pickOpenFile(window: BrowserWindow): Promise<DesktopFile | null> 
   if (canceled || !file || !isOpenable(file)) return null;
   rememberInSystem(file);
   return describe(file);
+}
+
+/** 链接的图片的文件类型。名字是格式的名字，不用翻译 */
+const LINK_FILTERS = [{ name: 'PNG / JPEG / WebP / GIF / BMP / AVIF', extensions: LINKABLE_EXTENSIONS.map(bare) }];
+/** 一次最多链接这么多张 */
+const MAX_LINKED_PICK = 50;
+
+/**
+ * "置入链接的图片"、重新链接：用户在系统的对话框里选图片，给每张发一个链接用的令牌（记在 linked-images.json），
+ * 界面按令牌读原图（serve.ts 的 /.link/）。界面拿不到路径；只有用户选过的图片才有令牌
+ */
+async function pickLinkedImages(window: BrowserWindow, multiple: boolean): Promise<DesktopFile[]> {
+  const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+    properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'],
+    filters: LINK_FILTERS,
+  });
+  if (canceled) return [];
+  const files = filePaths.filter(isLinkable).slice(0, multiple ? MAX_LINKED_PICK : 1);
+  const picked = files.map((file) => ({ token: linkTokens.issue(file), name: path.basename(file) }));
+  if (picked.length > 0) writeJson(LINKS_FILE, linkTokens.toJSON());
+  return picked;
 }
 
 async function pickSaveFile(window: BrowserWindow, suggested: unknown): Promise<DesktopFile | null> {
@@ -354,6 +386,11 @@ function registerIpc(): void {
   ipcMain.handle(CHANNELS.pickOpenFile, (event): Promise<DesktopFile | null> | null => {
     const slot = slotOf(event);
     return slot ? pickOpenFile(slot.window) : null;
+  });
+
+  ipcMain.handle(CHANNELS.pickLinkedImages, (event, multiple: unknown): Promise<DesktopFile[]> | DesktopFile[] => {
+    const slot = slotOf(event);
+    return slot ? pickLinkedImages(slot.window, multiple === true) : [];
   });
 
   ipcMain.handle(CHANNELS.pickSaveFile, (event, suggested: unknown): Promise<DesktopFile | null> | null => {
@@ -753,7 +790,8 @@ function main(): void {
 
   void app.whenReady().then(() => {
     tokens = FileTokens.fromJSON(readJson(TOKENS_FILE));
-    serveApp(webRoot, tokens, devOrigin);
+    linkTokens = FileTokens.fromJSON(readJson(LINKS_FILE), LINK_TOKEN_LIMIT, undefined, isLinkable);
+    serveApp(webRoot, tokens, linkTokens, devOrigin);
     guardPermissions();
     try {
       updates = new Updates({ send: sendUpdateStatus, openExternal: (url) => void shell.openExternal(url) });

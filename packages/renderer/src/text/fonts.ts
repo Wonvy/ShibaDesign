@@ -266,6 +266,20 @@ export class FontManager {
     this._revision += 1;
   }
 
+  /**
+   * 换一个家族的别名（本机字体读到了中文名）：不重新登记，已经加载的字体文件照用。
+   * 别名一样时什么都不做，返回 false；换了返回 true，之后要 refresh() 让按别名写的字体名重新找
+   */
+  setFamilyAliases(name: string, aliases: readonly string[]): boolean {
+    const family = this.families.get(name);
+    if (!family) return false;
+    if (family.aliases.length === aliases.length && family.aliases.every((a, i) => a === aliases[i])) return false;
+    family.aliases = [...aliases];
+    this.nameIndex = null;
+    this._revision += 1;
+    return true;
+  }
+
   /** 登记过这个家族（不算别名、不问 resolver） */
   has(name: string): boolean {
     return this.families.has(name);
