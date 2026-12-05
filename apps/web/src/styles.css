@@ -2220,6 +2220,25 @@ button {
   background: var(--panel-2);
 }
 
+/* 替代文字：输入框有两行，不能按一行高的 .field 排 */
+.field.image-alt {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  height: auto;
+  padding: 6px 10px;
+}
+
+.field.image-alt .field-label {
+  margin-right: 0;
+  font-size: 11px;
+}
+
+.field.image-alt .field-input {
+  resize: vertical;
+  min-height: 34px;
+}
+
 .field:focus-within {
   border-color: var(--accent);
 }
@@ -4966,20 +4985,79 @@ button.template-card:hover,
   flex: 1;
 }
 
-.image-dock,
 .inspector-section-dock {
   padding: 10px 14px 14px;
 }
 
-.image-dock-bar {
+/* 图片调整是独立的一个面板（components/ImageDockPanel.tsx）：上面是在调哪张图，中间滚，下面是状态栏 */
+.image-dock {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.image-dock-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 10px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.image-dock-thumb {
+  flex: none;
+  width: 34px;
+  height: 26px;
+  border-radius: 4px;
+  background: var(--panel-3) center / cover no-repeat;
+}
+
+.image-dock-name {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.image-dock-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.image-dock-size {
+  color: var(--text-dim);
+  font-size: 11px;
 }
 
 .image-dock-original {
+  flex: none;
+}
+
+.image-dock-body {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 10px 12px 14px;
+}
+
+/* 底下的状态栏：铺放方式和"重置调整"，和图标、图片面板的那条一个样子 */
+.image-dock-bar .image-dock-fit {
+  flex: none;
+  max-width: 50%;
+}
+
+.image-dock-bar .text-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
 }
 
 .panel-toolbar {

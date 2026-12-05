@@ -679,7 +679,8 @@
       "exportOriginal": "导出原图",
       "alt": "替代文字",
       "altHint": "给看不见画面的人念的说明：导出 PDF 时是插图的替代文字，导出 SVG 时是 aria-label。没写时用对象的名字",
-      "altPlaceholder": "比如：海边的日落，两个人的剪影"
+      "altPlaceholder": "比如：海边的日落，两个人的剪影",
+      "manySelected": "选中 {{count}} 张"
     },
     "group": {
       "create": "编组",
@@ -2108,7 +2109,8 @@
       "replace_font": "替换字体",
       "expose_nested_instance": "列出嵌套实例的属性",
       "board_variable_mode": "画板的变量模式",
-      "color_alias": "引用颜色样式"
+      "color_alias": "引用颜色样式",
+      "image_fit": "铺放方式"
     },
     "shortcuts": {
       "record": "按下新的快捷键…",

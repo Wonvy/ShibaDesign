@@ -688,7 +688,8 @@
       "exportOriginal": "Export original image",
       "alt": "Alt text",
       "altHint": "A description read aloud to people who can't see the image: the figure's alternate text in exported PDFs and the aria-label in exported SVGs. The layer name is used when it's empty",
-      "altPlaceholder": "e.g. Sunset over the sea, two people in silhouette"
+      "altPlaceholder": "e.g. Sunset over the sea, two people in silhouette",
+      "manySelected": "{{count}} selected"
     },
     "group": {
       "create": "Group",
@@ -2128,7 +2129,8 @@
       "replace_font": "Replace font",
       "expose_nested_instance": "Show nested instance properties",
       "board_variable_mode": "Artboard variable mode",
-      "color_alias": "Reference color style"
+      "color_alias": "Reference color style",
+      "image_fit": "Image fit"
     },
     "shortcuts": {
       "record": "Press the new shortcut…",
