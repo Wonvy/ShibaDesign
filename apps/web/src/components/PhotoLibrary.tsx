@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useEditor } from '../editor/context';
 import {
+  PAGE_SIZE,
   PHOTO_PROVIDERS,
   photoKey,
   photoProvider,
@@ -12,6 +13,8 @@ import {
   type PhotoProvider,
 } from '../photos/providers';
 import { PHOTO_DRAG_TYPE, insertPhoto, photoCaption } from '../photos/insert';
+import { BrowseBar } from '../ui/BrowseBar';
+import { PHOTO_COLUMNS, usePanelSize } from '../ui/panel-view';
 import { useNearViewport } from '../ui/thumbnails';
 import { toast } from '../ui/toast';
 
@@ -45,9 +48,11 @@ function lastProvider(): PhotoProvider {
 }
 
 /**
- * 右栏的"图片"选项卡：在几个免费商用的图片网站里搜图（见 photos/providers.ts），两列缩略图，
- * 滚到附近才取；点一下放到画布中间，拖到画布上放在松手处，最后有"加载更多"。
- * 要密钥的源（Pixabay、Pexels、Unsplash、Flickr）在"密钥"里填自己申请的，存在浏览器里。
+ * 右栏的"图片"选项卡：在几个免费商用的图片网站里搜图（见 photos/providers.ts）。
+ *
+ * 最上面一行（滚动时一直在）是图片来源和搜索框；中间是缩略图，一页一页翻（不往下堆）；
+ * 底下的状态栏里是找到多少、一行放几张（三档）和翻页。点一张放到画布中间，拖到画布上放在松手处。
+ * 要密钥的源（Pixabay、Pexels、Unsplash、Flickr、Smithsonian）在"密钥"里填自己申请的，存在浏览器里。
  * 搜索词会发给选中的那个源，下面写着
  */
 export function PhotoLibrary(): ReactNode {
@@ -61,6 +66,8 @@ export function PhotoLibrary(): ReactNode {
   const [total, setTotal] = useState(0);
   const [status, setStatus] = useState<Status>('idle');
   const [showKeys, setShowKeys] = useState(false);
+  const [size, setSize] = usePanelSize('photos');
+  const scroll = useRef<HTMLDivElement>(null);
   /** 每次搜索一个编号：慢的旧请求回来时不覆盖新的 */
   const request = useRef(0);
 
@@ -90,11 +97,13 @@ export function PhotoLibrary(): ReactNode {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result = source.parse(await response.json(), nextPage);
       if (id !== request.current) return;
-      setPhotos((current) => (nextPage === 1 ? result.photos : [...current, ...result.photos]));
+      // 一页就是一页，不往下堆：翻页时换掉上一页，回到最上面
+      setPhotos(result.photos);
       setPage(nextPage);
       setMore(result.more);
       setTotal(result.total);
       setStatus('done');
+      if (scroll.current) scroll.current.scrollTop = 0;
     } catch {
       if (id === request.current) setStatus('error');
     }
@@ -128,96 +137,108 @@ export function PhotoLibrary(): ReactNode {
     search(draft);
   };
 
+  // 一共几页：源说了总数就按总数算，没说（Wikimedia 这种）就按"还有没有下一页"往后排
+  const pages = total > 0 ? Math.ceil(total / PAGE_SIZE) : more ? page + 1 : page;
+  const info =
+    status === 'loading'
+      ? t('photos.loading')
+      : status === 'error'
+        ? t('photos.error', { name: provider.name })
+        : status === 'limited'
+          ? t('photos.limited')
+          : status === 'needsKey'
+            ? t('photos.needsKey', { name: provider.name })
+            : !query
+              ? provider.name
+              : photos.length === 0
+                ? t('photos.none')
+                : total > 0
+                  ? t('photos.count', { count: total })
+                  : t('photos.countSome', { count: photos.length });
+
   return (
-    <div className="panel-body photo-library">
-      <div className="photo-sources">
-        <select
-          className="select"
-          aria-label={t('photos.source.label')}
-          title={t('photos.source.label')}
-          value={provider.id}
-          onChange={(event) => pickProvider(event.target.value)}
+    <div className="panel-body browse-panel photo-library">
+      <div className="browse-scroll" ref={scroll}>
+        <div className="browse-head">
+          <select
+            className="select browse-source"
+            aria-label={t('photos.source.label')}
+            title={t('photos.source.label')}
+            value={provider.id}
+            onChange={(event) => pickProvider(event.target.value)}
+          >
+            {PHOTO_PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {p.needsKey && !providerReady(p) ? t('photos.keySuffix') : ''}
+              </option>
+            ))}
+          </select>
+          <form className="photo-search" onSubmit={onSubmit} role="search">
+            <Search size={14} className="photo-search-icon" aria-hidden="true" />
+            <input
+              className="field-input"
+              type="search"
+              value={draft}
+              placeholder={t('photos.search')}
+              aria-label={t('photos.search')}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => event.stopPropagation()}
+            />
+          </form>
+          <button
+            type="button"
+            className={`icon-btn${showKeys ? ' is-active' : ''}`}
+            title={t('photos.keys')}
+            aria-label={t('photos.keys')}
+            aria-pressed={showKeys}
+            onClick={() => setShowKeys((v) => !v)}
+          >
+            <KeyRound size={14} />
+          </button>
+        </div>
+
+        {showKeys && <KeyEditor onDone={() => setShowKeys(false)} />}
+
+        {!query && (
+          <div className="photo-suggestions">
+            {SUGGESTIONS.map((word) => (
+              <button key={word} type="button" className="chip" onClick={() => search(word)}>
+                {t(`photos.word.${word}`)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div
+          className="photo-grid"
+          style={{ '--photo-columns': PHOTO_COLUMNS[size] } as Record<string, string | number>}
         >
-          {PHOTO_PROVIDERS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-              {p.needsKey && !providerReady(p) ? t('photos.keySuffix') : ''}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className={`icon-btn${showKeys ? ' is-active' : ''}`}
-          title={t('photos.keys')}
-          aria-label={t('photos.keys')}
-          aria-pressed={showKeys}
-          onClick={() => setShowKeys((v) => !v)}
-        >
-          <KeyRound size={14} />
-        </button>
-      </div>
-
-      {showKeys && <KeyEditor onDone={() => setShowKeys(false)} />}
-
-      <form className="photo-search" onSubmit={onSubmit} role="search">
-        <Search size={14} className="photo-search-icon" aria-hidden="true" />
-        <input
-          className="field-input"
-          type="search"
-          value={draft}
-          placeholder={t('photos.search')}
-          aria-label={t('photos.search')}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => event.stopPropagation()}
-        />
-      </form>
-
-      {!query && (
-        <div className="photo-suggestions">
-          {SUGGESTIONS.map((word) => (
-            <button key={word} type="button" className="chip" onClick={() => search(word)}>
-              {t(`photos.word.${word}`)}
-            </button>
+          {photos.map((photo) => (
+            <PhotoTile key={`${photo.provider}:${photo.id}`} photo={photo} />
           ))}
         </div>
-      )}
 
-      {query && status === 'done' && (
-        <p className="panel-hint">
-          {photos.length === 0
-            ? t('photos.none')
-            : total > 0
-              ? t('photos.count', { count: total })
-              : t('photos.countSome', { count: photos.length })}
+        {status === 'loading' && (
+          <p className="panel-hint photo-loading">
+            <LoaderCircle size={14} className="spin" aria-hidden="true" />
+            {t('photos.loading')}
+          </p>
+        )}
+
+        <p className="panel-hint photo-credit">
+          {t(provider.noteKey)} {t('photos.hint', { name: provider.name })}
         </p>
-      )}
-      {status === 'error' && <p className="panel-hint photo-error">{t('photos.error', { name: provider.name })}</p>}
-      {status === 'limited' && <p className="panel-hint photo-error">{t('photos.limited')}</p>}
-      {status === 'needsKey' && (
-        <p className="panel-hint photo-error">{t('photos.needsKey', { name: provider.name })}</p>
-      )}
-
-      <div className="photo-grid">
-        {photos.map((photo) => (
-          <PhotoTile key={`${photo.provider}:${photo.id}`} photo={photo} />
-        ))}
       </div>
 
-      {status === 'loading' && (
-        <p className="panel-hint photo-loading">
-          <LoaderCircle size={14} className="spin" aria-hidden="true" />
-          {t('photos.loading')}
-        </p>
-      )}
-      {status === 'done' && more && photos.length > 0 && (
-        <button type="button" className="text-btn photo-more" onClick={() => void load(provider, query, page + 1)}>
-          {t('photos.more')}
-        </button>
-      )}
-
-      <p className="panel-hint photo-credit">
-        {t(provider.noteKey)} {t('photos.hint', { name: provider.name })}
-      </p>
+      <BrowseBar
+        info={info}
+        size={size}
+        onSize={setSize}
+        page={page}
+        pages={query ? pages : 1}
+        onPage={(next) => void load(provider, query, next)}
+      />
     </div>
   );
 }

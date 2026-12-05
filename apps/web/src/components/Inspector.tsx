@@ -125,7 +125,7 @@ export function Inspector(): ReactNode {
                   className="section-popout"
                   title={t('dock.popOut')}
                   aria-label={`${t('dock.popOut')}: ${t(panel.titleKey)}`}
-                  onClick={() => showPanel(dockIdOf(panel.id))}
+                  onClick={() => showPanel(dockIdOf(panel.id), 'float')}
                 >
                   <ExternalLink size={12} />
                 </button>

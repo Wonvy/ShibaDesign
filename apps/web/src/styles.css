@@ -1769,6 +1769,117 @@ button {
   margin: 2px 0 0;
 }
 
+/* 浏览类面板（图标、图片）：头一行吸在最上面，中间滚动，底下是状态栏（ui/BrowseBar.tsx） */
+.browse-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.browse-scroll {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 4px 8px 10px;
+}
+
+/* 挑来源 + 搜索框：一行，滚动时一直在最上面 */
+.browse-head {
+  position: sticky;
+  top: -4px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  margin: -4px -8px 0;
+  padding: 6px 8px;
+  background: var(--panel);
+  box-shadow: 0 1px 0 var(--border);
+}
+
+.browse-head .browse-source {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+}
+
+.browse-head .field-input,
+.browse-head .photo-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 底下的状态栏：找到多少、格子多大、翻页 */
+.browse-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.browse-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.browse-sizes,
+.browse-pager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+
+.browse-size,
+.browse-page-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.browse-size:hover,
+.browse-page-btn:not(:disabled):hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.browse-size.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.browse-page-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.browse-page-no {
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
 /* 链接的图片（links/）：链接面板的列表、状态标签、属性栏图片一节里的那一行 */
 .links-panel {
   display: flex;
@@ -1901,11 +2012,8 @@ button {
 }
 
 /* 右栏的"图片"选项卡（components/PhotoLibrary.tsx）：搜索框、推荐的词、两列缩略图 */
-.photo-library {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow-y: auto;
+.photo-library .photo-search {
+  position: relative;
 }
 
 /* 挑图片源的那一行：下拉框加一个"密钥"按钮 */
@@ -1995,7 +2103,7 @@ button {
 
 .photo-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--photo-columns, 2), minmax(0, 1fr));
   gap: 4px;
 }
 
@@ -4725,6 +4833,35 @@ button.template-card:hover,
   color: var(--accent);
 }
 
+/* 点出来固定住的那个（见 dock/strip-peek.ts）：左边一道强调色，鼠标停到别的图标上临时换面板时也还在 */
+.dock-strip-tab.is-pinned {
+  position: relative;
+  color: var(--accent);
+}
+
+.dock-strip-tab.is-pinned::before {
+  content: '';
+  position: absolute;
+  inset-block: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.dock-strip-left .dock-strip-tab.is-pinned::before {
+  left: -3px;
+}
+
+.dock-strip-right .dock-strip-tab.is-pinned::before {
+  right: -3px;
+}
+
+.dock-strip-bottom .dock-strip-tab.is-pinned::before {
+  inset: auto 3px -3px;
+  width: auto;
+  height: 2px;
+}
+
 /* 收起的停靠区点图标临时展开的面板：盖在画布上，不挤占画布 */
 .dock-flyout {
   position: absolute;
@@ -5900,37 +6037,37 @@ button.template-card:hover,
 
 /* ───────── 图标库 ───────── */
 
-.icon-library {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .icon-search {
   width: 100%;
 }
 
 /* 类别占一行，大小和粗细并排一行 */
+/* 类别、放入大小、粗细：平分一行，窄了就换行 */
 .icon-options {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
-.icon-options > :first-child {
-  grid-column: 1 / -1;
+.icon-options > .select {
+  flex: 1 1 80px;
+  min-width: 0;
 }
 
+/* 格子的边长由面板给（ui/panel-view.ts 的三档），放不下就少放一列 */
 .icon-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(32px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--icon-cell, 34px), 1fr));
   gap: 2px;
 }
 
 .icon-cell {
   display: grid;
   place-items: center;
-  height: 32px;
+  /* 一格多宽由 .icon-grid 的列决定（见 --icon-cell），格子是正方形 */
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 1;
   padding: 0;
   border: none;
   border-radius: 6px;
@@ -6088,9 +6225,10 @@ button.template-card:hover,
 }
 
 /* 在画布上取色时：十字指针（画布自己的指针写在元素的 style 上，要压过它），旁边一个圆片显示指针下面的颜色 */
+/* 在画布上点一下取色时（ui/canvas-sample.ts）：指针是吸管，变量由它设，浏览器不认 SVG 光标时退回十字 */
 .canvas-host.is-sampling-color,
 .canvas-host.is-sampling-color * {
-  cursor: crosshair !important;
+  cursor: var(--sampling-cursor, crosshair) !important;
 }
 
 .color-sample-loupe {

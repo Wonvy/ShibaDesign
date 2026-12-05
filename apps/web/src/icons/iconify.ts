@@ -94,12 +94,14 @@ export interface IconBody {
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const PREFIX = /^[a-z0-9][a-z0-9-]*$/;
 
-/** 搜索的地址；prefixes 为空是在全部套里搜 */
-export function searchUrl(query: string, prefixes: readonly string[] = [], limit = ICONIFY_LIMIT): string {
+/** 搜索的地址；prefixes 为空是在全部套里搜，start 是从第几个开始（翻页） */
+export function searchUrl(query: string, prefixes: readonly string[] = [], limit = ICONIFY_LIMIT, start = 0): string {
   const params = new URLSearchParams({
     query: query.trim().slice(0, 100),
     limit: String(Math.max(32, Math.min(999, Math.floor(limit)))),
   });
+  const from = Math.max(0, Math.floor(start));
+  if (from > 0) params.set('start', String(from));
   const valid = prefixes.filter((p) => PREFIX.test(p));
   if (valid.length > 0) params.set('prefixes', valid.join(','));
   return `${ICONIFY_ORIGIN}/search?${params.toString()}`;
@@ -135,6 +137,13 @@ export function batches(icons: readonly OnlineIcon[]): { prefix: string; names: 
   return out;
 }
 
+/** 搜索一共找到多少个（Iconify 说的，用来算有几页）；读不出来时 0 */
+export function parseSearchTotal(json: unknown): number {
+  if (typeof json !== 'object' || json === null) return 0;
+  const total = (json as Record<string, unknown>).total;
+  return typeof total === 'number' && Number.isFinite(total) && total > 0 ? Math.floor(total) : 0;
+}
+
 /** 读搜索结果（"mdi:home" 这样的字符串）；认不出的跳过 */
 export function parseSearch(json: unknown): OnlineIcon[] {
   if (typeof json !== 'object' || json === null) return [];
@@ -151,7 +160,7 @@ export function parseSearch(json: unknown): OnlineIcon[] {
 }
 
 /** 读一套的目录（浏览用）：取里面的图标名 */
-export function parseCollection(json: unknown, prefix: string, limit = 400): OnlineIcon[] {
+export function parseCollection(json: unknown, prefix: string, limit = 20000): OnlineIcon[] {
   if (typeof json !== 'object' || json === null) return [];
   const data = json as Record<string, unknown>;
   const names = new Set<string>();

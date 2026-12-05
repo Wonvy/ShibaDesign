@@ -21,6 +21,16 @@ import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
 import { setCenterColumn } from './center-column';
 import { useStripLabel } from './strip-label';
+import {
+  NO_PEEK,
+  clickPanel,
+  hoverPanel,
+  keepPanel,
+  leavePanels,
+  pointerOutside,
+  shownPanel,
+  type PeekState,
+} from './strip-peek';
 import { beginTabPointer, useTabDrag } from './drag';
 import {
   activateTab,
@@ -209,9 +219,12 @@ function RightDockStatusBar({ groups }: { groups: readonly TabGroup[] }): ReactN
 
 /**
  * 收起的停靠区：一条图标（Photoshop 的做法，下方停靠区图标后面带名字），旁边临时展开的面板盖在画布上、不挤占画布，
- * 面板上有"固定展开"，把整个停靠区展开。鼠标停在图标上就弹出那个面板（不用点），在图标之间挪动换成别的面板，
- * 离开图标条和面板一会儿就收回去。点一下图标、在面板里点过（要打字、开下拉菜单），面板就钉住，
- * 离开也不收，点外面、按 Esc、点 × 或者再点一下图标才收。触屏和键盘还是点一下开、再点一下关。
+ * 面板上有"固定展开"，把整个停靠区展开。两种打开方式（见 strip-peek.ts）：
+ * - 鼠标停在图标上就弹出那个面板（不用点），离开图标条和面板一会儿就收回去；
+ * - 点一下图标：这个图标高亮，面板固定显示，鼠标挪开、在画布上点别处都不收，
+ *   再点一下这个图标（或者按 Esc、点面板上的 ×）才收。固定着的时候停到别的图标上临时换成它，
+ *   鼠标挪开又回到固定的那个；在临时看的面板里点过（打字、拖滑块）就把它固定下来。
+ * 触屏和键盘是点一下开、再点一下关。
  * 在细边上右键可以换成只显示面板的名字（左右两边竖着写，见 strip-label.ts），点到某个面板时还能把它展开
  */
 function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): ReactNode {
@@ -221,15 +234,14 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
   const strip = labelMode === 'large' ? STRIP_LARGE : STRIP;
   const data = layout.zones[zone];
   const horizontal = zone === 'bottom';
-  const [peek, setPeek] = useState<string | null>(null);
-  /** 钉住了：鼠标离开也不收 */
-  const [pinned, setPinned] = useState(false);
+  /** 固定着的、临时看着的分别是哪个面板，见 strip-peek.ts */
+  const [peek, setPeek] = useState<PeekState>(NO_PEEK);
   const stripRef = useRef<HTMLDivElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabs = data.groups.flatMap((g) => g.tabs);
-  const shown = peek && tabs.includes(peek) ? peek : null;
+  const shown = shownPanel(peek, tabs);
 
   const clearTimers = (): void => {
     if (openTimer.current) clearTimeout(openTimer.current);
@@ -241,34 +253,35 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
 
   const close = (): void => {
     clearTimers();
-    setPeek(null);
-    setPinned(false);
+    setPeek(NO_PEEK);
   };
 
-  /** 鼠标停到一个图标上：没开着时稍等一下再弹，开着别的（没钉住）时马上换 */
+  /** 鼠标停到一个图标上：已经开着时马上换，没开着时稍等一下再弹 */
   const hoverOpen = (tab: string): void => {
     if (closeTimer.current) clearTimeout(closeTimer.current);
     closeTimer.current = null;
     if (shown) {
-      if (shown !== tab && !pinned) setPeek(tab);
+      setPeek((current) => hoverPanel(current, tab));
       return;
     }
     if (openTimer.current) clearTimeout(openTimer.current);
     openTimer.current = setTimeout(() => {
       openTimer.current = null;
-      setPeek(tab);
-      setPinned(false);
+      setPeek((current) => hoverPanel(current, tab));
     }, HOVER_OPEN_DELAY);
   };
 
-  /** 鼠标离开图标条或面板：没钉住、没按着键（比如正拖着滑块）时过一会儿收 */
+  /**
+   * 鼠标离开图标条或面板：过一会儿收起来；固定着一个面板时只是回到它（临时看的那个收回去）。
+   * 正按着键的时候（比如拖着滑块拖出了面板）不动
+   */
   const hoverLeave = (event: ReactPointerEvent): void => {
     if (event.pointerType !== 'mouse') return;
     if (openTimer.current) clearTimeout(openTimer.current);
     openTimer.current = null;
-    if (pinned || event.buttons !== 0) return;
+    if (event.buttons !== 0) return;
     if (closeTimer.current) clearTimeout(closeTimer.current);
-    closeTimer.current = setTimeout(close, HOVER_CLOSE_DELAY);
+    closeTimer.current = setTimeout(() => setPeek(leavePanels), HOVER_CLOSE_DELAY);
   };
 
   const hoverBack = (): void => {
@@ -283,7 +296,9 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
       if (target && (flyoutRef.current?.contains(target) || stripRef.current?.contains(target))) return;
       // 菜单、对话框这类浮在上面的东西里点不算外面
       if (target instanceof Element && target.closest('.menu-list, .dialog-backdrop')) return;
-      close();
+      // 固定着的面板在画布上点别处也不收（只把临时看的那个收回去）
+      clearTimers();
+      setPeek(pointerOutside);
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') close();
@@ -318,19 +333,19 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
             <button
               key={tab}
               type="button"
-              className={`dock-strip-tab${shown === tab ? ' is-active' : ''}${labelMode === 'icon' ? '' : ` is-${labelMode}`}`}
+              className={`dock-strip-tab${shown === tab ? ' is-active' : ''}${
+                peek.pinned === tab ? ' is-pinned' : ''
+              }${labelMode === 'icon' ? '' : ` is-${labelMode}`}`}
               data-dock-tab={tab}
               aria-label={title(tab)}
-              aria-pressed={shown === tab}
+              aria-pressed={peek.pinned === tab}
               onPointerEnter={(event) => {
                 if (event.pointerType === 'mouse') hoverOpen(tab);
               }}
               onClick={() => {
-                // 点一下钉住；已经钉住的再点一下收回去
+                // 点一下固定住；已经固定着的再点一下收回去
                 clearTimers();
-                if (shown === tab && pinned) return close();
-                setPeek(tab);
-                setPinned(true);
+                setPeek((current) => clickPanel(current, tab));
               }}
             >
               {labelMode !== 'text' && <Icon size={labelMode === 'large' ? 22 : 16} />}
@@ -348,8 +363,8 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
           aria-label={title(shown)}
           onPointerEnter={hoverBack}
           onPointerLeave={hoverLeave}
-          // 在面板里点过（打字、开下拉菜单、拖滑块）就钉住，鼠标挪出去也不收
-          onPointerDownCapture={() => setPinned(true)}
+          // 在面板里点过（打字、开下拉菜单、拖滑块）就把它固定下来，鼠标挪出去也不收
+          onPointerDownCapture={() => setPeek((current) => keepPanel(current, tabs))}
         >
           <div className="dock-tabs">
             <span className="dock-tab is-active">{title(shown)}</span>

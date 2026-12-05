@@ -29,7 +29,7 @@
       "polygon": "Polygon",
       "star": "Star",
       "pencil": "Pencil",
-      "eyedropper": "Eyedropper (apply the clicked object's look)",
+      "eyedropper": "Eyedropper (pick the color under the pointer; hold Alt to copy the whole look)",
       "zoom": "Zoom",
       "frame": "Frame (outside artboards: artboard)"
     },
@@ -78,7 +78,16 @@
       "prototype": "Prototype",
       "history": "History",
       "timeline": "Timeline",
-      "variableMode": "Variable mode"
+      "variableMode": "Variable mode",
+      "viewSize": "Tile size",
+      "size": {
+        "small": "Small tiles",
+        "medium": "Medium tiles",
+        "large": "Large tiles"
+      },
+      "prevPage": "Previous page",
+      "nextPage": "Next page",
+      "pageOf": "Page {{page}}/{{pages}}"
     },
     "slide": {
       "addBlank": "New blank slide",
@@ -1674,7 +1683,8 @@
       "statusSelected_one": "1 selected",
       "statusSelected": "{{count}} selected",
       "statusFontCount_one": "1 font",
-      "statusFontCount": "{{count}} fonts"
+      "statusFontCount": "{{count}} fonts",
+      "sections": "Property sections"
     },
     "toolbar": {
       "more": "More tools",
@@ -1867,7 +1877,9 @@
       "needsAttribution": "This set asks for attribution.",
       "brandNote": "Brand marks remain trademarks of their owners — check before you use them.",
       "insertFailed": "Couldn’t place that icon",
-      "onlineLoading": "Looking for icons…"
+      "onlineLoading": "Looking for icons…",
+      "found": "{{count}} icons",
+      "found_one": "1 icon"
     },
     "framePresets": {
       "hintFrame": "Drag on the slide to draw a frame, or pick a size to place one in the middle.",

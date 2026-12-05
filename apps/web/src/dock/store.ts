@@ -147,9 +147,12 @@ function placeOf(
   return def.defaultPlace;
 }
 
-/** 打开一个面板并切过去（窗口菜单、⌥ 加数字、属性栏里的"弹出"） */
-export function showPanel(id: string): void {
-  setLayout((current) => openTab(current, id, placeOf(id)));
+/**
+ * 打开一个面板并切过去（窗口菜单、⌥ 加数字、属性栏里的"弹出"）。
+ * place 传 'float' 时不管它默认放哪儿，一律弹成浮动窗（属性栏那个"弹出"按钮用）
+ */
+export function showPanel(id: string, place?: 'float'): void {
+  setLayout((current) => openTab(current, id, place === 'float' ? { float: floatPlace(id) } : placeOf(id)));
 }
 
 /** 打开或关掉一个面板 */

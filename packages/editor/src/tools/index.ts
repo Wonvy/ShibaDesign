@@ -37,6 +37,7 @@ export function registerBuiltinTools(editor: Editor): void {
 }
 
 export type { DragHint, Tool } from './tool';
+export { EYEDROPPER_CURSOR } from './cursors';
 export type { TextToggle } from './text';
 export { dragRect } from './shape';
 export { scaleOrigin } from './scale';

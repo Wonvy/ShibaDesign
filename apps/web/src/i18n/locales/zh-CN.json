@@ -29,7 +29,7 @@
       "polygon": "多边形",
       "star": "星形",
       "pencil": "铅笔",
-      "eyedropper": "吸管（套用点到的对象的外观）",
+      "eyedropper": "吸管（取点到的颜色，按住 Alt 套用整个外观）",
       "zoom": "视图缩放",
       "frame": "画框（画板外画的是画板）"
     },
@@ -78,7 +78,16 @@
       "prototype": "原型",
       "history": "历史",
       "timeline": "时间轴",
-      "variableMode": "变量模式"
+      "variableMode": "变量模式",
+      "viewSize": "显示大小",
+      "size": {
+        "small": "小格子",
+        "medium": "中格子",
+        "large": "大格子"
+      },
+      "prevPage": "上一页",
+      "nextPage": "下一页",
+      "pageOf": "第 {{page}}/{{pages}} 页"
     },
     "slide": {
       "addBlank": "新建空白的一页",
@@ -1657,7 +1666,8 @@
       "statusNoSelection": "未选中对象",
       "statusNoText": "未选中文本",
       "statusSelected": "已选 {{count}} 项",
-      "statusFontCount": "{{count}} 种字体"
+      "statusFontCount": "{{count}} 种字体",
+      "sections": "属性分区"
     },
     "toolbar": {
       "more": "更多工具",
@@ -1848,7 +1858,8 @@
       "needsAttribution": "这一套按它的许可要署名。",
       "brandNote": "品牌图形的商标归各自公司，用之前自己看清楚。",
       "insertFailed": "这个图标放不进来",
-      "onlineLoading": "正在找图标…"
+      "onlineLoading": "正在找图标…",
+      "found": "找到 {{count}} 个"
     },
     "framePresets": {
       "hintFrame": "在画板上拖出一个画框，或者点一个尺寸放在这一页中间。",

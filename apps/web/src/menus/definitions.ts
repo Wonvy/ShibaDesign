@@ -73,6 +73,7 @@ import {
   type ZoneId,
 } from '../dock/layout';
 import { listDockPanels } from '../dock/registry';
+import { sectionPanels } from '../dock/panels';
 import { getStripLabel, setStripLabel } from '../dock/strip-label';
 import { desktopBridge } from '../desktop/bridge';
 import {
@@ -1169,6 +1170,16 @@ export function registerBuiltinMenus(): void {
       args: panel.id,
       checked: () => isTabVisible(getLayout(), panel.id),
     })),
+    // 属性栏里的每一节都可以单独开成一个选项卡（图片调整、效果、导出……），停到右栏
+    sub('sections', 'dock.sections', () =>
+      sectionPanels().map((panel) => ({
+        id: `section:${panel.id}`,
+        labelKey: panel.titleKey,
+        command: 'dock.toggle',
+        args: panel.id,
+        checked: () => isTabVisible(getLayout(), panel.id),
+      })),
+    ),
     'separator',
     sub('workspace', 'dock.workspace', () => {
       const saved = savedWorkspaces();

@@ -1,22 +1,31 @@
 import {
+  Boxes,
   Clapperboard,
   Code,
+  Download,
+  Grid3x3,
   History,
   Image,
   Images,
   Layers,
+  LayoutGrid,
   Link2,
   MousePointerClick,
+  Move3d,
+  Palette,
   PanelTop,
   Pin,
   PinOff,
   Presentation,
+  Scissors,
   Shapes,
   SlidersHorizontal,
   Smile,
   Sparkles,
+  Spline,
   StickyNote,
   Type,
+  Wand2,
 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -52,8 +61,18 @@ function IconsPanel(): ReactNode {
   );
 }
 
-/** 属性栏的分区弹出来成为选项卡时用的图标；没写的用通用的面板图标 */
+/** 属性栏的分区单独成选项卡、浮动窗时用的图标；没写的用通用的面板图标 */
 const SECTION_ICONS: Record<string, ComponentType<{ size?: number }>> = {
+  align: LayoutGrid,
+  transform: Move3d,
+  appearance: Palette,
+  image: Image,
+  effects: Wand2,
+  export: Download,
+  component: Boxes,
+  path: Spline,
+  mask: Scissors,
+  layoutGrids: Grid3x3,
   animation: Sparkles,
   prototype: MousePointerClick,
 };
@@ -146,11 +165,12 @@ export function registerBuiltinDockPanels(): void {
     floatSize: { w: 240, h: 360 },
     icon: History,
   });
+  // 图片调整：窗口菜单里打开是右栏的一个选项卡，属性栏里点"弹出"是那个浮动窗（更宽，带图钉和"看原图"）
   registerDockPanel({
     id: 'image',
     titleKey: 'panel.image',
     component: ImageDockPanel,
-    defaultPlace: 'float',
+    defaultPlace: { zone: 'right' },
     floatSize: { w: 320, h: 560 },
     icon: Image,
   });
@@ -161,11 +181,23 @@ export function registerBuiltinDockPanels(): void {
       id: `inspector:${panelId}`,
       titleKey: def.titleKey,
       component: () => <InspectorSection panelId={panelId} />,
-      defaultPlace: 'float',
+      // 窗口菜单里打开是右栏的一个选项卡；属性栏里点"弹出"另外说明要浮动窗（showPanel 的 'float'）
+      defaultPlace: { zone: 'right' },
       floatSize: { w: 300, h: 380 },
       icon: SECTION_ICONS[panelId] ?? PanelTop,
     };
   });
+}
+
+/**
+ * 属性栏里的分区当面板用时的 id 和名字（窗口菜单的"属性分区"子菜单按它列）。
+ * 图片调整有专门的面板（ImageDockPanel），不是临时生成的那种
+ */
+export function sectionPanels(): { id: string; titleKey: string }[] {
+  return listPanels().map((panel) => ({
+    id: panel.id === 'image' ? 'image' : `inspector:${panel.id}`,
+    titleKey: panel.titleKey,
+  }));
 }
 
 /** 演讲者备注：当前这一页的备注，选中对象时也能写 */

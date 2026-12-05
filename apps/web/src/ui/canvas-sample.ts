@@ -1,11 +1,11 @@
 import { toHex, type Color } from '@shiba/core';
-import type { Editor } from '@shiba/editor';
+import { EYEDROPPER_CURSOR, type Editor } from '@shiba/editor';
 
 /**
  * 在画布上点一下取色：没有浏览器吸管（`EyeDropper`，只有 Chromium 内核有）的 Safari、Firefox 用它。
  * 取的是场景画出来的颜色（`editor.sampleColorAt`），叠加层的选区框、参考线不算。
  *
- * 开始以后画布上的指针变成十字，旁边一个小圆片跟着显示指针下面的颜色；在画布上按下就取这个颜色，
+ * 开始以后画布上的指针变成吸管（和吸管工具一样，见 editor 的 cursors.ts），旁边一个小圆片跟着显示指针下面的颜色；在画布上按下就取这个颜色，
  * 按 Esc 或点画布外面（`keep` 里的元素除外，比如取色器自己）就取消。按下这一下不传给编辑器，不会改选区。
  * @returns 停止取色的函数（不回调）
  */
@@ -20,6 +20,8 @@ export function sampleFromCanvas(
     return () => undefined;
   }
   host.classList.add('is-sampling-color');
+  // 光标在样式表里按这个变量取（画布和上面盖着的那几层都要改，所以走类名加变量）
+  host.style.setProperty('--sampling-cursor', EYEDROPPER_CURSOR);
   const loupe = document.createElement('div');
   loupe.className = 'color-sample-loupe';
   loupe.hidden = true;
@@ -41,6 +43,7 @@ export function sampleFromCanvas(
     finished = true;
     cancelAnimationFrame(frame);
     host.classList.remove('is-sampling-color');
+    host.style.removeProperty('--sampling-cursor');
     loupe.remove();
     window.removeEventListener('pointerdown', onDown, true);
     window.removeEventListener('pointermove', onMove, true);

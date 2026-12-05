@@ -698,23 +698,56 @@ describe('等比缩放', () => {
 });
 
 describe('吸管和视图缩放', () => {
-  it('吸管：点一个对象，把它的填充和描边套到选中的对象上；按住 Alt 只取填充', () => {
+  it('吸管：取指针底下的颜色填给选中的对象，图片上取到的也是颜色、不会变成图片', () => {
     const s = scene(ck, [
       [100, 100, 100, 100],
       [300, 100, 100, 100],
     ]);
+    // 第二个矩形填的是一张图片，描边、不透明度也和第一个不一样
     s.store.transact('look', (tx) =>
-      tx.update(s.rects[1]!, { fill: solid(rgba(0, 0, 1)), stroke: { color: rgba(0, 1, 0), width: 6 }, opacity: 0.5 }),
+      tx.update(s.rects[1]!, {
+        fill: { type: 'image', assetId: 'photo', fit: 'cover' },
+        stroke: { color: rgba(0, 1, 0), width: 6 },
+        opacity: 0.5,
+      }),
+    );
+    s.store.sealHistory();
+    s.editor.select([s.rects[0]!]);
+    s.editor.setTool('eyedropper');
+    // 画布上那一点画出来是什么颜色由渲染器说了算，测试里换成固定的一个
+    const picked = rgba(0.2, 0.4, 0.8);
+    s.editor.sampleColorAt = () => picked;
+
+    s.editor.tool.onPointerDown!(pointer({ x: 350, y: 150 }), s.editor);
+    // 填充换成取到的颜色，还是个形状（不是图片）；描边、不透明度不动
+    expect(s.store.get(s.rects[0]!)).toMatchObject({ fill: solid(picked), stroke: null, opacity: 1 });
+    // 选中的还是原来那个
+    expect(s.editor.selection).toEqual([s.rects[0]]);
+
+    // 取不到颜色（还没挂上渲染器）时什么都不做
+    s.editor.sampleColorAt = () => null;
+    s.editor.tool.onPointerDown!(pointer({ x: 350, y: 150 }), s.editor);
+    expect(s.store.get(s.rects[0]!)).toMatchObject({ fill: solid(picked) });
+  });
+
+  it('吸管按住 Alt：把点到的对象的整个外观套过来（这时候图片填充照搬）', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 100],
+      [300, 100, 100, 100],
+    ]);
+    const image = { type: 'image', assetId: 'photo', fit: 'cover' } as const;
+    s.store.transact('look', (tx) =>
+      tx.update(s.rects[1]!, { fill: image, stroke: { color: rgba(0, 1, 0), width: 6 }, opacity: 0.5 }),
     );
     s.store.sealHistory();
     s.editor.select([s.rects[0]!]);
     s.editor.setTool('eyedropper');
     s.editor.tool.onPointerDown!(pointer({ x: 350, y: 150 }, { alt: true }), s.editor);
-    expect(s.store.get(s.rects[0]!)).toMatchObject({ fill: solid(rgba(0, 0, 1)), stroke: null, opacity: 1 });
-    s.editor.tool.onPointerDown!(pointer({ x: 350, y: 150 }), s.editor);
-    expect(s.store.get(s.rects[0]!)).toMatchObject({ stroke: { width: 6 }, opacity: 0.5 });
-    // 选中的还是原来那个
-    expect(s.editor.selection).toEqual([s.rects[0]]);
+    expect(s.store.get(s.rects[0]!)).toMatchObject({ fill: image, stroke: { width: 6 }, opacity: 0.5 });
+    // 点到的是选中的那个自己：不动
+    s.store.sealHistory();
+    s.editor.tool.onPointerDown!(pointer({ x: 150, y: 150 }, { alt: true }), s.editor);
+    expect(s.store.get(s.rects[0]!)).toMatchObject({ fill: image });
   });
 
   it('视图缩放：单击放大一倍，按住 Alt 单击缩小一半，点的位置不动', () => {
