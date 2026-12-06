@@ -301,9 +301,8 @@ export class Editor {
     this.store.subscribe(() => this.onDocumentChange());
   }
 
-  /** 有字体加载完成：文本的大小和样子都可能变了，相关缓存全部作废 */
+  /** 有字体加载完成：文本的大小和样子都可能变了，通知重排（缓存按 fonts.epoch 自动失效，不清空以便多阶段加载期间保住旧画面） */
   private onFontsChange(): void {
-    this.textLayouts.clear();
     this.geometry.invalidate((node) => node.type === 'text');
     // 文字的大小变了：自动布局重新排，不进撤销历史
     relayoutAll(this);

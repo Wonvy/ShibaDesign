@@ -353,22 +353,29 @@ export class TextLayouts {
     // 固定宽度时折行的宽度：横排是文本框的宽，竖排是一列的长度（文本框的高）
     const width = node.sizing === 'fixed' ? node.size[node.vertical ? 1 : 0] : 0;
     const cached = this.entries.get(node.id);
-    if (
-      cached &&
-      cached.epoch === this.fonts.epoch &&
+    const sameStructure =
+      cached !== undefined &&
       cached.text === node.text &&
-      cached.style === node.style &&
       cached.align === node.align &&
       cached.sizing === node.sizing &&
       cached.width === width &&
       cached.fill === node.fill &&
-      cached.spans === node.spans &&
       cached.paragraphs === node.paragraphs &&
       cached.autoSpace === (node.autoSpace === true) &&
       cached.squeeze === (node.squeezePunctuation === true) &&
       cached.vertical === (node.vertical === true) &&
-      cached.onPath === node.onPath
+      cached.onPath === node.onPath;
+    if (
+      sameStructure &&
+      cached.epoch === this.fonts.epoch &&
+      cached.style === node.style &&
+      cached.spans === node.spans
     ) {
+      return cached.layout;
+    }
+    // 切换字体、字重或斜体时，新字体还没加载完就先沿用上一个完整排版：
+    // 否则中间帧会用未注册进 Skia 的字体排成空白或错字，导致文本框闪一下再弹回来
+    if (sameStructure && !cached.layout.pending && this.isPending(node)) {
       return cached.layout;
     }
     if (cached) disposeLayout(cached.layout);
@@ -652,6 +659,15 @@ export class TextLayouts {
     if (!entry) return;
     disposeLayout(entry.layout);
     this.entries.delete(id);
+  }
+
+  /** 触发这个节点需要的全部字体加载，返回是否还有字体在加载中 */
+  private isPending(node: TextNode): boolean {
+    let pending = false;
+    for (const r of textFontRequests(node)) {
+      if (this.fonts.resolve(r.families, r.text, r.weight, r.italic).pending) pending = true;
+    }
+    return pending;
   }
 
   private build(node: TextNode): TextLayout {

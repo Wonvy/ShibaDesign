@@ -696,6 +696,9 @@ export class FontManager {
       })
       .catch((error: unknown) => {
         face.status = 'failed';
+        // 失败也要通知重排：加载中暂时沿用了旧排版，或者需要退回后面的兜底字体
+        this._epoch += 1;
+        this.notify();
         console.warn(
           `[shiba] 字体加载失败：${chunk.skFamily} ${faceKey(face.source.weight, !!face.source.italic)}`,
           error,

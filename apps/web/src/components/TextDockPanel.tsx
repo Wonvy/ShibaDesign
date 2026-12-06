@@ -474,6 +474,7 @@ export function TextDockPanel(): ReactNode {
                 aria-selected={selected}
                 className={`font-list-row${isActiveRow ? ' is-active' : ''}${selected ? ' is-selected' : ''}`}
                 style={style}
+                onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={(event) => {
                   const idx = fontRows.indexOf(row);
                   if (idx >= 0) setActive(idx);

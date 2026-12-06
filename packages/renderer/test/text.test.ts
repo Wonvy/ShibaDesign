@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   AssetStore,
   DocStore,
@@ -193,6 +193,90 @@ describe('TextLayouts', () => {
     // 四个 40 像素的汉字大约 160 宽；加载前没有字形，宽度不可能是这个数
     expect(after).toBeGreaterThan(150);
     expect(after).not.toBe(before);
+  });
+
+  it('已有完整排版时切换未加载的本机字体，加载完成前沿用旧排版不闪烁，完成后再切换', async () => {
+    const { store, fonts, layouts } = setup();
+    const node = addText(store, 'Hello 世界');
+    await fonts.ensure(FAMILIES, 'Hello 世界', 400);
+    const initial = layouts.get(node);
+    expect(initial.pending).toBe(false);
+    expect(initial.width).toBeGreaterThan(100);
+
+    // 登记一个延迟加载的本机字体（与真实场景一致：origin 为 local、无 ranges）
+    let resolveLoad!: (bytes: ArrayBuffer) => void;
+    const interBytes = readFileSync(require.resolve('@fontsource/inter/files/inter-latin-400-normal.woff2'));
+    fonts.addFamily({
+      name: 'SlowLocal',
+      origin: 'local',
+      faces: [
+        {
+          chunk: 'all',
+          weight: 400,
+          load: () => new Promise<ArrayBuffer>((resolve) => (resolveLoad = resolve)),
+        },
+      ],
+    });
+
+    const switched: TextNode = {
+      ...node,
+      style: { ...node.style, fontFamily: { latin: 'SlowLocal', cjk: 'SlowLocal' } },
+    };
+    // 新字体还在加载时，直接沿用旧排版对象，不会闪成空白或塌缩
+    const during = layouts.get(switched);
+    expect(during).toBe(initial);
+    expect(during.width).toBe(initial.width);
+
+    // 加载完成后，fonts.epoch 递增，下一次 get 得到新排版
+    let notified = 0;
+    fonts.onChange(() => (notified += 1));
+    resolveLoad(interBytes.buffer.slice(interBytes.byteOffset, interBytes.byteOffset + interBytes.byteLength));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(notified).toBeGreaterThan(0);
+
+    const after = layouts.get(switched);
+    expect(after).not.toBe(initial);
+    expect(after.pending).toBe(false);
+    expect(after.width).toBeGreaterThan(100);
+  });
+
+  it('切换到的新字体加载失败时，通知重排并回退到兜底字体，不会卡在旧排版', async () => {
+    const { store, fonts, layouts } = setup();
+    const node = addText(store, 'Hello');
+    await fonts.ensure(FAMILIES, 'Hello', 400);
+    const initial = layouts.get(node);
+    expect(initial.pending).toBe(false);
+
+    let rejectLoad!: (err: Error) => void;
+    fonts.addFamily({
+      name: 'BrokenLocal',
+      origin: 'local',
+      faces: [
+        {
+          chunk: 'all',
+          weight: 400,
+          load: () => new Promise<ArrayBuffer>((_resolve, reject) => (rejectLoad = reject)),
+        },
+      ],
+    });
+
+    const switched: TextNode = {
+      ...node,
+      style: { ...node.style, fontFamily: { latin: 'BrokenLocal', cjk: 'BrokenLocal' } },
+    };
+    expect(layouts.get(switched)).toBe(initial);
+
+    let notified = 0;
+    fonts.onChange(() => (notified += 1));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    rejectLoad(new Error('load failed'));
+    await new Promise((r) => setTimeout(r, 20));
+    warn.mockRestore();
+
+    expect(notified).toBeGreaterThan(0);
+    const after = layouts.get(switched);
+    expect(after).not.toBe(initial);
+    expect(after.pending).toBe(false);
   });
 
   it('固定宽度正好等于一行字长时不折行（排版引擎默认把行宽向上取整再比，这里关掉了）', async () => {
