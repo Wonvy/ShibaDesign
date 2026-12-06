@@ -1797,7 +1797,9 @@ button {
   border: 1px solid transparent;
   border-radius: 7px;
   background: var(--panel-2);
-  transition: border-color 0.12s, background 0.12s;
+  transition:
+    border-color 0.12s,
+    background 0.12s;
 }
 
 .browse-search:focus-within {
@@ -1877,7 +1879,10 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: border-color 0.12s, background 0.12s, color 0.12s;
+  transition:
+    border-color 0.12s,
+    background 0.12s,
+    color 0.12s;
 }
 
 .browse-translate-chip:hover {
@@ -1961,7 +1966,10 @@ button {
   background: var(--panel-2);
   color: var(--text-dim);
   cursor: pointer;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    border-color 0.12s;
 }
 
 .browse-icon-btn:hover {
@@ -2324,7 +2332,9 @@ button {
   border-radius: 7px;
   background: var(--panel-2);
   cursor: grab;
-  transition: box-shadow 0.12s, transform 0.12s;
+  transition:
+    box-shadow 0.12s,
+    transform 0.12s;
 }
 
 .photo-tile:active {
@@ -2606,7 +2616,9 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: border-color 0.12s, background-color 0.12s;
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
 }
 
 .select:hover {
@@ -2636,7 +2648,9 @@ button {
   font-size: 12px;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.12s, background 0.12s;
+  transition:
+    border-color 0.12s,
+    background 0.12s;
 }
 
 .select-trigger:hover {
@@ -2662,7 +2676,9 @@ button {
 .select-trigger-arrow {
   flex: none;
   color: var(--text-dim);
-  transition: transform 0.15s ease, color 0.12s;
+  transition:
+    transform 0.15s ease,
+    color 0.12s;
 }
 
 .select-trigger:hover .select-trigger-arrow,
@@ -6487,7 +6503,10 @@ button.template-card:hover,
   background: transparent;
   color: var(--text);
   cursor: grab;
-  transition: background 0.12s, border-color 0.12s, transform 0.1s;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    transform 0.1s;
 }
 
 .icon-cell:hover {
