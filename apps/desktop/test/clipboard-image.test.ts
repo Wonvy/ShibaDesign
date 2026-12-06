@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  fileBaseName,
   imageMimeForPath,
   parseFileUrlPath,
   parseWindowsFileNameW,
@@ -13,6 +14,8 @@ describe('桌面端剪贴板图片解析与重试', () => {
     expect(imageMimeForPath('C:\\Users\\Wonvy\\Pictures\\demo.PNG')).toBe('image/png');
     expect(imageMimeForPath('/tmp/photo.jpg')).toBe('image/jpeg');
     expect(imageMimeForPath('/tmp/readme.txt')).toBeNull();
+    expect(fileBaseName('D:\\Images\\banner.jpg')).toBe('banner.jpg');
+    expect(fileBaseName('/Users/wonvy/Pictures/hero.png')).toBe('hero.png');
 
     const urlBuf = Buffer.from('file:///C:/Users/Wonvy/Desktop/%E6%B5%8B%E8%AF%95.webp\r\n', 'utf8');
     expect(parseFileUrlPath(urlBuf)).toBe('C:/Users/Wonvy/Desktop/测试.webp');

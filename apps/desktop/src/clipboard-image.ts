@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { DesktopClipboardImage } from '../../web/src/desktop/bridge';
 
 /**
@@ -26,8 +25,17 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 export const MAX_CLIPBOARD_IMAGE_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_RETRY_DELAYS = [0, 50, 100, 180] as const;
 
+/** 跨平台取路径最后一段文件名（同时识别 / 和 \，避免在 Linux 上解析 Windows 路径时拿到整串路径） */
+export function fileBaseName(filePath: string): string {
+  const parts = filePath.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? '';
+}
+
 export function imageMimeForPath(filePath: string): string | null {
-  const ext = path.extname(filePath).toLowerCase();
+  const base = fileBaseName(filePath);
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const ext = base.slice(dot).toLowerCase();
   return IMAGE_MIME_BY_EXT[ext] ?? null;
 }
 
@@ -95,7 +103,7 @@ export async function readClipboardImageWithRetry(deps: ClipboardReaderDeps): Pr
       if (mime) {
         const bytes = await deps.readFileBytes(filePath);
         if (bytes && bytes.byteLength > 0 && bytes.byteLength <= MAX_CLIPBOARD_IMAGE_BYTES) {
-          const name = path.basename(filePath) || 'image.png';
+          const name = fileBaseName(filePath) || 'image.png';
           deps.log?.('info', 'clipboard image file read', { attempt, bytes: bytes.byteLength, mime, name, formats });
           return { bytes, mime, name, source: 'filePath', attempts: attempt };
         }
