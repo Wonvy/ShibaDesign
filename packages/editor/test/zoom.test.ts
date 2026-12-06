@@ -125,4 +125,59 @@ describe('连续缩放时用上一帧的画面凑合', () => {
       vi.useRealTimers();
     }
   });
+
+  it('连续平移（panBy）停下 150 毫秒以后也会补一帧高清；静止调用 panBy(0, 0) 不触发补帧', () => {
+    vi.useFakeTimers();
+    try {
+      const s = scene(ck);
+      const { editor } = s;
+      const rendered = vi.spyOn(editor, 'requestRender');
+      editor.panBy(0, 0);
+      vi.advanceTimersByTime(300);
+      expect(rendered.mock.calls.length).toBe(0);
+
+      editor.panBy(24, -12);
+      editor.panBy(18, 6);
+      const before = rendered.mock.calls.length;
+      vi.advanceTimersByTime(100);
+      expect(rendered.mock.calls.length).toBe(before);
+      vi.advanceTimersByTime(100);
+      expect(rendered.mock.calls.length).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('大图异步升档（非首次出图）只重画主画布，不递增 resourceEpoch 避免触发侧栏缩略图重画', async () => {
+    const s = scene(ck);
+    const { editor } = s;
+    const surface = ck.MakeSurface(2000, 1000)!;
+    const img = surface.makeImageSnapshot();
+    const png = img.encodeToBytes()!.slice();
+    img.delete();
+    surface.delete();
+    const meta = await editor.assets.add(png, { mime: 'image/png', width: 2000, height: 1000 });
+
+    const pending = new Map<number, () => void>();
+    editor.images.decoder = (_bytes, maxSide) =>
+      new Promise((resolve) => {
+        pending.set(maxSide, () => {
+          const w = Math.min(2000, maxSide);
+          const h = Math.round(w / 2);
+          resolve({ width: w, height: h, pixels: new Uint8Array(w * h * 4).fill(255) });
+        });
+      });
+
+    const epochBefore = editor.getState().resourceEpoch;
+    editor.images.getForDisplay(meta.id, 2000);
+    // 512 预览档首次到位：resourceEpoch 加一（通知面板刷缩略图）
+    pending.get(512)!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(editor.getState().resourceEpoch).toBe(epochBefore + 1);
+
+    // 2000 高清档随后到位：已有画面，只刷主画布，不动 resourceEpoch
+    pending.get(2000)!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(editor.getState().resourceEpoch).toBe(epochBefore + 1);
+  });
 });

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createNode, rgba, solid, translation, type NodeId, type TextNode } from '@shiba/core';
+import { createNode, rgba, rotation, solid, translation, type NodeId, type RectNode, type TextNode } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
-import { matchReference } from '../src';
+import { matchReference, previewAnchorOrigin, previewMatchSize, previewSwapPosition } from '../src';
 import { canvasKit, scene, type Scene } from './helpers';
 
 let ck: CanvasKit;
@@ -163,5 +163,112 @@ describe('交换文本', () => {
     const t = addText(s, 'x', 0);
     s.editor.select([s.rects[0]!, t]);
     expect(s.editor.commands.canRun('arrange.swapText')).toBe(false);
+  });
+});
+
+describe('九宫格参考点、统一旋转/圆角与预览', () => {
+  it('九宫格参考点控制统一尺寸时的固定锚点，并支持 Shift 锁定宽高比和后选基准', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 50],
+      [300, 200, 200, 80],
+    ]);
+    const [a, b] = s.rects as [NodeId, NodeId];
+    // 设为“后选”基准：以 b (200×80) 为准，给 a 统一宽度，固定右下角 br (200, 150)
+    s.editor.setView({ alignReference: 'last' });
+    s.editor.select([a, b]);
+    expect(matchReference(s.editor)).toBe(b);
+    s.editor.commands.run('arrange.matchSize', { axis: 'width', origin: 'br' });
+    expect(size(s, a)).toEqual([200, 50]);
+    expect(at(s, a)).toEqual([0, 100]); // 右边保持在 200，底边保持在 150
+
+    // 撤销后带 keepAspect=true，固定中心 mc (150, 125)，宽 100→200，高 50→100
+    s.store.undo();
+    s.editor.commands.run('arrange.matchSize', { axis: 'width', origin: 'mc', keepAspect: true });
+    expect(size(s, a)).toEqual([200, 100]);
+    expect(at(s, a)).toEqual([50, 75]);
+  });
+
+  it('九宫格参考点控制交换位置时对齐的锚点', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 60], // 右下角 (200, 160)
+      [300, 200, 40, 20], // 右下角 (340, 220)
+    ]);
+    const [a, b] = s.rects as [NodeId, NodeId];
+    s.editor.select([a, b]);
+
+    // 按左上角交换：两个左上角直接互换
+    s.editor.commands.run('arrange.swapPosition', { origin: 'tl' });
+    expect(at(s, a)).toEqual([300, 200]);
+    expect(at(s, b)).toEqual([100, 100]);
+
+    // 撤销后按右下角交换：a 的右下角到 (340, 220)，b 的右下角到 (200, 160)
+    s.store.undo();
+    s.editor.commands.run('arrange.swapPosition', { origin: 'br' });
+    expect(at(s, a)).toEqual([240, 160]);
+    expect(at(s, b)).toEqual([160, 140]);
+  });
+
+  it('统一旋转：其他对象绕九宫格锚点转到与基准相同角度', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 50],
+      [300, 200, 80, 40],
+    ]);
+    const [a, b] = s.rects as [NodeId, NodeId];
+    const rad = Math.PI / 6; // 30°
+    s.store.transact('rot', (tx) => {
+      const m = rotation(rad);
+      tx.update(a, { transform: [m[0], m[1], m[2], m[3], 100, 100] });
+    });
+    s.editor.select([a, b]);
+    const beforeCenter = s.editor.geometry.worldBounds(s.store.get(b)!);
+    s.editor.commands.run('arrange.matchRotation', { origin: 'mc' });
+    const nb = s.store.get(b)!;
+    expect(Math.atan2(nb.transform[1], nb.transform[0])).toBeCloseTo(rad, 5);
+    const afterCenter = s.editor.geometry.worldBounds(nb);
+    // 绕中心旋转后外框中心不变
+    expect(afterCenter.x + afterCenter.w / 2).toBeCloseTo(beforeCenter.x + beforeCenter.w / 2, 4);
+    expect(afterCenter.y + afterCenter.h / 2).toBeCloseTo(beforeCenter.y + beforeCenter.h / 2, 4);
+  });
+
+  it('统一圆角：支持直接统一与 Shift 等比换算', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 100],
+      [300, 100, 200, 200],
+    ]);
+    const [a, b] = s.rects as [NodeId, NodeId];
+    s.store.transact('corner', (tx) => tx.update(a, { cornerRadius: 10 }));
+    s.editor.select([a, b]);
+
+    s.editor.commands.run('arrange.matchCornerRadius', { proportional: false });
+    expect((s.store.get(b) as RectNode).cornerRadius).toBe(10);
+
+    s.store.undo();
+    // b 边长是 a 的 2 倍，按比例缩放圆角变为 20
+    s.editor.commands.run('arrange.matchCornerRadius', { proportional: true });
+    expect((s.store.get(b) as RectNode).cornerRadius).toBe(20);
+  });
+
+  it('九宫格锚点、统一尺寸与交换位置预览返回正确的坐标可视化数据', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 60],
+      [300, 200, 40, 20],
+    ]);
+    const [a, b] = s.rects as [NodeId, NodeId];
+    s.editor.select([a, b]);
+
+    const anchorPreview = previewAnchorOrigin(s.editor, 'br')!;
+    expect(anchorPreview.tone).toBe('adjust');
+    expect(anchorPreview.anchorPoints).toEqual([
+      { x: 200, y: 160 },
+      { x: 340, y: 220 },
+    ]);
+
+    const matchPreview = previewMatchSize(s.editor, { axis: 'width', origin: 'mc' })!;
+    expect(matchPreview.ghostBoxes).toHaveLength(1);
+    expect(matchPreview.ghostBoxes[0]!.w).toBe(100);
+
+    const swapPreview = previewSwapPosition(s.editor, 'tl')!;
+    expect(swapPreview.swapLine).toEqual({ a: { x: 100, y: 100 }, b: { x: 300, y: 200 } });
+    expect(swapPreview.ghostBoxes).toHaveLength(2);
   });
 });

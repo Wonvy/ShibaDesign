@@ -144,7 +144,7 @@ export function DockHost(): ReactNode {
 
   return (
     <div className="workspace dock-workspace">
-      {!layout.hidden && <DockZone zone="left" layout={layout} />}
+      {!layout.hidden && !layout.sidebarsHidden && <DockZone zone="left" layout={layout} />}
       <div className="dock-center" ref={centerRef}>
         {/* 打开的几个项目的标签：跟着画布，在中间一栏的最上面；隐藏界面（⌘\）时和面板一起藏起来 */}
         {!layout.hidden && <DocTabs />}
@@ -153,7 +153,7 @@ export function DockHost(): ReactNode {
         {/* 中间一栏最下面的状态栏（缩放这些看图的工具），和右栏的状态栏在同一行 */}
         {!layout.hidden && <CanvasStatusBar />}
       </div>
-      {!layout.hidden && <DockZone zone="right" layout={layout} />}
+      {!layout.hidden && !layout.sidebarsHidden && <DockZone zone="right" layout={layout} />}
       {!layout.hidden && <FloatingLayer layout={layout} />}
       <DragOverlay />
       <SaveWorkspaceHost />

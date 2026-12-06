@@ -307,6 +307,75 @@ describe('复制属性、纯文字、创建副本', () => {
     expect(target.stroke).toEqual({ color: rgba(0, 0, 1), width: 3 });
     expect(target.opacity).toBe(0.5);
     expect(target.cornerRadius).toBe(8);
+    expect(st.editor.getState().notice?.id).toBe('pastedStyle');
+  });
+
+  it('拷贝/粘贴图层样式：渐变填充在形状与文本之间互通，并触发提示', () => {
+    const st = scene(ck, [[100, 100, 120, 60]]);
+    const gradient = {
+      type: 'gradient' as const,
+      kind: 'linear' as const,
+      start: { x: 0, y: 0 },
+      end: { x: 1, y: 0 },
+      stops: [
+        { offset: 0, color: rgba(1, 0, 0) },
+        { offset: 1, color: rgba(0, 0, 1) },
+      ],
+    };
+    const textId = st.store.transact('setup', (tx) => {
+      tx.update(st.rects[0]!, { fill: gradient });
+      return tx.create(
+        createNode('text', {
+          parent: st.board,
+          index: st.store.indexOnTop(st.board),
+          seq: 1,
+          transform: translation(300, 100),
+          size: [100, 40],
+          text: 'Hello',
+          style: {
+            fontFamily: { latin: 'Inter', cjk: 'Noto Sans SC' },
+            fontSize: 24,
+            fontWeight: 400,
+            lineHeight: 1.2,
+            letterSpacing: 0,
+          },
+          align: 'left',
+          sizing: 'auto',
+          fill: solid(rgba(0, 0, 0)),
+        }),
+      );
+    }).id;
+
+    // 形状渐变 → 文本
+    st.editor.select([st.rects[0]!]);
+    st.editor.commands.run('edit.copyProperties');
+    expect(st.editor.getState().notice?.id).toBe('copiedStyle');
+    st.editor.select([textId]);
+    st.editor.commands.run('edit.pasteProperties');
+    const textNode = st.store.get(textId)!;
+    expect(textNode.type === 'text' && textNode.fillGradient).toEqual(gradient);
+    expect(st.editor.getState().notice?.id).toBe('pastedStyle');
+
+    // 文本渐变 → 新矩形
+    const rect2 = st.store.transact('rect2', (tx) =>
+      tx.create(
+        createNode('rect', {
+          parent: st.board,
+          index: st.store.indexOnTop(st.board),
+          seq: 2,
+          transform: translation(500, 100),
+          size: [80, 80],
+          cornerRadius: 0,
+          fill: solid(rgba(0, 0, 0)),
+          stroke: null,
+        }),
+      ),
+    ).id;
+    st.editor.select([textId]);
+    st.editor.commands.run('edit.copyProperties');
+    st.editor.select([rect2]);
+    st.editor.commands.run('edit.pasteProperties');
+    expect(s(st.store.get(rect2)).fill).toEqual(gradient);
   });
 
   it('粘贴纯文字：建一个文本，长段落改成自动折行', () => {

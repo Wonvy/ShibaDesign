@@ -1,3 +1,4 @@
+import { Hexagon, Star } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MAX_SIDES, MIN_SIDES, type PolygonNode } from '@shiba/core';
@@ -21,21 +22,23 @@ export function PolygonPanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <div className="polygon-panel">
-      <div className="segmented segmented-small" role="radiogroup" aria-label={t('panel.polygon')}>
-        {[false, true].map((isStar) => (
-          <button
-            key={String(isStar)}
-            type="button"
-            role="radio"
-            aria-checked={star === isStar}
-            className={star === isStar ? 'is-active' : ''}
-            onClick={() => update('polygon kind', () => ({ innerRatio: isStar ? DEFAULT_RATIO : undefined }))}
-          >
-            {t(isStar ? 'node.star' : 'node.polygon')}
-          </button>
-        ))}
-      </div>
-      <div className="prop-grid">
+      <div className="polygon-row">
+        <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('panel.polygon')}>
+          {[false, true].map((isStar) => (
+            <button
+              key={String(isStar)}
+              type="button"
+              role="radio"
+              aria-checked={star === isStar}
+              aria-label={t(isStar ? 'node.star' : 'node.polygon')}
+              title={t(isStar ? 'node.star' : 'node.polygon')}
+              className={star === isStar ? 'is-active' : ''}
+              onClick={() => update('polygon kind', () => ({ innerRatio: isStar ? DEFAULT_RATIO : undefined }))}
+            >
+              {isStar ? <Star size={14} /> : <Hexagon size={14} />}
+            </button>
+          ))}
+        </div>
         <NumberField
           label={t(star ? 'prop.points' : 'prop.sides')}
           value={first.sides}
@@ -45,17 +48,17 @@ export function PolygonPanel({ editor, nodes }: PanelProps): ReactNode {
           onCommit={(v) => update('polygon sides', () => ({ sides: Math.round(v) }))}
           onCommitBy={(next) => update('polygon sides', (node) => ({ sides: Math.round(next(node.sides)) }))}
         />
-        {star && (
-          <NumberField
-            label={t('prop.innerRatio')}
-            value={Math.round((first.innerRatio ?? DEFAULT_RATIO) * 100)}
-            min={1}
-            max={100}
-            suffix="%"
-            onCommit={(v) => update('star ratio', () => ({ innerRatio: Math.min(100, Math.max(1, v)) / 100 }))}
-          />
-        )}
       </div>
+      {star && (
+        <NumberField
+          label={t('prop.innerRatio')}
+          value={Math.round((first.innerRatio ?? DEFAULT_RATIO) * 100)}
+          min={1}
+          max={100}
+          suffix="%"
+          onCommit={(v) => update('star ratio', () => ({ innerRatio: Math.min(100, Math.max(1, v)) / 100 }))}
+        />
+      )}
     </div>
   );
 }

@@ -13,7 +13,9 @@ import {
   DOCUMENT_VERSION,
   EXTRA_BLEND_MODES,
   FRAME_SCROLLS,
+  HSL_BANDS,
   MAX_ALT_TEXT,
+  MAX_LOCAL_ADJUSTMENTS,
   MAX_PLACEHOLDER,
   MAX_SECTION_NAME,
   MAX_SLIDE_ADVANCE,
@@ -721,21 +723,20 @@ function isFill(value: unknown): boolean {
       return false;
     }
     if (value.curves !== undefined && !isCurves(value.curves)) return false;
-    if (value.filter !== undefined) {
-      const filter = value.filter;
-      if (!isObject(filter) || typeof filter.preset !== 'string' || filter.preset.length > 64) return false;
-      if (!isFiniteNumber(filter.amount)) return false;
-    }
-    if (value.lut !== undefined) {
-      const lut = value.lut;
-      if (!isObject(lut) || typeof lut.assetId !== 'string' || !isFiniteNumber(lut.amount)) return false;
-      if (lut.name !== undefined && (typeof lut.name !== 'string' || lut.name.length > 200)) return false;
-    }
+    if (value.hsl !== undefined && !isImageHsl(value.hsl)) return false;
+    if (value.filter !== undefined && !isPresetFilter(value.filter)) return false;
+    if (value.lut !== undefined && !isImageLut(value.lut)) return false;
     if (value.matte !== undefined) {
       const matte = value.matte;
       if (!isObject(matte) || typeof matte.assetId !== 'string') return false;
       if (matte.hidden !== undefined && typeof matte.hidden !== 'boolean') return false;
     }
+    if (value.retouch !== undefined) {
+      const retouch = value.retouch;
+      if (!isObject(retouch) || typeof retouch.assetId !== 'string') return false;
+      if (retouch.hidden !== undefined && typeof retouch.hidden !== 'boolean') return false;
+    }
+    if (value.localAdjustments !== undefined && !isLocalAdjustmentList(value.localAdjustments)) return false;
     if (value.link !== undefined && !isImageLink(value.link)) return false;
     return true;
   }
@@ -754,6 +755,56 @@ function isFill(value: unknown): boolean {
 }
 
 /** 链接的原图（ImageLink）：编号是令牌那样的短字符串，文件名不长，指纹是 40 位十六进制 */
+const HSL_BAND_SET = new Set<string>(HSL_BANDS);
+
+function isPresetFilter(value: unknown): boolean {
+  return (
+    isObject(value) && typeof value.preset === 'string' && value.preset.length <= 64 && isFiniteNumber(value.amount)
+  );
+}
+
+function isImageLut(value: unknown): boolean {
+  if (!isObject(value) || typeof value.assetId !== 'string' || !isFiniteNumber(value.amount)) return false;
+  if (value.name !== undefined && (typeof value.name !== 'string' || value.name.length > 200)) return false;
+  return true;
+}
+
+function isImageHsl(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  for (const [band, entry] of Object.entries(value)) {
+    if (!HSL_BAND_SET.has(band)) return false;
+    if (
+      !isObject(entry) ||
+      !isFiniteNumber(entry.hue) ||
+      !isFiniteNumber(entry.saturation) ||
+      !isFiniteNumber(entry.lightness)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isLocalAdjustmentList(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > MAX_LOCAL_ADJUSTMENTS) return false;
+  for (const item of value) {
+    if (!isObject(item)) return false;
+    if (typeof item.id !== 'string' || item.id.length === 0 || item.id.length > 64) return false;
+    if (item.name !== undefined && (typeof item.name !== 'string' || item.name.length > 120)) return false;
+    if (typeof item.maskAssetId !== 'string' || item.maskAssetId.length === 0) return false;
+    if (item.hidden !== undefined && typeof item.hidden !== 'boolean') return false;
+    if (item.invert !== undefined && typeof item.invert !== 'boolean') return false;
+    if (item.adjust !== undefined && !(isObject(item.adjust) && Object.values(item.adjust).every(isFiniteNumber))) {
+      return false;
+    }
+    if (item.curves !== undefined && !isCurves(item.curves)) return false;
+    if (item.hsl !== undefined && !isImageHsl(item.hsl)) return false;
+    if (item.filter !== undefined && !isPresetFilter(item.filter)) return false;
+    if (item.lut !== undefined && !isImageLut(item.lut)) return false;
+  }
+  return true;
+}
+
 function isImageLink(value: unknown): boolean {
   return (
     isObject(value) &&

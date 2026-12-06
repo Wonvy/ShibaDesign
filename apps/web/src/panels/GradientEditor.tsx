@@ -20,6 +20,44 @@ import { ColorField, IconButton, NumberField } from '../ui/controls';
 /** 色标位置保留的精度 */
 const round = (v: number): number => Math.round(v * 1000) / 1000;
 
+/** 渐变类型图示（线性 / 径向 / 角度），悬停显示文字提示 */
+function GradientKindIcon({ kind }: { kind: GradientKind }): ReactNode {
+  switch (kind) {
+    case 'linear':
+      return (
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="shiba-grad-lin" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0.12" />
+            </linearGradient>
+          </defs>
+          <rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="url(#shiba-grad-lin)" stroke="currentColor" strokeWidth="1.15" />
+        </svg>
+      );
+    case 'radial':
+      return (
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="shiba-grad-rad" cx="50%" cy="50%" r="55%">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0.1" />
+            </radialGradient>
+          </defs>
+          <circle cx="7" cy="7" r="5.5" fill="url(#shiba-grad-rad)" stroke="currentColor" strokeWidth="1.15" />
+        </svg>
+      );
+    case 'angular':
+      return (
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <circle cx="7" cy="7" r="5.5" stroke="currentColor" strokeWidth="1.15" />
+          <path d="M7 7V1.5A5.5 5.5 0 0 1 12.5 7Z" fill="currentColor" fillOpacity="0.75" />
+          <path d="M7 7H12.5A5.5 5.5 0 0 1 7 12.5Z" fill="currentColor" fillOpacity="0.3" />
+        </svg>
+      );
+  }
+}
+
 /**
  * 渐变编辑器：类型、角度、反向，以及一条可以直接操作的色条：
  * 拖动色标改位置，点色条的空白处加一个色标，选中的色标可以改颜色、不透明度或删掉。
@@ -102,13 +140,15 @@ export function GradientEditor(props: {
   return (
     <div className="gradient-editor">
       <div className="prop-controls">
-        <div className="segmented segmented-small" role="radiogroup" aria-label={t('gradient.kind')}>
+        <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('gradient.kind')}>
           {GRADIENT_KINDS.map((kind: GradientKind) => (
             <button
               key={kind}
               type="button"
               role="radio"
               aria-checked={fill.kind === kind}
+              aria-label={t(`gradient.${kind}`)}
+              title={t(`gradient.${kind}`)}
               className={fill.kind === kind ? 'is-active' : ''}
               onClick={() => {
                 update((f, b) => ({
@@ -120,7 +160,7 @@ export function GradientEditor(props: {
                 seal();
               }}
             >
-              {t(`gradient.${kind}`)}
+              <GradientKindIcon kind={kind} />
             </button>
           ))}
         </div>

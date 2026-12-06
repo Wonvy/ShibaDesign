@@ -21,9 +21,10 @@ export function Select(props: {
   onChange: (value: string) => void;
   ariaLabel: string;
   title?: string;
+  placeholder?: string;
   className?: string;
 }): ReactNode {
-  const { value, options, onChange, ariaLabel, title, className } = props;
+  const { value, options, onChange, ariaLabel, title, placeholder, className } = props;
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number; minWidth: number; maxHeight: number; up: boolean }>({
     left: 0,
@@ -35,8 +36,10 @@ export function Select(props: {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const selected = options.find((o) => o.value === value) ?? options[0];
-  const fullLabel = selected ? (selected.meta ? `${selected.label} · ${selected.meta}` : selected.label) : '';
+  const matched = options.find((o) => o.value === value);
+  const selected = matched ?? (placeholder !== undefined ? undefined : options[0]);
+  const displayLabel = selected?.label ?? placeholder ?? '';
+  const fullLabel = selected ? (selected.meta ? `${selected.label} · ${selected.meta}` : selected.label) : displayLabel;
 
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return;
@@ -113,7 +116,7 @@ export function Select(props: {
         onClick={() => setOpen((v) => !v)}
         onKeyDown={onTriggerKeyDown}
       >
-        <span className="select-trigger-label">{selected?.label ?? ''}</span>
+        <span className="select-trigger-label">{displayLabel}</span>
         <ChevronDown size={13} className="select-trigger-arrow" aria-hidden="true" />
       </button>
       {open &&

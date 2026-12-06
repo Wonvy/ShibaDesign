@@ -15,6 +15,8 @@ import {
   isInstanceCopy,
   hasShapeStyle,
   imageHistogram,
+  contentAwareFill,
+  poissonBlend,
   containerStripeBands,
   squareGridLines,
   rectCenter,
@@ -24,6 +26,7 @@ import {
   unionRects,
   worldTransform,
   type ArtboardNode,
+  type ContentAwareOptions,
   type LayoutGrid,
   type PageNode,
   type AssetMeta,
@@ -34,6 +37,8 @@ import {
   type NodeId,
   type NodePatch,
   type Point,
+  type PoissonBlendOptions,
+  type PoissonPatchResult,
   type Rect,
   type SceneNode,
   type TextNode,
@@ -51,6 +56,9 @@ import {
   ensureTextFonts,
   registerBuiltinNodeTypes,
   renderImagePreview,
+  activeLocalAdjustments,
+  activeRetouchId,
+  composeLocalAdjustments,
   type Bitmap,
   type Camera,
   type EffectPart,
@@ -64,6 +72,7 @@ import type { PptxExportOptions } from '@shiba/renderer/pptx';
 import type { PsdExportContext, PsdExportOptions } from '@shiba/renderer/psd';
 import type { SvgExportOptions, SvgLayers, SvgTextMode } from '@shiba/renderer/svg';
 import type { ShapedEmoji, TextOutlinePart } from '@shiba/renderer/text-outline';
+import type { AlignPreview } from './align-preview';
 import { autoLayoutNormalizer, relayoutAll } from './auto-layout';
 import { layoutPushNormalizer } from './commands/artboard';
 import { replaceTextWithOutlines } from './commands/path';
@@ -71,7 +80,9 @@ import { CommandRegistry } from './commands/command';
 import { InputController } from './input';
 import { DEFAULT_BINDINGS, Keymap } from './keymap';
 import { Overlay } from './overlay';
+import { PixelSelectionManager } from './pixel-selection';
 import { Registry } from './registry';
+import type { InpaintSolver, PoissonSolver } from './tools/image-retouch';
 import type { DragHint, Tool } from './tools/tool';
 import { DEFAULT_PENCIL_TOLERANCE, MAX_PENCIL_TOLERANCE, MIN_PENCIL_TOLERANCE } from './tools/pencil';
 import { GuideController } from './guides';
@@ -83,7 +94,17 @@ import {
   type AnimationTime,
 } from './keyframe-time';
 import { buildTargets, type Cubic, type PointTargets, type SnapFeedback, type SnapTargets } from './snap';
-import { DEFAULT_MATTE_BRUSH, DEFAULT_VIEW_OPTIONS, MATTE_BRUSH_SIZES } from './types';
+import {
+  DEFAULT_CLONE_STAMP,
+  DEFAULT_MAGIC_WAND,
+  DEFAULT_MATTE_BRUSH,
+  DEFAULT_MOSAIC_BRUSH,
+  DEFAULT_PATCH_TOOL,
+  DEFAULT_QUICK_SELECT,
+  DEFAULT_SPOT_HEALING,
+  DEFAULT_VIEW_OPTIONS,
+  MATTE_BRUSH_SIZES,
+} from './types';
 import type { CanvasTheme, ContextInfo, EditorState, TextEditing, ViewMode, ViewOptions } from './types';
 import type { FillEditing } from './fill-handles';
 
@@ -140,6 +161,12 @@ export class Editor {
   readonly tools = new Registry<Tool>('工具');
   readonly commands: CommandRegistry;
   readonly keymap = new Keymap().add(...DEFAULT_BINDINGS);
+  /** 图片的临时像素选区（魔棒、快速选择、修补工具共享，仿制图章受它约束） */
+  readonly pixelSelection = new PixelSelectionManager();
+  /** 宿主可选注入的后台泊松融合求解器（Web Worker）；未注入时同步回退到 @shiba/core 的 poissonBlend */
+  poissonSolver: PoissonSolver | null = null;
+  /** 宿主可选注入的后台内容识别填充求解器（Web Worker）；未注入时同步回退到 @shiba/core 的 contentAwareFill */
+  inpaintSolver: InpaintSolver | null = null;
 
   camera: Camera = { x: 0, y: 0, zoom: 1 };
   theme: CanvasTheme;
@@ -172,6 +199,7 @@ export class Editor {
   /** 双击图片占位框（见 placeholders.ts）：界面让用户选一张图片，放进选中的这个占位框 */
   imagePlaceholderHandler: ((id: NodeId) => void) | null = null;
   private snapFeedbackValue: SnapFeedback | null = null;
+  private alignPreviewValue: AlignPreview | null = null;
   private measuringValue = false;
   private pointTargetCache: { key: string; targets: PointTargets } | null = null;
 
@@ -184,9 +212,11 @@ export class Editor {
   private input: InputController | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private frame = 0;
-  /** 连续缩放（捏合、滚轮）到这个时刻为止还算在进行，见 QUICK_ZOOM_SETTLE_MS */
-  private quickZoomUntil = 0;
+  /** 连续平移或缩放（空格/中键拖动、触控板滑动、捏合、滚轮）到这个时刻为止还算在进行，见 QUICK_ZOOM_SETTLE_MS */
+  private quickCameraUntil = 0;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 有像素选区时驱动蚂蚁线滚动的轻量定时器（只重绘 2D 覆盖层，不触碰 Skia 场景） */
+  private antsTimer: ReturnType<typeof setInterval> | null = null;
   /** 图片直方图的缓存，见 imageHistogram */
   private histograms = new Map<string, ImageHistogram>();
   /** 平滑缩放的动画，见 smoothZoomAt */
@@ -222,8 +252,14 @@ export class Editor {
     this.store.addNormalizer(layoutPushNormalizer(this));
     this.images = new ImageCache(this.ck, this.assets);
     this.assets.subscribe(() => this.onAssetsChange());
-    // 大图的代理图在 Worker 里解好了：重画
-    this.images.onChange(() => this.onResourcesReady());
+    // 大图的代理图 / 多级 LOD 在 Worker 里解好了：首次出图通知界面刷缩略图，纯升档/降档只重画主画布
+    this.images.onChange((firstReady) => {
+      if (firstReady) this.onResourcesReady();
+      else {
+        this.renderer?.invalidate();
+        this.requestRender();
+      }
+    });
     this.commands = new CommandRegistry(this);
     this.state = {
       tool: 'select',
@@ -242,10 +278,26 @@ export class Editor {
       keyObject: null,
       pickedAnchors: 0,
       matteBrush: DEFAULT_MATTE_BRUSH,
+      magicWand: DEFAULT_MAGIC_WAND,
+      quickSelect: DEFAULT_QUICK_SELECT,
+      cloneStamp: DEFAULT_CLONE_STAMP,
+      patchTool: DEFAULT_PATCH_TOOL,
+      spotHealing: DEFAULT_SPOT_HEALING,
+      mosaicBrush: DEFAULT_MOSAIC_BRUSH,
+      pixelSelection: null,
+      quickMask: false,
+      activeLocalAdjustmentId: null,
+      patchBusy: false,
       pencilTolerance: DEFAULT_PENCIL_TOLERANCE,
       notice: null,
       animationTime: null,
     };
+    this.pixelSelection.onChange(() => {
+      this.syncAntsTimer();
+      const summary = this.pixelSelection.summary;
+      const quickMask = summary === null && this.state.activeLocalAdjustmentId === null ? false : this.state.quickMask;
+      this.setState({ pixelSelection: summary, quickMask });
+    });
     this.store.subscribe(() => this.onDocumentChange());
   }
 
@@ -291,9 +343,12 @@ export class Editor {
   }
 
   private onDocumentChange(): void {
+    this.pixelSelection.syncWithStore(this.store);
     const selection = this.state.selection.filter((id) => this.store.has(id));
     let active = this.state.activeArtboardId;
     if (!active || !this.store.has(active)) active = slides(this.store)[0]?.id ?? artboards(this.store)[0]?.id ?? null;
+    const activeLocal = this.validLocalAdjustment(this.state.activeLocalAdjustmentId, selection);
+    const quickMask = activeLocal === null && this.pixelSelection.current === null ? false : this.state.quickMask;
     this.setState({
       selection: selection.length === this.state.selection.length ? this.state.selection : selection,
       keyObject: validKey(this.state.keyObject, selection),
@@ -303,7 +358,20 @@ export class Editor {
       docVersion: this.store.version,
       fillEditing: this.validFillEditing(this.state.fillEditing),
       animationTime: this.validAnimationTime(this.state.animationTime),
+      activeLocalAdjustmentId: activeLocal,
+      quickMask,
     });
+  }
+
+  /** 当前正在编辑的局部调整项是否仍然挂在当前选中的图片节点上 */
+  private validLocalAdjustment(id: string | null, selection: readonly NodeId[]): string | null {
+    if (!id) return null;
+    for (const nodeId of selection) {
+      const node = this.store.get(nodeId);
+      const fill = node && 'fill' in node && node.fill?.type === 'image' ? node.fill : null;
+      if (fill) return fill.localAdjustments?.some((item) => item.id === id) ? id : null;
+    }
+    return null;
   }
 
   /** 看着的那一页还在、还是幻灯片吗（删了、撤销没了就不看了） */
@@ -447,17 +515,24 @@ export class Editor {
     const first = unique[0];
     const board = first ? artboardOf(this.store, first) : null;
     const editing = this.state.fillEditing;
+    const activeLocal = this.validLocalAdjustment(this.state.activeLocalAdjustmentId, unique);
+    const quickMask = activeLocal === null && this.pixelSelection.current === null ? false : this.state.quickMask;
     this.setState({
       selection: unique,
       keyObject: validKey(this.state.keyObject, unique),
       activeArtboardId: board && this.state.viewMode === 'canvas' ? board.id : this.state.activeArtboardId,
-      // 换了选区就不再调整原来那个节点的填充
+      // 换了选区就不再调整原来那个节点的填充和局部调整
       fillEditing: editing && unique.length === 1 && unique[0] === editing.id ? editing : null,
+      activeLocalAdjustmentId: activeLocal,
+      quickMask,
     });
   }
 
   clearSelection(): void {
-    if (this.state.selection.length > 0) this.setState({ selection: [], fillEditing: null });
+    const quickMask = this.pixelSelection.current === null ? false : this.state.quickMask;
+    if (this.state.selection.length > 0 || this.state.activeLocalAdjustmentId !== null) {
+      this.setState({ selection: [], fillEditing: null, activeLocalAdjustmentId: null, quickMask });
+    }
   }
 
   /**
@@ -612,8 +687,10 @@ export class Editor {
   }
 
   panBy(dx: number, dy: number): void {
+    if (dx === 0 && dy === 0) return;
     this.autoFit = false;
     this.camera = { ...this.camera, x: this.camera.x + dx, y: this.camera.y + dy };
+    this.markContinuousCamera();
     this.requestRender();
   }
 
@@ -623,17 +700,26 @@ export class Editor {
    */
   zoomAt(screenX: number, screenY: number, factor: number, continuous = false): void {
     this.stopZoomAnimation();
-    if (continuous) this.markContinuousZoom();
+    if (continuous) this.markContinuousCamera();
+    else this.clearContinuousCamera();
     this.applyZoom(screenX, screenY, factor);
   }
 
-  private markContinuousZoom(): void {
-    this.quickZoomUntil = performance.now() + QUICK_ZOOM_SETTLE_MS;
+  private markContinuousCamera(): void {
+    this.quickCameraUntil = performance.now() + QUICK_ZOOM_SETTLE_MS;
     if (this.settleTimer) clearTimeout(this.settleTimer);
     this.settleTimer = setTimeout(() => {
       this.settleTimer = null;
       this.requestRender();
     }, QUICK_ZOOM_SETTLE_MS + 10);
+  }
+
+  private clearContinuousCamera(): void {
+    this.quickCameraUntil = 0;
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
   }
 
   /**
@@ -665,7 +751,7 @@ export class Editor {
       const goal = Math.log(animation.target);
       const next =
         Math.abs(goal - current) < 0.002 ? goal : current + (goal - current) * (1 - Math.exp(-dt / ZOOM_SMOOTHING_MS));
-      this.markContinuousZoom();
+      this.markContinuousCamera();
       this.applyZoom(animation.x, animation.y, Math.exp(next - current), true);
       if (next === goal) {
         this.zoomAnimation = null;
@@ -712,6 +798,7 @@ export class Editor {
   /** 让一个世界坐标矩形正好显示在视口里；不传时显示当前视图的全部内容 */
   zoomToFit(target?: Rect): void {
     this.stopZoomAnimation();
+    this.clearContinuousCamera();
     const rect = target ?? this.contentBounds();
     this.autoFit = target === undefined;
     if (!rect || rect.w <= 0 || rect.h <= 0 || this.viewport.width === 0) {
@@ -895,7 +982,15 @@ export class Editor {
   }
 
   setView(patch: Partial<ViewOptions>): void {
-    this.setState({ view: { ...this.state.view, ...patch } });
+    const next: ViewOptions = { ...this.state.view, ...patch };
+    // 兼容旧的 alignToContainer 开关与新的 alignReference 参照模式联动
+    if (patch.alignReference !== undefined && patch.alignToContainer === undefined) {
+      next.alignToContainer = patch.alignReference === 'container';
+    } else if (patch.alignToContainer !== undefined && patch.alignReference === undefined) {
+      if (patch.alignToContainer) next.alignReference = 'container';
+      else if (next.alignReference === 'container') next.alignReference = 'selection';
+    }
+    this.setState({ view: next });
     this.requestRender();
   }
 
@@ -906,6 +1001,113 @@ export class Editor {
     next.hardness = Math.min(1, Math.max(0, next.hardness));
     next.opacity = Math.min(1, Math.max(0.05, next.opacity));
     this.setState({ matteBrush: next });
+  }
+
+  setMagicWand(patch: Partial<EditorState['magicWand']>): void {
+    const next = { ...this.state.magicWand, ...patch };
+    next.tolerance = Math.round(Math.min(255, Math.max(0, next.tolerance)));
+    this.setState({ magicWand: next });
+  }
+
+  setQuickSelect(patch: Partial<EditorState['quickSelect']>): void {
+    const next = { ...this.state.quickSelect, ...patch };
+    next.size = Math.round(Math.min(MATTE_BRUSH_SIZES.max, Math.max(MATTE_BRUSH_SIZES.min, next.size)));
+    next.sensitivity = Math.round(Math.min(100, Math.max(1, next.sensitivity)));
+    this.setState({ quickSelect: next });
+  }
+
+  setCloneStamp(patch: Partial<EditorState['cloneStamp']>): void {
+    const next = { ...this.state.cloneStamp, ...patch };
+    next.size = Math.round(Math.min(MATTE_BRUSH_SIZES.max, Math.max(MATTE_BRUSH_SIZES.min, next.size)));
+    next.hardness = Math.min(1, Math.max(0, next.hardness));
+    next.opacity = Math.min(1, Math.max(0.05, next.opacity));
+    this.setState({ cloneStamp: next });
+  }
+
+  setPatchTool(patch: Partial<EditorState['patchTool']>): void {
+    const next = { ...this.state.patchTool, ...patch };
+    next.diffusion = Math.round(Math.min(7, Math.max(1, next.diffusion)));
+    this.setState({ patchTool: next });
+  }
+
+  setSpotHealing(patch: Partial<EditorState['spotHealing']>): void {
+    const next = { ...this.state.spotHealing, ...patch };
+    next.size = Math.round(Math.min(MATTE_BRUSH_SIZES.max, Math.max(MATTE_BRUSH_SIZES.min, next.size)));
+    next.hardness = Math.min(1, Math.max(0, next.hardness));
+    this.setState({ spotHealing: next });
+  }
+
+  setMosaicBrush(patch: Partial<EditorState['mosaicBrush']>): void {
+    const next = { ...this.state.mosaicBrush, ...patch };
+    next.size = Math.round(Math.min(MATTE_BRUSH_SIZES.max, Math.max(MATTE_BRUSH_SIZES.min, next.size)));
+    next.blockSize = Math.round(Math.min(64, Math.max(4, next.blockSize)));
+    next.blurRadius = Math.round(Math.min(40, Math.max(2, next.blurRadius)));
+    next.hardness = Math.min(1, Math.max(0, next.hardness));
+    next.opacity = Math.min(1, Math.max(0.05, next.opacity));
+    this.setState({ mosaicBrush: next });
+  }
+
+  setQuickMask(on: boolean): void {
+    if (this.state.quickMask === on) return;
+    this.setState({ quickMask: on });
+  }
+
+  setActiveLocalAdjustment(id: string | null): void {
+    const next = this.validLocalAdjustment(id, this.state.selection);
+    const quickMask = next === null && this.pixelSelection.current === null ? false : this.state.quickMask;
+    if (next === this.state.activeLocalAdjustmentId && quickMask === this.state.quickMask) return;
+    this.setState({ activeLocalAdjustmentId: next, quickMask });
+  }
+
+  setPatchBusy(busy: boolean): void {
+    if (this.state.patchBusy === busy) return;
+    this.setState({ patchBusy: busy });
+  }
+
+  /** 调用内容识别填充求解器（优先走宿主注入的 Web Worker，否则同步回退 core.contentAwareFill） */
+  solveInpaint(
+    rgba: Uint8Array,
+    mask: Uint8Array,
+    width: number,
+    height: number,
+    options?: ContentAwareOptions,
+  ): Promise<PoissonPatchResult | null> {
+    if (this.inpaintSolver) {
+      return this.inpaintSolver(rgba, mask, width, height, options);
+    }
+    return Promise.resolve(contentAwareFill(rgba, mask, width, height, options));
+  }
+
+  /** 调用泊松无缝融合求解器（优先走宿主注入的 Web Worker，否则同步求解） */
+  solvePoisson(
+    targetRgba: Uint8Array,
+    sourceRgba: Uint8Array,
+    mask: Uint8Array,
+    width: number,
+    height: number,
+    offsetX: number,
+    offsetY: number,
+    options?: PoissonBlendOptions,
+  ): Promise<PoissonPatchResult | null> {
+    if (this.poissonSolver) {
+      return this.poissonSolver(targetRgba, sourceRgba, mask, width, height, offsetX, offsetY, options);
+    }
+    return Promise.resolve(poissonBlend(targetRgba, sourceRgba, mask, width, height, offsetX, offsetY, options));
+  }
+
+  /** 只在画布已挂载且存在像素选区时跑轻量的蚂蚁线相位更新，不触发 Skia 场景重绘 */
+  private syncAntsTimer(): void {
+    const want = this.overlay !== null && this.pixelSelection.current !== null;
+    if (want && !this.antsTimer) {
+      this.antsTimer = setInterval(() => {
+        if (!this.overlay) return;
+        this.overlay.antsOffset = (this.overlay.antsOffset + 1) % 8;
+        this.overlay.draw();
+      }, 120);
+    } else if (!want && this.antsTimer) {
+      clearInterval(this.antsTimer);
+      this.antsTimer = null;
+    }
   }
 
   /** 在画布底部提示一句（id 由界面翻译成 notice.<id>），过一会儿自己消失 */
@@ -1122,6 +1324,17 @@ export class Editor {
     this.requestRender();
   }
 
+  /** 对齐/调整按钮悬停时画在画布上的坐标可视化预览；移开时设回 null */
+  get alignPreview(): AlignPreview | null {
+    return this.alignPreviewValue;
+  }
+
+  setAlignPreview(preview: AlignPreview | null): void {
+    if (preview === this.alignPreviewValue) return;
+    this.alignPreviewValue = preview;
+    this.requestRender();
+  }
+
   /** 按着 Alt、没在拖动：覆盖层画出选区到鼠标下对象的距离 */
   get measuring(): boolean {
     return this.measuringValue;
@@ -1225,6 +1438,7 @@ export class Editor {
       return;
     }
     this.stopZoomAnimation();
+    this.clearContinuousCamera();
     const { zoom } = this.camera;
     this.autoFit = false;
     this.camera = {
@@ -1329,12 +1543,15 @@ export class Editor {
     this.resizeObserver = new ResizeObserver(() => this.onResize(container));
     this.resizeObserver.observe(container);
     this.onResize(container);
+    this.syncAntsTimer();
   }
 
   unmount(): void {
     cancelAnimationFrame(this.frame);
     if (this.settleTimer) clearTimeout(this.settleTimer);
     this.settleTimer = null;
+    if (this.antsTimer) clearInterval(this.antsTimer);
+    this.antsTimer = null;
     this.frame = 0;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -1379,6 +1596,20 @@ export class Editor {
     });
   }
 
+  /** 拖动对象期间（非自动布局实时推挤、非调整填充、非像素修图）可以走动静分层快照的活动节点集合 */
+  private activeDragIds(): Set<NodeId> | null {
+    if (
+      !this.pointerDown ||
+      this.state.tool !== 'select' ||
+      this.state.selection.length === 0 ||
+      this.layoutDrag?.target != null ||
+      this.state.fillEditing !== null
+    ) {
+      return null;
+    }
+    return new Set(this.state.selection);
+  }
+
   private renderNow(): void {
     if (!this.renderer || !this.overlay) return;
     // 缩放比例每帧最多通知界面一次（见 applyZoom）；这一帧已经在画了，不再请求重画
@@ -1388,7 +1619,8 @@ export class Editor {
       background: this.theme.background,
       roots: this.roots(),
       ghost: this.ghostTarget(),
-      quick: performance.now() < this.quickZoomUntil,
+      quick: performance.now() < this.quickCameraUntil,
+      activeIds: this.activeDragIds(),
       ...(scene ? { poses: scene.poses, posesKey: `${scene.slideId}@${scene.time}` } : {}),
     });
     this.overlay.draw();
@@ -1425,6 +1657,21 @@ export class Editor {
   /** 最近一帧的绘制统计，用于性能观察 */
   get frameStats(): FrameStats | null {
     return this.renderer?.stats ?? null;
+  }
+
+  /** GPU 与图片解码缓存统计，用于大图性能排查 */
+  get cacheStats(): {
+    gpuUsageBytes: number;
+    gpuLimitBytes: number;
+    imageCacheBytes: number;
+    bakedEffects: number;
+  } {
+    return {
+      gpuUsageBytes: this.renderer?.gpuCacheUsageBytes ?? 0,
+      gpuLimitBytes: this.renderer?.gpuCacheLimitBytes ?? 0,
+      imageCacheBytes: this.images.cachedBytes,
+      bakedEffects: this.renderer?.bakedEffectCount ?? 0,
+    };
   }
 
   get renderBackend(): string | null {
@@ -1728,35 +1975,148 @@ export class Editor {
   }
 
   /**
-   * 按一个图片填充的调整（不含模糊）把图片画成 width × height 的小图，铺满、居中裁切。
-   * 图片面板里滤镜预设的缩略图用它，编辑器没挂载也能画。图片还没解码好时返回 null
+   * 按一个图片填充的调整（不含全局模糊，带可选修补层和局部调整）把图片画成 width × height 的小图，
+   * 铺满、居中裁切。图片面板里滤镜预设的缩略图用它，编辑器没挂载也能画。图片还没解码好时返回 null
    */
   imagePreview(fill: ImageFill, width: number, height: number): Bitmap | null {
     const image = this.images.get(fill.assetId);
     if (!image) return null;
     const cube = fill.lut ? this.images.lut(fill.lut.assetId) : null;
-    const data = renderImagePreview(this.ck, image, fill, width, height, cube);
+    const retouchId = activeRetouchId(fill);
+    const retouch = retouchId ? this.images.get(retouchId) : null;
+    const hasLocals = activeLocalAdjustments(fill).length > 0;
+    const data = renderImagePreview(
+      this.ck,
+      image,
+      fill,
+      width,
+      height,
+      cube,
+      retouch,
+      hasLocals
+        ? (stageImage, stagePixelToDoc) =>
+            composeLocalAdjustments(this.ck, stageImage, fill, {
+              stagePixelToDoc,
+              getImage: (id) => this.images.get(id),
+              getLut: (id) => this.images.lut(id),
+            })
+        : undefined,
+    );
     return data ? { width, height, data } : null;
   }
 
   /**
-   * 图片填充"进曲线之前"的直方图（曲线编辑器画在曲线后面）：其余的调色、滤镜、锐化都算上，只是不算曲线本身，
-   * 和 Photoshop 的曲线对话框一样。按长边 256 像素的预览统计，按图片和调色参数缓存（拖滑块时只算变了的）。
-   * 图片还没到时返回 null
+   * 图片填充"进曲线之前"的直方图（曲线编辑器画在曲线后面）：其余的调色、滤镜、HSL、锐化都算上，只是不算曲线本身，
+   * 和 Photoshop 的曲线对话框一样。传了 localId 时只统计该局部调整蒙版覆盖区域、且是进这条局部曲线之前的分布。
+   * 按长边 256 像素的预览统计，按图片和调色参数缓存（拖滑块时只算变了的）。图片还没到时返回 null
    */
-  imageHistogram(fill: ImageFill): ImageHistogram | null {
+  imageHistogram(fill: ImageFill, localId?: string | null): ImageHistogram | null {
     const image = this.images.get(fill.assetId);
     if (!image) return null;
-    const input: ImageFill = { ...fill, curves: undefined };
-    const key = JSON.stringify(input);
+    const localList = fill.localAdjustments ?? [];
+    const localIndex = localId ? localList.findIndex((it) => it.id === localId) : -1;
+    const localTarget = localIndex >= 0 ? localList[localIndex]! : null;
+
+    let input: ImageFill;
+    if (localTarget) {
+      // 局部曲线直方图：先算全局和排在前面的局部调整，再算当前这条去掉 curves 后的效果
+      const before = localList.slice(0, localIndex);
+      const { curves: _c, hidden: _h, ...ownNoCurves } = localTarget;
+      input = { ...fill, localAdjustments: [...before, ownNoCurves] };
+    } else {
+      input = { ...fill, curves: undefined };
+    }
+
+    const key = `${localTarget ? `local:${localTarget.id}:${localTarget.maskAssetId}:${localTarget.invert ? 1 : 0}|` : ''}${JSON.stringify(input)}`;
     const cached = this.histograms.get(key);
     if (cached) return cached;
     const scale = Math.min(1, HISTOGRAM_SIDE / Math.max(image.width(), image.height()));
     const width = Math.max(1, Math.round(image.width() * scale));
     const height = Math.max(1, Math.round(image.height() * scale));
-    const cube = fill.lut ? this.images.lut(fill.lut.assetId) : null;
-    const pixels = renderImagePreview(this.ck, image, input, width, height, cube);
+    const cube = input.lut ? this.images.lut(input.lut.assetId) : null;
+    const retouchId = activeRetouchId(input);
+    const retouch = retouchId ? this.images.get(retouchId) : null;
+    const hasLocals = activeLocalAdjustments(input).length > 0;
+    const pixels = renderImagePreview(
+      this.ck,
+      image,
+      input,
+      width,
+      height,
+      cube,
+      retouch,
+      hasLocals
+        ? (stageImage, stagePixelToDoc) =>
+            composeLocalAdjustments(this.ck, stageImage, input, {
+              stagePixelToDoc,
+              getImage: (id) => this.images.get(id),
+              getLut: (id) => this.images.lut(id),
+            })
+        : undefined,
+    );
     if (!pixels) return null;
+
+    // 局部模式：按蒙版灰度权重统计直方图（羽化边缘自然按权重平滑过渡，不把极淡拖尾当 100% 计入）
+    if (localTarget) {
+      const maskImg = this.images.get(localTarget.maskAssetId);
+      if (maskImg) {
+        const surf = this.ck.MakeSurface(width, height);
+        if (surf) {
+          const canvas = surf.getCanvas();
+          canvas.clear(this.ck.TRANSPARENT);
+          const paint = new this.ck.Paint();
+          const shader = maskImg.makeShaderOptions(
+            this.ck.TileMode.Clamp,
+            this.ck.TileMode.Clamp,
+            this.ck.FilterMode.Linear,
+            this.ck.MipmapMode.None,
+            [width / Math.max(1, maskImg.width()), 0, 0, 0, height / Math.max(1, maskImg.height()), 0, 0, 0, 1],
+          );
+          paint.setShader(shader);
+          canvas.drawRect(this.ck.LTRBRect(0, 0, width, height), paint);
+          paint.delete();
+          shader.delete();
+          const snap = surf.makeImageSnapshot();
+          const maskPx = snap.readPixels(0, 0, {
+            width,
+            height,
+            colorType: this.ck.ColorType.RGBA_8888,
+            alphaType: this.ck.AlphaType.Unpremul,
+            colorSpace: this.ck.ColorSpace.SRGB,
+          });
+          snap.delete();
+          surf.delete();
+          if (maskPx) {
+            const inv = Boolean(localTarget.invert);
+            const weighted: ImageHistogram = {
+              rgb: new Uint32Array(256),
+              red: new Uint32Array(256),
+              green: new Uint32Array(256),
+              blue: new Uint32Array(256),
+            };
+            for (let i = 0; i < width * height; i++) {
+              const at = i * 4;
+              if (pixels[at + 3]! < 8) continue;
+              const raw = maskPx[at + 3]!;
+              const w = inv ? 255 - raw : raw;
+              if (w < 8) continue;
+              const r = pixels[at]!;
+              const g = pixels[at + 1]!;
+              const b = pixels[at + 2]!;
+              weighted.red[r] = (weighted.red[r] ?? 0) + w;
+              weighted.green[g] = (weighted.green[g] ?? 0) + w;
+              weighted.blue[b] = (weighted.blue[b] ?? 0) + w;
+              const luma = Math.min(255, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b));
+              weighted.rgb[luma] = (weighted.rgb[luma] ?? 0) + w;
+            }
+            if (this.histograms.size >= 8) this.histograms.delete(this.histograms.keys().next().value!);
+            this.histograms.set(key, weighted);
+            return weighted;
+          }
+        }
+      }
+    }
+
     const histogram = imageHistogram(pixels);
     // 只留最近的几份：拖滑块时每一帧参数都不一样
     if (this.histograms.size >= 8) this.histograms.delete(this.histograms.keys().next().value!);

@@ -26,7 +26,9 @@ import { drawLayoutHandles } from './layout-handles';
 import { drawSpacingHandles } from './spacing-handles';
 import { drawMotionPaths } from './motion-handles';
 import { drawPlaceholders } from './placeholders';
+import { drawPixelSelection } from './pixel-selection';
 import {
+  drawAlignPreview,
   drawGuides,
   drawConstraints,
   drawLayoutGrids,
@@ -113,6 +115,8 @@ export class Overlay {
   private readonly ctx: CanvasRenderingContext2D;
   private dpr = 1;
   private labels: LabelBox[] = [];
+  /** 像素选区蚂蚁线的滚动相位（由 Editor 的轻量定时器推动，不重绘 Skia 场景） */
+  antsOffset = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -144,8 +148,10 @@ export class Overlay {
     drawPrototypeLinks(ctx, editor);
     // 选中对象的动作路径画在选区框上面，见 motion-handles.ts
     drawMotionPaths(ctx, editor);
+    drawAlignPreview(ctx, editor);
     drawSnapFeedback(ctx, editor);
     drawMeasure(ctx, editor);
+    drawPixelSelection(ctx, editor, this.antsOffset);
     editor.tool.drawOverlay?.(ctx, editor);
     drawRulers(ctx, editor);
   }

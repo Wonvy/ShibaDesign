@@ -120,7 +120,7 @@ function clipboardItems(ctx: MenuContext, here: boolean): MenuEntry[] {
     cmd('edit.copy', undefined, { shortcut: 'mod+c' }),
     cmd('edit.paste', undefined, { shortcut: 'mod+v' }),
     ...(here ? [cmd('edit.pasteHere', ctx.info.world)] : []),
-    cmd('edit.pasteInPlace', undefined, { shortcut: 'mod+shift+v' }),
+    cmd('edit.pasteInPlace'),
     sub('copyAs', 'menu.copyAs', () => [cmd('edit.copyAsPng'), cmd('edit.copyAsSvg'), cmd('edit.copyAsCss')]),
     cmd('edit.copyProperties'),
     cmd('edit.pasteProperties'),
@@ -193,6 +193,8 @@ function arrangeItems(ctx: MenuContext): MenuEntry[] {
       cmd('arrange.align', 'top'),
       cmd('arrange.align', 'vcenter'),
       cmd('arrange.align', 'bottom'),
+      'separator',
+      cmd('arrange.align', 'center'),
       ...(multi
         ? ([
             'separator',
@@ -202,6 +204,9 @@ function arrangeItems(ctx: MenuContext): MenuEntry[] {
             cmd('arrange.matchSize', 'width'),
             cmd('arrange.matchSize', 'height'),
             cmd('arrange.matchSize', 'both'),
+            cmd('arrange.matchRotation'),
+            cmd('arrange.matchCornerRadius'),
+            cmd('arrange.stepBlend'),
             'separator',
             cmd('arrange.swapPosition'),
             cmd('arrange.swapText'),
@@ -319,6 +324,15 @@ function imageItems(ctx: MenuContext): MenuEntry[] {
       },
       cmd('image.embed'),
       { id: 'image.links', labelKey: 'links.showPanel', run: () => showPanel('links') },
+      'separator',
+      cmd('tool.set', 'magic-wand'),
+      cmd('tool.set', 'quick-select'),
+      cmd('tool.set', 'clone-stamp'),
+      cmd('tool.set', 'patch'),
+      cmd('tool.set', 'spot-healing'),
+      cmd('tool.set', 'mosaic-brush'),
+      cmd('image.retouch.toggle'),
+      cmd('image.retouch.clear'),
       'separator',
       cmd('image.copyAdjustments'),
       cmd('image.pasteAdjustments'),
@@ -1222,6 +1236,9 @@ export function registerBuiltinMenus(): void {
       ];
     }),
     { id: 'dock.reset', labelKey: 'dock.reset', run: resetLayout },
+    cmd('dock.toggleSidebars', undefined, {
+      checked: () => Boolean(getLayout().sidebarsHidden || getLayout().hidden),
+    }),
     cmd('dock.toggleHidden', undefined, { checked: () => getLayout().hidden }),
   ]);
 

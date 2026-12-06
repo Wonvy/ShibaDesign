@@ -1,12 +1,18 @@
 import type { Editor } from '../editor';
 import { createAnchorPointTool } from './anchor-point';
+import { createCloneStampTool } from './clone-stamp';
 import { registerDirectSelectTool } from './direct-select';
 import { createEyedropperTool } from './eyedropper';
 import { createHandTool } from './hand';
 import { createLineTool } from './line';
+import { createMagicWandTool } from './magic-wand';
 import { createMatteBrushTool } from './matte-brush';
+import { createMosaicBrushTool } from './mosaic-brush';
+import { createPatchTool } from './patch';
 import { createPencilTool } from './pencil';
+import { createQuickSelectTool } from './quick-select';
 import { createScaleTool } from './scale';
+import { createSpotHealingTool } from './spot-healing';
 import { createZoomTool } from './zoom';
 import { createMotionPathTool } from './motion-path';
 import { createPenTool } from './pen';
@@ -33,7 +39,13 @@ export function registerBuiltinTools(editor: Editor): void {
     .register(createPenTool())
     .register(createAnchorPointTool())
     .register(createMotionPathTool())
-    .register(createMatteBrushTool());
+    .register(createMatteBrushTool())
+    .register(createMagicWandTool())
+    .register(createQuickSelectTool())
+    .register(createCloneStampTool())
+    .register(createPatchTool())
+    .register(createSpotHealingTool())
+    .register(createMosaicBrushTool());
   registerTextTool(editor);
   registerDirectSelectTool(editor);
 }
@@ -58,5 +70,16 @@ export type { TextToggle } from './text';
 export { dragRect } from './shape';
 export { scaleOrigin } from './scale';
 export { hasMatteBrushTarget, matteBrushTarget } from './matte-brush';
+export {
+  imageCoordMapping,
+  imageTargetOf,
+  pickImageToolTarget,
+  readComposedPixels,
+  sharedRetouchCollector,
+  type ImageCoordMapping,
+  type ImageToolTarget,
+  type InpaintSolver,
+  type PoissonSolver,
+} from './image-retouch';
 export { steppedFontSize } from './text';
 export { DEFAULT_PENCIL_TOLERANCE, MAX_PENCIL_TOLERANCE, MIN_PENCIL_TOLERANCE, pencilAnchors } from './pencil';

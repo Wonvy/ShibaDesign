@@ -58,7 +58,16 @@ export function ImageDockPanel(): ReactNode {
         for (const node of nodes) {
           const current = imageFillOf(tx.get(node.id));
           if (!current) continue;
-          const { adjust: _a, curves: _c, filter: _f, ...plain } = current;
+          const {
+            adjust: _a,
+            curves: _c,
+            hsl: _h,
+            filter: _f,
+            lut: _l,
+            retouch: _r,
+            localAdjustments: _la,
+            ...plain
+          } = current;
           tx.update(node.id, { fill: plain });
         }
       },
@@ -101,7 +110,7 @@ export function ImageDockPanel(): ReactNode {
 
   const meta = editor.assets.meta(fill.assetId);
   const name = first.name || meta?.name || t('panel.image');
-  const changed = (['filter', 'color', 'curves', 'detail', 'frame'] as const).some((section) =>
+  const changed = (['filter', 'color', 'tone', 'hsl', 'curves', 'detail', 'frame'] as const).some((section) =>
     imageSectionChanged(fill, section),
   );
   const setFit = (fit: ImageFit): void => {
@@ -118,9 +127,17 @@ export function ImageDockPanel(): ReactNode {
       for (const node of nodes) {
         const current = imageFillOf(tx.get(node.id));
         if (!current) continue;
-        const { type, assetId, fit, matte, link } = current;
+        const { type, assetId, fit, matte, retouch, localAdjustments, link } = current;
         tx.update(node.id, {
-          fill: { type, assetId, fit, ...(matte ? { matte } : {}), ...(link ? { link } : {}) },
+          fill: {
+            type,
+            assetId,
+            fit,
+            ...(matte ? { matte } : {}),
+            ...(retouch ? { retouch } : {}),
+            ...(localAdjustments ? { localAdjustments } : {}),
+            ...(link ? { link } : {}),
+          },
         });
       }
     });

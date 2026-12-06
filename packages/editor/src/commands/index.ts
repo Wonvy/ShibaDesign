@@ -21,7 +21,7 @@ import {
   orderSelection,
 } from './arrange';
 import { addArtboard, deleteArtboard, duplicateActiveArtboard, placeFrame } from './artboard';
-import { matchSize, swapPosition, swapText } from './match';
+import { matchCornerRadius, matchRotation, matchSize, stepBlend, swapPosition, swapText } from './match';
 import { createBoolean, releaseBoolean, setBooleanOp } from './boolean';
 import {
   createComponent,
@@ -65,13 +65,32 @@ import { importLibraryCommand } from './library';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
 import { insertIcon, replaceIcon } from './icon';
 import {
+  applySelectionToMatte,
+  applySelectionToMatteAsync,
+  clearImageRetouch,
+  clearPixelSelection,
+  contentAwareFillSelection,
+  contentAwareFillSelectionAsync,
   copyImageAdjustments,
+  createLocalAdjustmentFromSelection,
+  createLocalAdjustmentFromSelectionAsync,
   embedImage,
+  expandPixelSelection,
+  extractSelectionToLayer,
+  extractSelectionToLayerAsync,
+  featherPixelSelection,
+  invertLocalAdjustment,
+  invertPixelSelection,
   pasteImageAdjustments,
   placeImage,
+  refinePixelSelection,
   relinkImage,
+  removeLocalAdjustment,
   setImageFill,
   setImageMatte,
+  toggleImageRetouch,
+  toggleLocalAdjustment,
+  toggleQuickMask,
   updateImageLink,
 } from './image';
 import { createMask, releaseMask, setMaskMode, toggleMask } from './mask';
@@ -155,7 +174,9 @@ import {
   clearAllGuides,
   clearGuides,
   removeGuide,
+  setAlignReference,
   setGuide,
+  setTransformOrigin,
   setViewMode,
   toggleView,
   setRulerUnit,
@@ -186,6 +207,9 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(distributeGapSelection)
     .register(orderSelection)
     .register(matchSize)
+    .register(matchRotation)
+    .register(matchCornerRadius)
+    .register(stepBlend)
     .register(swapPosition)
     .register(swapText)
     .register(createBoolean)
@@ -207,6 +231,21 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(copyImageAdjustments)
     .register(pasteImageAdjustments)
     .register(setImageMatte)
+    .register(toggleImageRetouch)
+    .register(clearImageRetouch)
+    .register(clearPixelSelection)
+    .register(invertPixelSelection)
+    .register(featherPixelSelection)
+    .register(expandPixelSelection)
+    .register(refinePixelSelection)
+    .register(applySelectionToMatte)
+    .register(extractSelectionToLayer)
+    .register(toggleQuickMask)
+    .register(contentAwareFillSelection)
+    .register(createLocalAdjustmentFromSelection)
+    .register(toggleLocalAdjustment)
+    .register(invertLocalAdjustment)
+    .register(removeLocalAdjustment)
     .register(createGroup)
     .register(releaseGroup)
     .register(wrapInFrame)
@@ -334,6 +373,8 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(scaleSelection)
     .register(toggleView)
     .register(setRulerUnit)
+    .register(setAlignReference)
+    .register(setTransformOrigin)
     .register(clearGuides)
     .register(clearAllGuides)
     .register(setGuide)
@@ -344,9 +385,26 @@ export function registerBuiltinCommands(editor: Editor): void {
 export type { Command } from './command';
 export { CommandRegistry } from './command';
 export { REASON_IDS, type ReasonId } from './reasons';
-export type { DistributeGapArgs, OrderMode } from './arrange';
-export type { MatchAxis } from './match';
-export { matchReference } from './match';
+export type { AlignArgs, AlignCommandArg, AlignTargetMode, DistributeGapArgs, OrderMode } from './arrange';
+export { alignBoxesOf, effectiveAlignReference, previewAlign, previewDistribute } from './arrange';
+export type {
+  MatchAxis,
+  MatchCornerArgs,
+  MatchRotationArgs,
+  MatchSizeArgs,
+  MatchSizeCommandArg,
+  StepBlendArgs,
+  SwapPositionArgs,
+} from './match';
+export {
+  matchReference,
+  previewAnchorOrigin,
+  previewMatchSize,
+  previewStepBlend,
+  previewSwapPosition,
+  resizeAroundOrigin,
+  worldAnchorOf,
+} from './match';
 export type { SameKind } from './select';
 export type { ArrangeArtboardsArgs, MoveNodesArgs, ReorderSlidesArgs, SlideMove } from './organize';
 export { playableSlides } from './organize';
@@ -385,7 +443,14 @@ export type { MakeMasterArgs } from './master';
 export type { PlaceInstanceArgs } from './component';
 export { selectionColor } from './style';
 export { hasCopiedProperties } from './properties';
-export { canHoldImage, hasCopiedImageAdjustments } from './image';
+export {
+  applySelectionToMatteAsync,
+  canHoldImage,
+  contentAwareFillSelectionAsync,
+  createLocalAdjustmentFromSelectionAsync,
+  extractSelectionToLayerAsync,
+  hasCopiedImageAdjustments,
+} from './image';
 export type {
   AddColorStyleArgs,
   AddEffectStyleArgs,

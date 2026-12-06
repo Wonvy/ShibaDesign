@@ -1308,7 +1308,7 @@ class PdfExporter {
     let ref: PdfRef | null = null;
     // 没调过色、没模糊、没锐化的 JPEG 原样放；只去了背景的也原样放，蒙版另外写成软蒙版（SMask），
     // 比整张烤成 RGBA 小得多（512 × 512 的鹦鹉：烤成 RGBA 446 KB，原样放加蒙版约一百 KB）
-    const untouched = !plan.matrix && !plan.look && plan.sigma === 0;
+    const untouched = !plan.matrix && !plan.look && plan.sigma === 0 && !plan.retouch && !plan.hasLocal;
     if (untouched && this.c.assets.meta(fill.assetId)?.mime === 'image/jpeg') {
       const bytes = this.c.assets.get(fill.assetId);
       const smask = plan.matte ? this.alphaMask(plan.matte) : undefined;
@@ -1317,7 +1317,8 @@ class PdfExporter {
     if (!ref) {
       const cube = fill.lut ? this.c.images.lut(fill.lut.assetId) : null;
       const matte = plan.matte ? this.c.images.get(plan.matte) : null;
-      const baked = bakeImage(ck, fill, image, scale, cube, matte);
+      const retouch = plan.retouch ? this.c.images.get(plan.retouch) : null;
+      const baked = bakeImage(ck, fill, image, scale, cube, matte, retouch, this.c.images);
       if (!baked) return null;
       const pixels = baked.image.readPixels(0, 0, {
         width,

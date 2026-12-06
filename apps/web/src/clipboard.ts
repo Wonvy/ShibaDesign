@@ -211,24 +211,6 @@ export function installClipboard(editor: Editor): () => void {
       },
     });
 
-  /** ⇧⌘V 原位粘贴：浏览器多半照样发 paste 事件，事件里按原位处理；没发的话自己去读剪贴板 */
-  let inPlaceUntil = 0;
-  let inPlaceTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (isEditable(event.target) || editor.keyboardTarget) return;
-    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.code === 'KeyV') {
-      inPlaceUntil = performance.now() + 300;
-      if (inPlaceTimer) clearTimeout(inPlaceTimer);
-      inPlaceTimer = setTimeout(() => {
-        inPlaceTimer = null;
-        if (inPlaceUntil === 0) return;
-        inPlaceUntil = 0;
-        void pasteFromSystem(editor, { kind: 'inPlace' });
-      }, 120);
-    }
-  };
-
   const onCopy = (event: ClipboardEvent): void => {
     // 输入框里（包括正在编辑的文字）交给浏览器自己处理
     if (isEditable(event.target) || editor.keyboardTarget || !event.clipboardData) return;
@@ -248,29 +230,24 @@ export function installClipboard(editor: Editor): () => void {
 
   const onPaste = (event: ClipboardEvent): void => {
     if (isEditable(event.target) || editor.keyboardTarget || !event.clipboardData) return;
-    const inPlace = performance.now() < inPlaceUntil;
-    inPlaceUntil = 0;
     const data = {
       html: event.clipboardData.getData('text/html'),
       text: event.clipboardData.getData('text/plain'),
       files: [...event.clipboardData.files],
     };
     event.preventDefault();
-    void pasteData(editor, data, { kind: inPlace ? 'inPlace' : 'auto' }).then((handled) => {
+    void pasteData(editor, data, { kind: 'auto' }).then((handled) => {
       // 剪贴板里是空的（或者只有这个页面认不出的东西）：用页面里记着的
-      if (!handled && lastCopied) void paste(editor, lastCopied, { kind: inPlace ? 'inPlace' : 'auto' });
+      if (!handled && lastCopied) void paste(editor, lastCopied, { kind: 'auto' });
     });
   };
 
-  window.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('copy', onCopy);
   document.addEventListener('cut', onCut);
   document.addEventListener('paste', onPaste);
   return () => {
-    window.removeEventListener('keydown', onKeyDown, true);
     document.removeEventListener('copy', onCopy);
     document.removeEventListener('cut', onCut);
     document.removeEventListener('paste', onPaste);
-    if (inPlaceTimer) clearTimeout(inPlaceTimer);
   };
 }

@@ -12,12 +12,13 @@ export function IconButton(props: {
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
+  className?: string;
   children: ReactNode;
 }): ReactNode {
   return (
     <button
       type="button"
-      className={`icon-btn${props.active ? ' is-active' : ''}`}
+      className={`icon-btn${props.active ? ' is-active' : ''}${props.className ? ` ${props.className}` : ''}`}
       title={props.title}
       aria-label={props.title}
       aria-pressed={props.active}

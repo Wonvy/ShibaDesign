@@ -1,4 +1,4 @@
-import { ImagePlus, Minus, Plus, Replace } from 'lucide-react';
+import { Image as ImageIcon, ImagePlus, Minus, Plus, Replace, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -34,7 +34,8 @@ import {
 import { DEFAULT_FILL, DEFAULT_STROKE, type Editor } from '@shiba/editor';
 import { useEditorState } from '../editor/context';
 import { pickImageFill } from '../files';
-import { ColorField, IconButton, NumberField } from '../ui/controls';
+import { IconButton, NumberField } from '../ui/controls';
+import { Select } from '../ui/Select';
 import { GradientEditor } from './GradientEditor';
 import { ColorStyleField, GradientStyleRow } from './StylePickers';
 import type { PanelProps } from './registry';
@@ -77,6 +78,134 @@ const JOIN_LABELS: Record<StrokeJoin, string> = {
   round: 'prop.joinRound',
   bevel: 'prop.joinBevel',
 };
+
+// ───────── Illustrator 风格的外观与描边图示（悬停显示文本提示） ─────────
+
+function FillKindIcon({ kind }: { kind: FillKind }): ReactNode {
+  if (kind === 'image') return <ImageIcon size={13} aria-hidden="true" />;
+  if (kind === 'gradient') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="shiba-fill-grad-ico" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.95" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0.15" />
+          </linearGradient>
+        </defs>
+        <rect
+          x="1.5"
+          y="1.5"
+          width="11"
+          height="11"
+          rx="2.2"
+          fill="url(#shiba-fill-grad-ico)"
+          stroke="currentColor"
+          strokeWidth="1.2"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="10" height="10" rx="2.2" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** 描边对齐图示（居中 / 内侧 / 外侧）：细框表示几何路径，粗实线表示描边位置 */
+function StrokeAlignIcon({ align }: { align: StrokeAlign }): ReactNode {
+  switch (align) {
+    case 'center':
+      return (
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="10" height="10" rx="1.5" stroke="currentColor" strokeWidth="3.2" strokeOpacity="0.38" />
+          <rect x="3" y="3" width="10" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 1.5" />
+        </svg>
+      );
+    case 'inside':
+      return (
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="4" y="4" width="8" height="8" rx="0.8" stroke="currentColor" strokeWidth="2.8" strokeOpacity="0.45" />
+          <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6" stroke="currentColor" strokeWidth="1.25" />
+        </svg>
+      );
+    case 'outside':
+      return (
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="1.8" stroke="currentColor" strokeWidth="2.8" strokeOpacity="0.45" />
+          <rect x="4.5" y="4.5" width="7" height="7" rx="0.8" stroke="currentColor" strokeWidth="1.25" />
+        </svg>
+      );
+  }
+}
+
+/** 线型图示（实线 / 虚线 / 点线） */
+function StrokeStyleIcon({ kind }: { kind: (typeof DASH_KINDS)[number] }): ReactNode {
+  switch (kind) {
+    case 'solid':
+      return (
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M2 8h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'dashed':
+      return (
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M2 8h3.2M6.8 8h2.8M11.2 8H14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="butt" />
+        </svg>
+      );
+    case 'dotted':
+      return (
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <circle cx="3" cy="8" r="1.25" />
+          <circle cx="6.33" cy="8" r="1.25" />
+          <circle cx="9.66" cy="8" r="1.25" />
+          <circle cx="13" cy="8" r="1.25" />
+        </svg>
+      );
+  }
+}
+
+/** 端点图示（平头 / 圆头 / 方头），参考 Illustrator 端点图标 */
+function StrokeCapIcon({ cap }: { cap: StrokeCap }): ReactNode {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {cap === 'butt' && (
+        <>
+          <path d="M2.5 5h7v6h-7" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M2.5 8h7" stroke="currentColor" strokeWidth="1" strokeDasharray="1.5 1.5" strokeOpacity="0.65" />
+          <circle cx="9.5" cy="8" r="1.4" fill="currentColor" />
+        </>
+      )}
+      {cap === 'round' && (
+        <>
+          <path d="M2.5 5h6a3 3 0 0 1 0 6h-6" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M2.5 8h6" stroke="currentColor" strokeWidth="1" strokeDasharray="1.5 1.5" strokeOpacity="0.65" />
+          <circle cx="8.5" cy="8" r="1.4" fill="currentColor" />
+        </>
+      )}
+      {cap === 'square' && (
+        <>
+          <path d="M2.5 5h9v6h-9" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M2.5 8h6" stroke="currentColor" strokeWidth="1" strokeDasharray="1.5 1.5" strokeOpacity="0.65" />
+          <circle cx="8.5" cy="8" r="1.4" fill="currentColor" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** 拐角图示（尖角 / 圆角 / 斜角），参考 Illustrator 边角图标 */
+function StrokeJoinIcon({ join }: { join: StrokeJoin }): ReactNode {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {join === 'miter' && <path d="M3.5 12.5V3.5h9" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="miter" />}
+      {join === 'round' && <path d="M3.5 12.5V5.5a2 2 0 0 1 2-2h7" stroke="currentColor" strokeWidth="2.2" />}
+      {join === 'bevel' && <path d="M3.5 12.5V6l2.5-2.5h6.5" stroke="currentColor" strokeWidth="2.2" />}
+      <circle cx="7.5" cy="7.5" r="1.15" fill="currentColor" fillOpacity="0.55" />
+    </svg>
+  );
+}
 
 /** 一串用空格或逗号分开的长度；有一项不是非负数就返回 null */
 function parseDash(text: string): number[] | null {
@@ -174,6 +303,17 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
   // 描边的位置只对闭合的形状有意义；全是开放路径时不显示
   const hasClosedShape = nodes.some((n) => hasShapeStyle(n) && !isOpenPath(n));
   const fillEditing = useEditorState((s) => s.fillEditing);
+  const hasStrokeAdvanced = Boolean(
+    stroke &&
+      ((stroke.align && stroke.align !== 'center') ||
+        kind !== 'solid' ||
+        (stroke.cap && stroke.cap !== 'butt') ||
+        (stroke.join && stroke.join !== 'miter') ||
+        (stroke.miterLimit !== undefined && stroke.miterLimit !== DEFAULT_MITER_LIMIT) ||
+        stroke.arrowStart ||
+        stroke.arrowEnd),
+  );
+  const [strokeMore, setStrokeMore] = useState(false);
 
   const removeFill = (
     <IconButton
@@ -262,17 +402,19 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
           <div className="prop-controls">
             {fill ? (
               <>
-                <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.fill')}>
+                <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.fill')}>
                   {kinds.map((kind) => (
                     <button
                       key={kind}
                       type="button"
                       role="radio"
                       aria-checked={fill.type === kind}
+                      aria-label={t(FILL_LABELS[kind])}
+                      title={t(FILL_LABELS[kind])}
                       className={fill.type === kind ? 'is-active' : ''}
                       onClick={() => switchFill(kind)}
                     >
-                      {t(FILL_LABELS[kind])}
+                      <FillKindIcon kind={kind} />
                     </button>
                   ))}
                 </div>
@@ -343,21 +485,15 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
           <span className="prop-label" />
           <div className="prop-controls">
             <AssetThumb editor={editor} assetId={fill.assetId} />
-            <select
-              className="select"
-              aria-label={t('image.fit')}
+            <Select
+              ariaLabel={t('image.fit')}
               value={fill.fit}
-              onChange={(e) => {
-                setFill({ ...fill, fit: e.target.value as ImageFit });
+              options={IMAGE_FITS.map((fit) => ({ value: fit, label: t(FIT_LABELS[fit]) }))}
+              onChange={(v) => {
+                setFill({ ...fill, fit: v as ImageFit });
                 seal();
               }}
-            >
-              {IMAGE_FITS.map((fit) => (
-                <option key={fit} value={fit}>
-                  {t(FIT_LABELS[fit])}
-                </option>
-              ))}
-            </select>
+            />
             {chooseImage(t('image.replace'), <Replace size={14} />)}
           </div>
         </div>
@@ -369,17 +505,19 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
           <div className="prop-controls">
             {stroke ? (
               <>
-                <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.stroke')}>
-                  {(['solid', 'gradient'] as const).map((kind) => (
+                <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.stroke')}>
+                  {(['solid', 'gradient'] as const).map((strokeKind) => (
                     <button
-                      key={kind}
+                      key={strokeKind}
                       type="button"
                       role="radio"
-                      aria-checked={(stroke.gradient ? 'gradient' : 'solid') === kind}
-                      className={(stroke.gradient ? 'gradient' : 'solid') === kind ? 'is-active' : ''}
-                      onClick={() => switchStroke(kind)}
+                      aria-checked={(stroke.gradient ? 'gradient' : 'solid') === strokeKind}
+                      aria-label={t(FILL_LABELS[strokeKind])}
+                      title={t(FILL_LABELS[strokeKind])}
+                      className={(stroke.gradient ? 'gradient' : 'solid') === strokeKind ? 'is-active' : ''}
+                      onClick={() => switchStroke(strokeKind)}
                     >
-                      {t(FILL_LABELS[kind])}
+                      <FillKindIcon kind={strokeKind} />
                     </button>
                   ))}
                 </div>
@@ -467,185 +605,195 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
               }}
             />
             <NumberVarPicker editor={editor} nodes={strokable} target="strokeWidth" />
+            <IconButton
+              title={t('prop.strokeMore')}
+              active={strokeMore}
+              className={hasStrokeAdvanced && !strokeMore ? 'has-dot' : undefined}
+              onClick={() => setStrokeMore((open) => !open)}
+            >
+              <SlidersHorizontal size={13} />
+            </IconButton>
           </div>
         </div>
       )}
 
-      {stroke && hasClosedShape && (
-        <div className="prop-row">
-          <span className="prop-label">{t('prop.strokeAlign')}</span>
-          <div className="prop-controls">
-            <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.strokeAlign')}>
-              {STROKE_ALIGNS.map((align) => (
-                <button
-                  key={align}
-                  type="button"
-                  role="radio"
-                  aria-checked={(stroke.align ?? 'center') === align}
-                  className={(stroke.align ?? 'center') === align ? 'is-active' : ''}
-                  // 面板窄时按钮上的字会被截短，悬停时显示全名
-                  title={
-                    hasOpenPath && align !== 'center'
-                      ? `${t(ALIGN_LABELS[align])}: ${t('prop.strokeAlignOpenHint')}`
-                      : t(ALIGN_LABELS[align])
-                  }
-                  onClick={() => patchStroke({ align: align === 'center' ? undefined : align })}
+      {stroke && strokeMore && (
+        <div className="stroke-advanced">
+          {hasClosedShape && (
+            <div className="prop-row">
+              <span className="prop-label">{t('prop.strokeAlign')}</span>
+              <div className="prop-controls">
+                <div
+                  className="segmented segmented-small segmented-icons"
+                  role="radiogroup"
+                  aria-label={t('prop.strokeAlign')}
                 >
-                  {t(ALIGN_LABELS[align])}
-                </button>
-              ))}
+                  {STROKE_ALIGNS.map((align) => (
+                    <button
+                      key={align}
+                      type="button"
+                      role="radio"
+                      aria-checked={(stroke.align ?? 'center') === align}
+                      aria-label={t(ALIGN_LABELS[align])}
+                      className={(stroke.align ?? 'center') === align ? 'is-active' : ''}
+                      title={
+                        hasOpenPath && align !== 'center'
+                          ? `${t(ALIGN_LABELS[align])}: ${t('prop.strokeAlignOpenHint')}`
+                          : t(ALIGN_LABELS[align])
+                      }
+                      onClick={() => patchStroke({ align: align === 'center' ? undefined : align })}
+                    >
+                      <StrokeAlignIcon align={align} />
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          )}
 
-      {stroke && (
-        <div className="prop-row">
-          <span className="prop-label">{t('prop.strokeStyle')}</span>
-          <div className="prop-controls">
-            <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.strokeStyle')}>
-              {DASH_KINDS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  role="radio"
-                  aria-checked={kind === option}
-                  className={kind === option ? 'is-active' : ''}
-                  onClick={() => patchStroke(dashPreset(option, stroke.width))}
-                >
-                  {t(`prop.${option}`)}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {stroke && kind !== 'solid' && (
-        <div className="prop-row">
-          <span className="prop-label">{t('prop.dashPattern')}</span>
-          <div className="prop-controls field-grid">
-            <DashField
-              label={t('prop.dashPattern')}
-              value={stroke.dash ?? []}
-              onCommit={(dash) => patchStroke({ dash: dash.length > 0 ? dash : undefined })}
-            />
-            <NumberField
-              label={t('prop.dashOffset')}
-              value={stroke.dashOffset ?? 0}
-              min={-100000}
-              max={100000}
-              onCommit={(v) => patchStroke({ dashOffset: v === 0 ? undefined : v })}
-            />
-          </div>
-        </div>
-      )}
-
-      {stroke && (
-        <div className="prop-row">
-          <span className="prop-label">{t('prop.cap')}</span>
-          <div className="prop-controls">
-            <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.cap')}>
-              {STROKE_CAPS.map((cap) => (
-                <button
-                  key={cap}
-                  type="button"
-                  role="radio"
-                  aria-checked={(stroke.cap ?? 'butt') === cap}
-                  className={(stroke.cap ?? 'butt') === cap ? 'is-active' : ''}
-                  onClick={() => patchStroke({ cap: cap === 'butt' ? undefined : cap })}
-                >
-                  {t(CAP_LABELS[cap])}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {stroke && (
-        <div className="prop-row">
-          <span className="prop-label">{t('prop.join')}</span>
-          <div className="prop-controls">
-            <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.join')}>
-              {STROKE_JOINS.map((join) => (
-                <button
-                  key={join}
-                  type="button"
-                  role="radio"
-                  aria-checked={(stroke.join ?? 'miter') === join}
-                  className={(stroke.join ?? 'miter') === join ? 'is-active' : ''}
-                  onClick={() => patchStroke({ join: join === 'miter' ? undefined : join })}
-                >
-                  {t(JOIN_LABELS[join])}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {stroke && (stroke.join ?? 'miter') === 'miter' && (
-        <div className="prop-row">
-          <span className="prop-label">{t('prop.miterLimit')}</span>
-          <div className="prop-controls field-grid">
-            <NumberField
-              label={t('prop.miterLimitShort')}
-              value={miterLimitOf(stroke)}
-              min={MIN_MITER_LIMIT}
-              max={MAX_MITER_LIMIT}
-              suffix="×"
-              onCommit={(v) => patchStroke({ miterLimit: v === DEFAULT_MITER_LIMIT ? undefined : v })}
-            />
-          </div>
-        </div>
-      )}
-
-      {stroke && hasOpenPath && (
-        <div className="prop-row">
-          <span className="prop-label">{t('prop.arrows')}</span>
-          <div className="prop-controls arrow-controls">
-            {(['arrowStart', 'arrowEnd'] as const).map((end) => (
-              <select
-                key={end}
-                className="select"
-                aria-label={t(`prop.${end}`)}
-                title={t(`prop.${end}`)}
-                value={stroke[end] ?? 'none'}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  patchStroke({ [end]: value === 'none' ? undefined : (value as ArrowHead) });
-                }}
+          <div className="prop-row">
+            <span className="prop-label">{t('prop.strokeStyle')}</span>
+            <div className="prop-controls">
+              <div
+                className="segmented segmented-small segmented-icons"
+                role="radiogroup"
+                aria-label={t('prop.strokeStyle')}
               >
-                <option value="none">{t('prop.arrowNone')}</option>
-                {ARROW_HEADS.map((head) => (
-                  <option key={head} value={head}>
-                    {t(`prop.arrow_${head}`)}
-                  </option>
+                {DASH_KINDS.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    role="radio"
+                    aria-checked={kind === option}
+                    aria-label={t(`prop.${option}`)}
+                    title={t(`prop.${option}`)}
+                    className={kind === option ? 'is-active' : ''}
+                    onClick={() => patchStroke(dashPreset(option, stroke.width))}
+                  >
+                    <StrokeStyleIcon kind={option} />
+                  </button>
                 ))}
-              </select>
-            ))}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
 
-      {stroke && hasOpenPath && (stroke.arrowStart || stroke.arrowEnd) && (
-        <div className="prop-row">
-          <span className="prop-label">{t('prop.arrowSize')}</span>
-          <div className="prop-controls">
-            {/* 箭头大小：按跟着线宽的默认大小的百分比，单独调 */}
-            <NumberField
-              label=""
-              value={Math.round((stroke.arrowScale ?? 1) * 100)}
-              min={MIN_ARROW_SCALE * 100}
-              max={MAX_ARROW_SCALE * 100}
-              suffix="%"
-              onCommit={(v) => {
-                const scale = Math.round(v) / 100;
-                patchStroke({ arrowScale: Math.abs(scale - 1) < 1e-9 ? undefined : scale });
-              }}
-            />
+          {kind !== 'solid' && (
+            <div className="prop-row">
+              <span className="prop-label">{t('prop.dashPattern')}</span>
+              <div className="prop-controls field-grid">
+                <DashField
+                  label={t('prop.dashPattern')}
+                  value={stroke.dash ?? []}
+                  onCommit={(dash) => patchStroke({ dash: dash.length > 0 ? dash : undefined })}
+                />
+                <NumberField
+                  label={t('prop.dashOffset')}
+                  value={stroke.dashOffset ?? 0}
+                  min={-100000}
+                  max={100000}
+                  onCommit={(v) => patchStroke({ dashOffset: v === 0 ? undefined : v })}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="prop-row">
+            <span className="prop-label">{t('prop.cap')}</span>
+            <div className="prop-controls">
+              <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.cap')}>
+                {STROKE_CAPS.map((cap) => (
+                  <button
+                    key={cap}
+                    type="button"
+                    role="radio"
+                    aria-checked={(stroke.cap ?? 'butt') === cap}
+                    aria-label={t(CAP_LABELS[cap])}
+                    title={t(CAP_LABELS[cap])}
+                    className={(stroke.cap ?? 'butt') === cap ? 'is-active' : ''}
+                    onClick={() => patchStroke({ cap: cap === 'butt' ? undefined : cap })}
+                  >
+                    <StrokeCapIcon cap={cap} />
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
+
+          <div className="prop-row">
+            <span className="prop-label">{t('prop.join')}</span>
+            <div className="prop-controls">
+              <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.join')}>
+                {STROKE_JOINS.map((join) => (
+                  <button
+                    key={join}
+                    type="button"
+                    role="radio"
+                    aria-checked={(stroke.join ?? 'miter') === join}
+                    aria-label={t(JOIN_LABELS[join])}
+                    title={t(JOIN_LABELS[join])}
+                    className={(stroke.join ?? 'miter') === join ? 'is-active' : ''}
+                    onClick={() => patchStroke({ join: join === 'miter' ? undefined : join })}
+                  >
+                    <StrokeJoinIcon join={join} />
+                  </button>
+                ))}
+              </div>
+              {(stroke.join ?? 'miter') === 'miter' && (
+                <span className="stroke-miter-field" title={t('prop.miterLimit')}>
+                  <NumberField
+                    label={t('prop.miterLimitShort')}
+                    value={miterLimitOf(stroke)}
+                    min={MIN_MITER_LIMIT}
+                    max={MAX_MITER_LIMIT}
+                    suffix="×"
+                    onCommit={(v) => patchStroke({ miterLimit: v === DEFAULT_MITER_LIMIT ? undefined : v })}
+                  />
+                </span>
+              )}
+            </div>
+          </div>
+
+          {hasOpenPath && (
+            <div className="prop-row">
+              <span className="prop-label">{t('prop.arrows')}</span>
+              <div className="prop-controls arrow-controls">
+                {(['arrowStart', 'arrowEnd'] as const).map((end) => (
+                  <Select
+                    key={end}
+                    ariaLabel={t(`prop.${end}`)}
+                    title={t(`prop.${end}`)}
+                    value={stroke[end] ?? 'none'}
+                    options={[
+                      { value: 'none', label: t('prop.arrowNone') },
+                      ...ARROW_HEADS.map((head) => ({ value: head, label: t(`prop.arrow_${head}`) })),
+                    ]}
+                    onChange={(value) => {
+                      patchStroke({ [end]: value === 'none' ? undefined : (value as ArrowHead) });
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {hasOpenPath && (stroke.arrowStart || stroke.arrowEnd) && (
+            <div className="prop-row">
+              <span className="prop-label">{t('prop.arrowSize')}</span>
+              <div className="prop-controls">
+                <NumberField
+                  label=""
+                  value={Math.round((stroke.arrowScale ?? 1) * 100)}
+                  min={MIN_ARROW_SCALE * 100}
+                  max={MAX_ARROW_SCALE * 100}
+                  suffix="%"
+                  onCommit={(v) => {
+                    const scale = Math.round(v) / 100;
+                    patchStroke({ arrowScale: Math.abs(scale - 1) < 1e-9 ? undefined : scale });
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

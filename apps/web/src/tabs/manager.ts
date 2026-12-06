@@ -37,6 +37,7 @@ import { loadRecentFiles } from '../storage/recent';
 import { currentTheme, subscribeTheme } from '../theme';
 import { toast } from '../ui/toast';
 import { createImageDecoder } from '../workers/image-decoder';
+import { createRetouchSolvers } from '../workers/retouch-solver';
 import { MAX_TABS, nextActiveAfterClose, nextTabId, reorderTabs, shouldReuseTab } from './state';
 
 export interface TabInfo {
@@ -417,6 +418,9 @@ function buildSession(
   // 链接的图片：打开文档、切回窗口时看原图改过没有（见 links/monitor.ts）
   const links = attachLinkMonitor(editor, (report) => reportLinks(editor, report));
   editor.images.decoder = createImageDecoder();
+  const retouchSolvers = createRetouchSolvers();
+  editor.poissonSolver = retouchSolvers.poisson;
+  editor.inpaintSolver = retouchSolvers.inpaint;
   editor.keymap.setOverrides(loadOverrides());
   editor.labelOf = (node) => displayName(node, i18n.t.bind(i18n), store);
 

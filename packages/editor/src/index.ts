@@ -12,6 +12,7 @@ export function createEditor(options: EditorOptions): Editor {
 
 export { Editor } from './editor';
 export type { EditorOptions, LayoutDragPreview, SelectionFrame } from './editor';
+export type { AlignGuideLine, AlignPreview } from './align-preview';
 export * from './types';
 export * from './registry';
 export * from './keymap';
@@ -20,6 +21,7 @@ export * from './tools';
 export * from './resize';
 export { flowChildren, layoutFrame, layoutFrames, layoutOrder, relayoutAll } from './auto-layout';
 export * from './ops';
+export * from './pixel-selection';
 export * from './fill-handles';
 export * from './motion-handles';
 export { isImagePlaceholder, showsPlaceholder } from './placeholders';

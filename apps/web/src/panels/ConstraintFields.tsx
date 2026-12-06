@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_CONSTRAINTS,
@@ -10,6 +11,7 @@ import {
   type VConstraint,
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
+import { Select } from '../ui/Select';
 
 /** 选中的对象都直接放在画框或画板里时才有约束可设 */
 export function constrainable(editor: Editor, nodes: readonly SceneNode[]): boolean {
@@ -34,6 +36,19 @@ export function ConstraintFields({ editor, nodes }: { editor: Editor; nodes: rea
   const first = constraintsOf(nodes[0]!);
   const hMixed = nodes.some((n) => constraintsOf(n).h !== first.h);
   const vMixed = nodes.some((n) => constraintsOf(n).v !== first.v);
+  const hasCustom = nodes.some((n) => {
+    const c = constraintsOf(n);
+    return c.h !== 'left' || c.v !== 'top';
+  });
+  const inFrame = nodes.some((n) => {
+    const parent = n.parent ? editor.store.get(n.parent) : undefined;
+    return parent?.type === 'frame';
+  });
+  const [open, setOpen] = useState(hasCustom || inFrame);
+
+  const hOptions = H_CONSTRAINTS.map((c) => ({ value: c, label: t(`prop.constraint_${c}`) }));
+  const vOptions = V_CONSTRAINTS.map((c) => ({ value: c, label: t(`prop.constraint_${c}`) }));
+  const summary = `${hMixed ? '—' : t(`prop.constraint_${first.h}`)} · ${vMixed ? '—' : t(`prop.constraint_${first.v}`)}`;
 
   const set = (patch: Partial<Constraints>): void => {
     editor.updateSelection('constraints', (node) => {
@@ -86,46 +101,47 @@ export function ConstraintFields({ editor, nodes }: { editor: Editor; nodes: rea
   );
 
   return (
-    <div className="constraint-fields">
-      <svg className="constraint-diagram" viewBox="0 0 56 56" role="group" aria-label={t('prop.constraints')}>
-        <rect className="constraint-frame" x={1} y={1} width={54} height={54} rx={4} />
-        <rect className="constraint-box" x={18} y={18} width={20} height={20} rx={2} />
-        {/* 点中的范围比画出来的线粗一些 */}
-        {bar('left', 4, 25, 12, 6, (s) => pickH('left', s))}
-        {bar('right', 40, 25, 12, 6, (s) => pickH('right', s))}
-        {bar('top', 25, 4, 6, 12, (s) => pickV('top', s))}
-        {bar('bottom', 25, 40, 6, 12, (s) => pickV('bottom', s))}
-        {bar('hCenter', 26, 20, 4, 16, () => set({ h: 'center' }))}
-        {bar('vCenter', 20, 26, 16, 4, () => set({ v: 'center' }))}
-      </svg>
-      <div className="constraint-selects">
-        <select
-          className="select"
-          aria-label={t('prop.constraintH')}
-          value={hMixed ? '' : first.h}
-          onChange={(event) => set({ h: event.target.value as HConstraint })}
-        >
-          {hMixed && <option value="" />}
-          {H_CONSTRAINTS.map((c) => (
-            <option key={c} value={c}>
-              {t(`prop.constraint_${c}`)}
-            </option>
-          ))}
-        </select>
-        <select
-          className="select"
-          aria-label={t('prop.constraintV')}
-          value={vMixed ? '' : first.v}
-          onChange={(event) => set({ v: event.target.value as VConstraint })}
-        >
-          {vMixed && <option value="" />}
-          {V_CONSTRAINTS.map((c) => (
-            <option key={c} value={c}>
-              {t(`prop.constraint_${c}`)}
-            </option>
-          ))}
-        </select>
-      </div>
+    <div className="constraint-block">
+      <button type="button" className="constraint-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span className="constraint-title">{t('prop.constraints')}</span>
+        <span className={`constraint-summary${hasCustom ? ' is-custom' : ''}`}>{summary}</span>
+        {open ? (
+          <ChevronDown size={13} className="constraint-caret" />
+        ) : (
+          <ChevronRight size={13} className="constraint-caret" />
+        )}
+      </button>
+      {open && (
+        <div className="constraint-fields">
+          <svg className="constraint-diagram" viewBox="0 0 56 56" role="group" aria-label={t('prop.constraints')}>
+            <rect className="constraint-frame" x={1} y={1} width={54} height={54} rx={4} />
+            <rect className="constraint-box" x={18} y={18} width={20} height={20} rx={2} />
+            {/* 点中的范围比画出来的线粗一些 */}
+            {bar('left', 4, 25, 12, 6, (s) => pickH('left', s))}
+            {bar('right', 40, 25, 12, 6, (s) => pickH('right', s))}
+            {bar('top', 25, 4, 6, 12, (s) => pickV('top', s))}
+            {bar('bottom', 25, 40, 6, 12, (s) => pickV('bottom', s))}
+            {bar('hCenter', 26, 20, 4, 16, () => set({ h: 'center' }))}
+            {bar('vCenter', 20, 26, 16, 4, () => set({ v: 'center' }))}
+          </svg>
+          <div className="constraint-selects">
+            <Select
+              ariaLabel={t('prop.constraintH')}
+              value={hMixed ? '' : first.h}
+              placeholder="—"
+              options={hOptions}
+              onChange={(v) => set({ h: v as HConstraint })}
+            />
+            <Select
+              ariaLabel={t('prop.constraintV')}
+              value={vMixed ? '' : first.v}
+              placeholder="—"
+              options={vOptions}
+              onChange={(v) => set({ v: v as VConstraint })}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

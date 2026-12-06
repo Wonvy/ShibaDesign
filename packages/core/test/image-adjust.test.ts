@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   applyImageLook,
   cleanAdjustments,
+  cleanHsl,
   imageLookOf,
   imageSectionChanged,
   resetImageSection,
   NO_ADJUSTMENTS,
+  type HslBandAdjust,
   type ImageFill,
 } from '../src';
 
@@ -60,6 +62,12 @@ describe('图片调整的分节', () => {
       ...NO_ADJUSTMENTS,
       sharpen: 50,
     });
+  });
+
+  it('cleanHsl 对缺省或非法通道值自动归零，不产生 NaN', () => {
+    const partial = { red: { hue: 80 } as HslBandAdjust };
+    expect(cleanHsl(partial)).toEqual({ red: { hue: 80, saturation: 0, lightness: 0 } });
+    expect(cleanHsl({ blue: { hue: Number.NaN, saturation: 0, lightness: 0 } })).toBeUndefined();
   });
 });
 

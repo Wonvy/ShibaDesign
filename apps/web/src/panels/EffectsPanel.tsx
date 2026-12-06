@@ -1,4 +1,4 @@
-import { Eye, EyeOff, GripVertical, Minus, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Eye, EyeOff, GripVertical, Minus, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,6 +11,7 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import { IconButton, NumberField } from '../ui/controls';
+import { Select } from '../ui/Select';
 import { ColorStyleField, nextStyleName } from './StylePickers';
 import type { PanelProps } from './registry';
 
@@ -84,11 +85,15 @@ function EffectRow(props: {
  */
 export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({ 0: true });
   const targets = targetsOf(nodes);
   const first = targets[0];
   if (!first) return null;
   const effects = first.effects ?? [];
   const mixed = targets.some((n) => !sameEffects(n.effects, first.effects));
+  const isOpen = (index: number): boolean => expanded[index] ?? effects.length === 1;
+  const toggleOpen = (index: number): void =>
+    setExpanded((prev) => ({ ...prev, [index]: !(prev[index] ?? effects.length === 1) }));
 
   const write = (next: readonly Effect[], mergeKey?: string): void =>
     editor.updateSelection(
@@ -131,99 +136,101 @@ export function EffectsPanel({ editor, nodes }: PanelProps): ReactNode {
     <div className="effects">
       <EffectStyleRow editor={editor} linked={first.effectStyle} hasEffects={effects.length > 0} />
       {mixed && <p className="panel-hint">{t('effects.mixed')}</p>}
-      {effects.map((effect, index) => (
-        <EffectRow key={index} index={index} count={effects.length} onMove={moveTo}>
-          <div className="effect-head">
-            <span className="effect-grip" title={t('effects.drag')} aria-hidden="true">
-              <GripVertical size={14} />
-            </span>
-            <select
-              className="select"
-              aria-label={t('effects.type')}
-              value={effect.type}
-              onChange={(event) => changeType(index, event.target.value as EffectType)}
-            >
-              {EFFECT_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {t(`effects.${type}`)}
-                </option>
-              ))}
-            </select>
-            <IconButton
-              title={t(effect.hidden ? 'effects.show' : 'effects.hide')}
-              onClick={() => commit(index, { ...effect, hidden: effect.hidden ? undefined : true })}
-            >
-              {effect.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
-            </IconButton>
-            <IconButton
-              title={t('prop.remove')}
-              onClick={() => {
-                write(effects.filter((_, i) => i !== index));
-                seal();
-              }}
-            >
-              <Minus size={14} />
-            </IconButton>
-          </div>
-          {isShadow(effect) ? (
-            <>
-              {/* 阴影颜色也能链接颜色样式（几个对象效果不一样时改的是第一个的，统一以后再链接） */}
-              <div className="prop-controls effect-color-row">
-                <ColorStyleField
-                  editor={editor}
-                  target={{ effect: index }}
-                  label={t('effects.color')}
-                  value={effect.color}
-                  linked={mixed ? undefined : effect.colorStyle}
-                  alpha
-                  onChange={(color) => replace(index, { ...effect, color }, `effect-color-${index}`)}
-                  onCommit={seal}
-                />
-              </div>
-              <div className="field-grid">
-                <NumberField label="X" value={effect.x} onCommit={(v) => commit(index, { ...effect, x: v })} />
-                <NumberField label="Y" value={effect.y} onCommit={(v) => commit(index, { ...effect, y: v })} />
-                <NumberField
-                  label={t('effects.blur')}
-                  value={effect.blur}
-                  min={0}
-                  onCommit={(v) => commit(index, { ...effect, blur: v })}
-                />
-                <NumberField
-                  label={t('effects.spread')}
-                  value={effect.spread}
-                  onCommit={(v) => commit(index, { ...effect, spread: v })}
-                />
-              </div>
-              {effect.type === 'dropShadow' && (
-                <label className="check-row" title={t('effects.knockoutHint')}>
-                  <input
-                    type="checkbox"
-                    checked={effect.knockout === true}
-                    onChange={(event) =>
-                      commit(index, { ...effect, knockout: event.target.checked ? true : undefined })
-                    }
-                  />
-                  {t('effects.knockout')}
-                </label>
-              )}
-            </>
-          ) : (
-            <div className="field-grid">
-              <NumberField
-                label={t('effects.radius')}
-                value={effect.radius}
-                min={0}
-                onCommit={(v) => commit(index, { ...effect, radius: v })}
+      {effects.map((effect, index) => {
+        const open = isOpen(index);
+        return (
+          <EffectRow key={index} index={index} count={effects.length} onMove={moveTo}>
+            <div className="effect-head">
+              <span className="effect-grip" title={t('effects.drag')} aria-hidden="true">
+                <GripVertical size={14} />
+              </span>
+              <IconButton title={t('effects.toggleParams')} onClick={() => toggleOpen(index)}>
+                {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </IconButton>
+              <Select
+                ariaLabel={t('effects.type')}
+                value={effect.type}
+                options={EFFECT_TYPES.map((type) => ({ value: type, label: t(`effects.${type}`) }))}
+                onChange={(v) => changeType(index, v as EffectType)}
               />
+              <IconButton
+                title={t(effect.hidden ? 'effects.show' : 'effects.hide')}
+                onClick={() => commit(index, { ...effect, hidden: effect.hidden ? undefined : true })}
+              >
+                {effect.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+              </IconButton>
+              <IconButton
+                title={t('prop.remove')}
+                onClick={() => {
+                  write(effects.filter((_, i) => i !== index));
+                  seal();
+                }}
+              >
+                <Minus size={14} />
+              </IconButton>
             </div>
-          )}
-        </EffectRow>
-      ))}
+            {open &&
+              (isShadow(effect) ? (
+                <>
+                  {/* 阴影颜色也能链接颜色样式（几个对象效果不一样时改的是第一个的，统一以后再链接） */}
+                  <div className="prop-controls effect-color-row">
+                    <ColorStyleField
+                      editor={editor}
+                      target={{ effect: index }}
+                      label={t('effects.color')}
+                      value={effect.color}
+                      linked={mixed ? undefined : effect.colorStyle}
+                      alpha
+                      onChange={(color) => replace(index, { ...effect, color }, `effect-color-${index}`)}
+                      onCommit={seal}
+                    />
+                  </div>
+                  <div className="field-grid">
+                    <NumberField label="X" value={effect.x} onCommit={(v) => commit(index, { ...effect, x: v })} />
+                    <NumberField label="Y" value={effect.y} onCommit={(v) => commit(index, { ...effect, y: v })} />
+                    <NumberField
+                      label={t('effects.blur')}
+                      value={effect.blur}
+                      min={0}
+                      onCommit={(v) => commit(index, { ...effect, blur: v })}
+                    />
+                    <NumberField
+                      label={t('effects.spread')}
+                      value={effect.spread}
+                      onCommit={(v) => commit(index, { ...effect, spread: v })}
+                    />
+                  </div>
+                  {effect.type === 'dropShadow' && (
+                    <label className="check-row" title={t('effects.knockoutHint')}>
+                      <input
+                        type="checkbox"
+                        checked={effect.knockout === true}
+                        onChange={(event) =>
+                          commit(index, { ...effect, knockout: event.target.checked ? true : undefined })
+                        }
+                      />
+                      {t('effects.knockout')}
+                    </label>
+                  )}
+                </>
+              ) : (
+                <div className="field-grid">
+                  <NumberField
+                    label={t('effects.radius')}
+                    value={effect.radius}
+                    min={0}
+                    onCommit={(v) => commit(index, { ...effect, radius: v })}
+                  />
+                </div>
+              ))}
+          </EffectRow>
+        );
+      })}
       <button
         type="button"
         className="effect-add"
         onClick={() => {
+          setExpanded((prev) => ({ ...prev, [effects.length]: true }));
           write([...effects, defaultEffect('dropShadow')]);
           seal();
         }}

@@ -1,4 +1,14 @@
-import { DEFAULT_VIEW_OPTIONS, RULER_UNITS, type Editor, type RulerUnit, type ViewOptions } from '@shiba/editor';
+import {
+  ALIGN_REFERENCES,
+  ANCHOR_POINTS,
+  DEFAULT_VIEW_OPTIONS,
+  RULER_UNITS,
+  type AlignReference,
+  type AnchorPoint,
+  type Editor,
+  type RulerUnit,
+  type ViewOptions,
+} from '@shiba/editor';
 
 /**
  * 视图选项（标尺、辅助线、吸附……）记在浏览器里，下次打开还是这样。只和这台电脑、这个人有关，不进文档
@@ -17,6 +27,14 @@ function load(): Partial<ViewOptions> {
       }
     }
     if (RULER_UNITS.includes(data.rulerUnit as RulerUnit)) out.rulerUnit = data.rulerUnit as RulerUnit;
+    if (ALIGN_REFERENCES.includes(data.alignReference as AlignReference)) {
+      out.alignReference = data.alignReference as AlignReference;
+    } else if (out.alignToContainer) {
+      out.alignReference = 'container';
+    }
+    if (ANCHOR_POINTS.includes(data.transformOrigin as AnchorPoint)) {
+      out.transformOrigin = data.transformOrigin as AnchorPoint;
+    }
     return out;
   } catch {
     return {};

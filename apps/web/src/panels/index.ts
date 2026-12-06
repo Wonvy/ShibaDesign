@@ -24,11 +24,11 @@ function hasNodeAnimation({ editor, nodes }: PanelProps): boolean {
   });
 }
 
-/** 注册内置的属性面板。顺序由 order 决定：高频编辑置顶，低频或未启用的属性默认折叠 */
+/** 注册内置的属性面板。顺序由 order 决定：位置 → 对齐与调整 → 专用属性，低频分区默认折叠 */
 export function registerBuiltinPanels(): void {
-  // 排列：对齐、分布、统一大小与交换、层序和编组（以前层序是单独收起来的一节）。id 还叫 align，收起状态、弹出的面板照旧
-  registerPanel({ id: 'align', titleKey: 'panel.arrange', order: 10, component: ArrangePanel });
-  registerPanel({ id: 'transform', titleKey: 'panel.transform', order: 20, component: TransformPanel });
+  registerPanel({ id: 'transform', titleKey: 'panel.transform', order: 10, component: TransformPanel });
+  // 对齐与调整：十字坐标对齐盘、参照对象选择、九宫格参考点、统一宽/高/大小/旋转/圆角/样式、交换位置与文本、层序与编组。id 保留为 align 以兼容旧折叠偏好和弹出窗
+  registerPanel({ id: 'align', titleKey: 'panel.arrange', order: 20, component: ArrangePanel });
   registerPanel({
     id: 'frame',
     titleKey: 'panel.frame',

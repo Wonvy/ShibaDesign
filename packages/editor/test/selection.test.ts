@@ -274,6 +274,7 @@ describe('快捷键表', () => {
     const s = scene(ck, []);
     const fromWeb = new Set([
       'edit.copyAsPng',
+      'edit.pasteInPlace',
       'present.play',
       'present.playFromStart',
       'node.rename',
@@ -282,6 +283,7 @@ describe('快捷键表', () => {
       'app.settings',
       'dock.show',
       'dock.toggleHidden',
+      'dock.toggleSidebars',
       'image.pick',
     ]);
     const missing = DEFAULT_BINDINGS.filter((b) => !fromWeb.has(b.command) && !s.editor.commands.has(b.command));

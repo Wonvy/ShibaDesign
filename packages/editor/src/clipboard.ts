@@ -812,14 +812,34 @@ function unlinkMissingStyles(node: Record<string, unknown>, styleIds: ReadonlySe
 function remapAssets(node: Record<string, unknown>, map: ReadonlyMap<string, string>): void {
   if (map.size === 0) return;
   const fill = node.fill as
-    { type?: string; assetId?: string; lut?: { assetId?: string }; matte?: { assetId?: string } } | null | undefined;
+    | {
+        type?: string;
+        assetId?: string;
+        lut?: { assetId?: string };
+        matte?: { assetId?: string };
+        retouch?: { assetId?: string };
+        localAdjustments?: { maskAssetId?: string; lut?: { assetId?: string } }[];
+      }
+    | null
+    | undefined;
   if (fill?.type === 'image') {
     const next = { ...fill };
     if (fill.assetId && map.has(fill.assetId)) next.assetId = map.get(fill.assetId);
-    // 查找表、去背景的蒙版也是资源
-    for (const key of ['lut', 'matte'] as const) {
+    // 查找表、去背景的蒙版、无损修补层也是资源
+    for (const key of ['lut', 'matte', 'retouch'] as const) {
       const id = fill[key]?.assetId;
       if (id && map.has(id)) next[key] = { ...fill[key], assetId: map.get(id) };
+    }
+    // 局部调整的羽化蒙版与局部查找表同样需要重映射资源 id
+    if (Array.isArray(fill.localAdjustments)) {
+      next.localAdjustments = fill.localAdjustments.map((item) => {
+        const nextItem = { ...item };
+        if (item.maskAssetId && map.has(item.maskAssetId)) nextItem.maskAssetId = map.get(item.maskAssetId);
+        if (item.lut?.assetId && map.has(item.lut.assetId)) {
+          nextItem.lut = { ...item.lut, assetId: map.get(item.lut.assetId) };
+        }
+        return nextItem;
+      });
     }
     node.fill = next;
   }

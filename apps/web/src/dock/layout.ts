@@ -52,6 +52,8 @@ export interface DockLayout {
   floating: FloatingWindow[];
   /** ⌘\ 隐藏全部面板 */
   hidden: boolean;
+  /** Tab 快速隐藏左右两边侧栏（保留画布、顶栏、悬浮工具栏和底部状态栏）；省略等价于 false */
+  sidebarsHidden?: boolean;
 }
 
 export type DropTarget =
@@ -174,6 +176,7 @@ export function isTabVisible(layout: DockLayout, tab: string): boolean {
   const at = findTab(layout, tab);
   if (!at) return false;
   if (at.kind === 'float') return at.window.active === tab && !at.window.collapsed;
+  if (layout.sidebarsHidden && (at.zone === 'left' || at.zone === 'right')) return false;
   return at.group.active === tab && !layout.zones[at.zone].collapsed;
 }
 
@@ -253,6 +256,7 @@ export function activateTab(layout: DockLayout, tab: string): DockLayout {
   if (located.kind === 'zone') {
     located.group.active = tab;
     next.zones[located.zone].collapsed = false;
+    if (located.zone === 'left' || located.zone === 'right') delete next.sidebarsHidden;
   } else {
     located.window.active = tab;
     located.window.collapsed = false;
@@ -338,7 +342,20 @@ export function bringToFront(layout: DockLayout, id: string): DockLayout {
 }
 
 export function setHidden(layout: DockLayout, hidden: boolean): DockLayout {
-  return { ...layout, hidden };
+  if (!hidden) {
+    const { sidebarsHidden: _old, ...rest } = layout;
+    return { ...rest, hidden: false };
+  }
+  return { ...layout, hidden: true };
+}
+
+/** Tab 快速显示或隐藏左右两边侧栏；显示时若整个界面是藏着的也一并恢复 */
+export function setSidebarsHidden(layout: DockLayout, hidden: boolean): DockLayout {
+  if (!hidden) {
+    const { sidebarsHidden: _old, ...rest } = layout;
+    return layout.hidden ? { ...rest, hidden: false } : rest;
+  }
+  return { ...layout, sidebarsHidden: true };
 }
 
 /** 去掉空的组和浮动窗、修正正在看的面板（不检查面板认不认识） */
@@ -433,7 +450,10 @@ function isLayout(value: unknown): value is DockLayout {
     if (!isObject(w) || typeof w.id !== 'string' || !isTabs(w.tabs) || typeof w.active !== 'string') return false;
     if (![w.x, w.y, w.w, w.h].every(isFinite) || typeof w.collapsed !== 'boolean') return false;
   }
-  return typeof value.hidden === 'boolean';
+  return (
+    typeof value.hidden === 'boolean' &&
+    (value.sidebarsHidden === undefined || typeof value.sidebarsHidden === 'boolean')
+  );
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

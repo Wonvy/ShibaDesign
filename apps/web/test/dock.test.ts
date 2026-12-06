@@ -12,6 +12,7 @@ import {
   openTab,
   presetLayout,
   setGroupWeights,
+  setSidebarsHidden,
   setZoneSize,
   toggleTab,
   updateFloating,
@@ -196,5 +197,29 @@ describe('面板布局', () => {
     let layout = moveTab(DEFAULT_LAYOUT, 'image', { kind: 'float', x: 100, y: 100, w: 300, h: 300 });
     layout = updateFloating(layout, layout.floating[0]!.id, { detached: true });
     expect(normalize(JSON.parse(JSON.stringify(layout)), KNOWN, VIEW).floating[0]!.detached).toBeUndefined();
+  });
+
+  it('Tab 快捷隐藏/恢复左右侧栏：不影响底栏和浮动窗，主动激活左右面板时自动显示回来', () => {
+    const expanded = presetLayout('design', VIEW);
+    expect(isTabVisible(expanded, 'layers')).toBe(true);
+    expect(isTabVisible(expanded, 'properties')).toBe(true);
+
+    const hidden = setSidebarsHidden(expanded, true);
+    expect(hidden.sidebarsHidden).toBe(true);
+    expect(isTabVisible(hidden, 'layers')).toBe(false);
+    expect(isTabVisible(hidden, 'properties')).toBe(false);
+    // 浮动窗仍可见
+    const withFloat = openTab(hidden, 'history', { float: { x: 100, y: 100, w: 300, h: 400 } });
+    expect(isTabVisible(withFloat, 'history')).toBe(true);
+    expect(withFloat.sidebarsHidden).toBe(true);
+
+    // 激活左侧栏里的面板会自动恢复两侧栏显示
+    const activated = activateTab(hidden, 'layers');
+    expect(activated.sidebarsHidden).toBeUndefined();
+    expect(isTabVisible(activated, 'layers')).toBe(true);
+
+    // 持久化 normalize 会保留 sidebarsHidden 状态
+    expect(normalize(JSON.parse(JSON.stringify(hidden)), KNOWN, VIEW).sidebarsHidden).toBe(true);
+    expect(setSidebarsHidden(hidden, false).sidebarsHidden).toBeUndefined();
   });
 });

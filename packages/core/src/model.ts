@@ -111,16 +111,22 @@ export interface ImageFill {
   /** 资源库里的图片 id，见 AssetStore */
   assetId: string;
   fit: ImageFit;
-  /** 调色、模糊、锐化。省略表示不做任何调整 */
+  /** 调色、模糊、锐化、高光阴影、暗角。省略表示不做任何调整 */
   adjust?: ImageAdjustments;
   /** 曲线，见 curves.ts。省略表示不调 */
   curves?: ImageCurves;
+  /** HSL 分色调整（8 色系分别调色相/饱和度/明度），见 hsl.ts。省略表示不调 */
+  hsl?: ImageHsl;
   /** 滤镜预设和它的强度，见 image-presets.ts。省略表示没有滤镜 */
   filter?: PresetFilter;
   /** 导入的 3D 查找表（.cube 文件）当滤镜，在预设之后，见 lut.ts。省略表示没有 */
   lut?: ImageLut;
   /** 去背景的蒙版，见 ImageMatte。省略表示没有 */
   matte?: ImageMatte;
+  /** 无损修补层（仿制图章、修补工具、内容识别填充、打码画笔），叠在原图上面、调色与滤镜之前，见 ImageRetouch。省略表示没有 */
+  retouch?: ImageRetouch;
+  /** 基于羽化选区的无损局部调整列表（按顺序叠加在全局调色之后），见 ImageLocalAdjustment。省略表示没有 */
+  localAdjustments?: readonly ImageLocalAdjustment[];
   /** 在形状里把图片再放大多少倍，最小为 1。省略表示 1 */
   zoom?: number;
   /** 图片在形状里的水平位置，-1 到 1：0 居中，1 表示把图片推到最右。省略表示 0 */
@@ -171,6 +177,55 @@ export interface ImageAdjustments {
   sharpen?: number;
   /** 锐化的半径，单位与文档坐标相同，0.1 到 10。省略表示 1 */
   sharpenRadius?: number;
+  /** 高光，-100（压暗找回细节）到 100（提亮高光）。省略表示 0 */
+  highlights?: number;
+  /** 阴影，-100（压暗暗部）到 100（提亮暗部细节）。省略表示 0 */
+  shadows?: number;
+  /** 白色色阶，-100 到 100。省略表示 0 */
+  whites?: number;
+  /** 黑色色阶，-100 到 100。省略表示 0 */
+  blacks?: number;
+  /** 暗角，-100（四周变暗）到 100（四周变亮）。省略表示 0 */
+  vignette?: number;
+}
+
+export const HSL_BANDS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'] as const;
+export type HslBand = (typeof HSL_BANDS)[number];
+
+/** 单个色系的色相、饱和度、明度微调，均为 -100 到 100 */
+export interface HslBandAdjust {
+  hue: number;
+  saturation: number;
+  lightness: number;
+}
+
+/** HSL 分色调整：只存改过的色系，未改过的省略 */
+export type ImageHsl = Partial<Record<HslBand, HslBandAdjust>>;
+
+/** 单张图片最多挂载多少条局部调整（校验不可信文件时限制上限，避免恶意文件构造海量着色器层） */
+export const MAX_LOCAL_ADJUSTMENTS = 16;
+
+/**
+ * 基于羽化选区的无损局部调整（类似 PS 调整图层蒙版 / Lightroom 局部蒙版）：
+ * 每条记录绑定一张灰度蒙版 PNG（格式同 ImageMatte：白色、alpha 为选区与羽化权重），
+ * 里面的调色、光影、曲线、HSL、滤镜、查找表、模糊只按蒙版权重平滑作用于对应区域。
+ * 原图和修补层不动，可建多条、随时修改曲线或隐藏/删除恢复原图。
+ */
+export interface ImageLocalAdjustment {
+  id: string;
+  /** 显示名称（可选） */
+  name?: string;
+  /** 资源库里的灰度蒙版 PNG id */
+  maskAssetId: string;
+  /** 暂时隐藏这条局部调整 */
+  hidden?: boolean;
+  /** 反选作用范围（改为调整蒙版外的区域） */
+  invert?: boolean;
+  adjust?: ImageAdjustments;
+  curves?: ImageCurves;
+  hsl?: ImageHsl;
+  filter?: PresetFilter;
+  lut?: ImageLut;
 }
 
 /** 曲线上的一个控制点：输入、输出都在 0 到 1 */
@@ -207,6 +262,17 @@ export interface ImageLut {
 export interface ImageMatte {
   assetId: string;
   /** 暂时不用蒙版（看原图），蒙版留着。省略表示用 */
+  hidden?: boolean;
+}
+
+/**
+ * 图片的无损修补层：资源库里的一张透明底 RGBA PNG（仿制图章、修补工具画出来的内容），
+ * 叠在原图上面（在锐化、滤镜、调色、曲线之前）；盖住整张图片，画的时候拉伸到图片大小。
+ * 原图不动，随时可以隐藏对比，或者去掉修补层恢复原图。
+ */
+export interface ImageRetouch {
+  assetId: string;
+  /** 暂时隐藏修补层（看原图对比），修补内容留着。省略表示显示 */
   hidden?: boolean;
 }
 

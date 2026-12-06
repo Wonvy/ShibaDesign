@@ -5,7 +5,22 @@ import type { ContextTarget, PointerInfo } from '../types';
  * 正在拖的是什么，界面按它在画布底部显示这一类拖动的修饰键提示（视图菜单里可以关）：
  * 挪对象、缩放、旋转、框选、拖圆角、画形状、画直线、钢笔拖控制柄
  */
-export type DragHint = 'move' | 'resize' | 'rotate' | 'marquee' | 'corner' | 'draw' | 'line' | 'pen' | 'anchor';
+export type DragHint =
+  | 'move'
+  | 'resize'
+  | 'rotate'
+  | 'marquee'
+  | 'corner'
+  | 'draw'
+  | 'line'
+  | 'pen'
+  | 'anchor'
+  | 'magic-wand'
+  | 'quick-select'
+  | 'clone-stamp'
+  | 'patch'
+  | 'spot-healing'
+  | 'mosaic-brush';
 
 /**
  * 工具接口。每个工具是一个独立对象，内部自己维护拖动状态。

@@ -65,6 +65,38 @@ describe('快捷键匹配', () => {
       args: 'back',
     });
   });
+
+  it('拷贝/粘贴图层样式使用 Ctrl+Shift+C/V（同时保留 Alt+Ctrl 兼容），Tab 切换左右侧栏', () => {
+    const keymap = new Keymap().add(...DEFAULT_BINDINGS);
+    expect(keymap.match(key({ key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true }))?.command).toBe(
+      'edit.copyProperties',
+    );
+    expect(keymap.match(key({ key: 'V', code: 'KeyV', ctrlKey: true, shiftKey: true }))?.command).toBe(
+      'edit.pasteProperties',
+    );
+    expect(keymap.keyFor('edit.copyProperties')).toBe('mod+shift+c');
+    expect(keymap.keyFor('edit.pasteProperties')).toBe('mod+shift+v');
+    // 兼容旧的 Alt+Ctrl 组合
+    expect(keymap.match(key({ key: 'c', code: 'KeyC', ctrlKey: true, altKey: true }))?.command).toBe(
+      'edit.copyProperties',
+    );
+    expect(keymap.match(key({ key: 'v', code: 'KeyV', ctrlKey: true, altKey: true }))?.command).toBe(
+      'edit.pasteProperties',
+    );
+    // 复制为 PNG 与原位粘贴挪到三修饰键
+    expect(keymap.match(key({ key: 'C', code: 'KeyC', ctrlKey: true, altKey: true, shiftKey: true }))?.command).toBe(
+      'edit.copyAsPng',
+    );
+    expect(keymap.match(key({ key: 'V', code: 'KeyV', ctrlKey: true, altKey: true, shiftKey: true }))?.command).toBe(
+      'edit.pasteInPlace',
+    );
+    // Tab 切两侧栏，Alt+]/[ 与 Shift+Tab 切换选中对象
+    expect(keymap.match(key({ key: 'Tab', code: 'Tab' }))?.command).toBe('dock.toggleSidebars');
+    expect(keymap.keyFor('dock.toggleSidebars')).toBe('tab');
+    expect(keymap.match(key({ key: ']', code: 'BracketRight', altKey: true }))?.command).toBe('select.next');
+    expect(keymap.match(key({ key: '[', code: 'BracketLeft', altKey: true }))?.command).toBe('select.previous');
+    expect(keymap.match(key({ key: 'Tab', code: 'Tab', shiftKey: true }))?.command).toBe('select.previous');
+  });
 });
 
 describe('自定义快捷键', () => {

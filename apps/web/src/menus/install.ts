@@ -1,6 +1,6 @@
 import type { Editor } from '@shiba/editor';
 import { addFontsWithReport } from '../components/FontPicker';
-import { showPanel, toggleHidden, togglePanel } from '../dock/store';
+import { showPanel, toggleHidden, togglePanel, toggleSidebars } from '../dock/store';
 import { FONT_FILE_ACCEPT } from '../font-sources';
 import { onRenameRequest, requestRename } from '../ui/rename';
 import { selectionContext } from './context';
@@ -45,6 +45,7 @@ export function installMenus(editor: Editor): () => void {
     .register<string>({ id: 'dock.show', run: (_e, id) => showPanel(id) })
     .register<string>({ id: 'dock.toggle', run: (_e, id) => togglePanel(id) })
     .register({ id: 'dock.toggleHidden', run: () => toggleHidden() })
+    .register({ id: 'dock.toggleSidebars', run: () => toggleSidebars() })
     .register({ id: 'help.commandPalette', run: () => openOverlay('palette') })
     .register({ id: 'help.shortcuts', run: () => openOverlay('shortcuts') })
     .register({ id: 'help.about', run: () => openOverlay('about') })

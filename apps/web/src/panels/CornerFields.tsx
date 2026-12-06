@@ -1,4 +1,4 @@
-import { Scan } from 'lucide-react';
+import { Scan, SlidersHorizontal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -68,6 +68,17 @@ function radiusPatch(node: Rounded, radius: number): NodePatch {
 
 const CORNER_LABELS = ['prop.cornerTopLeft', 'prop.cornerTopRight', 'prop.cornerBottomRight', 'prop.cornerBottomLeft'];
 
+/** 圆角样式图示（圆角 / 反向圆角 / 倒角），参考 Illustrator 边角类型图标 */
+function CornerStyleIcon({ style }: { style: (typeof CORNER_STYLES)[number] }): ReactNode {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {style === 'round' && <path d="M3.5 13V8.5a5 5 0 0 1 5-5H13" />}
+      {style === 'inverted' && <path d="M3.5 13V9a4.5 4.5 0 0 0 5.5-5.5H13" />}
+      {style === 'chamfer' && <path d="M3.5 13V8.5l5-5H13" />}
+    </svg>
+  );
+}
+
 /**
  * 圆角：一个半径（几个对象不一样时显示空白），"四个角分开"展开成四个框（只对矩形和画框），样式三选一，平滑度。
  * 画布上的圆角控件见 editor 的 corner-handles.ts
@@ -84,6 +95,8 @@ export function CornerFields({ editor, nodes }: { editor: Editor; nodes: Rounded
   const style = first.cornerStyle ?? 'round';
   const styleMixed = nodes.some((n) => (n.cornerStyle ?? 'round') !== style);
   const smoothing = Math.round((first.cornerSmoothing ?? 0) * 100);
+  const hasAdvanced = style !== 'round' || styleMixed || smoothing > 0;
+  const [showAdvanced, setShowAdvanced] = useState(hasAdvanced);
 
   const update = (label: string, patch: (node: Rounded) => NodePatch | null): void => {
     editor.updateSelection(label, (node) => (isRounded(node) ? patch(node) : null));
@@ -107,6 +120,14 @@ export function CornerFields({ editor, nodes }: { editor: Editor; nodes: Rounded
             <Scan size={14} />
           </IconButton>
         )}
+        <IconButton
+          title={t('prop.cornerMore')}
+          active={showAdvanced}
+          className={hasAdvanced && !showAdvanced ? 'has-dot' : undefined}
+          onClick={() => setShowAdvanced((open) => !open)}
+        >
+          <SlidersHorizontal size={13} />
+        </IconButton>
       </div>
       {expanded && radii && (
         <div className="corner-grid">
@@ -130,32 +151,42 @@ export function CornerFields({ editor, nodes }: { editor: Editor; nodes: Rounded
           ))}
         </div>
       )}
-      <div className="corner-row">
-        <div className="segmented segmented-small" role="radiogroup" aria-label={t('prop.cornerStyle')}>
-          {CORNER_STYLES.map((s) => (
-            <button
-              key={s}
-              type="button"
-              role="radio"
-              aria-checked={!styleMixed && style === s}
-              className={!styleMixed && style === s ? 'is-active' : ''}
-              onClick={() => update('corner style', () => ({ cornerStyle: s === 'round' ? undefined : s }))}
-            >
-              {t(`prop.corner_${s}`)}
-            </button>
-          ))}
+      {showAdvanced && (
+        <div className="corner-advanced-row">
+          <div
+            className="segmented segmented-small segmented-icons corner-style-seg"
+            role="radiogroup"
+            aria-label={t('prop.cornerStyle')}
+          >
+            {CORNER_STYLES.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={!styleMixed && style === s}
+                aria-label={t(`prop.corner_${s}`)}
+                title={t(`prop.corner_${s}`)}
+                className={!styleMixed && style === s ? 'is-active' : ''}
+                onClick={() => update('corner style', () => ({ cornerStyle: s === 'round' ? undefined : s }))}
+              >
+                <CornerStyleIcon style={s} />
+              </button>
+            ))}
+          </div>
+          <span className="corner-smooth-field">
+            <NumberField
+              label={t('prop.cornerSmoothing')}
+              value={smoothing}
+              min={0}
+              max={100}
+              suffix="%"
+              onCommit={(v) =>
+                update('corner smoothing', () => ({ cornerSmoothing: v > 0 ? Math.min(100, v) / 100 : undefined }))
+              }
+            />
+          </span>
         </div>
-      </div>
-      <NumberField
-        label={t('prop.cornerSmoothing')}
-        value={smoothing}
-        min={0}
-        max={100}
-        suffix="%"
-        onCommit={(v) =>
-          update('corner smoothing', () => ({ cornerSmoothing: v > 0 ? Math.min(100, v) / 100 : undefined }))
-        }
-      />
+      )}
     </div>
   );
 }

@@ -1044,7 +1044,7 @@ class SvgExporter {
     const plan = bakePlan(fill, image, scale);
     if (this.imageData.has(plan.key)) return this.imageData.get(plan.key)!;
     let data: ImageData | null = null;
-    if (!plan.matrix && !plan.look && plan.sigma === 0) {
+    if (!plan.matrix && !plan.look && plan.sigma === 0 && !plan.retouch && !plan.hasLocal) {
       const mime = this.context.assets.meta(fill.assetId)?.mime;
       const bytes = this.context.assets.get(fill.assetId);
       const info = mime === 'image/jpeg' && bytes ? jpegInfo(bytes) : null;
@@ -1066,7 +1066,8 @@ class SvgExporter {
     if (!data) {
       const cube = fill.lut ? this.context.images.lut(fill.lut.assetId) : null;
       const matte = plan.matte ? this.context.images.get(plan.matte) : null;
-      const baked = bakeImage(this.context.ck, fill, image, scale, cube, matte);
+      const retouch = plan.retouch ? this.context.images.get(plan.retouch) : null;
+      const baked = bakeImage(this.context.ck, fill, image, scale, cube, matte, retouch, this.context.images);
       const png = baked?.image.encodeToBytes();
       if (baked && png)
         data = { href: dataUrl('image/png', png.slice()), width: baked.width, height: baked.height, pad: baked.pad };

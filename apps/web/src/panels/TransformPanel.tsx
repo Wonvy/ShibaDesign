@@ -1,11 +1,12 @@
-import { LayoutGrid, RotateCw } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { LayoutGrid, Link2, RotateCw } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artboardOf, rotationOf, topLevelOnly } from '@shiba/core';
 import {
+  anchorCoords,
   captureOriginals,
+  resizeAroundOrigin,
   resizeInWorld,
-  resizeLocal,
   scaleOrigin,
   scaleUniform,
   textBoxOf,
@@ -53,6 +54,7 @@ function tidyAngle(radians: number): number {
  * 位置、大小与旋转。
  * 位置是选区外接矩形的左上角；画板里的对象相对所在画板计算，和幻灯片软件的习惯一致。
  * 只选一个对象时，宽高是对象自己的宽高（不受旋转影响，组件实例算上它的整体缩放）；多选时是整体外接矩形的宽高。
+ * 修改宽/高时以九宫格选定的参考点为不动锚点；支持锁定宽高比联动缩放。
  */
 export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
@@ -61,6 +63,8 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
   const tool = useEditorState((st) => st.tool);
   const viewMode = useEditorState((st) => st.viewMode);
   const byConstraints = useEditorState((st) => st.view.scaleByConstraints);
+  const transformOrigin = useEditorState((st) => st.view.transformOrigin);
+  const [lockAspect, setLockAspect] = useState(false);
   const bounds = editor.selectionBounds();
   const frame = editor.selectionFrame();
   if (!bounds || !frame) return null;
@@ -84,12 +88,38 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
 
   const resizeTo = (w: number, h: number): void => {
     const originals = captureOriginals(store, ids, textBoxOf(editor.textLayouts));
+    const { x: ax, y: ay } = anchorCoords(transformOrigin);
     store.transact('resize', (tx) => {
-      if (single)
-        resizeLocal(tx, store, originals, single.id, single.box, { ...single.box, w: w / scaleX, h: h / scaleY });
-      else resizeInWorld(tx, store, originals, ids, bounds, { ...bounds, w, h });
+      if (single) {
+        resizeAroundOrigin(tx, store, originals, single.id, single.box, w / scaleX, h / scaleY, transformOrigin);
+      } else {
+        resizeInWorld(tx, store, originals, ids, bounds, {
+          x: bounds.x + (bounds.w - w) * ax,
+          y: bounds.y + (bounds.h - h) * ay,
+          w,
+          h,
+        });
+      }
     });
     store.sealHistory();
+  };
+
+  const commitWidth = (nextW: number): void => {
+    if (tool === 'scale') {
+      scaleTo(nextW / width);
+      return;
+    }
+    const nextH = lockAspect && width > 0 && height > 0 ? Math.max(1, (nextW * height) / width) : height;
+    resizeTo(nextW, nextH);
+  };
+
+  const commitHeight = (nextH: number): void => {
+    if (tool === 'scale') {
+      scaleTo(nextH / height);
+      return;
+    }
+    const nextW = lockAspect && width > 0 && height > 0 ? Math.max(1, (nextH * width) / height) : width;
+    resizeTo(nextW, nextH);
   };
 
   const scaleTo = (k: number): void => {
@@ -103,6 +133,7 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
   };
 
   const corners = roundable(nodes);
+  const canLockAspect = width > 0 && height > 0 && !(first.type === 'text' && tool !== 'scale');
 
   const transformActions = (
     <div className="button-row transform-actions">
@@ -120,30 +151,36 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <>
-      <div className="field-grid">
+      <div className="transform-grid">
         <NumberField
           label={t('prop.x')}
           value={bounds.x - origin.x}
           onCommit={(v) => moveBy(v - (bounds.x - origin.x), 0)}
         />
+        <span className="transform-mid-spacer" aria-hidden="true" />
         <NumberField
           label={t('prop.y')}
           value={bounds.y - origin.y}
           onCommit={(v) => moveBy(0, v - (bounds.y - origin.y))}
         />
-        <NumberField
-          label={t('prop.width')}
-          value={width}
-          min={1}
-          disabled={width === 0}
-          onCommit={(v) => (tool === 'scale' ? scaleTo(v / width) : resizeTo(v, height))}
-        />
+        <NumberField label={t('prop.width')} value={width} min={1} disabled={width === 0} onCommit={commitWidth} />
+        <button
+          type="button"
+          className={`transform-lock-btn${lockAspect ? ' is-active' : ''}`}
+          title={t(lockAspect ? 'transform.unlockAspect' : 'transform.lockAspect')}
+          aria-label={t(lockAspect ? 'transform.unlockAspect' : 'transform.lockAspect')}
+          aria-pressed={lockAspect}
+          disabled={!canLockAspect}
+          onClick={() => setLockAspect((v) => !v)}
+        >
+          <Link2 size={13} />
+        </button>
         <NumberField
           label={t('prop.height')}
           value={height}
           min={1}
           disabled={height === 0 || (first.type === 'text' && tool !== 'scale')}
-          onCommit={(v) => (tool === 'scale' ? scaleTo(v / height) : resizeTo(width, v))}
+          onCommit={commitHeight}
         />
         {frame.rotatable && single && (
           <>
@@ -153,6 +190,7 @@ export function TransformPanel({ editor, nodes }: PanelProps): ReactNode {
               suffix="°"
               onCommit={(v) => editor.commands.run('arrange.rotate', v - angle)}
             />
+            <span className="transform-mid-spacer" aria-hidden="true" />
             {transformActions}
           </>
         )}

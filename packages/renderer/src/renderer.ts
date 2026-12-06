@@ -36,12 +36,14 @@ import {
   type NodeId,
   type Rect,
   type SceneNode,
+  type StoreChange,
 } from '@shiba/core';
 import { adjustmentMatrix } from './adjust';
+import { ImageEffectCache, type BakeInput, type BakedImage } from './image-bake-cache';
 import { lookPlan, makeLookShader, sharpenSource } from './image-look';
 import type { GeometryCache } from './geometry';
 import { drawGradient, makeGradientShader } from './gradient';
-import { makeImageShader, placeImage, type ImageCache } from './images';
+import { LOD_TIERS, makeImageShader, placeImage, type ImageCache } from './images';
 import { arrowPaths } from './arrows';
 import { buildEffectFilter, type EffectPart } from './effects';
 import {
@@ -55,6 +57,8 @@ import {
 import { toSkBlendMode, toSkColor, toSkMatrix } from './skia';
 import { applyDissolve, extraBlender } from './blend';
 import { activeMatteId, applyMatte } from './matte';
+import { activeRetouchId, applyRetouch, composeRetouchImage } from './retouch';
+import { activeLocalAdjustments, composeLocalAdjustments } from './local-adjust';
 
 export interface ThumbnailOptions {
   /** 即使节点自身隐藏（visible === false）也照常渲染内容（图层面板缩略图用） */
@@ -77,10 +81,17 @@ export interface FrameOptions {
   /** 半透明地画出被裁掉的部分，见 Ghost */
   ghost?: Ghost | null;
   /**
-   * 相机正在连续缩放（触控板捏合、滚轮的平滑缩放）。上一次完整地画一帧花的时间太长（内容很多）时，
-   * 这一帧不再重画场景，而是把上一帧的画面按新的相机缩放着贴上去（Figma 的做法），停下以后编辑器再请求一帧画清楚
+   * 相机正在连续平移或缩放（空格/中键拖动、触控板滑动、捏合、滚轮平滑缩放）。
+   * 上一次完整地画一帧花的时间太长（内容很多）或当前画面包含大尺寸图片时，
+   * 这一帧不再重画场景，而是把离屏 Overscan 快照按新的相机重投影贴上去（Figma 的做法），停下以后编辑器再请求一帧画清楚
    */
   quick?: boolean;
+  /**
+   * 正在连续拖动/编辑的一组活动节点（如拖动选中的文字或形状）。
+   * 在含大图或重场景下，渲染器会把活动节点之外的静态底层和顶层分别拍成离屏快照，
+   * 拖动期间每帧只需贴快照再画这几个活动节点，避免重复重绘底层大图
+   */
+  activeIds?: ReadonlySet<NodeId> | null;
   /**
    * 换掉某些节点画出来的样子（不改文档）：在时间轴上看动画的某个时刻时，动画碰到的对象按那个时刻的位置、
    * 旋转、缩放、不透明度画，藏起来的不画。posesKey 标识这一组（同一组不用重画，场景缓存按它分）
@@ -101,23 +112,132 @@ export interface NodePose {
 }
 
 /** 场景缓存、上一帧画面按什么区分：画哪些节点，加上换了样子的那一组 */
-function sceneKey(options: FrameOptions): string {
+function sceneKey(options: FrameOptions, overrideVersion = 0): string {
   const roots = options.roots.join(',');
-  return options.poses && options.poses.size > 0 ? `${roots}|${options.posesKey ?? ''}` : roots;
+  const base = options.poses && options.poses.size > 0 ? `${roots}|${options.posesKey ?? ''}` : roots;
+  return overrideVersion > 0 ? `${base}|ov:${overrideVersion}` : base;
 }
 
-/** 完整地画一帧超过这么多毫秒就算慢：连续缩放时改用上一帧的画面凑合（60 帧每秒一帧 16 毫秒，留出叠加层和浏览器的时间） */
+/** 完整地画一帧超过这么多毫秒就算慢：连续缩放/平移时改用离屏快照凑合（60 帧每秒一帧 16 毫秒，留出叠加层和浏览器的时间） */
 export const QUICK_FRAME_MS = 12;
 /** 上一帧的画面最多放大、缩小这么多倍还拿来凑合；再多就太糊（或者四周空出太多），老老实实重画一帧 */
 const QUICK_MAX_RATIO = 4;
+/** 离屏快照每条边额外多画多少比例的视口作为余量（平移和轻微缩小期间零露白） */
+const SNAPSHOT_OVERSCAN = 0.25;
+/** 离屏快照单边最大设备像素，防止 4K 高分屏下 Overscan 超过纹理上限或占太多显存 */
+const MAX_SNAPSHOT_SIDE = 4096;
+/** 单帧屏幕绘制的图片像素总量达到这个值（约 400 万像素）时视为重图帧，交互平移缩放也启用快照加速 */
+const HEAVY_IMAGE_PIXELS = 4_000_000;
+
+/** 按设备内存（GB）计算 Skia WebGL 资源缓存上限：避免几张大图就把默认的 96MB 挤爆导致每帧反复上传纹理 */
+export function gpuResourceCacheLimit(deviceMemoryGb?: number): number {
+  if (deviceMemoryGb !== undefined && Number.isFinite(deviceMemoryGb)) {
+    if (deviceMemoryGb >= 8) return 512 * 1024 * 1024;
+    if (deviceMemoryGb >= 4) return 320 * 1024 * 1024;
+    return 192 * 1024 * 1024;
+  }
+  return 256 * 1024 * 1024;
+}
+
+/** 根据主画布设备像素尺寸，计算带 Overscan 余量的离屏快照尺寸与偏移 */
+export function snapshotOverscan(
+  viewWidth: number,
+  viewHeight: number,
+): { width: number; height: number; offsetX: number; offsetY: number } {
+  const w = Math.max(1, Math.round(viewWidth));
+  const h = Math.max(1, Math.round(viewHeight));
+  const maxPadX = Math.max(0, Math.floor((MAX_SNAPSHOT_SIDE - w) / 2));
+  const maxPadY = Math.max(0, Math.floor((MAX_SNAPSHOT_SIDE - h) / 2));
+  const offsetX = Math.min(Math.round(w * SNAPSHOT_OVERSCAN), maxPadX);
+  const offsetY = Math.min(Math.round(h * SNAPSHOT_OVERSCAN), maxPadY);
+  return { width: w + offsetX * 2, height: h + offsetY * 2, offsetX, offsetY };
+}
 
 /**
  * 上一帧（相机 from）画出来的像素换到这一帧（相机 to）的位置：屏幕坐标 = 相机平移 + 世界坐标 × 缩放，
- * 两帧之间是一个缩放加平移。单位是设备像素（画面的像素），返回 3 × 3 矩阵（按行）
+ * 两帧之间是一个缩放加平移。offsetX / offsetY 是快照相对主画布向左上多画出的设备像素余量。
+ * 单位是设备像素（画面的像素），返回 3 × 3 矩阵（按行）
  */
-export function reprojectMatrix(from: Camera, to: Camera, dpr: number): number[] {
+export function reprojectMatrix(from: Camera, to: Camera, dpr: number, offsetX = 0, offsetY = 0): number[] {
   const s = to.zoom / from.zoom;
-  return [s, 0, dpr * (to.x - from.x * s), 0, s, dpr * (to.y - from.y * s), 0, 0, 1];
+  return [s, 0, dpr * (to.x - from.x * s) - offsetX * s, 0, s, dpr * (to.y - from.y * s) - offsetY * s, 0, 0, 1];
+}
+
+/** 判断一份离屏快照重投影到当前相机后，是否仍完整覆盖整个主视口（平移超出 Overscan 边界时返回 false 触发重拍） */
+export function snapshotCoversViewport(
+  shot: { camera: Camera; offsetX: number; offsetY: number; width: number; height: number },
+  camera: Camera,
+  dpr: number,
+  viewWidth: number,
+  viewHeight: number,
+): boolean {
+  const m = reprojectMatrix(shot.camera, camera, dpr, shot.offsetX, shot.offsetY);
+  const left = m[2]!;
+  const top = m[5]!;
+  const right = m[0]! * shot.width + left;
+  const bottom = m[4]! * shot.height + top;
+  return left <= 0.5 && top <= 0.5 && right >= viewWidth - 0.5 && bottom >= viewHeight - 0.5;
+}
+
+/**
+ * 计算图片填充在当前屏幕上的实际物理像素长边（用于挑选 LOD 档位）。
+ * 综合考虑节点的世界缩放、本地几何范围、图片铺放方式（cover/contain/stretch）、画框内放大 zoom 以及 camera.zoom × dpr。
+ */
+export function imageDisplaySide(
+  world: Matrix,
+  bounds: Rect,
+  fill: ImageFill,
+  cameraScale: number,
+  natural?: { width: number; height: number } | null,
+): number {
+  const scaleX = Math.hypot(world[0], world[1]);
+  const scaleY = Math.hypot(world[2], world[3]);
+  if (natural && natural.width > 0 && natural.height > 0) {
+    const place = placeImage(natural.width, natural.height, bounds, fill);
+    return Math.max(natural.width * place.sx * scaleX * cameraScale, natural.height * place.sy * scaleY * cameraScale);
+  }
+  const zoom = Math.max(1, fill.zoom ?? 1);
+  return Math.max(bounds.w * scaleX, bounds.h * scaleY) * zoom * cameraScale;
+}
+
+function rectContainsRect(outer: Rect, inner: Rect): boolean {
+  return (
+    inner.x >= outer.x - 1e-3 &&
+    inner.y >= outer.y - 1e-3 &&
+    inner.x + inner.w <= outer.x + outer.w + 1e-3 &&
+    inner.y + inner.h <= outer.y + outer.h + 1e-3
+  );
+}
+
+interface ImageDrawHooks {
+  resolveImage(fill: ImageFill, bounds: Rect, world: Matrix): Image | null;
+  bakeEffect(input: BakeInput, bounds: Rect, world: Matrix): BakedImage | null;
+}
+
+interface DragPass {
+  mode: 'under' | 'active' | 'over';
+  active: ReadonlySet<NodeId>;
+  ancestors: ReadonlySet<NodeId>;
+  phase: 'under' | 'active' | 'over';
+}
+
+interface DragCache {
+  underImage: Image;
+  overImage: Image | null;
+  activeKey: string;
+  activeSubtree: Set<NodeId>;
+  ancestors: Set<NodeId>;
+  roots: string;
+  camera: Camera;
+  dpr: number;
+  imageCacheVersion: number;
+  valid: boolean;
+}
+
+interface RenderTargetSlot {
+  surface: Surface;
+  width: number;
+  height: number;
 }
 
 /**
@@ -133,12 +253,14 @@ const GHOST_ALPHA = 0.3;
 export interface FrameStats {
   /** 实际绘制的节点数（被视口裁掉的不算） */
   drawn: number;
-  /** 这一帧在 JS 侧花的时间，毫秒 */
+  /** 这一帧在 JS + flush 侧花的时间，毫秒 */
   ms: number;
   /** 这一帧是否直接回放了场景缓存 */
   cached: boolean;
-  /** 这一帧是不是把上一帧的画面缩放着贴上去的（见 FrameOptions.quick） */
+  /** 这一帧是不是把上一帧的画面缩放/平移着贴上去的（见 FrameOptions.quick） */
   quick?: boolean;
+  /** 这一帧是不是走了拖动时的静态/活动分层快照（见 FrameOptions.activeIds） */
+  dragLayer?: boolean;
 }
 
 export interface Bitmap {
@@ -163,7 +285,20 @@ export class Renderer {
   private stopAfter: NodeId | null = null;
   private stopped = false;
   private drawn = 0;
-  private cache: { version: number; roots: string; picture: SkPicture; count: number } | null = null;
+  private cache: {
+    version: number;
+    roots: string;
+    picture: SkPicture;
+    count: number;
+    /** 含大图文档时只录制视口周边一圈（世界坐标），避免一次性解码屏幕外画板的大图；纯矢量文档为 null（全场景录制） */
+    viewport: Rect | null;
+    /** 录制时的屏幕像素倍率（camera.zoom * dpr），用于判断缩放后是否需要升/降图片 LOD 档位 */
+    scale: number;
+    /** 录制范围内是否有大图使用了低于最高编辑档的 LOD（为 true 时继续放大需重录升档） */
+    canUpgradeLod: boolean;
+    /** 录制范围内绘制的图片像素估算总量 */
+    imagePixels: number;
+  } | null = null;
   /** 只画某个节点的一部分效果（导出 PDF 时把投影、内阴影烤成图片用）；这个节点自己的不透明度和混合模式也不算 */
   private isolated: { id: NodeId; part: EffectPart } | null = null;
   /** 只画这个容器自己（填充、描边、效果），不画里面的东西：原型里会滚动的画框，外壳和内容分开放（renderShellToPng） */
@@ -180,13 +315,44 @@ export class Renderer {
   private paintFilter: ((node: SceneNode) => PaintPart) | null = null;
   private lastVersion = -1;
   private lastRoots = '';
+  private lastImageCacheVersion = -1;
   /** 这一帧换掉样子的节点（见 FrameOptions.poses），只在画的时候有 */
   private poses: ReadonlyMap<NodeId, NodePose> | null = null;
-  /** 最后一次完整地画出来的画面（只在画得慢时留，见 FrameOptions.quick）和当时的相机 */
-  private snapshot: { image: Image; camera: Camera; version: number; roots: string; dpr: number } | null = null;
-  /** WebGL 后端生成快速缩放快照用的离屏纹理表面（绝不对主屏幕 FBO 0 调用 makeImageSnapshot） */
-  private snapshotTarget: Surface | null = null;
-  /** 最近一次完整重绘场景的耗时，毫秒 */
+  /** 交互画布绘制期间启用图片 LOD 与重效果离屏烘焙；导出、缩略图等离屏调用时为 null */
+  private activeImageHooks: ImageDrawHooks | null = null;
+  /** 本次绘制/录制中是否有大图使用了低于最高编辑档的 LOD */
+  private usedSuboptimalLod = false;
+  /** 本次绘制/录制中画到的图片解码像素总量 */
+  private frameImagePixels = 0;
+  /** 最近一帧是否包含大量大图绘制（即使 JS 侧很快，GPU 侧仍偏重，平移缩放时启用快照保护） */
+  private heavyImageFrame = false;
+  /** 重效果大图离屏烘焙缓存（按 Renderer 实例独立生命周期） */
+  private readonly effectCache: ImageEffectCache;
+  /** 最后一次完整地画出来的画面（只在画得慢或重图时留，见 FrameOptions.quick）和当时的相机与 Overscan 偏移 */
+  private snapshot: {
+    image: Image;
+    camera: Camera;
+    version: number;
+    roots: string;
+    dpr: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+    imageCacheVersion: number;
+  } | null = null;
+  /** WebGL 后端生成快速缩放/平移 Overscan 快照用的离屏纹理表面（绝不对主屏幕 FBO 0 调用 makeImageSnapshot） */
+  private snapshotTarget: RenderTargetSlot | null = null;
+  /** 拖动对象期间的静态底层/顶层分层快照，避免每拖一帧都重绘底层大图 */
+  private dragCache: DragCache | null = null;
+  private dragUnderTarget: RenderTargetSlot | null = null;
+  private dragOverTarget: RenderTargetSlot | null = null;
+  /** 分层拍摄/绘制时控制 drawNode 仅绘制底层、活动层或顶层 */
+  private dragPass: DragPass | null = null;
+  private readonly unsubscribeStore: () => void;
+  /** 最近一次设置成功的 GPU 资源缓存上限（CanvasKit 0.42 的 getResourceCacheLimitBytes 上游漏写了 return，以此兜底） */
+  private configuredGpuCacheLimit = 0;
+  /** 最近一次完整重绘场景（含 flush）的耗时，毫秒 */
   private lastFullMs = 0;
   stats: FrameStats = { drawn: 0, ms: 0, cached: false };
   /** 'webgl' 或 'software'，在第一次 resize 之后才有值 */
@@ -203,6 +369,47 @@ export class Renderer {
     this.paint = new ck.Paint();
     this.paint.setAntiAlias(true);
     this.layerPaint = new ck.Paint();
+    this.effectCache = new ImageEffectCache(ck);
+    this.unsubscribeStore = store.subscribe((change) => this.onStoreChange(change));
+  }
+
+  /** 当前 WebGL 显存资源缓存占用字节数（仅 WebGL 后端有效，兼容 CanvasKit 0.42 漏 return 的底层接口） */
+  get gpuCacheUsageBytes(): number {
+    const gr = this.grContext as (GrDirectContext & { _getResourceCacheUsageBytes?: () => number }) | null;
+    if (!gr) return 0;
+    return gr.getResourceCacheUsageBytes?.() ?? gr._getResourceCacheUsageBytes?.() ?? 0;
+  }
+
+  /** 当前 WebGL 显存资源缓存上限字节数（仅 WebGL 后端有效） */
+  get gpuCacheLimitBytes(): number {
+    const gr = this.grContext as (GrDirectContext & { _getResourceCacheLimitBytes?: () => number }) | null;
+    if (!gr) return 0;
+    return gr.getResourceCacheLimitBytes?.() ?? gr._getResourceCacheLimitBytes?.() ?? this.configuredGpuCacheLimit;
+  }
+
+  /** 重效果大图离屏烘焙缓存当前条目数（用于测试与观察） */
+  get bakedEffectCount(): number {
+    return this.effectCache.size;
+  }
+
+  /** 监听文档修改：只要改动波及活动子树以外的节点、增删节点或改变父级/层序，立刻标记拖动分层快照失效 */
+  private onStoreChange(change: StoreChange): void {
+    const drag = this.dragCache;
+    if (!drag || !drag.valid) return;
+    for (const patch of change.patches) {
+      if (!patch.before || !patch.after) {
+        drag.valid = false;
+        return;
+      }
+      if (!drag.activeSubtree.has(patch.id)) {
+        drag.valid = false;
+        return;
+      }
+      if (patch.before.parent !== patch.after.parent || patch.before.index !== patch.after.index) {
+        drag.valid = false;
+        return;
+      }
+    }
   }
 
   /** 画布尺寸变化时调用；宽高是 CSS 像素 */
@@ -213,12 +420,48 @@ export class Renderer {
     if (this.surface && this.element.width === width && this.element.height === height) return;
     this.element.width = width;
     this.element.height = height;
-    this.snapshot?.image.delete();
-    this.snapshot = null;
-    this.snapshotTarget?.delete();
+    this.clearSnapshot();
+    this.snapshotTarget?.surface.delete();
     this.snapshotTarget = null;
+    this.clearDragCache();
+    this.dragUnderTarget?.surface.delete();
+    this.dragUnderTarget = null;
+    this.dragOverTarget?.surface.delete();
+    this.dragOverTarget = null;
     this.surface?.delete();
     this.surface = this.createSurface(width, height);
+  }
+
+  private clearSnapshot(): void {
+    this.snapshot?.image.delete();
+    this.snapshot = null;
+  }
+
+  private clearDragCache(): void {
+    if (!this.dragCache) return;
+    this.dragCache.underImage.delete();
+    this.dragCache.overImage?.delete();
+    this.dragCache = null;
+  }
+
+  private ensureTarget(slot: RenderTargetSlot | null, width: number, height: number): RenderTargetSlot | null {
+    if (slot && slot.width === width && slot.height === height) return slot;
+    slot?.surface.delete();
+    const surface =
+      this.backend === 'webgl' && this.grContext
+        ? this.ck.MakeRenderTarget(this.grContext, width, height)
+        : this.ck.MakeSurface(width, height);
+    return surface ? { surface, width, height } : null;
+  }
+
+  /** 同步 ImageCache 版本：异步图片到位或被 LRU 淘汰后，丢弃旧 SkPicture 和烘焙纹理，真正释放 C++ 引用 */
+  private syncImageCacheVersion(): void {
+    const current = this.images?.cacheVersion ?? 0;
+    if (current === this.lastImageCacheVersion) return;
+    this.lastImageCacheVersion = current;
+    this.cache?.picture.delete();
+    this.cache = null;
+    this.effectCache.clear();
   }
 
   render(camera: Camera, options: FrameOptions): void {
@@ -226,6 +469,9 @@ export class Renderer {
     if (!surface) return;
     const start = performance.now();
     this.drawn = 0;
+    this.images?.beginFrame();
+    this.syncImageCacheVersion();
+
     const canvas = surface.getCanvas();
     if (options.quick && this.drawQuick(canvas, camera, options)) {
       surface.flush();
@@ -234,22 +480,52 @@ export class Renderer {
     }
 
     // 释放旧快照放在新帧绘制之前，保证 surface.flush() 始终是每帧最后的 GL 操作
-    this.snapshot?.image.delete();
-    this.snapshot = null;
+    this.clearSnapshot();
 
-    if (options.quick && this.backend === 'webgl' && this.lastFullMs > QUICK_FRAME_MS && this.grContext) {
-      const target = (this.snapshotTarget ??= this.ck.MakeRenderTarget(
-        this.grContext,
-        this.element.width,
-        this.element.height,
-      ));
-      if (target) {
-        const { cached, version, rootsKey } = this.drawScene(target.getCanvas(), camera, options);
-        target.flush();
-        const image = target.makeImageSnapshot();
-        this.snapshot = { image, camera: { ...camera }, version, roots: rootsKey, dpr: this.dpr };
+    // 拖动对象时的动静分层快照（仅在连续拖动、非 quick 且无动画替换时尝试）
+    const activeIds = !options.quick && options.activeIds && options.activeIds.size > 0 ? options.activeIds : null;
+    if (
+      activeIds &&
+      this.shouldUseDragLayer() &&
+      this.renderWithDragLayer(surface, camera, options, activeIds, start)
+    ) {
+      return;
+    }
+    this.clearDragCache();
+
+    // WebGL 连续平移/缩放且上帧偏慢或含大图：拍一份带 Overscan 余量的离屏快照供后续多帧直接重投影
+    if (options.quick && this.backend === 'webgl' && this.shouldUseQuickSnapshot() && this.grContext) {
+      const spec = snapshotOverscan(this.element.width, this.element.height);
+      const slot = (this.snapshotTarget = this.ensureTarget(this.snapshotTarget, spec.width, spec.height));
+      if (slot) {
+        const paddedCamera: Camera = {
+          x: camera.x + spec.offsetX / this.dpr,
+          y: camera.y + spec.offsetY / this.dpr,
+          zoom: camera.zoom,
+        };
+        const { cached, version, rootsKey } = this.drawScene(
+          slot.surface.getCanvas(),
+          paddedCamera,
+          options,
+          spec.width,
+          spec.height,
+        );
+        slot.surface.flush();
+        const image = slot.surface.makeImageSnapshot();
+        this.snapshot = {
+          image,
+          camera: { ...camera },
+          version,
+          roots: rootsKey,
+          dpr: this.dpr,
+          offsetX: spec.offsetX,
+          offsetY: spec.offsetY,
+          width: spec.width,
+          height: spec.height,
+          imageCacheVersion: this.images?.cacheVersion ?? 0,
+        };
         canvas.clear(toSkColor(this.ck, options.background));
-        canvas.drawImage(image, 0, 0, null);
+        canvas.drawImage(image, -spec.offsetX, -spec.offsetY, null);
         surface.flush();
         const ms = performance.now() - start;
         this.lastFullMs = ms;
@@ -258,21 +534,69 @@ export class Renderer {
       }
     }
 
-    const { cached, version, rootsKey } = this.drawScene(canvas, camera, options);
-    const ms = performance.now() - start;
-    this.lastFullMs = ms;
-    this.stats = { drawn: this.drawn, ms, cached };
+    const { cached, version, rootsKey } = this.drawScene(
+      canvas,
+      camera,
+      options,
+      this.element.width,
+      this.element.height,
+    );
     // 仅在软件表面保留快照（且在 flush 前取走 CPU 像素）；WebGL 走上面的离屏 RenderTarget
-    if (this.backend === 'software' && ms > QUICK_FRAME_MS) {
+    const preFlushMs = performance.now() - start;
+    if (this.backend === 'software' && (preFlushMs > QUICK_FRAME_MS || this.heavyImageFrame)) {
       this.snapshot = {
         image: surface.makeImageSnapshot(),
         camera: { ...camera },
         version,
         roots: rootsKey,
         dpr: this.dpr,
+        offsetX: 0,
+        offsetY: 0,
+        width: this.element.width,
+        height: this.element.height,
+        imageCacheVersion: this.images?.cacheVersion ?? 0,
       };
     }
     surface.flush();
+    // 计时放到 flush() 之后：WebGL 纹理上传、Mipmap 与着色器提交耗时全部计入，慢帧判定才准确
+    const ms = performance.now() - start;
+    this.lastFullMs = ms;
+    this.stats = { drawn: this.drawn, ms, cached };
+  }
+
+  private shouldUseQuickSnapshot(): boolean {
+    return this.lastFullMs > QUICK_FRAME_MS || this.heavyImageFrame;
+  }
+
+  private shouldUseDragLayer(): boolean {
+    return this.lastFullMs > QUICK_FRAME_MS || this.heavyImageFrame || (this.images?.hasLargeAssets() ?? false);
+  }
+
+  /** 构建主画布交互渲染时的图片钩子（LOD 按屏幕尺寸取图 + 重效果离屏烘焙；屏幕外缓冲带限制在 512 预览档且不烘焙） */
+  private makeScreenImageHooks(cameraScale: number, visibleViewport: Rect): ImageDrawHooks | null {
+    const images = this.images;
+    if (!images) return null;
+    return {
+      resolveImage: (fill, bounds, world) => {
+        const onScreen = rectsIntersect(transformRect(world, bounds), visibleViewport);
+        const natural = images.dimensions(fill.assetId);
+        // 落在屏幕外录制缓冲带的大图封顶在 512 预览档，绝不为屏幕外画板解码 2K/4K 大图
+        const desiredSide = onScreen ? imageDisplaySide(world, bounds, fill, cameraScale, natural) : LOD_TIERS[0];
+        const img = images.getForDisplay(fill.assetId, desiredSide);
+        if (img && onScreen) {
+          this.frameImagePixels += img.width() * img.height();
+          const maxSide = images.maxDisplaySide(fill.assetId);
+          if (maxSide > 0 && Math.max(img.width(), img.height()) < maxSide) {
+            this.usedSuboptimalLod = true;
+          }
+        }
+        return img;
+      },
+      bakeEffect: (input, bounds, world) => {
+        if (!rectsIntersect(transformRect(world, bounds), visibleViewport)) return null;
+        return this.effectCache.getOrBake(this.grContext, input);
+      },
+    };
   }
 
   /** 把当前场景绘制到指定的 Canvas 上（不调用 flush） */
@@ -280,6 +604,8 @@ export class Renderer {
     canvas: Canvas,
     camera: Camera,
     options: FrameOptions,
+    surfaceWidth: number,
+    surfaceHeight: number,
   ): { cached: boolean; version: number; rootsKey: string } {
     canvas.clear(toSkColor(this.ck, options.background));
     canvas.save();
@@ -289,57 +615,352 @@ export class Renderer {
     // 只在这一帧里换样子，画完马上清掉（导出、缩略图用同一个渲染器时不带）
     this.poses = options.poses && options.poses.size > 0 ? options.poses : null;
 
-    const rootsKey = sceneKey(options);
+    const rootsKey = sceneKey(options, this.images?.overrideVersion ?? 0);
     const version = this.store.version;
-    const cached = this.cache?.version === version && this.cache.roots === rootsKey ? this.cache : null;
+    const viewRect: Rect = {
+      x: -camera.x / camera.zoom,
+      y: -camera.y / camera.zoom,
+      w: surfaceWidth / this.dpr / camera.zoom,
+      h: surfaceHeight / this.dpr / camera.zoom,
+    };
+    const scale = camera.zoom * this.dpr;
+    const hasLarge = this.images?.hasLargeAssets() ?? false;
+
+    const cached = this.usablePictureCache(version, rootsKey, viewRect, scale);
     const stable = this.lastVersion === version && this.lastRoots === rootsKey;
     this.lastVersion = version;
     this.lastRoots = rootsKey;
 
+    this.usedSuboptimalLod = false;
+    this.frameImagePixels = 0;
+    this.activeImageHooks = this.makeScreenImageHooks(scale, viewRect);
+
     try {
       // 场景缓存。只动相机（平移、缩放）时文档没变，直接回放上次录好的图片，
       // 省掉逐节点遍历的全部 JS 开销；录制时让 Skia 建好空间索引，回放时自动跳过视口外的内容。
-      // 文档正在连续变化（比如拖动对象）时不录制，否则每帧都要白录一次。
+      // 文档含大图时只录制视口及周边 25% 余量，屏幕外余量只拿 512 预览档，避免一次性解码屏幕外画板的 4K 大图。
       if (cached) {
         canvas.drawPicture(cached.picture);
         this.drawn = cached.count;
+        this.heavyImageFrame = cached.imagePixels >= HEAVY_IMAGE_PIXELS;
       } else if (stable) {
+        const recordViewport: Rect | null = hasLarge
+          ? {
+              x: viewRect.x - viewRect.w * 0.25,
+              y: viewRect.y - viewRect.h * 0.25,
+              w: viewRect.w * 1.5,
+              h: viewRect.h * 1.5,
+            }
+          : null;
         const recorder = new this.ck.PictureRecorder();
-        this.drawRoots(recorder.beginRecording(this.ck.LTRBRect(-1e7, -1e7, 1e7, 1e7), true), options.roots, null);
+        const cullBounds = recordViewport
+          ? this.ck.XYWHRect(recordViewport.x, recordViewport.y, recordViewport.w, recordViewport.h)
+          : this.ck.LTRBRect(-1e7, -1e7, 1e7, 1e7);
+        this.drawRoots(recorder.beginRecording(cullBounds, true), options.roots, recordViewport);
         const picture = recorder.finishRecordingAsPicture();
         recorder.delete();
         this.cache?.picture.delete();
-        this.cache = { version, roots: rootsKey, picture, count: this.drawn };
+        this.cache = {
+          version,
+          roots: rootsKey,
+          picture,
+          count: this.drawn,
+          viewport: recordViewport,
+          scale,
+          canUpgradeLod: this.usedSuboptimalLod,
+          imagePixels: this.frameImagePixels,
+        };
+        this.heavyImageFrame = this.frameImagePixels >= HEAVY_IMAGE_PIXELS;
         canvas.drawPicture(picture);
       } else {
-        this.drawRoots(canvas, options.roots, {
-          x: -camera.x / camera.zoom,
-          y: -camera.y / camera.zoom,
-          w: this.element.width / this.dpr / camera.zoom,
-          h: this.element.height / this.dpr / camera.zoom,
-        });
+        this.drawRoots(canvas, options.roots, viewRect);
+        this.heavyImageFrame = this.frameImagePixels >= HEAVY_IMAGE_PIXELS;
       }
 
       if (options.ghost) this.drawGhost(canvas, options.ghost);
     } finally {
+      this.activeImageHooks = null;
       this.poses = null;
       canvas.restore();
     }
     return { cached: cached !== null, version, rootsKey };
   }
 
-  /** 把上一帧的画面按新的相机贴上去（见 FrameOptions.quick）。没有能用的画面时返回 false，照常画 */
+  /** 判断场景 SkPicture 缓存是否仍然有效（版本、视口覆盖、以及含大图时的 LOD 缩放档位） */
+  private usablePictureCache(version: number, rootsKey: string, viewRect: Rect, scale: number) {
+    const c = this.cache;
+    if (!c || c.version !== version || c.roots !== rootsKey) return null;
+    if (c.viewport) {
+      if (!rectContainsRect(c.viewport, viewRect)) return null;
+      const ratio = scale / Math.max(1e-6, c.scale);
+      // 还有更高 LOD 档位可升时，放大超过 1.35× 就重录升档；大幅缩小超过一半也重录降档省显存
+      if (c.canUpgradeLod && ratio > 1.35) return null;
+      if (ratio < 0.45) return null;
+    }
+    return c;
+  }
+
+  /**
+   * 拖动对象时的动静分层渲染：
+   * 把活动节点之前的静态场景拍成 underImage，之后的静态场景拍成透明 overImage（无遮挡物时省略），
+   * 拖动期间每帧只需贴快照再画这几个活动节点。
+   */
+  private renderWithDragLayer(
+    surface: Surface,
+    camera: Camera,
+    options: FrameOptions,
+    activeIds: ReadonlySet<NodeId>,
+    start: number,
+  ): boolean {
+    if (options.poses && options.poses.size > 0) return false;
+    const rootsKey = sceneKey(options, this.images?.overrideVersion ?? 0);
+    const activeKey = [...activeIds].sort().join(',');
+    const imgVer = this.images?.cacheVersion ?? 0;
+
+    let drag = this.dragCache;
+    const usable =
+      drag !== null &&
+      drag.valid &&
+      drag.activeKey === activeKey &&
+      drag.roots === rootsKey &&
+      drag.dpr === this.dpr &&
+      drag.imageCacheVersion === imgVer &&
+      drag.camera.x === camera.x &&
+      drag.camera.y === camera.y &&
+      drag.camera.zoom === camera.zoom;
+
+    const w = this.element.width;
+    const h = this.element.height;
+    const viewRect: Rect = {
+      x: -camera.x / camera.zoom,
+      y: -camera.y / camera.zoom,
+      w: w / this.dpr / camera.zoom,
+      h: h / this.dpr / camera.zoom,
+    };
+    const scale = camera.zoom * this.dpr;
+
+    if (!drag || !usable) {
+      this.clearDragCache();
+      const plan = this.planDragLayer(options.roots, activeIds);
+      if (!plan) return false;
+
+      const underSlot = (this.dragUnderTarget = this.ensureTarget(this.dragUnderTarget, w, h));
+      if (!underSlot) return false;
+
+      this.activeImageHooks = this.makeScreenImageHooks(scale, viewRect);
+      let underImage: Image | null = null;
+      let overImage: Image | null = null;
+      try {
+        // 1. 拍静态底层（背景色 + 活动节点之前的全部内容）
+        const uCanvas = underSlot.surface.getCanvas();
+        uCanvas.clear(toSkColor(this.ck, options.background));
+        uCanvas.save();
+        uCanvas.scale(this.dpr, this.dpr);
+        uCanvas.translate(camera.x, camera.y);
+        uCanvas.scale(camera.zoom, camera.zoom);
+        this.dragPass = { mode: 'under', active: activeIds, ancestors: plan.ancestors, phase: 'under' };
+        this.drawRoots(uCanvas, options.roots, viewRect);
+        uCanvas.restore();
+        underSlot.surface.flush();
+        underImage = underSlot.surface.makeImageSnapshot();
+
+        // 2. 如有排在活动节点之上的静态遮挡物，再拍透明底的顶层快照
+        if (plan.hasOver) {
+          const overSlot = (this.dragOverTarget = this.ensureTarget(this.dragOverTarget, w, h));
+          if (!overSlot) {
+            underImage.delete();
+            return false;
+          }
+          const oCanvas = overSlot.surface.getCanvas();
+          oCanvas.clear(this.ck.TRANSPARENT);
+          oCanvas.save();
+          oCanvas.scale(this.dpr, this.dpr);
+          oCanvas.translate(camera.x, camera.y);
+          oCanvas.scale(camera.zoom, camera.zoom);
+          this.dragPass = { mode: 'over', active: activeIds, ancestors: plan.ancestors, phase: 'under' };
+          this.drawRoots(oCanvas, options.roots, viewRect);
+          oCanvas.restore();
+          overSlot.surface.flush();
+          overImage = overSlot.surface.makeImageSnapshot();
+        }
+      } finally {
+        this.dragPass = null;
+        this.activeImageHooks = null;
+      }
+
+      drag = {
+        underImage,
+        overImage,
+        activeKey,
+        activeSubtree: plan.activeSubtree,
+        ancestors: plan.ancestors,
+        roots: rootsKey,
+        camera: { ...camera },
+        dpr: this.dpr,
+        imageCacheVersion: imgVer,
+        valid: true,
+      };
+      this.dragCache = drag;
+    }
+
+    // 合成当前帧：静态底层 → 活动节点 → 静态顶层（如有）→ Ghost
+    const canvas = surface.getCanvas();
+    this.drawn = 0;
+    canvas.clear(toSkColor(this.ck, options.background));
+    canvas.drawImage(drag.underImage, 0, 0, null);
+    canvas.save();
+    canvas.scale(this.dpr, this.dpr);
+    canvas.translate(camera.x, camera.y);
+    canvas.scale(camera.zoom, camera.zoom);
+    this.activeImageHooks = this.makeScreenImageHooks(scale, viewRect);
+    this.dragPass = { mode: 'active', active: activeIds, ancestors: drag.ancestors, phase: 'under' };
+    try {
+      this.drawRoots(canvas, options.roots, viewRect);
+    } finally {
+      this.dragPass = null;
+      this.activeImageHooks = null;
+      canvas.restore();
+    }
+    if (drag.overImage) canvas.drawImage(drag.overImage, 0, 0, null);
+    if (options.ghost) {
+      canvas.save();
+      canvas.scale(this.dpr, this.dpr);
+      canvas.translate(camera.x, camera.y);
+      canvas.scale(camera.zoom, camera.zoom);
+      this.drawGhost(canvas, options.ghost);
+      canvas.restore();
+    }
+    surface.flush();
+    this.stats = { drawn: this.drawn, ms: performance.now() - start, cached: true, dragLayer: true };
+    return true;
+  }
+
+  /**
+   * 校验本次拖动能否安全启用动静分层快照：
+   * - 活动节点的祖先不能带隔离层/混合模式/滤镜/蒙版；
+   * - 场景里不能有可见的背景模糊（需要读取实时底层像素）；
+   * - 所有活动节点在渲染顺序里必须连续，中间不能夹着静态节点（否则 Z 序会被打乱）。
+   */
+  private planDragLayer(
+    roots: readonly NodeId[],
+    activeIds: ReadonlySet<NodeId>,
+  ): { ancestors: Set<NodeId>; activeSubtree: Set<NodeId>; hasOver: boolean } | null {
+    const ancestors = new Set<NodeId>();
+    const activeSubtree = new Set<NodeId>();
+
+    // 收集活动节点的所有祖先并校验祖先无隔离/蒙版属性
+    for (const id of activeIds) {
+      const node = this.store.get(id);
+      if (!node || !node.visible) return null;
+      let cur = node.parent ? this.store.get(node.parent) : undefined;
+      while (cur) {
+        if (cur.type !== 'page') {
+          if (
+            cur.opacity < 1 ||
+            cur.blendMode !== 'normal' ||
+            activeEffects(cur).length > 0 ||
+            (cur.type === 'group' && cur.mask)
+          ) {
+            return null;
+          }
+        }
+        ancestors.add(cur.id);
+        cur = cur.parent ? this.store.get(cur.parent) : undefined;
+      }
+    }
+
+    const collectSubtree = (id: NodeId): boolean => {
+      activeSubtree.add(id);
+      const node = this.store.get(id);
+      if (!node) return true;
+      if (activeEffects(node).some((e) => e.type === 'backgroundBlur' && e.radius > 0)) return false;
+      for (const child of this.store.children(id)) {
+        if (!collectSubtree(child.id)) return false;
+      }
+      return true;
+    };
+
+    let phase: 'under' | 'active' | 'over' = 'under';
+    let foundActive = false;
+    let hasOver = false;
+    let safe = true;
+
+    const visit = (node: SceneNode): void => {
+      if (!safe || !node.visible) return;
+      const def = this.registry.get(node.type);
+      if (!def) return;
+      if (activeEffects(node).some((e) => e.type === 'backgroundBlur' && e.radius > 0)) {
+        safe = false;
+        return;
+      }
+      if (activeIds.has(node.id)) {
+        if (phase === 'over') {
+          safe = false;
+          return;
+        }
+        phase = 'active';
+        foundActive = true;
+        if (!collectSubtree(node.id)) safe = false;
+        return;
+      }
+      const isAncestor = ancestors.has(node.id);
+      const isContainer = def.children === 'draw' || def.children === 'clip';
+      if (!isAncestor) {
+        if (phase === 'active') {
+          phase = 'over';
+          hasOver = true;
+        } else if (phase === 'over') {
+          hasOver = true;
+        }
+      }
+      if (isContainer) {
+        for (const child of this.store.children(node.id)) {
+          visit(child);
+          if (!safe) return;
+        }
+      }
+      // 祖先画框如果有盖在子节点上的描边（strokeOver），这部分属于顶层静态遮挡物
+      if (isAncestor && def.strokeOver && hasShapeStyle(node) && node.stroke && node.stroke.width > 0) {
+        if (phase === 'active' || phase === 'over') {
+          phase = 'over';
+          hasOver = true;
+        }
+      }
+    };
+
+    for (const rootId of roots) {
+      const root = this.store.get(rootId);
+      if (root) visit(root);
+      if (!safe) return null;
+    }
+    return safe && foundActive ? { ancestors, activeSubtree, hasOver } : null;
+  }
+
+  /** 把上一帧的离屏 Overscan 快照按新的相机贴上去（见 FrameOptions.quick）。没有能用的画面或平移超出余量时返回 false */
   private drawQuick(canvas: Canvas, camera: Camera, options: FrameOptions): boolean {
     const shot = this.snapshot;
-    if (!shot || shot.version !== this.store.version || shot.roots !== sceneKey(options) || shot.dpr !== this.dpr) {
+    if (
+      !shot ||
+      shot.version !== this.store.version ||
+      shot.roots !== sceneKey(options, this.images?.overrideVersion ?? 0) ||
+      shot.dpr !== this.dpr ||
+      shot.imageCacheVersion !== (this.images?.cacheVersion ?? 0)
+    ) {
       return false;
     }
     const ratio = camera.zoom / shot.camera.zoom;
     if (ratio > QUICK_MAX_RATIO || ratio < 1 / QUICK_MAX_RATIO) return false;
+    // 纯平移时一旦拖拽超出了 Overscan 预留边界，立刻返回 false 刷新快照，保证绝不露白边
+    if (
+      Math.abs(ratio - 1) < 1e-6 &&
+      !snapshotCoversViewport(shot, camera, this.dpr, this.element.width, this.element.height)
+    ) {
+      return false;
+    }
     const { ck } = this;
     canvas.clear(toSkColor(ck, options.background));
     canvas.save();
-    canvas.concat(reprojectMatrix(shot.camera, camera, this.dpr));
+    canvas.concat(reprojectMatrix(shot.camera, camera, this.dpr, shot.offsetX, shot.offsetY));
     // 线性插值：放大时糊一点但不出锯齿，停下后马上画清楚
     canvas.drawImageOptions(shot.image, 0, 0, ck.FilterMode.Linear, ck.MipmapMode.None, null);
     canvas.restore();
@@ -370,17 +991,22 @@ export class Renderer {
         canvas.concat(toSkMatrix(worldTransform(this.store, node.id)));
         canvas.clipPath(this.geometry.outlineOf(node), ck.ClipOp.Difference, true);
         canvas.saveLayer(layer);
-        // 整张图片：用画填充的同一个函数（调色、滤镜都一样），只是画的范围换成整张图片
-        drawImageFill(fill, image, {
-          ck,
-          canvas,
-          outline: whole,
-          paint: this.paint,
-          opacity: 1,
-          blendMode: ck.BlendMode.SrcOver,
-          images: this.images,
-          bounds: () => bounds,
-        });
+        // 整张图片：用画填充的同一个函数（调色、滤镜、修补层都一样），只是画的范围换成整张图片
+        drawImageFill(
+          fill,
+          image,
+          {
+            ck,
+            canvas,
+            outline: whole,
+            paint: this.paint,
+            opacity: 1,
+            blendMode: ck.BlendMode.SrcOver,
+            images: this.images,
+            bounds: () => bounds,
+          },
+          node.id,
+        );
         canvas.restore();
         canvas.restore();
         whole.delete();
@@ -763,15 +1389,23 @@ export class Renderer {
     this.cache?.picture.delete();
     this.cache = null;
     this.lastVersion = -1;
+    this.effectCache.clear();
+    if (this.dragCache) this.dragCache.valid = false;
   }
 
   dispose(): void {
+    this.unsubscribeStore();
     this.cache?.picture.delete();
     this.cache = null;
-    this.snapshot?.image.delete();
-    this.snapshot = null;
-    this.snapshotTarget?.delete();
+    this.clearSnapshot();
+    this.snapshotTarget?.surface.delete();
     this.snapshotTarget = null;
+    this.clearDragCache();
+    this.dragUnderTarget?.surface.delete();
+    this.dragUnderTarget = null;
+    this.dragOverTarget?.surface.delete();
+    this.dragOverTarget = null;
+    this.effectCache.dispose();
     this.surface?.delete();
     this.surface = null;
     this.grContext?.delete();
@@ -790,6 +1424,18 @@ export class Renderer {
         this.grContext = handle ? ck.MakeWebGLContext(handle) : null;
       } catch {
         this.grContext = null;
+      }
+      if (this.grContext) {
+        try {
+          // 放宽 Skia GPU 纹理缓存上限，避免多张大图同时出现时超过默认 96MB 导致每帧反复上传纹理
+          const mem =
+            typeof navigator !== 'undefined' ? (navigator as { deviceMemory?: number }).deviceMemory : undefined;
+          const limit = gpuResourceCacheLimit(mem);
+          this.grContext.setResourceCacheLimitBytes?.(limit);
+          this.configuredGpuCacheLimit = limit;
+        } catch {
+          // 某些精简环境或测试替身未实现该接口时静默跳过，不影响 WebGL 上下文创建
+        }
       }
     }
     if (this.grContext) {
@@ -849,6 +1495,46 @@ export class Renderer {
    */
   private drawNode(canvas: Canvas, node: SceneNode, parentWorld: Matrix, viewport: Rect | null): void {
     if ((!node.visible && node.id !== this.forceVisibleNode) || this.stopped) return;
+
+    // 拖动动静分层模式：按 under / active / over 三个通道精准切分渲染树，复用原生的变换与裁剪栈
+    const pass = this.dragPass;
+    if (pass) {
+      if (pass.mode === 'under') {
+        if (pass.phase !== 'under') return;
+        if (pass.active.has(node.id)) {
+          pass.phase = 'active';
+          return;
+        }
+      } else if (pass.mode === 'active') {
+        if (pass.active.has(node.id)) {
+          this.dragPass = null;
+          try {
+            this.drawNode(canvas, node, parentWorld, viewport);
+          } finally {
+            this.dragPass = pass;
+          }
+          return;
+        }
+        if (!pass.ancestors.has(node.id)) return;
+      } else {
+        if (pass.active.has(node.id)) {
+          pass.phase = 'active';
+          return;
+        }
+        if (!pass.ancestors.has(node.id)) {
+          if (pass.phase === 'under') return;
+          pass.phase = 'over';
+          this.dragPass = null;
+          try {
+            this.drawNode(canvas, node, parentWorld, viewport);
+          } finally {
+            this.dragPass = pass;
+          }
+          return;
+        }
+      }
+    }
+
     const def = this.registry.get(node.type);
     if (!def) return;
     const part = this.paintFilter ? this.paintFilter(node) : 'all';
@@ -857,7 +1543,9 @@ export class Renderer {
     if (pose?.hidden) return;
     if (pose?.node) node = pose.node;
     const transform = pose ? pose.transform : node.transform;
-    const drawSelf = part === 'all';
+    const passSkipsSelf =
+      pass !== null && (pass.mode === 'active' || pass.mode === 'over') && pass.ancestors.has(node.id);
+    const drawSelf = part === 'all' && !passSkipsSelf;
     const world = multiply(parentWorld, transform);
     const isContainer = def.children === 'draw' || def.children === 'clip';
 
@@ -939,7 +1627,7 @@ export class Renderer {
     if (!drawSelf) {
       // 只画里面的东西
     } else if (def.draw) (def as NodeTypeDef).draw!(node, ctx);
-    else drawShape(node, ctx, def.strokeOver ? 'fill' : 'all');
+    else drawShape(node, ctx, def.strokeOver ? 'fill' : 'all', world, this.activeImageHooks);
 
     if (isContainer && node.id !== this.shellOnly) {
       const clip = clipsChildren(def, node) && part !== 'open';
@@ -951,7 +1639,14 @@ export class Renderer {
       else for (const child of this.store.children(node.id)) this.drawNode(canvas, child, world, viewport);
       if (clip) canvas.restore();
     }
-    if (drawSelf && def.strokeOver && !def.draw) drawShape(node, ctx, 'stroke');
+    const drawStrokeOver =
+      def.strokeOver &&
+      !def.draw &&
+      part === 'all' &&
+      (pass === null ||
+        (pass.mode === 'under' && pass.phase === 'under') ||
+        (pass.mode === 'over' && pass.ancestors.has(node.id) && pass.phase !== 'under'));
+    if (drawStrokeOver) drawShape(node, ctx, 'stroke', world, this.activeImageHooks);
 
     if (blendMode === 'dissolve') applyDissolve(ck, canvas, this.geometry.drawnBounds(node), opacity);
     if (layered) canvas.restore();
@@ -1034,42 +1729,175 @@ function paintCount(node: SceneNode): number {
   return (node.fill ? 1 : 0) + (node.stroke && node.stroke.width > 0 ? 1 : 0);
 }
 
-/** 用图片填充节点的轮廓，带上调色、锐化、滤镜、曲线、模糊和画面内的缩放平移 */
-function drawImageFill(fill: ImageFill, image: Image, ctx: DrawContext): void {
+/** 用图片填充节点的轮廓，带上无损修补层、调色、锐化、滤镜、曲线、蒙版、模糊和画面内的缩放平移 */
+function drawImageFill(
+  fill: ImageFill,
+  image: Image,
+  ctx: DrawContext,
+  nodeId?: NodeId,
+  hooks: ImageDrawHooks | null = null,
+  world: Matrix = IDENTITY,
+): void {
   const { ck, canvas, outline, paint } = ctx;
   const bounds = ctx.bounds();
-  // 着色器决定每个点的颜色，画笔的颜色只贡献不透明度
-  const shader = makeImageShader(ck, image, bounds, fill);
-  // 有锐化、滤镜、曲线时用着色器包一层，调色也在里面做；否则调色走颜色矩阵
-  const plan = lookPlan(fill);
-  // 锐化的模糊图：半径是文档单位，换算成图片像素
-  let blurred: Shader | null = null;
-  if (plan && plan.sharpen > 0) {
-    const { sx, sy, tx, ty } = placeImage(image.width(), image.height(), bounds, fill);
-    blurred = sharpenSource(
-      ck,
-      image,
-      [sx, 0, tx, 0, sy, ty, 0, 0, 1],
-      plan.radius / Math.max(sx, 1e-6),
-      fill.fit === 'contain' ? 'decal' : 'clamp',
-    );
-  }
+  // 无损修补层（或拖动中的临时修补预览）：叠在原图上面、锐化/滤镜/调色/曲线之前
+  const retouchPreview = nodeId ? (ctx.images?.retouchPreview(nodeId) ?? null) : null;
+  const retouchId = retouchPreview ? null : activeRetouchId(fill);
+  const retouch = retouchPreview ?? (retouchId ? (ctx.images?.get(retouchId) ?? null) : null);
+  const { sx, sy, tx, ty } = placeImage(image.width(), image.height(), bounds, fill);
+  const m6 = [sx, 0, tx, 0, sy, ty];
+  const vignetteBox = [tx, ty, image.width() * sx, image.height() * sy] as const;
+  const hasLocal = activeLocalAdjustments(fill).length > 0;
+  // 有锐化、滤镜、曲线、HSL、光影、暗角或局部调整时用着色器包一层，调色也在里面做；否则调色走颜色矩阵
+  const plan = lookPlan(fill, hasLocal);
   const cube = plan?.lut ? (ctx.images?.lut(plan.lut.assetId) ?? null) : null;
-  const look = plan ? makeLookShader(ck, shader, plan, blurred, cube) : null;
-  blurred?.delete();
   // 去背景的蒙版：蒙版还没解码好（或者坏了）时先按原图画
   const matteId = activeMatteId(fill);
   const matte = matteId ? (ctx.images?.get(matteId) ?? null) : null;
+
+  // 交互画布下对带重效果的大图走离屏烘焙缓存：把修补层 + SkSL + 3D LUT + 局部调整 + 蒙版合烤成单张纹理，避免每帧重跑多级着色器
+  const canBake =
+    hooks !== null &&
+    !ctx.images?.useOriginals &&
+    !retouchPreview &&
+    !ctx.images?.hasOverride(fill.assetId) &&
+    !(matteId && ctx.images?.hasOverride(matteId)) &&
+    !(retouchId && ctx.images?.hasOverride(retouchId));
+  const baked = canBake
+    ? hooks.bakeEffect(
+        {
+          image,
+          fill,
+          sharpenSigma: plan && plan.sharpen > 0 ? plan.radius / Math.max(sx, 1e-6) : 0,
+          pixelScale: sx,
+          cube,
+          matte,
+          retouch,
+          images: ctx.images,
+        },
+        bounds,
+        world,
+      )
+    : null;
+
+  let baseShader: Shader;
+  let retouched: Shader | null = null;
+  let look: Shader | null = null;
+  let localImage: Image | null = null;
   let masked: Shader | null = null;
-  if (matte) {
-    const { sx, sy, tx, ty } = placeImage(image.width(), image.height(), bounds, fill);
-    masked = applyMatte(ck, look ?? shader, matte, image, [sx, 0, tx, 0, sy, ty], fill.fit === 'contain');
+  let colorFilter = null as ReturnType<typeof ck.ColorFilter.MakeMatrix> | null;
+
+  if (baked) {
+    baseShader = makeImageShader(ck, baked.image, bounds, fill, !baked.gpuBacked);
+    paint.setColor(ck.Color4f(1, 1, 1, ctx.opacity));
+    paint.setShader(baseShader);
+    paint.setColorFilter(null);
+  } else if (hasLocal && ctx.images) {
+    // 非缓存路径（如离屏导出/修补预览）同样先扁平化全局层，再逐条离屏叠加局部调整，避免多层 SkSL 嵌套
+    const images = ctx.images;
+    const iw = image.width();
+    const ih = image.height();
+    const stageScale = images.useOriginals ? 1 : Math.min(1, 2048 / Math.max(iw, ih));
+    const sw = Math.max(1, Math.round(iw * stageScale));
+    const sh = Math.max(1, Math.round(ih * stageScale));
+    const ssx = sw / iw;
+    const ssy = sh / ih;
+    const gSurf = ck.MakeSurface(sw, sh);
+    if (gSurf) {
+      const gBase = image.makeShaderOptions(
+        ck.TileMode.Clamp,
+        ck.TileMode.Clamp,
+        ck.FilterMode.Linear,
+        ck.MipmapMode.Linear,
+        [ssx, 0, 0, 0, ssy, 0, 0, 0, 1],
+      );
+      const gRetouch = retouch ? applyRetouch(ck, gBase, retouch, image, [ssx, 0, 0, 0, ssy, 0], false) : null;
+      const gContent = gRetouch ?? gBase;
+      const needComposed = retouch !== null && plan !== null && plan.sharpen > 0;
+      const composed = needComposed ? composeRetouchImage(ck, image, retouch!) : null;
+      const gBlurred =
+        plan && plan.sharpen > 0
+          ? sharpenSource(
+              ck,
+              composed ?? image,
+              [ssx, 0, 0, 0, ssy, 0, 0, 0, 1],
+              plan.radius / Math.max(sx, 1e-6),
+              'clamp',
+            )
+          : null;
+      const gLook = plan ? makeLookShader(ck, gContent, plan, gBlurred, cube, [0, 0, sw, sh]) : null;
+      gBlurred?.delete();
+      composed?.delete();
+      const gMatrix = gLook ? null : adjustmentMatrix(fill.adjust);
+      const gFilter = gMatrix ? ck.ColorFilter.MakeMatrix(gMatrix) : null;
+      const gPaint = new ck.Paint();
+      gPaint.setShader(gLook ?? gContent);
+      gPaint.setColorFilter(gFilter);
+      gSurf.getCanvas().clear(ck.TRANSPARENT);
+      gSurf.getCanvas().drawRect(ck.LTRBRect(0, 0, sw, sh), gPaint);
+      gPaint.delete();
+      gFilter?.delete();
+      gLook?.delete();
+      gRetouch?.delete();
+      gBase.delete();
+      const globalSnap = gSurf.makeImageSnapshot();
+      gSurf.delete();
+
+      const localSnap = composeLocalAdjustments(ck, globalSnap, fill, {
+        stagePixelToDoc: sx / Math.max(stageScale, 1e-6),
+        getImage: (id) => images.get(id),
+        getLut: (id) => images.lut(id),
+      });
+      if (localSnap) {
+        globalSnap.delete();
+        localImage = localSnap;
+      } else {
+        localImage = globalSnap;
+      }
+      baseShader = makeImageShader(ck, localImage, bounds, fill);
+      if (matte) {
+        masked = applyMatte(ck, baseShader, matte, image, m6, fill.fit === 'contain');
+      }
+      paint.setColor(ck.Color4f(1, 1, 1, ctx.opacity));
+      paint.setShader(masked ?? baseShader);
+      paint.setColorFilter(null);
+    } else {
+      baseShader = makeImageShader(ck, image, bounds, fill);
+      paint.setColor(ck.Color4f(1, 1, 1, ctx.opacity));
+      paint.setShader(baseShader);
+      paint.setColorFilter(null);
+    }
+  } else {
+    // 着色器决定每个点的颜色，画笔的颜色只贡献不透明度
+    baseShader = makeImageShader(ck, image, bounds, fill);
+    retouched = retouch ? applyRetouch(ck, baseShader, retouch, image, m6, fill.fit === 'contain') : null;
+    const shader = retouched ?? baseShader;
+    const needComposed = retouch !== null && plan !== null && plan.sharpen > 0;
+    const composed = needComposed ? composeRetouchImage(ck, image, retouch!) : null;
+    // 锐化的模糊图：半径是文档单位，换算成图片像素
+    let blurred: Shader | null = null;
+    if (plan && plan.sharpen > 0) {
+      blurred = sharpenSource(
+        ck,
+        composed ?? image,
+        [sx, 0, tx, 0, sy, ty, 0, 0, 1],
+        plan.radius / Math.max(sx, 1e-6),
+        fill.fit === 'contain' ? 'decal' : 'clamp',
+      );
+    }
+    look = plan ? makeLookShader(ck, shader, plan, blurred, cube, vignetteBox) : null;
+    blurred?.delete();
+    composed?.delete();
+    const afterGlobal = look ?? shader;
+    if (matte) {
+      masked = applyMatte(ck, afterGlobal, matte, image, m6, fill.fit === 'contain');
+    }
+    const matrix = look ? null : adjustmentMatrix(fill.adjust);
+    colorFilter = matrix ? ck.ColorFilter.MakeMatrix(matrix) : null;
+    paint.setColor(ck.Color4f(1, 1, 1, ctx.opacity));
+    paint.setShader(masked ?? afterGlobal);
+    paint.setColorFilter(colorFilter);
   }
-  const matrix = look ? null : adjustmentMatrix(fill.adjust);
-  const colorFilter = matrix ? ck.ColorFilter.MakeMatrix(matrix) : null;
-  paint.setColor(ck.Color4f(1, 1, 1, ctx.opacity));
-  paint.setShader(masked ?? look ?? shader);
-  paint.setColorFilter(colorFilter);
 
   const sigma = Math.max(0, fill.adjust?.blur ?? 0) / 2;
   if (sigma > 0) {
@@ -1095,7 +1923,9 @@ function drawImageFill(fill: ImageFill, image: Image, ctx: DrawContext): void {
   paint.setColorFilter(null);
   masked?.delete();
   look?.delete();
-  shader.delete();
+  retouched?.delete();
+  baseShader.delete();
+  localImage?.delete();
   colorFilter?.delete();
 }
 
@@ -1103,7 +1933,13 @@ function drawImageFill(fill: ImageFill, image: Image, ctx: DrawContext): void {
  * 默认绘制：先填充，再描边。parts 指定只画其中一部分（画框分两次画）。
  * 内侧、外侧的描边：按两倍宽描，再按形状裁剪（内侧留形状里面的一半，外侧留外面的一半）
  */
-function drawShape(node: SceneNode, ctx: DrawContext, parts: ShapeParts = 'all'): void {
+function drawShape(
+  node: SceneNode,
+  ctx: DrawContext,
+  parts: ShapeParts = 'all',
+  world: Matrix = IDENTITY,
+  hooks: ImageDrawHooks | null = null,
+): void {
   if (!hasShapeStyle(node)) return;
   const { ck, canvas, outline, paint } = ctx;
   paint.setBlendMode(ctx.blendMode);
@@ -1118,9 +1954,11 @@ function drawShape(node: SceneNode, ctx: DrawContext, parts: ShapeParts = 'all')
     drawGradient(node.fill, ctx);
   } else if (node.fill?.type === 'image') {
     paint.setStyle(ck.PaintStyle.Fill);
-    const image = ctx.images?.get(node.fill.assetId) ?? null;
+    const image = hooks
+      ? hooks.resolveImage(node.fill, ctx.bounds(), world)
+      : (ctx.images?.get(node.fill.assetId) ?? null);
     if (image) {
-      drawImageFill(node.fill, image, ctx);
+      drawImageFill(node.fill, image, ctx, node.id, hooks, world);
     } else {
       // 图片还没到，或者文件里缺了这张图：画一块浅灰占位，让用户看得出这里有东西
       paint.setColor(toSkColor(ck, MISSING_IMAGE_COLOR, ctx.opacity));

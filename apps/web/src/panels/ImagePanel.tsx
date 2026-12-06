@@ -1,19 +1,46 @@
-import { ClipboardPaste, Copy, Eye, EyeOff, Link2, Link2Off, RefreshCw, Replace, RotateCcw, X } from 'lucide-react';
+import {
+  Bandage,
+  ClipboardPaste,
+  Contrast,
+  Copy,
+  Eye,
+  EyeOff,
+  Grid2x2,
+  LassoSelect,
+  Link2,
+  Link2Off,
+  RefreshCw,
+  Replace,
+  RotateCcw,
+  Sparkles,
+  Stamp,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  HSL_BANDS,
   LutError,
   MAX_ALT_TEXT,
   MAX_LUT_BYTES,
   NO_ADJUSTMENTS,
+  NO_HSL_BAND,
   cleanAdjustments,
+  cleanHsl,
   parseCubeLut,
   imageSectionChanged,
   resetImageSection,
+  type HslBand,
+  type HslBandAdjust,
   type ImageAdjustments,
   type ImageCurves,
   type ImageFill,
+  type ImageHsl,
+  type ImageLocalAdjustment,
   type ImageSection,
+  type PixelSelectionOp,
+  type PoissonBlendMode,
   type SceneNode,
 } from '@shiba/core';
 import { MATTE_BRUSH_SIZES, hasCopiedImageAdjustments, hasMatteBrushTarget, type Editor } from '@shiba/editor';
@@ -52,11 +79,64 @@ const COLOR: SliderSpec[] = [
   { key: 'hue', min: -180, max: 180, fallback: 0 },
 ];
 
+const TONE: SliderSpec[] = [
+  { key: 'highlights', min: -100, max: 100, fallback: 0 },
+  { key: 'shadows', min: -100, max: 100, fallback: 0 },
+  { key: 'whites', min: -100, max: 100, fallback: 0 },
+  { key: 'blacks', min: -100, max: 100, fallback: 0 },
+];
+
 const DETAIL: SliderSpec[] = [
   { key: 'sharpen', min: 0, max: 200, fallback: 0 },
   { key: 'sharpenRadius', min: 0.1, max: 10, fallback: 1, step: 0.1 },
   { key: 'blur', min: 0, max: 100, fallback: 0 },
+  { key: 'vignette', min: -100, max: 100, fallback: 0 },
 ];
+
+const HSL_SWATCH_COLORS: Record<HslBand, string> = {
+  red: '#ef4444',
+  orange: '#f97316',
+  yellow: '#eab308',
+  green: '#22c55e',
+  aqua: '#06b6d4',
+  blue: '#3b82f6',
+  purple: '#8b5cf6',
+  magenta: '#ec4899',
+};
+
+const HSL_SLIDERS: { key: keyof HslBandAdjust; labelKey: string }[] = [
+  { key: 'hue', labelKey: 'hsl.hue' },
+  { key: 'saturation', labelKey: 'hsl.saturation' },
+  { key: 'lightness', labelKey: 'hsl.lightness' },
+];
+
+function localAsFill(fill: ImageFill, item: ImageLocalAdjustment): ImageFill {
+  return {
+    type: 'image',
+    assetId: fill.assetId,
+    fit: fill.fit,
+    ...(item.adjust ? { adjust: item.adjust } : {}),
+    ...(item.curves ? { curves: item.curves } : {}),
+    ...(item.hsl ? { hsl: item.hsl } : {}),
+    ...(item.filter ? { filter: item.filter } : {}),
+    ...(item.lut ? { lut: item.lut } : {}),
+  };
+}
+
+function applyFillToLocal(item: ImageLocalAdjustment, next: ImageFill): ImageLocalAdjustment {
+  return {
+    id: item.id,
+    ...(item.name ? { name: item.name } : {}),
+    maskAssetId: item.maskAssetId,
+    ...(item.invert ? { invert: true } : {}),
+    ...(item.hidden ? { hidden: true } : {}),
+    ...(next.adjust ? { adjust: next.adjust } : {}),
+    ...(next.curves ? { curves: next.curves } : {}),
+    ...(next.hsl ? { hsl: next.hsl } : {}),
+    ...(next.filter ? { filter: next.filter } : {}),
+    ...(next.lut ? { lut: next.lut } : {}),
+  };
+}
 
 /** 画面内的缩放和位置。界面上用百分比，文档里存的是倍数和 -1 到 1 的比例 */
 const FRAME: { key: FrameKey; min: number; max: number; fallback: number }[] = [
@@ -207,11 +287,20 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
   const { store } = editor;
   const seal = useCallback(() => store.sealHistory(), [store]);
   const fillEditing = useEditorState((s) => s.fillEditing);
+  const activeLocalId = useEditorState((s) => s.activeLocalAdjustmentId);
+  const quickMask = useEditorState((s) => s.quickMask);
   // 复制调整记在编辑器里（不会让面板重画），复制以后自己刷新一下，"粘贴调整"才亮起来
   const [, refresh] = useState(0);
+  const [hslBand, setHslBand] = useState<HslBand>('red');
   const first = nodes.map(imageFillOf).find((fill) => fill !== null);
   if (!first) return null;
-  const adjust = first.adjust ?? NO_ADJUSTMENTS;
+
+  const localList = first.localAdjustments ?? [];
+  const activeLocal = activeLocalId ? (localList.find((it) => it.id === activeLocalId) ?? null) : null;
+  const activeLocalIndex = activeLocal ? localList.indexOf(activeLocal) : -1;
+  // 选中某条局部调整时，下面的滤镜/LUT/调色/光影/HSL/曲线/细节全部无缝编辑该局部区域
+  const targetFill = activeLocal ? localAsFill(first, activeLocal) : first;
+  const adjust = targetFill.adjust ?? NO_ADJUSTMENTS;
 
   // 改的是面板显示的这几个对象（属性栏里就是选中的；浮动的图片调整面板钉住时是钉住的那张图）
   const update = (label: string, change: (fill: ImageFill) => ImageFill, mergeKey?: string): void =>
@@ -227,8 +316,31 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
       mergeKey ? { mergeKey } : {},
     );
 
+  /** 根据当前在调"整张图片"还是"某条局部调整"，把外观修改写到对应位置 */
+  const updateLook = (label: string, change: (fill: ImageFill) => ImageFill, mergeKey?: string): void => {
+    if (!activeLocal) {
+      update(label, change, mergeKey);
+      return;
+    }
+    const localId = activeLocal.id;
+    update(
+      label,
+      (fill) => {
+        if (!fill.localAdjustments) return fill;
+        let touched = false;
+        const nextList = fill.localAdjustments.map((item) => {
+          if (item.id !== localId) return item;
+          touched = true;
+          return applyFillToLocal(item, change(localAsFill(fill, item)));
+        });
+        return touched ? { ...fill, localAdjustments: nextList } : fill;
+      },
+      mergeKey ? `local:${localId}:${mergeKey}` : undefined,
+    );
+  };
+
   /** 把 fill 上的一个可选字段设成 value；value 是 undefined 时去掉这个字段 */
-  const withField = <K extends 'adjust' | 'curves' | 'filter'>(
+  const withField = <K extends 'adjust' | 'curves' | 'hsl' | 'filter'>(
     fill: ImageFill,
     key: K,
     value: ImageFill[K] | undefined,
@@ -238,19 +350,32 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
   };
 
   const setAdjust = (key: SliderKey, value: number, dragging: boolean): void =>
-    update(
+    updateLook(
       'adjust image',
       (fill) => withField(fill, 'adjust', cleanAdjustments({ ...NO_ADJUSTMENTS, ...fill.adjust, [key]: value })),
       dragging ? `adjust:${key}` : undefined,
     );
 
+  const setHsl = (band: HslBand, key: keyof HslBandAdjust, value: number, dragging: boolean): void =>
+    updateLook(
+      'image hsl',
+      (fill) => {
+        const nextHsl: ImageHsl = {
+          ...fill.hsl,
+          [band]: { ...NO_HSL_BAND, ...fill.hsl?.[band], [key]: value },
+        };
+        return withField(fill, 'hsl', cleanHsl(nextHsl));
+      },
+      dragging ? `hsl:${band}:${key}` : undefined,
+    );
+
   const setCurves = (curves: ImageCurves | undefined, dragging: boolean): void =>
-    update('image curves', (fill) => withField(fill, 'curves', curves), dragging ? 'curves' : undefined);
+    updateLook('image curves', (fill) => withField(fill, 'curves', curves), dragging ? 'curves' : undefined);
 
   const setFilter = (preset: string | null): void => {
     // 换预设时沿用现在的强度，第一次选时是 100
-    const amount = first.filter?.amount ?? 100;
-    update('image filter', (fill) => withField(fill, 'filter', preset ? { preset, amount } : undefined));
+    const amount = targetFill.filter?.amount ?? 100;
+    updateLook('image filter', (fill) => withField(fill, 'filter', preset ? { preset, amount } : undefined));
     seal();
   };
 
@@ -270,25 +395,25 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
       return;
     }
     const meta = await editor.assets.add(bytes, { mime: LUT_MIME, width: size, height: size, name });
-    const amount = first.lut?.amount ?? 100;
-    update('image lut', (fill) => ({ ...fill, lut: { assetId: meta.id, amount, name } }));
+    const amount = targetFill.lut?.amount ?? 100;
+    updateLook('image lut', (fill) => ({ ...fill, lut: { assetId: meta.id, amount, name } }));
     seal();
   };
 
   const removeLut = (): void => {
-    update('image lut', ({ lut: _lut, ...rest }) => rest);
+    updateLook('image lut', ({ lut: _lut, ...rest }) => rest);
     seal();
   };
 
   const setLutAmount = (amount: number, dragging: boolean): void =>
-    update(
+    updateLook(
       'image lut',
       (fill) => (fill.lut ? { ...fill, lut: { ...fill.lut, amount } } : fill),
       dragging ? 'lut:amount' : undefined,
     );
 
   const setFilterAmount = (amount: number, dragging: boolean): void =>
-    update(
+    updateLook(
       'image filter',
       (fill) => (fill.filter ? withField(fill, 'filter', { ...fill.filter, amount }) : fill),
       dragging ? 'filter:amount' : undefined,
@@ -304,13 +429,20 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
       dragging ? `frame:${key}` : undefined,
     );
 
-  // 重置的是调整；去背景的蒙版、链接的原图不算调整，留着（它们有自己的按钮）
+  // 重置的是调整；去背景的蒙版、无损修补层、链接的原图、局部调整列表留着（各自有独立的隐藏/删除按钮）
   const reset = (): void => {
-    update('reset image', ({ type, assetId, fit, matte, link }) => ({
+    if (activeLocal) {
+      updateLook('reset local adjustment', ({ type, assetId, fit }) => ({ type, assetId, fit }));
+      seal();
+      return;
+    }
+    update('reset image', ({ type, assetId, fit, matte, retouch, localAdjustments, link }) => ({
       type,
       assetId,
       fit,
       ...(matte ? { matte } : {}),
+      ...(retouch ? { retouch } : {}),
+      ...(localAdjustments ? { localAdjustments } : {}),
       ...(link ? { link } : {}),
     }));
     seal();
@@ -320,11 +452,11 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
   const title = (section: ImageSection, labelKey: string): ReactNode => (
     <h4 className="image-subtitle">
       <span>{t(labelKey)}</span>
-      {imageSectionChanged(first, section) && (
+      {imageSectionChanged(targetFill, section) && (
         <IconButton
           title={t('adjust.resetSection', { section: t(labelKey) })}
           onClick={() => {
-            update('reset image section', (fill) => resetImageSection(fill, section));
+            updateLook('reset image section', (fill) => resetImageSection(fill, section));
             seal();
           }}
         >
@@ -335,11 +467,11 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
   );
   const ids = nodes.map((n) => n.id);
 
-  const changed =
-    first.adjust !== undefined ||
-    first.curves !== undefined ||
-    first.filter !== undefined ||
-    FRAME.some(({ key }) => first[key] !== undefined);
+  const changed = activeLocal
+    ? (['filter', 'color', 'tone', 'hsl', 'curves', 'detail'] as const).some((s) => imageSectionChanged(targetFill, s))
+    : (['filter', 'color', 'tone', 'hsl', 'curves', 'detail', 'frame'] as const).some((s) =>
+        imageSectionChanged(first, s),
+      );
   const onCanvas = fillEditing?.kind === 'image' && fillEditing.id === nodes[0]?.id;
 
   const slider = ({ key, min, max, fallback, step }: SliderSpec, disabled = false): ReactNode => (
@@ -357,18 +489,96 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
     />
   );
 
+  const bandAdjust = targetFill.hsl?.[hslBand];
+
   return (
     <div className="image-panel">
       <ImageLinkRow editor={editor} fill={first} />
       <AltTextField editor={editor} nodes={nodes} />
       <MatteSection editor={editor} nodes={nodes} first={first} update={update} />
+      <RetouchSection editor={editor} nodes={nodes} first={first} />
+
+      {localList.length > 0 && (
+        <div className="local-adjust-section">
+          <h4 className="image-subtitle">
+            <span>{t('localAdjust.title')}</span>
+          </h4>
+          <div className="local-adjust-bar" role="tablist" aria-label={t('localAdjust.title')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeLocal === null}
+              className={`text-btn text-btn-small local-adjust-chip${activeLocal === null ? ' is-primary' : ''}`}
+              onClick={() => editor.setActiveLocalAdjustment(null)}
+            >
+              {t('localAdjust.whole')}
+            </button>
+            {localList.map((item, idx) => {
+              const selected = activeLocal?.id === item.id;
+              const label = item.name || t('localAdjust.item', { n: idx + 1 });
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={`text-btn text-btn-small local-adjust-chip${selected ? ' is-primary' : ''}${item.hidden ? ' is-hidden' : ''}`}
+                  onClick={() => editor.setActiveLocalAdjustment(item.id)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          {activeLocal && (
+            <div className="local-adjust-active-bar">
+              <span className="local-adjust-badge">
+                {t('localAdjust.editing', {
+                  name: activeLocal.name || t('localAdjust.item', { n: activeLocalIndex + 1 }),
+                })}
+                {activeLocal.invert ? ` · ${t('localAdjust.inverted')}` : ''}
+              </span>
+              <span className="retouch-header-actions">
+                <IconButton
+                  title={t('retouch.quickMaskHint')}
+                  active={quickMask}
+                  onClick={() => editor.commands.run('image.selection.quickMask')}
+                >
+                  <Sparkles size={12} />
+                </IconButton>
+                <IconButton
+                  title={t('localAdjust.invert')}
+                  active={Boolean(activeLocal.invert)}
+                  onClick={() => editor.commands.run('image.localAdjustment.invert', { ids, id: activeLocal.id })}
+                >
+                  <Contrast size={12} />
+                </IconButton>
+                <IconButton
+                  title={activeLocal.hidden ? t('localAdjust.show') : t('localAdjust.hide')}
+                  active={Boolean(activeLocal.hidden)}
+                  onClick={() => editor.commands.run('image.localAdjustment.toggle', { ids, id: activeLocal.id })}
+                >
+                  {activeLocal.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                </IconButton>
+                <IconButton
+                  title={t('localAdjust.remove')}
+                  onClick={() => editor.commands.run('image.localAdjustment.remove', { ids, id: activeLocal.id })}
+                >
+                  <X size={12} />
+                </IconButton>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {title('filter', 'adjust.filter')}
-      <FilterPresets editor={editor} fill={first} onSelect={setFilter} />
-      {first.filter && (
+      <FilterPresets editor={editor} fill={targetFill} onSelect={setFilter} />
+      {targetFill.filter && (
         <div className="appearance">
           <SliderRow
             label={t('adjust.filterAmount')}
-            value={first.filter.amount}
+            value={targetFill.filter.amount}
             min={0}
             max={100}
             fallback={100}
@@ -378,11 +588,11 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
         </div>
       )}
       <div className="image-lut">
-        {first.lut ? (
+        {targetFill.lut ? (
           <>
             <div className="image-lut-row">
               <span className="image-lut-name" title={t('adjust.lut')}>
-                {first.lut.name || t('adjust.lut')}
+                {targetFill.lut.name || t('adjust.lut')}
               </span>
               <IconButton title={t('adjust.lutRemove')} onClick={removeLut}>
                 <X size={14} />
@@ -391,7 +601,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
             <div className="appearance">
               <SliderRow
                 label={t('adjust.filterAmount')}
-                value={first.lut.amount}
+                value={targetFill.lut.amount}
                 min={0}
                 max={100}
                 fallback={100}
@@ -415,10 +625,49 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
       {title('color', 'adjust.color')}
       <div className="appearance">{COLOR.map((spec) => slider(spec))}</div>
 
+      {title('tone', 'adjust.tone')}
+      <div className="appearance">{TONE.map((spec) => slider(spec))}</div>
+
+      {title('hsl', 'adjust.hsl')}
+      <div className="hsl-swatches" role="radiogroup" aria-label={t('adjust.hsl')}>
+        {HSL_BANDS.map((band) => {
+          const b = targetFill.hsl?.[band];
+          const edited = Boolean(b && (b.hue || b.saturation || b.lightness));
+          return (
+            <button
+              key={band}
+              type="button"
+              role="radio"
+              aria-checked={hslBand === band}
+              aria-label={t(`hsl.band.${band}`)}
+              title={t(`hsl.band.${band}`)}
+              className={`hsl-swatch${hslBand === band ? ' is-active' : ''}${edited ? ' has-edit' : ''}`}
+              onClick={() => setHslBand(band)}
+            >
+              <span className="hsl-swatch-dot" style={{ background: HSL_SWATCH_COLORS[band] }} />
+            </button>
+          );
+        })}
+      </div>
+      <div className="appearance">
+        {HSL_SLIDERS.map(({ key, labelKey }) => (
+          <SliderRow
+            key={key}
+            label={t(labelKey)}
+            value={bandAdjust?.[key] ?? 0}
+            min={-100}
+            max={100}
+            fallback={0}
+            onChange={(value, dragging) => setHsl(hslBand, key, value, dragging)}
+            onCommit={seal}
+          />
+        ))}
+      </div>
+
       <h4 className="image-subtitle">{t('adjust.curves')}</h4>
       <CurveEditor
-        curves={first.curves}
-        histogram={editor.imageHistogram(first)}
+        curves={targetFill.curves}
+        histogram={editor.imageHistogram(first, activeLocal?.id)}
         onChange={setCurves}
         onCommit={seal}
       />
@@ -428,23 +677,27 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
         {DETAIL.map((spec) => slider(spec, spec.key === 'sharpenRadius' && !adjust.sharpen))}
       </div>
 
-      {title('frame', 'adjust.frame')}
-      <div className="appearance">
-        {FRAME.map(({ key, min, max, fallback }) => (
-          <SliderRow
-            key={key}
-            label={t(`adjust.${key}`)}
-            value={Math.round((first[key] ?? fallback / 100) * 100)}
-            min={min}
-            max={max}
-            fallback={fallback}
-            onChange={(value, dragging) => setFrame(key, value, fallback, dragging)}
-            onCommit={seal}
-          />
-        ))}
-      </div>
+      {!activeLocal && (
+        <>
+          {title('frame', 'adjust.frame')}
+          <div className="appearance">
+            {FRAME.map(({ key, min, max, fallback }) => (
+              <SliderRow
+                key={key}
+                label={t(`adjust.${key}`)}
+                value={Math.round((first[key] ?? fallback / 100) * 100)}
+                min={min}
+                max={max}
+                fallback={fallback}
+                onChange={(value, dragging) => setFrame(key, value, fallback, dragging)}
+                onCommit={seal}
+              />
+            ))}
+          </div>
+        </>
+      )}
       <div className="button-row image-actions">
-        {nodes.length === 1 && (
+        {!activeLocal && nodes.length === 1 && (
           <button
             type="button"
             className={`text-btn reset-btn${onCanvas ? ' is-primary' : ''}`}
@@ -454,7 +707,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
           </button>
         )}
         <button type="button" className="text-btn reset-btn" disabled={!changed} onClick={reset}>
-          {t('adjust.reset')}
+          {activeLocal ? t('localAdjust.reset') : t('adjust.reset')}
         </button>
         <span className="image-actions-gap" />
         <IconButton
@@ -633,6 +886,506 @@ function MatteSection(props: {
           </div>
           <p className="panel-hint">{t('matte.brushHint')}</p>
         </>
+      )}
+    </>
+  );
+}
+
+/**
+ * 修补与选区：魔棒、快速选择、仿制图章、修补工具，以及像素选区快捷操作和无损修补层的隐藏对比/一键恢复原图。
+ */
+function RetouchSection(props: { editor: Editor; nodes: readonly SceneNode[]; first: ImageFill }): ReactNode {
+  const { editor, nodes, first } = props;
+  const { t } = useTranslation();
+  const tool = useEditorState((s) => s.tool);
+  const magicWand = useEditorState((s) => s.magicWand);
+  const quickSelect = useEditorState((s) => s.quickSelect);
+  const cloneStamp = useEditorState((s) => s.cloneStamp);
+  const patchTool = useEditorState((s) => s.patchTool);
+  const spotHealing = useEditorState((s) => s.spotHealing);
+  const mosaicBrush = useEditorState((s) => s.mosaicBrush);
+  const pixelSelection = useEditorState((s) => s.pixelSelection);
+  const quickMask = useEditorState((s) => s.quickMask);
+  const patchBusy = useEditorState((s) => s.patchBusy);
+  const [featherRadius, setFeatherRadius] = useState(4);
+
+  const ids = nodes.map((n) => n.id);
+  const retouch = first.retouch;
+  const hasSelectionHere = pixelSelection !== null && ids.includes(pixelSelection.nodeId);
+
+  const toggleTool = (id: string): void => {
+    editor.setTool(tool === id ? 'select' : id);
+  };
+
+  const tools = [
+    { id: 'magic-wand', icon: Wand2, label: t('retouch.magicWand') },
+    { id: 'quick-select', icon: LassoSelect, label: t('retouch.quickSelect') },
+    { id: 'clone-stamp', icon: Stamp, label: t('retouch.cloneStamp') },
+    { id: 'patch', icon: Bandage, label: t('retouch.patch') },
+    { id: 'spot-healing', icon: Sparkles, label: t('retouch.spotHealing') },
+    { id: 'mosaic-brush', icon: Grid2x2, label: t('retouch.mosaicBrush') },
+  ] as const;
+
+  return (
+    <>
+      <h4 className="image-subtitle">
+        <span>{t('retouch.title')}</span>
+        {retouch && (
+          <span className="retouch-header-actions">
+            <IconButton
+              title={retouch.hidden ? t('retouch.show') : t('retouch.hide')}
+              active={retouch.hidden}
+              onClick={() => editor.commands.run('image.retouch.toggle', { ids })}
+            >
+              {retouch.hidden ? <EyeOff size={13} /> : <Eye size={13} />}
+            </IconButton>
+            <IconButton
+              title={t('retouch.clearHint')}
+              onClick={() => editor.commands.run('image.retouch.clear', { ids })}
+            >
+              <RotateCcw size={12} />
+            </IconButton>
+          </span>
+        )}
+      </h4>
+
+      <div className="retouch-tool-grid">
+        {tools.map(({ id, icon: Icon, label }) => (
+          <button
+            key={id}
+            type="button"
+            className={`text-btn text-btn-small retouch-tool-btn${tool === id ? ' is-primary' : ''}`}
+            disabled={patchBusy}
+            onClick={() => toggleTool(id)}
+          >
+            <Icon size={13} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {patchBusy && <p className="panel-hint">{t('retouch.patchRunning')}</p>}
+
+      {tool === 'magic-wand' && (
+        <>
+          <div className="appearance retouch-options">
+            <div className="retouch-mode-block">
+              <span className="prop-label">{t('retouch.selectionMode')}</span>
+              <div
+                className="segmented segmented-small retouch-seg-full"
+                role="radiogroup"
+                aria-label={t('retouch.selectionMode')}
+              >
+                {(['replace', 'add', 'subtract', 'intersect'] as const satisfies readonly PixelSelectionOp[]).map(
+                  (mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={magicWand.mode === mode}
+                      className={magicWand.mode === mode ? 'is-active' : ''}
+                      onClick={() => editor.setMagicWand({ mode })}
+                    >
+                      {t(`retouch.op.${mode}`)}
+                    </button>
+                  ),
+                )}
+              </div>
+            </div>
+            <SliderRow
+              label={t('retouch.tolerance')}
+              value={magicWand.tolerance}
+              min={0}
+              max={255}
+              fallback={32}
+              onChange={(tolerance) => editor.setMagicWand({ tolerance })}
+              onCommit={() => undefined}
+            />
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={magicWand.contiguous}
+                onChange={(e) => editor.setMagicWand({ contiguous: e.target.checked })}
+              />
+              {t('retouch.contiguous')}
+            </label>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={magicWand.antiAlias}
+                onChange={(e) => editor.setMagicWand({ antiAlias: e.target.checked })}
+              />
+              {t('retouch.antiAlias')}
+            </label>
+          </div>
+          <p className="panel-hint">{t('retouch.magicWandHint')}</p>
+        </>
+      )}
+
+      {tool === 'quick-select' && (
+        <>
+          <div className="appearance retouch-options">
+            <div className="prop-row">
+              <span className="prop-label">{t('matte.mode')}</span>
+              <div className="prop-controls">
+                <div className="segmented segmented-small" role="radiogroup" aria-label={t('matte.mode')}>
+                  {(['add', 'subtract'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={quickSelect.mode === mode}
+                      className={quickSelect.mode === mode ? 'is-active' : ''}
+                      onClick={() => editor.setQuickSelect({ mode })}
+                    >
+                      {t(`retouch.op.${mode}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <SliderRow
+              label={t('matte.size')}
+              value={quickSelect.size}
+              min={MATTE_BRUSH_SIZES.min}
+              max={200}
+              fallback={36}
+              onChange={(size) => editor.setQuickSelect({ size })}
+              onCommit={() => undefined}
+            />
+            <SliderRow
+              label={t('retouch.sensitivity')}
+              value={quickSelect.sensitivity}
+              min={1}
+              max={100}
+              fallback={35}
+              onChange={(sensitivity) => editor.setQuickSelect({ sensitivity })}
+              onCommit={() => undefined}
+            />
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={quickSelect.autoEnhance}
+                onChange={(e) => editor.setQuickSelect({ autoEnhance: e.target.checked })}
+              />
+              {t('retouch.autoEnhance')}
+            </label>
+          </div>
+          <p className="panel-hint">{t('retouch.quickSelectHint')}</p>
+        </>
+      )}
+
+      {tool === 'clone-stamp' && (
+        <>
+          <div className="appearance retouch-options">
+            <SliderRow
+              label={t('matte.size')}
+              value={cloneStamp.size}
+              min={MATTE_BRUSH_SIZES.min}
+              max={200}
+              fallback={48}
+              onChange={(size) => editor.setCloneStamp({ size })}
+              onCommit={() => undefined}
+            />
+            <SliderRow
+              label={t('matte.hardness')}
+              value={Math.round(cloneStamp.hardness * 100)}
+              min={0}
+              max={100}
+              fallback={70}
+              onChange={(v) => editor.setCloneStamp({ hardness: v / 100 })}
+              onCommit={() => undefined}
+            />
+            <SliderRow
+              label={t('matte.opacity')}
+              value={Math.round(cloneStamp.opacity * 100)}
+              min={5}
+              max={100}
+              fallback={100}
+              onChange={(v) => editor.setCloneStamp({ opacity: v / 100 })}
+              onCommit={() => undefined}
+            />
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={cloneStamp.aligned}
+                onChange={(e) => editor.setCloneStamp({ aligned: e.target.checked })}
+              />
+              {t('retouch.aligned')}
+            </label>
+          </div>
+          <p className="panel-hint">{t('retouch.cloneStampHint')}</p>
+        </>
+      )}
+
+      {tool === 'patch' && (
+        <>
+          <div className="appearance retouch-options">
+            <div className="prop-row">
+              <span className="prop-label">{t('retouch.patchMode')}</span>
+              <div className="prop-controls">
+                <div className="segmented segmented-small" role="radiogroup" aria-label={t('retouch.patchMode')}>
+                  {(['source', 'destination'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={patchTool.mode === mode}
+                      className={patchTool.mode === mode ? 'is-active' : ''}
+                      onClick={() => editor.setPatchTool({ mode })}
+                    >
+                      {t(`retouch.patch_${mode}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="prop-row">
+              <span className="prop-label">{t('retouch.blendMode')}</span>
+              <div className="prop-controls">
+                <div className="segmented segmented-small" role="radiogroup" aria-label={t('retouch.blendMode')}>
+                  {(['normal', 'mixed'] as const satisfies readonly PoissonBlendMode[]).map((blend) => (
+                    <button
+                      key={blend}
+                      type="button"
+                      role="radio"
+                      aria-checked={patchTool.blend === blend}
+                      className={patchTool.blend === blend ? 'is-active' : ''}
+                      onClick={() => editor.setPatchTool({ blend })}
+                    >
+                      {t(`retouch.blend_${blend}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <SliderRow
+              label={t('retouch.diffusion')}
+              value={patchTool.diffusion}
+              min={1}
+              max={7}
+              fallback={4}
+              onChange={(diffusion) => editor.setPatchTool({ diffusion })}
+              onCommit={() => undefined}
+            />
+          </div>
+          <p className="panel-hint">{t('retouch.patchHint')}</p>
+        </>
+      )}
+
+      {tool === 'spot-healing' && (
+        <>
+          <div className="appearance retouch-options">
+            <SliderRow
+              label={t('matte.size')}
+              value={spotHealing.size}
+              min={MATTE_BRUSH_SIZES.min}
+              max={200}
+              fallback={36}
+              onChange={(size) => editor.setSpotHealing({ size })}
+              onCommit={() => undefined}
+            />
+            <SliderRow
+              label={t('matte.hardness')}
+              value={Math.round(spotHealing.hardness * 100)}
+              min={0}
+              max={100}
+              fallback={75}
+              onChange={(v) => editor.setSpotHealing({ hardness: v / 100 })}
+              onCommit={() => undefined}
+            />
+          </div>
+          <p className="panel-hint">{t('retouch.spotHealingHint')}</p>
+        </>
+      )}
+
+      {tool === 'mosaic-brush' && (
+        <>
+          <div className="appearance retouch-options">
+            <div className="prop-row">
+              <span className="prop-label">{t('matte.mode')}</span>
+              <div className="prop-controls">
+                <div className="segmented segmented-small" role="radiogroup" aria-label={t('matte.mode')}>
+                  {(['mosaic', 'blur'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={mosaicBrush.mode === mode}
+                      className={mosaicBrush.mode === mode ? 'is-active' : ''}
+                      onClick={() => editor.setMosaicBrush({ mode })}
+                    >
+                      {t(`retouch.mosaic_${mode}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <SliderRow
+              label={t('matte.size')}
+              value={mosaicBrush.size}
+              min={MATTE_BRUSH_SIZES.min}
+              max={200}
+              fallback={44}
+              onChange={(size) => editor.setMosaicBrush({ size })}
+              onCommit={() => undefined}
+            />
+            {mosaicBrush.mode === 'mosaic' ? (
+              <SliderRow
+                label={t('retouch.blockSize')}
+                value={mosaicBrush.blockSize}
+                min={4}
+                max={64}
+                fallback={16}
+                onChange={(blockSize) => editor.setMosaicBrush({ blockSize })}
+                onCommit={() => undefined}
+              />
+            ) : (
+              <SliderRow
+                label={t('retouch.blurRadius')}
+                value={mosaicBrush.blurRadius}
+                min={2}
+                max={40}
+                fallback={12}
+                onChange={(blurRadius) => editor.setMosaicBrush({ blurRadius })}
+                onCommit={() => undefined}
+              />
+            )}
+            <SliderRow
+              label={t('matte.hardness')}
+              value={Math.round(mosaicBrush.hardness * 100)}
+              min={0}
+              max={100}
+              fallback={75}
+              onChange={(v) => editor.setMosaicBrush({ hardness: v / 100 })}
+              onCommit={() => undefined}
+            />
+            <SliderRow
+              label={t('matte.opacity')}
+              value={Math.round(mosaicBrush.opacity * 100)}
+              min={5}
+              max={100}
+              fallback={100}
+              onChange={(v) => editor.setMosaicBrush({ opacity: v / 100 })}
+              onCommit={() => undefined}
+            />
+          </div>
+          <p className="panel-hint">{t('retouch.mosaicBrushHint')}</p>
+        </>
+      )}
+
+      {hasSelectionHere && (
+        <div className="retouch-selection-box">
+          <div className="retouch-selection-head">
+            <span>{t('retouch.selectionTitle')}</span>
+            <span className="retouch-header-actions">
+              <button
+                type="button"
+                className={`text-btn text-btn-small${quickMask ? ' is-primary' : ''}`}
+                title={t('retouch.quickMaskHint')}
+                onClick={() => editor.commands.run('image.selection.quickMask')}
+              >
+                {t('retouch.quickMaskShort')}
+              </button>
+              <button
+                type="button"
+                className="text-btn text-btn-small"
+                title="Ctrl+D / Esc"
+                onClick={() => editor.commands.run('image.selection.clear')}
+              >
+                {t('retouch.selectionClear')}
+              </button>
+            </span>
+          </div>
+          <div className="retouch-selection-primary">
+            <button
+              type="button"
+              className="text-btn text-btn-small is-primary"
+              disabled={patchBusy}
+              title={t('retouch.contentAwareFillHint')}
+              onClick={() => editor.commands.run('image.selection.contentAwareFill')}
+            >
+              {t('retouch.contentAwareFill')}
+            </button>
+            <button
+              type="button"
+              className="text-btn text-btn-small is-primary"
+              disabled={patchBusy}
+              title={t('retouch.toLocalAdjustHint')}
+              onClick={() => editor.commands.run('image.selection.toLocalAdjustment')}
+            >
+              {t('retouch.toLocalAdjust')}
+            </button>
+          </div>
+          <div className="retouch-selection-actions">
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('image.selection.toMatte', { mode: 'keep' })}
+            >
+              {t('retouch.selectionKeep')}
+            </button>
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('image.selection.toMatte', { mode: 'erase' })}
+            >
+              {t('retouch.selectionErase')}
+            </button>
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('image.selection.extract')}
+            >
+              {t('retouch.selectionExtract')}
+            </button>
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('image.selection.invert')}
+            >
+              {t('retouch.selectionInvert')}
+            </button>
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('image.selection.refine')}
+            >
+              {t('retouch.selectionRefine')}
+            </button>
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('image.selection.expand', { delta: 2 })}
+            >
+              {t('retouch.selectionExpand')}
+            </button>
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('image.selection.expand', { delta: -2 })}
+            >
+              {t('retouch.selectionContract')}
+            </button>
+          </div>
+          <div className="retouch-feather-row">
+            <span className="prop-label">{t('retouch.feather')}</span>
+            <NumberField
+              label=""
+              value={featherRadius}
+              min={1}
+              max={64}
+              onCommit={(v) => setFeatherRadius(Math.round(Math.min(64, Math.max(1, v))))}
+            />
+            <button
+              type="button"
+              className="text-btn text-btn-small"
+              onClick={() => editor.commands.run('image.selection.feather', { radius: featherRadius })}
+            >
+              {t('retouch.applyFeather')}
+            </button>
+          </div>
+        </div>
       )}
     </>
   );

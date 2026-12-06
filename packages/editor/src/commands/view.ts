@@ -1,6 +1,14 @@
 import { artboards, type Guide, type NodeId } from '@shiba/core';
 import type { Editor } from '../editor';
-import { RULER_UNITS, type RulerUnit, type ViewMode } from '../types';
+import {
+  ALIGN_REFERENCES,
+  ANCHOR_POINTS,
+  RULER_UNITS,
+  type AlignReference,
+  type AnchorPoint,
+  type RulerUnit,
+  type ViewMode,
+} from '../types';
 import type { Command } from './command';
 
 const ZOOM_STEP = 1.25;
@@ -72,6 +80,20 @@ export const setRulerUnit: Command<RulerUnit> = {
   id: 'view.rulerUnit',
   enabled: (_editor, unit) => RULER_UNITS.includes(unit),
   run: (editor, unit) => editor.setView({ rulerUnit: unit }),
+};
+
+/** 切换对齐参照对象（选择范围、先选、后选、画板/画框、参考线） */
+export const setAlignReference: Command<AlignReference> = {
+  id: 'view.alignReference',
+  enabled: (_editor, ref) => ALIGN_REFERENCES.includes(ref),
+  run: (editor, ref) => editor.setView({ alignReference: ref }),
+};
+
+/** 切换九宫格参考点 */
+export const setTransformOrigin: Command<AnchorPoint> = {
+  id: 'view.transformOrigin',
+  enabled: (_editor, origin) => ANCHOR_POINTS.includes(origin),
+  run: (editor, origin) => editor.setView({ transformOrigin: origin }),
 };
 
 /** 一个画板（或页面）上有没有辅助线 */

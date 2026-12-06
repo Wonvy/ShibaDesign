@@ -6,6 +6,7 @@ import {
   normalize,
   openTab,
   setHidden,
+  setSidebarsHidden,
   toggleTab,
   activateTab,
   type DockLayout,
@@ -179,6 +180,14 @@ export function focusPanel(id: string): void {
 
 export function toggleHidden(): void {
   setLayout((current) => setHidden(current, !current.hidden));
+}
+
+/** Tab 快捷键：快速显示或隐藏左右两边侧栏 */
+export function toggleSidebars(): void {
+  setLayout((current) => {
+    if (current.hidden) return setSidebarsHidden(current, false);
+    return setSidebarsHidden(current, !current.sidebarsHidden);
+  });
 }
 
 export function resetLayout(): void {

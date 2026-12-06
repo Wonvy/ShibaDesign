@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, Scan } from 'lucide-react';
+import { ArrowDown, ArrowRight, Scan, SlidersHorizontal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -14,6 +14,7 @@ import {
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { IconButton, NumberField } from '../ui/controls';
+import { Select } from '../ui/Select';
 import { NumberVarPicker } from './NumberVarPicker';
 
 type LayoutFrame = FrameNode & { layout: AutoLayout };
@@ -66,6 +67,16 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
     const [top, right, bottom, left] = layout.padding;
     return top !== bottom || left !== right;
   });
+  const hasAdvanced = Boolean(
+    layout.wrap ||
+      layout.firstOnTop ||
+      layout.baseline ||
+      first.layoutLimits?.minW ||
+      first.layoutLimits?.maxW ||
+      first.layoutLimits?.minH ||
+      first.layoutLimits?.maxH,
+  );
+  const [showAdvanced, setShowAdvanced] = useState(hasAdvanced);
   const update = (label: string, patch: (layout: AutoLayout) => Partial<AutoLayout>): void => {
     editor.updateSelection(label, (node) =>
       node.type === 'frame' && node.layout ? { layout: { ...node.layout, ...patch(node.layout) } } : null,
@@ -111,56 +122,15 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
           onCommit={(v) => update('layout gap', () => ({ gap: v }))}
         />
         <NumberVarPicker editor={editor} nodes={frames} target="gap" />
-      </div>
-      <div className="layout-row">
-        <label
-          className="check-row"
-          title={mainHug ? t(horizontal ? 'layout.wrapHugHint' : 'layout.wrapColumnsHugHint') : undefined}
+        <IconButton
+          title={t('layout.moreOptions')}
+          active={showAdvanced}
+          className={hasAdvanced && !showAdvanced ? 'has-dot' : undefined}
+          onClick={() => setShowAdvanced((open) => !open)}
         >
-          <input
-            type="checkbox"
-            checked={layout.wrap === true}
-            onChange={(event) => update('layout wrap', () => ({ wrap: event.target.checked ? true : undefined }))}
-          />
-          {t(horizontal ? 'layout.wrap' : 'layout.wrapColumns')}
-        </label>
-        {layout.wrap && (
-          <NumberField
-            label={t(horizontal ? 'layout.rowGap' : 'layout.columnGap')}
-            value={layout.rowGap ?? layout.gap}
-            min={0}
-            onCommit={(v) => update('layout row gap', () => ({ rowGap: v }))}
-          />
-        )}
+          <SlidersHorizontal size={13} />
+        </IconButton>
       </div>
-      {layout.wrap && mainHug && (
-        <p className="menu-hint">{t(horizontal ? 'layout.wrapHugHint' : 'layout.wrapColumnsHugHint')}</p>
-      )}
-      {layout.wrap && !mainHug && !crossHug && (
-        // 所有的行（列）合起来在画框里怎么放；"跟着对齐"是以前的样子
-        <div className="layout-row">
-          <label className="field layout-sizing">
-            <span className="field-label">{t(horizontal ? 'layout.alignRows' : 'layout.alignColumns')}</span>
-            <select
-              className="select"
-              value={layout.alignContent ?? 'auto'}
-              onChange={(event) => {
-                const value = event.target.value;
-                update('layout align content', () => ({
-                  alignContent: value === 'auto' ? undefined : (value as AutoLayout['alignContent']),
-                }));
-              }}
-            >
-              <option value="auto">{t('layout.content_auto')}</option>
-              {LAYOUT_ALIGN_CONTENT.map((value) => (
-                <option key={value} value={value}>
-                  {t(`layout.content_${value}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
       <div className="layout-row">
         <div className="layout-align" role="group" aria-label={t('layout.align')}>
           {LAYOUT_ALIGN.map((row) =>
@@ -190,28 +160,6 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
           />
           {t('layout.spaceBetween')}
         </label>
-        <label className="check-row" title={t('layout.firstOnTopHint')}>
-          <input
-            type="checkbox"
-            checked={layout.firstOnTop === true}
-            onChange={(event) =>
-              update('layout stacking', () => ({ firstOnTop: event.target.checked ? true : undefined }))
-            }
-          />
-          {t('layout.firstOnTop')}
-        </label>
-        {layout.direction === 'horizontal' && (
-          <label className="check-row" title={t('layout.baselineHint')}>
-            <input
-              type="checkbox"
-              checked={layout.baseline === true}
-              onChange={(event) =>
-                update('layout baseline', () => ({ baseline: event.target.checked ? true : undefined }))
-              }
-            />
-            {t('layout.baseline')}
-          </label>
-        )}
       </div>
       <div className="layout-row">
         {separate ? (
@@ -257,25 +205,98 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
       </div>
       <div className="layout-row">
         {(['h', 'v'] as const).map((axis) => (
-          <label className="field layout-sizing" key={axis}>
+          <div className="layout-sizing-item" key={axis}>
             <span className="field-label">{t(axis === 'h' ? 'layout.width' : 'layout.height')}</span>
-            <select
-              className="select"
+            <Select
+              ariaLabel={t(axis === 'h' ? 'layout.width' : 'layout.height')}
               value={layout.sizing[axis]}
-              onChange={(event) =>
+              options={[
+                { value: 'fixed', label: t('layout.fixed') },
+                { value: 'hug', label: t('layout.hug') },
+              ]}
+              onChange={(v) =>
                 update('layout sizing', (c) => ({
-                  sizing: { ...c.sizing, [axis]: event.target.value as 'fixed' | 'hug' },
+                  sizing: { ...c.sizing, [axis]: v as 'fixed' | 'hug' },
                 }))
               }
-            >
-              <option value="fixed">{t('layout.fixed')}</option>
-              <option value="hug">{t('layout.hug')}</option>
-            </select>
-          </label>
+            />
+          </div>
         ))}
       </div>
-      {layout.sizing.h === 'hug' && <LimitRow editor={editor} first={first} axis="h" />}
-      {layout.sizing.v === 'hug' && <LimitRow editor={editor} first={first} axis="v" />}
+      {showAdvanced && (
+        <div className="layout-advanced">
+          <div className="layout-row">
+            <label
+              className="check-row"
+              title={mainHug ? t(horizontal ? 'layout.wrapHugHint' : 'layout.wrapColumnsHugHint') : undefined}
+            >
+              <input
+                type="checkbox"
+                checked={layout.wrap === true}
+                onChange={(event) => update('layout wrap', () => ({ wrap: event.target.checked ? true : undefined }))}
+              />
+              {t(horizontal ? 'layout.wrap' : 'layout.wrapColumns')}
+            </label>
+            {layout.wrap && (
+              <NumberField
+                label={t(horizontal ? 'layout.rowGap' : 'layout.columnGap')}
+                value={layout.rowGap ?? layout.gap}
+                min={0}
+                onCommit={(v) => update('layout row gap', () => ({ rowGap: v }))}
+              />
+            )}
+          </div>
+          {layout.wrap && mainHug && (
+            <p className="menu-hint">{t(horizontal ? 'layout.wrapHugHint' : 'layout.wrapColumnsHugHint')}</p>
+          )}
+          {layout.wrap && !mainHug && !crossHug && (
+            <div className="layout-row">
+              <div className="layout-sizing-item">
+                <span className="field-label">{t(horizontal ? 'layout.alignRows' : 'layout.alignColumns')}</span>
+                <Select
+                  ariaLabel={t(horizontal ? 'layout.alignRows' : 'layout.alignColumns')}
+                  value={layout.alignContent ?? 'auto'}
+                  options={[
+                    { value: 'auto', label: t('layout.content_auto') },
+                    ...LAYOUT_ALIGN_CONTENT.map((value) => ({ value, label: t(`layout.content_${value}`) })),
+                  ]}
+                  onChange={(value) =>
+                    update('layout align content', () => ({
+                      alignContent: value === 'auto' ? undefined : (value as AutoLayout['alignContent']),
+                    }))
+                  }
+                />
+              </div>
+            </div>
+          )}
+          <div className="layout-row layout-advanced-checks">
+            <label className="check-row" title={t('layout.firstOnTopHint')}>
+              <input
+                type="checkbox"
+                checked={layout.firstOnTop === true}
+                onChange={(event) =>
+                  update('layout stacking', () => ({ firstOnTop: event.target.checked ? true : undefined }))
+                }
+              />
+              {t('layout.firstOnTop')}
+            </label>
+            {layout.direction === 'horizontal' && (
+              <label className="check-row" title={t('layout.baselineHint')}>
+                <input
+                  type="checkbox"
+                  checked={layout.baseline === true}
+                  onChange={(event) =>
+                    update('layout baseline', () => ({ baseline: event.target.checked ? true : undefined }))
+                  }
+                />
+                {t('layout.baseline')}
+              </label>
+            )}
+          </div>
+          {layout.sizing.h === 'hug' && <LimitRow editor={editor} first={first} axis="h" />}
+          {layout.sizing.v === 'hug' && <LimitRow editor={editor} first={first} axis="v" />}
+        </div>
+      )}
     </div>
   );
 }

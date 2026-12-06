@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./retouch": "./src/retouch-entry.ts"
   },
   "dependencies": {
     "fractional-indexing": "^4.0.0"

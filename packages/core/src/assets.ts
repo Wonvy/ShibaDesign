@@ -97,6 +97,11 @@ export function assetIdsOf(node: SceneNode): string[] {
     ids.push(node.fill.assetId);
     if (node.fill.lut) ids.push(node.fill.lut.assetId);
     if (node.fill.matte) ids.push(node.fill.matte.assetId);
+    if (node.fill.retouch) ids.push(node.fill.retouch.assetId);
+    for (const local of node.fill.localAdjustments ?? []) {
+      ids.push(local.maskAssetId);
+      if (local.lut) ids.push(local.lut.assetId);
+    }
   }
   if (node.type === 'text' && node.appearance) {
     for (const run of node.appearance.runs) {

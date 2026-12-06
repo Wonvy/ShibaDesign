@@ -424,3 +424,192 @@ export function drawRulers(ctx: CanvasRenderingContext2D, editor: Editor): void 
   ctx.fillRect(0, 0, RULER_SIZE, RULER_SIZE);
   ctx.restore();
 }
+
+/** 按当前标尺单位格式化坐标数值（文档单位不写后缀，毫米/厘米/英寸带单位） */
+function formatCoord(editor: Editor, value: number): string {
+  const unit = editor.view.rulerUnit;
+  const scaled = value / rulerUnitSize(unit);
+  const text = formatNumber(scaled);
+  return unit === 'document' ? text : `${text} ${unit}`;
+}
+
+/** 预览主色：常规对齐用参考线洋红，Shift 整体偏移用紫色，Ctrl 延伸用蓝色，调整/九宫格用琥珀橙 */
+function previewColor(editor: Editor, tone: 'align' | 'shift' | 'stretch' | 'adjust'): string {
+  switch (tone) {
+    case 'shift':
+      return '#a855f7';
+    case 'stretch':
+      return '#3b82f6';
+    case 'adjust':
+      return '#f59e0b';
+    default:
+      return editor.theme.snap ?? SNAP_COLOR;
+  }
+}
+
+/** 在 (x, y) 处沿方向 (ux, uy) 画一个小箭头 */
+function drawArrowHead(ctx: CanvasRenderingContext2D, x: number, y: number, ux: number, uy: number, size = 6): void {
+  const px = -uy;
+  const py = ux;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - ux * size + px * (size * 0.55), y - uy * size + py * (size * 0.55));
+  ctx.lineTo(x - ux * size - px * (size * 0.55), y - uy * size - py * (size * 0.55));
+  ctx.closePath();
+  ctx.fill();
+}
+
+/**
+ * 画布上的对齐与九宫格坐标可视化预览：
+ * 悬停对齐/分布/调整按钮或九宫格时，画出目标坐标线、坐标值胶囊、参照框、目标虚线预览框和参考点标记。
+ */
+export function drawAlignPreview(ctx: CanvasRenderingContext2D, editor: Editor): void {
+  const preview = editor.alignPreview;
+  if (!preview) return;
+  const { width, height } = editor.viewport;
+  const color = previewColor(editor, preview.tone);
+  const rulerOffset = editor.view.rulers ? RULER_SIZE : 0;
+
+  ctx.save();
+
+  // 1. 参照对象或容器的淡色高亮框
+  if (preview.referenceBox) {
+    const r = preview.referenceBox;
+    const tl = editor.worldToScreen(r.x, r.y);
+    const br = editor.worldToScreen(r.x + r.w, r.y + r.h);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.06;
+    ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(Math.round(tl.x) + 0.5, Math.round(tl.y) + 0.5, Math.round(br.x - tl.x), Math.round(br.y - tl.y));
+    ctx.globalAlpha = 1;
+  }
+
+  // 2. 对象操作后的目标预览虚线框
+  if (preview.ghostBoxes.length > 0) {
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.25;
+    for (const box of preview.ghostBoxes) {
+      const tl = editor.worldToScreen(box.x, box.y);
+      const br = editor.worldToScreen(box.x + box.w, box.y + box.h);
+      const w = br.x - tl.x;
+      const h = br.y - tl.y;
+      ctx.save();
+      ctx.globalAlpha = 0.1;
+      ctx.fillRect(tl.x, tl.y, w, h);
+      ctx.globalAlpha = 0.85;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(Math.round(tl.x) + 0.5, Math.round(tl.y) + 0.5, Math.round(w), Math.round(h));
+      ctx.restore();
+    }
+  }
+
+  // 3. 对齐坐标参考线与坐标值胶囊
+  const sel = editor.selectionBounds();
+  for (const line of preview.lines) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    if (line.axis === 'x') {
+      const x = Math.round(editor.worldToScreen(line.value, 0).x) + 0.5;
+      const y1 = line.from !== undefined ? editor.worldToScreen(0, line.from).y : rulerOffset;
+      const y2 = line.to !== undefined ? editor.worldToScreen(0, line.to).y : height;
+      ctx.moveTo(x, y1);
+      ctx.lineTo(x, y2);
+      ctx.stroke();
+      ctx.restore();
+      if (!preview.centerLabel) {
+        const anchorY = sel
+          ? Math.max(rulerOffset + 14, Math.min(height - 14, editor.worldToScreen(0, sel.y).y - 16))
+          : rulerOffset + 16;
+        const clampedX = Math.max(rulerOffset + 28, Math.min(width - 28, x));
+        drawPill(ctx, `${line.axisLabel} ${formatCoord(editor, line.coord)}`, clampedX, anchorY, color);
+      }
+    } else {
+      const y = Math.round(editor.worldToScreen(0, line.value).y) + 0.5;
+      const x1 = line.from !== undefined ? editor.worldToScreen(line.from, 0).x : rulerOffset;
+      const x2 = line.to !== undefined ? editor.worldToScreen(line.to, 0).x : width;
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
+      ctx.stroke();
+      ctx.restore();
+      if (!preview.centerLabel) {
+        const anchorX = sel
+          ? Math.max(rulerOffset + 34, Math.min(width - 34, editor.worldToScreen(sel.x, 0).x - 32))
+          : rulerOffset + 36;
+        const clampedY = Math.max(rulerOffset + 14, Math.min(height - 14, y));
+        drawPill(ctx, `${line.axisLabel} ${formatCoord(editor, line.coord)}`, anchorX, clampedY, color);
+      }
+    }
+  }
+
+  // 4. 交换位置的双向虚线箭头
+  if (preview.swapLine) {
+    const a = editor.worldToScreen(preview.swapLine.a.x, preview.swapLine.a.y);
+    const b = editor.worldToScreen(preview.swapLine.b.x, preview.swapLine.b.y);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len > 4) {
+      const ux = dx / len;
+      const uy = dy / len;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(a.x + ux * 5, a.y + uy * 5);
+      ctx.lineTo(b.x - ux * 5, b.y - uy * 5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drawArrowHead(ctx, b.x - ux * 3, b.y - uy * 3, ux, uy, 7);
+      drawArrowHead(ctx, a.x + ux * 3, a.y + uy * 3, -ux, -uy, 7);
+      ctx.restore();
+    }
+  }
+
+  // 5. 九宫格参考点标记（与面板九宫格高亮块呼应）
+  if (preview.anchorPoints && preview.anchorPoints.length > 0) {
+    for (const pt of preview.anchorPoints) {
+      const s = editor.worldToScreen(pt.x, pt.y);
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.rect(Math.round(s.x) - 4.5, Math.round(s.y) - 4.5, 9, 9);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(s.x) - 2, Math.round(s.y) - 2, 4, 4);
+      ctx.restore();
+    }
+  }
+
+  // 6. 中心交点准星 + 坐标标签
+  if (preview.centerLabel) {
+    const s = editor.worldToScreen(preview.centerLabel.at.x, preview.centerLabel.at.y);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(s.x - 6, s.y);
+    ctx.lineTo(s.x + 6, s.y);
+    ctx.moveTo(s.x, s.y - 6);
+    ctx.lineTo(s.x, s.y + 6);
+    ctx.stroke();
+    ctx.restore();
+    const label = `${formatCoord(editor, preview.centerLabel.x)}, ${formatCoord(editor, preview.centerLabel.y)}`;
+    const px = Math.max(rulerOffset + 46, Math.min(width - 46, s.x));
+    const py = Math.max(rulerOffset + 14, Math.min(height - 14, s.y - 18));
+    drawPill(ctx, label, px, py, color);
+  }
+
+  ctx.restore();
+}

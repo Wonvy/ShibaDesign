@@ -1,5 +1,13 @@
 import type { AnimationTime } from './keyframe-time';
-import type { CharacterStyle, Color, NodeId, Point } from '@shiba/core';
+import type {
+  CharacterStyle,
+  Color,
+  NodeId,
+  PixelBounds,
+  PixelSelectionOp,
+  Point,
+  PoissonBlendMode,
+} from '@shiba/core';
 import type { FillEditing } from './fill-handles';
 
 /** canvas：自由画布，所有画板可见；slides：一次只看一个画板 */
@@ -35,6 +43,26 @@ export interface EditorState {
   pickedAnchors: number;
   /** 修去背景蒙版的画笔的设置，见 tools/matte-brush.ts */
   matteBrush: MatteBrush;
+  /** 魔棒工具设置，见 tools/magic-wand.ts */
+  magicWand: MagicWandSettings;
+  /** 快速选择工具设置，见 tools/quick-select.ts */
+  quickSelect: QuickSelectSettings;
+  /** 仿制图章工具设置，见 tools/clone-stamp.ts */
+  cloneStamp: CloneStampSettings;
+  /** 修补工具设置，见 tools/patch.ts */
+  patchTool: PatchToolSettings;
+  /** 污点修复画笔设置，见 tools/spot-healing.ts */
+  spotHealing: SpotHealingSettings;
+  /** 马赛克 / 模糊打码画笔设置，见 tools/mosaic-brush.ts */
+  mosaicBrush: MosaicBrushSettings;
+  /** 当前图片的临时像素选区摘要（完整掩码存在 editor.pixelSelection 里）；没有选区时为 null */
+  pixelSelection: PixelSelectionSummary | null;
+  /** 快速蒙版红膜预览（Q 键）：用半透明红色直观显示选区及羽化边缘 */
+  quickMask: boolean;
+  /** 属性面板当前正在编辑哪一条局部调整的 id；null 表示调整整张图片 */
+  activeLocalAdjustmentId: string | null;
+  /** 修补工具或内容识别填充是否正在后台计算 */
+  patchBusy: boolean;
   /**
    * 画布底部的一句提示（"已转成路径"这类，内核只给 id，界面翻译成 notice.<id>）；seq 每次加一，
    * 同一句提示再出现时界面也知道要重新显示。没有时 null
@@ -66,6 +94,123 @@ export const DEFAULT_MATTE_BRUSH: MatteBrush = { mode: 'erase', size: 40, hardne
 /** 笔刷直径的范围，屏幕像素 */
 export const MATTE_BRUSH_SIZES = { min: 2, max: 500 } as const;
 
+/** 魔棒工具设置 */
+export interface MagicWandSettings {
+  mode: PixelSelectionOp;
+  /** 颜色容差（0 到 255） */
+  tolerance: number;
+  /** 仅选择与点击处相邻的区域 */
+  contiguous: boolean;
+  /** 选区边缘平滑抗锯齿 */
+  antiAlias: boolean;
+}
+
+export const DEFAULT_MAGIC_WAND: MagicWandSettings = {
+  mode: 'replace',
+  tolerance: 32,
+  contiguous: true,
+  antiAlias: true,
+};
+
+/** 快速选择工具设置 */
+export interface QuickSelectSettings {
+  mode: 'add' | 'subtract';
+  /** 画笔直径，屏幕像素 */
+  size: number;
+  /** 灵敏度（1 到 100）：越高越容易跨过柔和纹理 */
+  sensitivity: number;
+  /** 松手后自动按原图边缘做引导滤波细化 */
+  autoEnhance: boolean;
+}
+
+export const DEFAULT_QUICK_SELECT: QuickSelectSettings = {
+  mode: 'add',
+  size: 36,
+  sensitivity: 35,
+  autoEnhance: true,
+};
+
+/** 仿制图章工具设置 */
+export interface CloneStampSettings {
+  /** 画笔直径，屏幕像素 */
+  size: number;
+  /** 硬度（0 到 1） */
+  hardness: number;
+  /** 不透明度（0 到 1） */
+  opacity: number;
+  /** 对齐模式：多笔之间保持同一个相对偏移；关闭时每笔从取样点重新开始 */
+  aligned: boolean;
+}
+
+export const DEFAULT_CLONE_STAMP: CloneStampSettings = {
+  size: 48,
+  hardness: 0.7,
+  opacity: 1,
+  aligned: true,
+};
+
+/** 修补工具设置 */
+export interface PatchToolSettings {
+  /** source：选瑕疵拖向干净区域来修补；destination：选纹理拖到新位置无缝粘贴 */
+  mode: 'source' | 'destination';
+  /** 泊松融合方式：normal 标准无缝克隆 / mixed 混合梯度保留底纹 */
+  blend: PoissonBlendMode;
+  /** 融合平滑度（1 到 7） */
+  diffusion: number;
+}
+
+export const DEFAULT_PATCH_TOOL: PatchToolSettings = {
+  mode: 'source',
+  blend: 'normal',
+  diffusion: 4,
+};
+
+/** 污点修复画笔设置 */
+export interface SpotHealingSettings {
+  /** 画笔直径，屏幕像素 */
+  size: number;
+  /** 边缘羽化平滑（0 到 1，1 为硬边） */
+  hardness: number;
+}
+
+export const DEFAULT_SPOT_HEALING: SpotHealingSettings = {
+  size: 36,
+  hardness: 0.7,
+};
+
+/** 马赛克 / 局部模糊打码画笔设置 */
+export interface MosaicBrushSettings {
+  mode: 'mosaic' | 'blur';
+  /** 画笔直径，屏幕像素 */
+  size: number;
+  /** 硬度（0 到 1） */
+  hardness: number;
+  /** 不透明度（0 到 1） */
+  opacity: number;
+  /** 马赛克方块像素大小（4 到 64） */
+  blockSize: number;
+  /** 模糊半径，图片像素（2 到 40） */
+  blurRadius: number;
+}
+
+export const DEFAULT_MOSAIC_BRUSH: MosaicBrushSettings = {
+  mode: 'mosaic',
+  size: 48,
+  hardness: 0.85,
+  opacity: 1,
+  blockSize: 12,
+  blurRadius: 10,
+};
+
+/** 界面订阅用的像素选区摘要（不把几兆的 Uint8Array 放进每次状态快照里） */
+export interface PixelSelectionSummary {
+  nodeId: NodeId;
+  width: number;
+  height: number;
+  bounds: PixelBounds;
+  version: number;
+}
+
 /** 视图选项。都是只和这台电脑、这个人有关的偏好，不进文档 */
 /**
  * 标尺的单位：文档单位（导出图片时一个单位是一个像素、导出 PDF 时是一点），或者毫米、厘米、英寸
@@ -88,6 +233,22 @@ export function rulerUnitSize(unit: RulerUnit): number {
   }
 }
 
+/** 九宫格参考点：左上到右下，用于统一尺寸、交换位置、属性面板缩放固定锚点 */
+export const ANCHOR_POINTS = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br'] as const;
+export type AnchorPoint = (typeof ANCHOR_POINTS)[number];
+
+/** 九宫格参考点在外框上的相对坐标（0、0.5、1） */
+export function anchorCoords(origin: AnchorPoint): { x: number; y: number } {
+  return {
+    x: origin[1] === 'l' ? 0 : origin[1] === 'r' ? 1 : 0.5,
+    y: origin[0] === 't' ? 0 : origin[0] === 'b' ? 1 : 0.5,
+  };
+}
+
+/** 对齐参照对象：选择范围、先选、后选、画板/画框、最近参考线 */
+export const ALIGN_REFERENCES = ['selection', 'first', 'last', 'container', 'guide'] as const;
+export type AlignReference = (typeof ALIGN_REFERENCES)[number];
+
 export interface ViewOptions {
   /** 画布上边和左边的标尺 */
   rulers: boolean;
@@ -107,8 +268,12 @@ export interface ViewOptions {
   snapGuides: boolean;
   /** 位置和大小取整到像素 */
   snapPixels: boolean;
-  /** 多选对齐时对齐到所在的画框或画板，而不是选区整体 */
+  /** 多选对齐时对齐到所在的画框或画板，而不是选区整体（与 alignReference === 'container' 联动） */
   alignToContainer: boolean;
+  /** 对齐与调整用的参照对象：选择范围、先选、后选、画板/画框、参考线 */
+  alignReference: AlignReference;
+  /** 九宫格参考点（调整大小、统一宽/高/大小、交换位置时以此点为基准） */
+  transformOrigin: AnchorPoint;
   /** 对齐、分布时按看得见的范围算（连同描边、投影、模糊），而不是几何外框（Illustrator 的"使用预览边界"） */
   alignVisual: boolean;
   /** 框选时对象整个在框里才选（否则框到一部分就选） */
@@ -137,6 +302,8 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   snapGuides: true,
   snapPixels: false,
   alignToContainer: false,
+  alignReference: 'selection',
+  transformOrigin: 'mc',
   alignVisual: false,
   marqueeContain: false,
   scaleByConstraints: false,

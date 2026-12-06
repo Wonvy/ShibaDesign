@@ -342,6 +342,20 @@ export class InputController {
 
   private onKeyDown = (event: KeyboardEvent): void => {
     this.readCapsLock(event);
+    // 图片上存在临时像素选区时，Ctrl/Cmd+D 按修图习惯优先取消选区（而不是原地复制整张图片图层或触发浏览器书签）；
+    // 即使焦点刚停留在容差滑块或复选框上也放行，只有真正在文本输入框里打字时才不拦截
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.code === 'KeyD' &&
+      this.editor.pixelSelection.current !== null &&
+      !isTextInput(event.target)
+    ) {
+      this.editor.commands.run('image.selection.clear');
+      event.preventDefault();
+      return;
+    }
     if (isEditable(event.target) || (event.isComposing && !event.ctrlKey && !event.metaKey)) return;
     const target = this.editor.keyboardTarget;
     if (target) {
@@ -379,17 +393,30 @@ export class InputController {
       event.preventDefault();
       return;
     }
-    // 回车、Tab 只在焦点在画布上（或者没有焦点）时当快捷键：焦点在面板的按钮上时，回车是按下按钮、Tab 是移动焦点
+    // 回车只在焦点在画布上（或者没有焦点）时当快捷键：焦点在面板按钮上时回车是按下按钮；
+    // Tab 绑定到快速显示/隐藏侧栏时，只要不在输入框或对话框/弹出菜单里就可以直接触发
     const plain = !event.metaKey && !event.ctrlKey;
-    if ((event.key === 'Enter' || event.key === 'Tab') && plain && !this.isCanvasFocus(event.target)) return;
+    if (event.key === 'Enter' && plain && !this.isCanvasFocus(event.target)) return;
+    if (event.key === 'Tab' && plain) {
+      const targetEl = event.target instanceof Element ? event.target : null;
+      const inModal = Boolean(targetEl?.closest('.dialog, .dialog-backdrop, .menu-list, .color-picker, .font-list'));
+      if (inModal) return;
+      const tabBinding = this.editor.keymap.match(event);
+      if (tabBinding?.command !== 'dock.toggleSidebars' && !this.isCanvasFocus(event.target)) return;
+    }
     if (this.editor.tool.onKeyDown?.(event, this.editor)) {
       event.preventDefault();
       this.editor.requestRender();
       return;
     }
     const binding = this.editor.keymap.match(event);
-    if (binding && this.editor.commands.run(binding.command, binding.args)) {
-      event.preventDefault();
+    if (binding) {
+      const ran = this.editor.commands.run(binding.command, binding.args);
+      // 拷贝/粘贴图层样式（Ctrl+Shift+C / Ctrl+Shift+V）与浏览器检查元素、纯文本粘贴同键：
+      // 即使当前不可用（比如还没拷贝样式）也要拦下默认行为，避免误触发系统粘贴或开发者工具
+      if (ran || binding.command === 'edit.copyProperties' || binding.command === 'edit.pasteProperties') {
+        event.preventDefault();
+      }
     }
   };
 
@@ -414,6 +441,15 @@ function isModifier(key: string): boolean {
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+}
+
+/** 只有真正在输入文字的控件（排除 range / checkbox / radio / button）才算文本输入 */
+function isTextInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
+  if (target.tagName !== 'INPUT') return false;
+  const type = (target as HTMLInputElement).type.toLowerCase();
+  return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color'].includes(type);
 }
 
 /** 鼠标滚轮一格放大多少倍（Figma、Illustrator 差不多是这个量） */

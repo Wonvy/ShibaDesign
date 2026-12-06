@@ -26,7 +26,15 @@ export {
   type PrimaryCombine,
 } from './boolean-ops';
 export * from './image-look';
+export { ImageEffectCache, type BakeInput, type BakedImage } from './image-bake-cache';
 export { activeMatteId, applyMatte } from './matte';
+export { activeRetouchId, applyRetouch, composeRetouchImage } from './retouch';
+export {
+  activeLocalAdjustments,
+  composeLocalAdjustments,
+  localAdjustmentsKey,
+  type ComposeLocalOptions,
+} from './local-adjust';
 export { arrowPaths } from './arrows';
 export { fromPathData, toPathData } from './path-data';
 export { buildEffectFilter, type EffectFilter, type EffectPart } from './effects';

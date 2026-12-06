@@ -490,7 +490,17 @@ class PptxExporter {
     const placed = placeImage(decoded.width(), decoded.height(), { x: 0, y: 0, w, h }, fill);
     const cube = fill.lut ? this.c.images.lut(fill.lut.assetId) : null;
     const matte = fill.matte && !fill.matte.hidden ? this.c.images.get(fill.matte.assetId) : null;
-    const baked = bakeImage(this.c.ck, fill, decoded, Math.max(placed.sx, placed.sy), cube, matte);
+    const retouch = fill.retouch && !fill.retouch.hidden ? this.c.images.get(fill.retouch.assetId) : null;
+    const baked = bakeImage(
+      this.c.ck,
+      fill,
+      decoded,
+      Math.max(placed.sx, placed.sy),
+      cube,
+      matte,
+      retouch,
+      this.c.images,
+    );
     if (!baked) return this.rasterFallback(node, toSlide, opacity);
 
     let media: PptxMedia;

@@ -12,6 +12,7 @@ import { loadOverrides } from '../shortcuts';
 import { enableDraftAutosave, loadDraft } from '../storage/draft';
 import { currentTheme, subscribeTheme } from '../theme';
 import { createImageDecoder } from '../workers/image-decoder';
+import { createRetouchSolvers } from '../workers/retouch-solver';
 
 /** 建好的编辑器和收拾它的办法 */
 export interface AppInstance {
@@ -34,6 +35,10 @@ export async function createApp(): Promise<AppInstance> {
   const fontSources = attachFontSources(editor);
   // 大图的代理图在 Worker 里解码，不卡界面
   editor.images.decoder = createImageDecoder();
+  // 修补工具的泊松融合和内容识别填充共用一个懒加载 Worker，不卡界面
+  const retouchSolvers = createRetouchSolvers();
+  editor.poissonSolver = retouchSolvers.poisson;
+  editor.inpaintSolver = retouchSolvers.inpaint;
   // 用户在快捷键表里改过的快捷键
   editor.keymap.setOverrides(loadOverrides());
 

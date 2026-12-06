@@ -42,6 +42,32 @@ const HINTS: Record<DragHint, readonly [key: string, label: string][]> = {
     ['alt', 'hint.breakHandles'],
     [' ', 'hint.moveAnchor'],
   ],
+  'magic-wand': [
+    ['shift', 'hint.addToSelection'],
+    ['alt', 'hint.removeFromSelection'],
+  ],
+  'quick-select': [
+    ['alt', 'hint.removeFromSelection'],
+    ['[', 'hint.brushSmaller'],
+    [']', 'hint.brushBigger'],
+  ],
+  'clone-stamp': [
+    ['alt', 'hint.cloneSample'],
+    ['[', 'hint.brushSmaller'],
+    [']', 'hint.brushBigger'],
+  ],
+  patch: [
+    ['shift', 'hint.addToSelection'],
+    ['alt', 'hint.removeFromSelection'],
+  ],
+  'spot-healing': [
+    ['[', 'hint.brushSmaller'],
+    [']', 'hint.brushBigger'],
+  ],
+  'mosaic-brush': [
+    ['[', 'hint.brushSmaller'],
+    [']', 'hint.brushBigger'],
+  ],
 };
 
 /** 拖动中隔多久问一次在拖什么，毫秒 */
