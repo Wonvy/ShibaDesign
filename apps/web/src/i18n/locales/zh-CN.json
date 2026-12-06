@@ -21,6 +21,7 @@
       "rect": "矩形",
       "ellipse": "椭圆",
       "pen": "钢笔",
+      "anchor": "锚点工具（转尖角 / 拉控制柄 / 弯曲线段）",
       "text": "文本",
       "direct": "直接选择（改锚点）",
       "scale": "等比缩放（描边、字号一起变）",
@@ -87,7 +88,13 @@
       },
       "prevPage": "上一页",
       "nextPage": "下一页",
-      "pageOf": "第 {{page}}/{{pages}} 页"
+      "pageOf": "第 {{page}}/{{pages}} 页",
+      "clearSearch": "清空搜索",
+      "useTranslated": "用「{{term}}」搜索",
+      "translatedSearch": "已按「{{term}}」搜索",
+      "useOriginal": "改用原文",
+      "enableTranslate": "启用浏览器翻译",
+      "downloadingTranslate": "正在下载翻译语言包…"
     },
     "slide": {
       "addBlank": "新建空白的一页",
@@ -346,7 +353,7 @@
       "error": "连不上 {{name}}，检查一下网络",
       "limited": "搜得太快了，等一会儿再试",
       "insertFailed": "图片没下载下来",
-      "tileHint": "点一下放到画布中间，拖到画布上放在松手的地方",
+      "tileHint": "点一下放到画布中间；选中图形时双击直接替换，也可拖到形状上填入或替换",
       "license": {
         "cc0": "CC0",
         "pdm": "公有领域",
@@ -1859,6 +1866,7 @@
       "needsAttribution": "这一套按它的许可要署名。",
       "brandNote": "品牌图形的商标归各自公司，用之前自己看清楚。",
       "insertFailed": "这个图标放不进来",
+      "tileHint": "点一下放到画布中间；选中图形时双击直接替换，也可拖到图形上替换",
       "onlineLoading": "正在找图标…",
       "found": "找到 {{count}} 个"
     },
@@ -1958,6 +1966,7 @@
       "edit_anchors": "改锚点",
       "pen": "钢笔",
       "insert_icon": "插入图标",
+      "replace_icon": "替换图标",
       "edit_text": "改文字",
       "create_text": "新建文字",
       "type": "输入文字",

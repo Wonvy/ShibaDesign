@@ -10,6 +10,7 @@ import {
   PenTool,
   Pipette,
   Scaling,
+  SplinePointer,
   Square,
   Star,
   Triangle,
@@ -59,6 +60,7 @@ export const toolbarGroups: ToolbarGroup[] = [
     id: 'pen',
     tools: [
       { tool: 'pen', icon: PenTool, labelKey: 'tool.pen' },
+      { tool: 'anchor', icon: SplinePointer, labelKey: 'tool.anchor' },
       { tool: 'pencil', icon: Pencil, labelKey: 'tool.pencil' },
     ],
   },

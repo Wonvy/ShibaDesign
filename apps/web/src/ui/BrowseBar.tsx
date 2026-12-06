@@ -61,7 +61,9 @@ export function BrowseBar(props: {
           >
             <ChevronLeft size={14} />
           </button>
-          <span className="browse-page-no">{t('panel.pageOf', { page, pages })}</span>
+          <span className="browse-page-no" title={t('panel.pageOf', { page, pages })}>
+            {page} / {pages}
+          </span>
           <button
             type="button"
             className="browse-page-btn"

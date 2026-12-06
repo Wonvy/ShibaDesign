@@ -24,6 +24,13 @@ export * from './fill-handles';
 export * from './motion-handles';
 export { isImagePlaceholder, showsPlaceholder } from './placeholders';
 export * from './clipboard';
+export {
+  canReplaceWithIcon,
+  iconDropTarget,
+  photoDropTarget,
+  selectedIconTargets,
+  selectedPhotoTargets,
+} from './drop-target';
 export * from './snap';
 export { RULER_SIZE, rulerStep } from './guides';
 export type { GuideHit } from './guides';

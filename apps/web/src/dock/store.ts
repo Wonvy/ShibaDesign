@@ -79,22 +79,35 @@ function load(): DockLayout {
 
 /** 2026-12 加的右栏选项卡（动画、图标、图片）补过没有 */
 const RIGHT_TABS_MIGRATED_KEY = 'shiba.dock.rightTabs2';
+/** 2026-12 把图片调整单独放到右栏选项卡里，给存过布局的用户一次性补上 */
+const IMAGE_TAB_MIGRATED_KEY = 'shiba.dock.imageTab';
+/** 收起停靠区图标条上钉住的面板（按停靠区记），重置布局时一起清掉 */
+export const STRIP_PINNED_KEY = 'shiba.dock.stripPinned';
 
 /**
- * 存过布局的用户：一次性把右栏新加的选项卡（动画、图标、图片）补上（addRightTabs）。补过一次以后用户关掉了也不再补。
+ * 存过布局的用户：一次性把右栏新加的选项卡（动画、图标、图片、图片调整）补上（addRightTabs）。补过一次以后用户关掉了也不再补。
  * 两边收不收起是用户自己的，不改（新的默认是两边都收成图标条，重置布局能看到）
  */
 function addNewRightTabs(raw: unknown, layout: DockLayout): DockLayout {
+  let next = layout;
   try {
-    if (!raw || localStorage.getItem(RIGHT_TABS_MIGRATED_KEY)) return layout;
-    localStorage.setItem(RIGHT_TABS_MIGRATED_KEY, '1');
+    if (raw && !localStorage.getItem(RIGHT_TABS_MIGRATED_KEY)) {
+      localStorage.setItem(RIGHT_TABS_MIGRATED_KEY, '1');
+      next = addRightTabs(
+        next,
+        ['inspector:animation', 'icons', 'photos'].filter((tab) => isKnownPanel(tab)),
+      );
+    }
+    if (raw && !localStorage.getItem(IMAGE_TAB_MIGRATED_KEY)) {
+      localStorage.setItem(IMAGE_TAB_MIGRATED_KEY, '1');
+      next = addRightTabs(
+        next,
+        ['image'].filter((tab) => isKnownPanel(tab)),
+      );
+    }
   } catch {
-    return layout;
+    return next;
   }
-  const next = addRightTabs(
-    layout,
-    ['inspector:animation', 'icons', 'photos'].filter((tab) => isKnownPanel(tab)),
-  );
   if (next !== layout) save(next);
   return next;
 }
@@ -169,6 +182,11 @@ export function toggleHidden(): void {
 }
 
 export function resetLayout(): void {
+  try {
+    localStorage.removeItem(STRIP_PINNED_KEY);
+  } catch {
+    // 隐私模式等忽略
+  }
   setLayout(JSON.parse(JSON.stringify(DEFAULT_LAYOUT)) as DockLayout);
 }
 

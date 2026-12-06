@@ -3,6 +3,7 @@ import {
   NO_PEEK,
   clickPanel,
   hoverPanel,
+  initialPeek,
   keepPanel,
   leavePanels,
   pointerOutside,
@@ -64,5 +65,16 @@ describe('图标条上弹出的面板', () => {
     expect(shownPanel(state, TABS)).toBeNull();
     expect(shownPanel({ pinned: 'text', peek: '挪走了' }, TABS)).toBe('text');
     expect(shownPanel(NO_PEEK, TABS)).toBeNull();
+  });
+
+  it('首次启动时右栏默认点开属性；记住关掉过或者别的面板时按记的来', () => {
+    expect(initialPeek('right', TABS)).toEqual({ pinned: 'properties', peek: null });
+    expect(initialPeek('left', ['slides', 'layers'])).toEqual(NO_PEEK);
+    expect(initialPeek('right', ['text', 'icons'])).toEqual(NO_PEEK);
+    // 明确关掉过（saved = null）不再默认打开
+    expect(initialPeek('right', TABS, null)).toEqual(NO_PEEK);
+    // 记住过别的面板：打开它；不在当前组里时当没有
+    expect(initialPeek('right', TABS, 'text')).toEqual({ pinned: 'text', peek: null });
+    expect(initialPeek('right', TABS, 'removed')).toEqual(NO_PEEK);
   });
 });

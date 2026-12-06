@@ -25,6 +25,7 @@ import {
   NO_PEEK,
   clickPanel,
   hoverPanel,
+  initialPeek,
   keepPanel,
   leavePanels,
   pointerOutside,
@@ -50,7 +51,7 @@ import { openPopupWindow } from '../present/popup';
 import { toast } from '../ui/toast';
 import { getDockPanel } from './registry';
 import { SaveWorkspaceHost } from './SaveWorkspaceDialog';
-import { clampToViewport, getLayout, setLayout, useDockLayout } from './store';
+import { STRIP_PINNED_KEY, clampToViewport, getLayout, setLayout, useDockLayout } from './store';
 
 /** 浮动窗贴边的距离 */
 const SNAP = 8;
@@ -61,8 +62,34 @@ const STRIP = 28;
 const STRIP_LARGE = 40;
 /** 鼠标停在收起的停靠区的图标上多久弹出那个面板（很快划过去的不弹） */
 const HOVER_OPEN_DELAY = 100;
+/** 已经有面板打开时，鼠标停到别的图标上多久才切换（免得从图标移向面板、或拖动滑块时擦过别的图标误切） */
+const HOVER_SWITCH_DELAY = 220;
 /** 鼠标离开图标条和弹出的面板多久收回去：从图标挪到面板上要经过一点空隙，不能一离开就收 */
 const HOVER_CLOSE_DELAY = 300;
+
+function readSavedStripPinned(zone: ZoneId): string | null | undefined {
+  try {
+    const raw = localStorage.getItem(STRIP_PINNED_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, unknown>;
+    if (!(zone in map)) return undefined;
+    const value = map[zone];
+    return typeof value === 'string' || value === null ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeSavedStripPinned(zone: ZoneId, pinned: string | null): void {
+  try {
+    const raw = localStorage.getItem(STRIP_PINNED_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string | null>) : {};
+    map[zone] = pinned;
+    localStorage.setItem(STRIP_PINNED_KEY, JSON.stringify(map));
+  } catch {
+    // 隐私模式等忽略
+  }
+}
 
 /**
  * 工作区：左栏、画布（下面是下方停靠区）、右栏，以及浮在上面的浮动窗。
@@ -234,19 +261,33 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
   const strip = labelMode === 'large' ? STRIP_LARGE : STRIP;
   const data = layout.zones[zone];
   const horizontal = zone === 'bottom';
-  /** 固定着的、临时看着的分别是哪个面板，见 strip-peek.ts */
-  const [peek, setPeek] = useState<PeekState>(NO_PEEK);
+  const tabs = data.groups.flatMap((g) => g.tabs);
+  /** 固定着的、临时看着的分别是哪个面板，见 strip-peek.ts（首次启动右栏默认点开"属性"） */
+  const [peek, setPeek] = useState<PeekState>(() => initialPeek(zone, tabs, readSavedStripPinned(zone)));
   const stripRef = useRef<HTMLDivElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const tabs = data.groups.flatMap((g) => g.tabs);
   const shown = shownPanel(peek, tabs);
 
-  const clearTimers = (): void => {
+  const firstRender = useRef(true);
+  useEffect(() => {
+    // 首次挂载不把默认态写死，用户真的点过/关过之后再记住
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    writeSavedStripPinned(zone, peek.pinned);
+  }, [zone, peek.pinned]);
+
+  const cancelOpen = (): void => {
     if (openTimer.current) clearTimeout(openTimer.current);
-    if (closeTimer.current) clearTimeout(closeTimer.current);
     openTimer.current = null;
+  };
+
+  const clearTimers = (): void => {
+    cancelOpen();
+    if (closeTimer.current) clearTimeout(closeTimer.current);
     closeTimer.current = null;
   };
   useEffect(() => clearTimers, []);
@@ -256,19 +297,23 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
     setPeek(NO_PEEK);
   };
 
-  /** 鼠标停到一个图标上：已经开着时马上换，没开着时稍等一下再弹 */
-  const hoverOpen = (tab: string): void => {
+  /**
+   * 鼠标停到一个图标上：
+   * - 正按着鼠标键（比如拖滑块、拉滚动条时滑出面板）不动，绝不误切；
+   * - 已经在看的就是这个图标时只取消收回计时；
+   * - 切到别的图标或从收起状态弹出都要等一会儿，离开这个图标或进入面板时立刻取消，免得划过去时误切。
+   */
+  const hoverOpen = (tab: string, buttons: number): void => {
+    if (buttons !== 0) return;
     if (closeTimer.current) clearTimeout(closeTimer.current);
     closeTimer.current = null;
-    if (shown) {
-      setPeek((current) => hoverPanel(current, tab));
-      return;
-    }
-    if (openTimer.current) clearTimeout(openTimer.current);
+    cancelOpen();
+    if (tab === shown) return;
+    const delay = shown ? HOVER_SWITCH_DELAY : HOVER_OPEN_DELAY;
     openTimer.current = setTimeout(() => {
       openTimer.current = null;
       setPeek((current) => hoverPanel(current, tab));
-    }, HOVER_OPEN_DELAY);
+    }, delay);
   };
 
   /**
@@ -277,8 +322,7 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
    */
   const hoverLeave = (event: ReactPointerEvent): void => {
     if (event.pointerType !== 'mouse') return;
-    if (openTimer.current) clearTimeout(openTimer.current);
-    openTimer.current = null;
+    cancelOpen();
     if (event.buttons !== 0) return;
     if (closeTimer.current) clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => setPeek(leavePanels), HOVER_CLOSE_DELAY);
@@ -340,7 +384,11 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
               aria-label={title(tab)}
               aria-pressed={peek.pinned === tab}
               onPointerEnter={(event) => {
-                if (event.pointerType === 'mouse') hoverOpen(tab);
+                if (event.pointerType === 'mouse') hoverOpen(tab, event.buttons);
+              }}
+              onPointerLeave={(event) => {
+                // 鼠标只是划过这个图标就离开：立刻取消待触发的切换
+                if (event.pointerType === 'mouse') cancelOpen();
               }}
               onClick={() => {
                 // 点一下固定住；已经固定着的再点一下收回去
@@ -361,10 +409,18 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
           style={horizontal ? { height: data.size, bottom: strip } : { width: data.size, [zone]: strip }}
           role="dialog"
           aria-label={title(shown)}
-          onPointerEnter={hoverBack}
+          onPointerEnter={() => {
+            // 鼠标从图标条划进面板：同时取消待触发的悬停切换和收回计时
+            cancelOpen();
+            hoverBack();
+          }}
           onPointerLeave={hoverLeave}
+          onWheel={cancelOpen}
           // 在面板里点过（打字、开下拉菜单、拖滑块）就把它固定下来，鼠标挪出去也不收
-          onPointerDownCapture={() => setPeek((current) => keepPanel(current, tabs))}
+          onPointerDownCapture={() => {
+            cancelOpen();
+            setPeek((current) => keepPanel(current, tabs));
+          }}
         >
           <div className="dock-tabs">
             <span className="dock-tab is-active">{title(shown)}</span>

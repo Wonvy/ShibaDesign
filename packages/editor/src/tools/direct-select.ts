@@ -21,17 +21,23 @@ import {
   canBreakAt,
   canJoin,
   closeSubpaths,
+  constrain45,
   deleteAnchors,
+  hasHandle,
   isSmooth,
+  isStraightSegment,
   joinEndpoints,
   moveAnchors,
   moveHandle,
   normalizePath,
   parseKey,
+  reshapeSegment,
+  segmentAt,
   setSmooth,
   toggleSmooth,
 } from '../path-edit';
 import { snapPoint, snapToPoints } from '../snap';
+import { PATH_RESHAPE_CURSOR } from './cursors';
 import {
   anchorCornerTarget,
   anchorsRadiusPatch,
@@ -53,11 +59,24 @@ type Drag =
   | { kind: 'pending'; x: number; y: number; start: Point }
   | { kind: 'anchors'; start: Point; original: readonly Subpath[]; key: string }
   | { kind: 'handle'; anchor: string; which: 'in' | 'out'; original: readonly Subpath[]; key: string }
+  | {
+      kind: 'segment';
+      sub: number;
+      index: number;
+      t: number;
+      startLocal: Point;
+      original: readonly Subpath[];
+      key: string;
+      breakSmooth: boolean;
+    }
   | { kind: 'marquee'; start: Point; current: Point; base: ReadonlySet<string> }
   // 拖选中锚点上的圆角控件：选中的几个能圆的锚点一起变
   | { kind: 'radius'; target: CornerTarget; widget: CornerWidget; startLocal: Point; key: string };
 
-type HandleHit = { kind: 'anchor'; key: string } | { kind: 'handle'; key: string; which: 'in' | 'out' };
+type HandleHit =
+  | { kind: 'anchor'; key: string }
+  | { kind: 'handle'; key: string; which: 'in' | 'out' }
+  | { kind: 'segment'; sub: number; index: number; t: number; straight: boolean };
 
 /** 能改锚点的对象：钢笔路径；矩形、椭圆这类形状拖锚点时先转成路径；沿路径排列的文字改的是它沿着的路径 */
 function editable(node: SceneNode | undefined): node is SceneNode {
@@ -128,26 +147,72 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
     return { x, y };
   };
 
-  const hitAt = (editor: Editor, x: number, y: number): HandleHit | null => {
+  /**
+   * 选中的锚点应该显示哪些非零控制柄（Illustrator 做法）：
+   * 选中锚点自己的 in/out 控制柄，加上相邻两段朝向它的那根控制柄（前一点的 out、后一点的 in）
+   */
+  const visibleHandles = (subpaths: readonly Subpath[]): { key: string; which: 'in' | 'out' }[] => {
+    const seen = new Set<string>();
+    const out: { key: string; which: 'in' | 'out' }[] = [];
+    const add = (s: number, i: number, which: 'in' | 'out') => {
+      const a = subpaths[s]?.anchors[i];
+      if (!a || !hasHandle(a, which)) return;
+      const key = anchorKey(s, i);
+      const id = `${key}:${which}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      out.push({ key, which });
+    };
+    for (const key of picked) {
+      const [s, i] = parseKey(key);
+      const sub = subpaths[s];
+      if (!sub) continue;
+      const n = sub.anchors.length;
+      add(s, i, 'out');
+      add(s, i, 'in');
+      if (i > 0) add(s, i - 1, 'out');
+      else if (sub.closed && n >= 2) add(s, n - 1, 'out');
+      if (i + 1 < n) add(s, i + 1, 'in');
+      else if (sub.closed && n >= 2) add(s, 0, 'in');
+    }
+    return out;
+  };
+
+  const hitAt = (editor: Editor, x: number, y: number, includeSegment = false): HandleHit | null => {
     const n = node(editor);
     if (!editable(n)) return null;
     const screen = toScreen(editor, n);
     const subpaths = anchorsOf(editor, n);
-    // 选中的锚点的控制柄优先（常常和别的锚点挨得很近）
-    for (const key of picked) {
+    // 可见的非零控制柄优先（常常和别的锚点挨得很近）
+    for (const { key, which } of visibleHandles(subpaths)) {
       const [s, i] = parseKey(key);
       const a = subpaths[s]?.anchors[i];
-      if (!a || !isSmooth(a)) continue;
-      for (const which of ['out', 'in'] as const) {
-        const p = which === 'in' ? screen(a.inX, a.inY) : screen(a.outX, a.outY);
-        if (Math.hypot(p.x - x, p.y - y) <= HIT) return { kind: 'handle', key, which };
-      }
+      if (!a) continue;
+      const p = which === 'in' ? screen(a.inX, a.inY) : screen(a.outX, a.outY);
+      if (Math.hypot(p.x - x, p.y - y) <= HIT) return { kind: 'handle', key, which };
     }
     for (let s = 0; s < subpaths.length; s++) {
       const anchors = subpaths[s]!.anchors;
       for (let i = 0; i < anchors.length; i++) {
         const p = screen(anchors[i]!.x, anchors[i]!.y);
         if (Math.hypot(p.x - x, p.y - y) <= HIT) return { kind: 'anchor', key: anchorKey(s, i) };
+      }
+    }
+    if (includeSegment) {
+      const world = editor.screenToWorld(x, y);
+      const local = toLocal(editor, n, world);
+      if (local) {
+        const m = worldTransform(editor.store, n.id);
+        const scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) * editor.camera.zoom;
+        if (scale > 1e-6) {
+          const seg = segmentAt(subpaths, local, HIT / scale);
+          if (seg) {
+            const sub = subpaths[seg.sub]!;
+            const a = sub.anchors[seg.index]!;
+            const b = sub.anchors[(seg.index + 1) % sub.anchors.length]!;
+            return { kind: 'segment', ...seg, straight: isStraightSegment(a, b) };
+          }
+        }
       }
     }
     return null;
@@ -398,7 +463,7 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
           return;
         }
       }
-      const hit = hitAt(editor, e.x, e.y);
+      const hit = hitAt(editor, e.x, e.y, true);
       if (hit?.kind === 'handle') {
         const path = ensurePath(editor);
         if (!path) return;
@@ -424,6 +489,38 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
         editor.requestRender();
         return;
       }
+      if (hit?.kind === 'segment') {
+        const curNode = node(editor);
+        if (curNode) {
+          const sub = anchorsOf(editor, curNode)[hit.sub];
+          if (sub && sub.anchors.length >= 2) {
+            const k1 = anchorKey(hit.sub, hit.index);
+            const k2 = anchorKey(hit.sub, (hit.index + 1) % sub.anchors.length);
+            picked = new Set([k1, k2]);
+            // Illustrator 逻辑：直接选择工具拖曲线段（或按住 Alt 拖直线段）重塑曲线；拖直线段平移两端点
+            if (!hit.straight || e.alt) {
+              const path = ensurePath(editor);
+              if (!path) return;
+              const startLocal = toLocal(editor, path.node, e.world);
+              if (!startLocal) return;
+              drag = {
+                kind: 'segment',
+                sub: hit.sub,
+                index: hit.index,
+                t: hit.t,
+                startLocal,
+                original: path.subpaths,
+                key: editor.newMergeKey('segment'),
+                breakSmooth: e.alt,
+              };
+            } else {
+              drag = { kind: 'pending', x: e.x, y: e.y, start: e.world };
+            }
+            editor.requestRender();
+            return;
+          }
+        }
+      }
       // 没点中锚点：换一个要改的对象（深选），或者在当前对象上框选锚点
       const deep = editor.pickDeep(e.world);
       if (deep && deep.id !== target && editable(deep)) {
@@ -443,8 +540,12 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
 
     onPointerMove(e, editor) {
       if (!e.down || !drag) {
-        const hit = hitAt(editor, e.x, e.y);
-        editor.setCursor(hit ? 'pointer' : 'default');
+        const hit = hitAt(editor, e.x, e.y, true);
+        if (hit?.kind === 'segment') {
+          editor.setCursor(!hit.straight || e.alt ? PATH_RESHAPE_CURSOR : 'move');
+        } else {
+          editor.setCursor(hit ? 'pointer' : 'default');
+        }
         return;
       }
       const n = node(editor);
@@ -505,7 +606,25 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
       if (drag.kind === 'handle' && n) {
         const local = toLocal(editor, n, e.world);
         if (!local) return;
-        write(editor, moveHandle(drag.original, drag.anchor, drag.which, local, e.alt), drag.key);
+        const [s, i] = parseKey(drag.anchor);
+        const a = drag.original[s]?.anchors[i];
+        const target = a && e.shift ? constrain45(a, local) : local;
+        write(editor, moveHandle(drag.original, drag.anchor, drag.which, target, e.alt), drag.key);
+        return;
+      }
+      if (drag.kind === 'segment' && n) {
+        const local = toLocal(editor, n, e.world);
+        if (!local) return;
+        const delta = { x: local.x - drag.startLocal.x, y: local.y - drag.startLocal.y };
+        write(
+          editor,
+          reshapeSegment(drag.original, drag.sub, drag.index, drag.t, delta, {
+            symmetric: e.shift,
+            mouse: local,
+            keepSmooth: !(drag.breakSmooth || e.alt),
+          }),
+          drag.key,
+        );
         return;
       }
       if (drag.kind === 'marquee' && n) {
@@ -531,7 +650,9 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
       const finished = drag;
       drag = null;
       editor.setSnapFeedback(null);
-      if (finished?.kind === 'anchors' || finished?.kind === 'handle') finish(editor, finished.key);
+      if (finished?.kind === 'anchors' || finished?.kind === 'handle' || finished?.kind === 'segment') {
+        finish(editor, finished.key);
+      }
       endGroup(editor);
       if (finished?.kind === 'radius') editor.store.sealHistory();
       editor.requestRender();
@@ -547,7 +668,12 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
         endGroup(editor);
         return;
       }
-      if (cancelled?.kind === 'anchors' || cancelled?.kind === 'handle' || cancelled?.kind === 'radius') {
+      if (
+        cancelled?.kind === 'anchors' ||
+        cancelled?.kind === 'handle' ||
+        cancelled?.kind === 'segment' ||
+        cancelled?.kind === 'radius'
+      ) {
         editor.store.abandon(cancelled.key);
       }
     },
@@ -633,23 +759,22 @@ function createDirectSelectTool(): { tool: Tool; commands: Command<unknown>[] } 
         if (s.closed) ctx.closePath();
       }
       ctx.stroke();
-      // 选中的锚点的控制柄
-      for (const key of picked) {
+      // 选中的锚点及相邻段朝向它的非零控制柄（和 Illustrator 一致）
+      for (const { key, which } of visibleHandles(subpaths)) {
         const [si, i] = parseKey(key);
         const a = subpaths[si]?.anchors[i];
-        if (!a || !isSmooth(a)) continue;
+        if (!a) continue;
         const p = screen(a.x, a.y);
-        for (const h of [screen(a.inX, a.inY), screen(a.outX, a.outY)]) {
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(h.x, h.y);
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.arc(h.x, h.y, 3.5, 0, Math.PI * 2);
-          ctx.fillStyle = editor.theme.handleFill;
-          ctx.fill();
-          ctx.stroke();
-        }
+        const h = which === 'in' ? screen(a.inX, a.inY) : screen(a.outX, a.outY);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(h.x, h.y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = editor.theme.handleFill;
+        ctx.fill();
+        ctx.stroke();
       }
       // 锚点：选中的实心
       subpaths.forEach((s, si) =>

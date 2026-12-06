@@ -249,7 +249,7 @@ export function AssetsPanel(): ReactNode {
               title={t('component.placeHint')}
               onDragStart={(e) => {
                 e.dataTransfer.setData(COMPONENT_DRAG_TYPE, main.id);
-                e.dataTransfer.effectAllowed = 'copy';
+                e.dataTransfer.effectAllowed = 'copyLink';
               }}
             >
               <ComponentThumb id={main.id} />

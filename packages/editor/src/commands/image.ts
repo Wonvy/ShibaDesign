@@ -68,11 +68,25 @@ export const placeImage: Command<{ assetId: string; at?: Point; link?: ImageLink
   },
 };
 
-/** 把选中形状的填充换成一张图片 */
-export const setImageFill: Command<{ assetId: string; fit?: ImageFit; link?: ImageLink }> = {
+/** 把选中形状（或指定的 ids）的填充换成一张图片 */
+export const setImageFill: Command<{ assetId: string; ids?: readonly NodeId[]; fit?: ImageFit; link?: ImageLink }> = {
   id: 'image.setFill',
-  enabled: (editor, args) => editor.assets.has(args.assetId) && editor.selectedNodes().some(canHoldImage),
-  run(editor, { assetId, fit, link }) {
+  enabled: (editor, args) => editor.assets.has(args.assetId) && targets(editor, args.ids).some(canHoldImage),
+  run(editor, { assetId, ids, fit, link }) {
+    if (ids) {
+      const nodes = targets(editor, ids).filter(canHoldImage);
+      if (nodes.length === 0) return;
+      editor.store.transact('image fill', (tx) => {
+        for (const node of nodes) {
+          const current = 'fill' in node && node.fill?.type === 'image' ? node.fill.fit : 'cover';
+          tx.update(node.id, { fill: { type: 'image', assetId, fit: fit ?? current, ...(link ? { link } : {}) } });
+        }
+      });
+      editor.store.sealHistory();
+      editor.setTool('select');
+      editor.select(nodes.map((n) => n.id));
+      return;
+    }
     editor.updateSelection('image fill', (node) => {
       if (!canHoldImage(node)) return null;
       const current = 'fill' in node && node.fill?.type === 'image' ? node.fill.fit : 'cover';
@@ -225,7 +239,7 @@ export function hasCopiedImageAdjustments(editor: Editor): boolean {
 }
 
 /** 形状类节点和画框才能用图片作填充；画板和文本目前只支持纯色 */
-function canHoldImage(node: { type: string }): boolean {
+export function canHoldImage(node: { type: string }): boolean {
   return ['rect', 'ellipse', 'polygon', 'path', 'boolean', 'frame'].includes(node.type);
 }
 

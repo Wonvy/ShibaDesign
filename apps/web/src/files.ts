@@ -23,6 +23,7 @@ import {
   pasteFragment,
   playableSlides,
   relayoutAll,
+  replaceNodesWithFragment,
   type Editor,
 } from '@shiba/editor';
 import {
@@ -714,6 +715,36 @@ export async function insertSvg(
     const fragment = documentFragment(result.document, result.assets, result.board, name);
     if (!fragment) throw new SvgImportError('empty');
     await pasteFragment(editor, fragment, at ? { kind: 'at', point: at } : { kind: 'auto' });
+    reportSvgIssues(result.report);
+    return true;
+  } catch (error) {
+    toast(t('svg.insertFailed', { name, reason: t(`file.reason.${svgReason(error)}`) }), 'error');
+    return false;
+  }
+}
+
+/**
+ * 把一段 SVG 图标拆成可编辑对象，直接替换画布上的目标图形/原图标（等比调整尺寸并继承原轮廓与颜色）。
+ * 如果目标在异步导入期间都被删掉了，就退回在 at 处直接插入
+ */
+export async function replaceSvg(
+  editor: Editor,
+  source: string | Uint8Array,
+  name: string,
+  targetIds: NodeId | readonly NodeId[],
+  at?: Point,
+): Promise<boolean> {
+  try {
+    const { importSvg } = await import('./importers');
+    const result = await importSvg(source, await svgOptions(editor, name));
+    const fragment = documentFragment(result.document, result.assets, result.board, name);
+    if (!fragment) throw new SvgImportError('empty');
+    const ids = (typeof targetIds === 'string' ? [targetIds] : targetIds).filter((id) => editor.store.has(id));
+    if (ids.length > 0) {
+      await replaceNodesWithFragment(editor, ids, fragment);
+    } else {
+      await pasteFragment(editor, fragment, at ? { kind: 'at', point: at } : { kind: 'auto' });
+    }
     reportSvgIssues(result.report);
     return true;
   } catch (error) {
@@ -1807,8 +1838,29 @@ export async function importImageFile(editor: Editor, file: File): Promise<strin
   return meta ? meta.id : fail();
 }
 
-/** 导入一批图片并放到画布上。at 是世界坐标；不传时放在当前画板中央 */
-export async function placeImageFiles(editor: Editor, files: readonly File[], at?: Point): Promise<void> {
+/**
+ * 导入一批图片并放到画布上。at 是世界坐标；不传时放在当前画板中央。
+ * 给了 targetIds 且只拖入/选中了一张位图时，直接把这张图片填进目标形状（或替换目标原有的图片）
+ */
+export async function placeImageFiles(
+  editor: Editor,
+  files: readonly File[],
+  at?: Point,
+  targetIds?: NodeId | readonly NodeId[],
+): Promise<void> {
+  const ids = targetIds
+    ? (typeof targetIds === 'string' ? [targetIds] : targetIds).filter((id) => editor.store.has(id))
+    : [];
+  if (ids.length > 0 && files.length === 1 && !isSvgFile(files[0]!)) {
+    const assetId = await importImageFile(editor, files[0]!);
+    if (!assetId) return;
+    if (editor.commands.canRun('image.setFill', { assetId, ids })) {
+      editor.commands.run('image.setFill', { assetId, ids });
+      return;
+    }
+    editor.commands.run('image.place', { assetId, at });
+    return;
+  }
   let offset = 0;
   for (const file of files) {
     // SVG 拆成可以编辑的对象（以前当成位图，被浏览器画成了一张图片）

@@ -70,7 +70,7 @@ const APP_NAME = 'ShibaDesign';
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** 开发时（没打包、带 --dev）界面从开发服务器加载，改了界面的代码马上能看到 */
 const dev = !app.isPackaged && process.argv.includes('--dev');
-const devUrl = dev ? (process.env.SHIBA_DESKTOP_URL ?? 'http://localhost:5173/') : null;
+const devUrl = dev ? (process.env.SHIBA_DESKTOP_URL ?? 'http://localhost:5178/') : null;
 const devOrigin = devUrl ? new URL(devUrl).origin : null;
 /** 界面文件所在的文件夹：打包以后在安装包的 resources/web，没打包时直接用 apps/web/dist */
 const webRoot = app.isPackaged ? path.join(process.resourcesPath, 'web') : path.resolve(here, '../../web/dist');

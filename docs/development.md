@@ -14,7 +14,7 @@ npm install
 npm run dev
 ```
 
-打开 http://localhost:5173 。
+打开 http://localhost:5178 。
 
 去背景要用的模型文件（约 44 MB）不进仓库，要用时先运行 `npm run fetch-models` 下载（会核对 SHA-256）。
 

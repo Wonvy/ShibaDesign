@@ -157,6 +157,7 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
   { key: 'r', command: 'tool.set', args: 'rect' },
   { key: 'o', command: 'tool.set', args: 'ellipse' },
   { key: 'p', command: 'tool.set', args: 'pen' },
+  { key: 'shift+c', command: 'tool.set', args: 'anchor' },
   { key: 't', command: 'tool.set', args: 'text' },
   { key: 'mod+z', command: 'edit.undo' },
   { key: 'mod+shift+z', command: 'edit.redo' },

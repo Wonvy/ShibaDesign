@@ -17,6 +17,27 @@ export function parseKey(key: string): [number, number] {
   return [s ?? 0, i ?? 0];
 }
 
+/** 按住 Shift：从 from 到 to 的方向锁定在 45° 的倍数上，长度取在这个方向上的投影 */
+export function constrain45(from: Point, to: Point): Point {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  const length = dx * Math.cos(angle) + dy * Math.sin(angle);
+  return { x: from.x + Math.cos(angle) * length, y: from.y + Math.sin(angle) * length };
+}
+
+/** 单侧控制柄是否非零（拉出来了） */
+export function hasHandle(a: Anchor, which: 'in' | 'out'): boolean {
+  const dx = (which === 'in' ? a.inX : a.outX) - a.x;
+  const dy = (which === 'in' ? a.inY : a.outY) - a.y;
+  return Math.hypot(dx, dy) > 1e-6;
+}
+
+/** 一段是不是直线（两端都没有朝向这段的控制柄） */
+export function isStraightSegment(a: Anchor, b: Anchor): boolean {
+  return !hasHandle(a, 'out') && !hasHandle(b, 'in');
+}
+
 /** 三次曲线上 t 处的点 */
 function cubicAt(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Point {
   const u = 1 - t;
@@ -93,9 +114,78 @@ export function deleteAnchors(subpaths: readonly Subpath[], keys: ReadonlySet<st
     .filter((s) => s.anchors.length >= 2);
 }
 
-/** 锚点是平滑的（有控制柄） */
+/** 锚点是平滑的（至少有一根控制柄） */
 export function isSmooth(a: Anchor): boolean {
-  return a.inX !== a.x || a.inY !== a.y || a.outX !== a.x || a.outY !== a.y;
+  return hasHandle(a, 'in') || hasHandle(a, 'out');
+}
+
+/** 两根控制柄是否都存在且共线相反（真正的平滑连续锚点） */
+function hasCollinearHandles(a: Anchor): boolean {
+  const v1x = a.inX - a.x;
+  const v1y = a.inY - a.y;
+  const v2x = a.outX - a.x;
+  const v2y = a.outY - a.y;
+  const l1 = Math.hypot(v1x, v1y);
+  const l2 = Math.hypot(v2x, v2y);
+  if (l1 <= 1e-6 || l2 <= 1e-6) return false;
+  const cross = v1x * v2y - v1y * v2x;
+  return Math.abs(cross) < 1e-5 * (l1 * l2 + 1) && v1x * v2x + v1y * v2y < 0;
+}
+
+/** 把单个锚点转为尖角（收回两根控制柄） */
+export function setAnchorCorner(subpaths: readonly Subpath[], key: string): Subpath[] {
+  const [sub, index] = parseKey(key);
+  return subpaths.map((s, si) => {
+    if (si !== sub) return s;
+    const a = s.anchors[index];
+    if (!a) return s;
+    const anchors = [...s.anchors];
+    anchors[index] = { ...a, inX: a.x, inY: a.y, outX: a.x, outY: a.y };
+    return { closed: s.closed, anchors };
+  });
+}
+
+/** 收回单根控制柄（另一根保持不动，Illustrator 锚点工具单击控制柄端点的做法） */
+export function retractHandle(subpaths: readonly Subpath[], key: string, which: 'in' | 'out'): Subpath[] {
+  const [sub, index] = parseKey(key);
+  return subpaths.map((s, si) => {
+    if (si !== sub) return s;
+    const a = s.anchors[index];
+    if (!a) return s;
+    const anchors = [...s.anchors];
+    anchors[index] = which === 'in' ? { ...a, inX: a.x, inY: a.y } : { ...a, outX: a.x, outY: a.y };
+    return { closed: s.closed, anchors };
+  });
+}
+
+/**
+ * 从锚点拉出一对对称控制柄（Illustrator 锚点工具拖锚点的做法）：
+ * out 指向 outTo，in 在反方向对称；breakIn 为真时只拉 out、保留原 in 不动
+ */
+export function pullHandles(
+  subpaths: readonly Subpath[],
+  key: string,
+  outTo: Point,
+  options: { breakIn?: boolean } = {},
+): Subpath[] {
+  const [sub, index] = parseKey(key);
+  return subpaths.map((s, si) => {
+    if (si !== sub) return s;
+    const a = s.anchors[index];
+    if (!a) return s;
+    const { radius: _r, ...plain } = a;
+    const anchors = [...s.anchors];
+    anchors[index] = options.breakIn
+      ? { ...plain, outX: outTo.x, outY: outTo.y }
+      : {
+          ...plain,
+          outX: outTo.x,
+          outY: outTo.y,
+          inX: 2 * a.x - outTo.x,
+          inY: 2 * a.y - outTo.y,
+        };
+    return { closed: s.closed, anchors };
+  });
 }
 
 /**
@@ -194,7 +284,7 @@ export function breakAt(subpaths: readonly Subpath[], key: string): { subpaths: 
 }
 
 /** 把一条子路径倒过来：锚点倒序，进出的控制柄对调 */
-function reverseSubpath(sub: Subpath): Subpath {
+export function reverseSubpath(sub: Subpath): Subpath {
   return {
     closed: sub.closed,
     anchors: [...sub.anchors].reverse().map((a) => ({ ...a, inX: a.outX, inY: a.outY, outX: a.inX, outY: a.inY })),
@@ -276,8 +366,8 @@ export function moveAnchors(
 }
 
 /**
- * 拖一根控制柄。另一根原来和它在一条直线上（平滑锚点）时跟着反向转，长度不变；
- * 按着 Alt（breakSymmetry）只动这一根
+ * 拖一根控制柄。另一根原来存在且和它在一条直线上（平滑锚点）时跟着反向转，长度不变；
+ * 原本没有另一根控制柄（半曲线角点）时不凭空长出来；按着 Alt（breakSymmetry）只动这一根
  */
 export function moveHandle(
   subpaths: readonly Subpath[],
@@ -291,26 +381,105 @@ export function moveHandle(
     if (si !== sub) return s;
     const a = s.anchors[index]!;
     const other = which === 'in' ? { x: a.outX, y: a.outY } : { x: a.inX, y: a.inY };
-    const moved = which === 'in' ? { x: a.inX, y: a.inY } : { x: a.outX, y: a.outY };
-    // 原来的两根控制柄共线（方向相反）就算平滑，要跟着转
-    const v1 = { x: moved.x - a.x, y: moved.y - a.y };
-    const v2 = { x: other.x - a.x, y: other.y - a.y };
-    const cross = v1.x * v2.y - v1.y * v2.x;
-    const collinear =
-      Math.hypot(v2.x, v2.y) > 1e-9 &&
-      Math.abs(cross) < 1e-6 * (Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y) + 1) &&
-      v1.x * v2.x + v1.y * v2.y < 0;
+    const collinear = hasCollinearHandles(a);
     let next: Anchor = which === 'in' ? { ...a, inX: to.x, inY: to.y } : { ...a, outX: to.x, outY: to.y };
-    if (!breakSymmetry && (collinear || Math.hypot(v2.x, v2.y) < 1e-9)) {
+    if (!breakSymmetry && collinear) {
       const dx = to.x - a.x;
       const dy = to.y - a.y;
-      const length = Math.hypot(dx, dy) || 1;
-      const keep = Math.hypot(v2.x, v2.y) < 1e-9 ? length : Math.hypot(v2.x, v2.y);
-      const mirror = { x: a.x - (dx / length) * keep, y: a.y - (dy / length) * keep };
-      next = which === 'in' ? { ...next, outX: mirror.x, outY: mirror.y } : { ...next, inX: mirror.x, inY: mirror.y };
+      const length = Math.hypot(dx, dy);
+      const keep = Math.hypot(other.x - a.x, other.y - a.y);
+      if (length > 1e-6) {
+        const mirror = { x: a.x - (dx / length) * keep, y: a.y - (dy / length) * keep };
+        next = which === 'in' ? { ...next, outX: mirror.x, outY: mirror.y } : { ...next, inX: mirror.x, inY: mirror.y };
+      }
     }
     const anchors = [...s.anchors];
     anchors[index] = next;
+    return { closed: s.closed, anchors };
+  });
+}
+
+/**
+ * 拖动一条路径线段直接拉弯 / 重塑（Illustrator 的 Path Segment Reshape）：
+ * - 默认按曲线在 t 处的基函数比例分配位移给两端控制柄（a.out 和 b.in），让曲线在 t 处紧跟鼠标；
+ * - symmetric 为真（按住 Shift）时，两根控制柄垂直于两端连线且等长，拉出对称圆弧；
+ * - keepSmooth 为真（直接选择工具拖曲线段）时，原本平滑的端点另一侧控制柄跟着反向旋转保持平滑，
+ *   锚点工具和钢笔按住 Alt 拖线段传 false，只弯这一段不动邻段
+ */
+export function reshapeSegment(
+  subpaths: readonly Subpath[],
+  sub: number,
+  index: number,
+  t: number,
+  delta: Point,
+  options: { symmetric?: boolean; mouse?: Point; keepSmooth?: boolean } = {},
+): Subpath[] {
+  return subpaths.map((s, si) => {
+    if (si !== sub) return s;
+    const n = s.anchors.length;
+    if (n < 2) return s;
+    const a = s.anchors[index]!;
+    const bIndex = (index + 1) % n;
+    const b = s.anchors[bIndex]!;
+
+    let nextOut: Point;
+    let nextIn: Point;
+    if (options.symmetric && options.mouse) {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      if (len > 1e-6) {
+        const nx = -dy / len;
+        const ny = dx / len;
+        const midX = (a.x + b.x) / 2;
+        const midY = (a.y + b.y) / 2;
+        const h = (options.mouse.x - midX) * nx + (options.mouse.y - midY) * ny;
+        const scale = (4 / 3) * h;
+        nextOut = { x: a.x + nx * scale, y: a.y + ny * scale };
+        nextIn = { x: b.x + nx * scale, y: b.y + ny * scale };
+      } else {
+        nextOut = { x: a.outX, y: a.outY };
+        nextIn = { x: b.inX, y: b.inY };
+      }
+    } else {
+      const tc = Math.min(0.85, Math.max(0.15, t));
+      const u = 1 - tc;
+      const c1 = 3 * u * u * tc;
+      const c2 = 3 * u * tc * tc;
+      const denom = c1 * c1 + c2 * c2;
+      const d1x = (c1 / denom) * delta.x;
+      const d1y = (c1 / denom) * delta.y;
+      const d2x = (c2 / denom) * delta.x;
+      const d2y = (c2 / denom) * delta.y;
+      nextOut = { x: a.outX + d1x, y: a.outY + d1y };
+      nextIn = { x: b.inX + d2x, y: b.inY + d2y };
+    }
+
+    const { radius: _ra, ...plainA } = a;
+    const { radius: _rb, ...plainB } = b;
+    let nextA: Anchor = { ...plainA, outX: nextOut.x, outY: nextOut.y };
+    let nextB: Anchor = { ...plainB, inX: nextIn.x, inY: nextIn.y };
+
+    if (options.keepSmooth) {
+      if (hasCollinearHandles(a)) {
+        const vx = nextOut.x - a.x;
+        const vy = nextOut.y - a.y;
+        const vl = Math.hypot(vx, vy);
+        const keep = Math.hypot(a.inX - a.x, a.inY - a.y);
+        if (vl > 1e-6) nextA = { ...nextA, inX: a.x - (vx / vl) * keep, inY: a.y - (vy / vl) * keep };
+      }
+      if (hasCollinearHandles(b)) {
+        const vx = nextIn.x - b.x;
+        const vy = nextIn.y - b.y;
+        const vl = Math.hypot(vx, vy);
+        const keep = Math.hypot(b.outX - b.x, b.outY - b.y);
+        if (vl > 1e-6) nextB = { ...nextB, outX: b.x - (vx / vl) * keep, outY: b.y - (vy / vl) * keep };
+      }
+    }
+
+    const anchors = [...s.anchors];
+    anchors[index] = nextA;
+    anchors[bIndex] = nextB;
     return { closed: s.closed, anchors };
   });
 }

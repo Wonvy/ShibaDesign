@@ -43,7 +43,12 @@ import {
   type Rect,
   type SceneNode,
 } from '@shiba/core';
+import { pruneAnimations } from './commands/animation';
+import { applyIconStyleToTree, extractTargetStyle, fitScale, inheritedTraits } from './commands/icon';
 import type { Editor } from './editor';
+import { translateNode } from './ops';
+import { captureOriginals } from './resize';
+import { scaleUniform } from './scale';
 
 /**
  * 剪贴板：把选中的对象（连同用到的图片）变成一段可以放进系统剪贴板的数据，再从这段数据粘贴回来。
@@ -522,6 +527,127 @@ export function insertFragment(
     if (board) editor.setActiveArtboard(board.id);
   }
   return created;
+}
+
+/**
+ * 用一段图标 SVG 片段替换画布上的一个或多个目标图形/原图标（全部在一步撤销里完成）：
+ * - 每个目标分别放在自己的父容器与图层顺序位置，继承不透明度、混合模式、阴影、约束与自动布局设置；
+ * - 按各自原目标的世界包围盒等比缩放并居中对齐；
+ * - 自动把各自原目标的轮廓与颜色样式套到新图标上（单色图标继承轮廓/填充色，多彩图标保留原配色）。
+ */
+export async function replaceNodesWithFragment(
+  editor: Editor,
+  targetIds: readonly NodeId[],
+  fragment: ClipboardFragment,
+): Promise<NodeId[]> {
+  const { map } = await importAssets(editor, fragment.assets);
+  const { store } = editor;
+  if (fragment.roots.length === 0) return [];
+  const targets = topLevelOnly(store, targetIds)
+    .map((id) => store.get(id))
+    .filter((node): node is SceneNode => Boolean(node && node.parent));
+  if (targets.length === 0) return [];
+
+  const byId = new Map(fragment.nodes.map((n) => [n.id, n]));
+  const kids = new Map<NodeId, SceneNode[]>();
+  for (const node of fragment.nodes) {
+    if (node.parent === null) continue;
+    const list = kids.get(node.parent) ?? [];
+    list.push(node);
+    kids.set(node.parent, list);
+  }
+  for (const list of kids.values()) list.sort((a, b) => (a.index < b.index ? -1 : a.index > b.index ? 1 : 0));
+  const roots = fragment.roots.map((id) => byId.get(id)).filter((n): n is SceneNode => n !== undefined);
+  if (roots.length === 0) return [];
+
+  const seqs = new Map<string, number>();
+  const seqFor = (type: string): number => {
+    const next = seqs.get(type) ?? nextSeq(store, type as NodeType);
+    seqs.set(type, next + 1);
+    return next;
+  };
+  const styleIds = new Set([...colorStyles(store), ...textStyles(store)].map((s) => s.id));
+
+  const plans = targets.map((target) => {
+    const targetBox = editor.geometry.worldBounds(target);
+    const targetCenter = rectCenter(targetBox);
+    const targetStyle = extractTargetStyle(store, target);
+    const traits = inheritedTraits(target);
+    const idMap = new Map(fragment.nodes.map((n) => [n.id, createId()]));
+    const siblings = store.children(target.parent!);
+    const atIndex = siblings.findIndex((c) => c.id === target.id);
+    const afterKey = atIndex >= 0 && atIndex + 1 < siblings.length ? siblings[atIndex + 1]!.index : null;
+    const indices = roots.length === 1 ? [target.index] : keysBetween(target.index, afterKey, roots.length);
+
+    const out: SceneNode[] = [];
+    const created: NodeId[] = [];
+    const visit = (node: SceneNode, parent: NodeId, index: string, isRoot: boolean): void => {
+      const next = {
+        ...node,
+        ...(isRoot ? traits : {}),
+        id: idMap.get(node.id)!,
+        lineageId: createId(),
+        parent,
+        index,
+        seq: seqFor(node.type),
+      } as Record<string, unknown>;
+      delete next.component;
+      delete next.instanceOf;
+      delete next.source;
+      delete next.overrides;
+      unlinkMissingStyles(next, styleIds);
+      remapAssets(next, map);
+      out.push(next as unknown as SceneNode);
+      if (isRoot) created.push(next.id as NodeId);
+      for (const child of kids.get(node.id) ?? []) visit(child, next.id as NodeId, child.index, false);
+    };
+    roots.forEach((root, i) => visit(root, target.parent!, indices[i]!, true));
+    return { targetId: target.id, targetBox, targetCenter, targetStyle, out, created };
+  });
+
+  const allCreated: NodeId[] = [];
+  store.transact('replace icon', (tx) => {
+    for (const plan of plans) {
+      if (!tx.get(plan.targetId)) continue;
+      for (const node of plan.out) tx.create(node);
+
+      const srcBox = unionRects(plan.created.map((id) => editor.geometry.worldBounds(tx.get(id)!)));
+      if (srcBox) {
+        const k = fitScale(plan.targetBox, srcBox);
+        if (Number.isFinite(k) && k > 0 && Math.abs(k - 1) > 1e-4) {
+          const originals = captureOriginals(store, plan.created);
+          scaleUniform(tx, store, originals, plan.created, srcBox, rectCenter(srcBox), k);
+        }
+        const scaledBox = unionRects(plan.created.map((id) => editor.geometry.worldBounds(tx.get(id)!)));
+        if (scaledBox) {
+          const scaledCenter = rectCenter(scaledBox);
+          const dx = plan.targetCenter.x - scaledCenter.x;
+          const dy = plan.targetCenter.y - scaledCenter.y;
+          for (const id of plan.created) translateNode(tx, store, id, dx, dy);
+        }
+      }
+
+      for (const id of plan.created) applyIconStyleToTree(tx, store, id, plan.targetStyle);
+      tx.remove(plan.targetId);
+      allCreated.push(...plan.created);
+    }
+    pruneAnimations(tx, store);
+  });
+  store.sealHistory();
+  if (allCreated.length > 0) {
+    editor.setTool('select');
+    editor.select(allCreated);
+  }
+  return allCreated;
+}
+
+/** 用一段图标 SVG 片段替换单个目标图形的快捷封装 */
+export function replaceNodeWithFragment(
+  editor: Editor,
+  targetId: NodeId,
+  fragment: ClipboardFragment,
+): Promise<NodeId[]> {
+  return replaceNodesWithFragment(editor, [targetId], fragment);
 }
 
 /**

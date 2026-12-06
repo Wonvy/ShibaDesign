@@ -1,3 +1,5 @@
+import type { ZoneId } from './layout';
+
 /**
  * 收起的停靠区（图标条）弹出面板的状态：哪个面板钉住了、鼠标停着临时在看哪个。纯函数，在 Node 里测。
  *
@@ -18,6 +20,19 @@ export interface PeekState {
 }
 
 export const NO_PEEK: PeekState = { pinned: null, peek: null };
+
+/**
+ * 停靠区收成图标条时的初始状态：
+ * - 浏览器里记过上次钉住的是哪个（含明确关掉过，记为 null）时按记的来；
+ * - 首次启动没记过时，右栏默认钉住"属性"（点开状态），避免刚打开不知道怎么调属性。
+ */
+export function initialPeek(zone: ZoneId, tabs: readonly string[], saved?: string | null): PeekState {
+  if (saved !== undefined) {
+    return saved && tabs.includes(saved) ? { pinned: saved, peek: null } : NO_PEEK;
+  }
+  if (zone === 'right' && tabs.includes('properties')) return { pinned: 'properties', peek: null };
+  return NO_PEEK;
+}
 
 /** 现在该显示哪个面板：临时看的优先，没有就是钉住的；面板已经不在这个停靠区里时当没有 */
 export function shownPanel(state: PeekState, tabs: readonly string[]): string | null {

@@ -16,7 +16,7 @@ ShibaDesign 是基于 Web 的设计工具：矢量绘图、演示、动画、轻
 
 ```bash
 npm install
-npm run dev          # 开发服务器，http://localhost:5173
+npm run dev          # 开发服务器，http://localhost:5178
 npm test             # 全部单元测试（vitest，在 Node 里跑）
 npm run typecheck
 npm run build

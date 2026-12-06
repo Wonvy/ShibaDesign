@@ -1,4 +1,5 @@
 import type { Editor } from '../editor';
+import { createAnchorPointTool } from './anchor-point';
 import { registerDirectSelectTool } from './direct-select';
 import { createEyedropperTool } from './eyedropper';
 import { createHandTool } from './hand';
@@ -30,6 +31,7 @@ export function registerBuiltinTools(editor: Editor): void {
     .register(createZoomTool())
     .register(createScaleTool())
     .register(createPenTool())
+    .register(createAnchorPointTool())
     .register(createMotionPathTool())
     .register(createMatteBrushTool());
   registerTextTool(editor);
@@ -37,7 +39,21 @@ export function registerBuiltinTools(editor: Editor): void {
 }
 
 export type { DragHint, Tool } from './tool';
-export { EYEDROPPER_CURSOR, PENCIL_CURSOR, PEN_CURSOR, PRECISE_CURSOR, preciseCursor } from './cursors';
+export {
+  ANCHOR_POINT_CURSOR,
+  EYEDROPPER_CURSOR,
+  PATH_RESHAPE_CURSOR,
+  PENCIL_CURSOR,
+  PEN_ADD_CURSOR,
+  PEN_CLOSE_CURSOR,
+  PEN_CONTINUE_CURSOR,
+  PEN_CONVERT_CURSOR,
+  PEN_CURSOR,
+  PEN_REMOVE_CURSOR,
+  PEN_START_CURSOR,
+  PRECISE_CURSOR,
+  preciseCursor,
+} from './cursors';
 export type { TextToggle } from './text';
 export { dragRect } from './shape';
 export { scaleOrigin } from './scale';

@@ -1,4 +1,4 @@
-import type { Point } from '@shiba/core';
+import type { NodeId, Point } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { placeImageFiles } from '../files';
 import { allowedUrl, parsePhoto, photoAssetName, photoKey, photoProvider, type Photo } from './providers';
@@ -60,9 +60,15 @@ async function track(photo: Photo): Promise<void> {
 
 /**
  * 下载一张在线图片放进文档：先要原图，原图取不到（太大、出错）时用缩略图。
- * 放在 at（世界坐标），不给时放在画布中间。图片的名字带着标题、作者、许可和来源
+ * 给了 targetIds（拖到了某个形状或已有图片上，或选中形状后双击图片）时直接填进这些形状内部或替换它们的图片；
+ * 否则放在 at（世界坐标），不给时放在画布中间。图片的名字带着标题、作者、许可和来源
  */
-export async function insertPhoto(editor: Editor, photo: Photo, at?: Point): Promise<void> {
+export async function insertPhoto(
+  editor: Editor,
+  photo: Photo,
+  at?: Point,
+  targetIds?: NodeId | readonly NodeId[],
+): Promise<void> {
   let blob: Blob;
   try {
     blob = await fetchPhotoBlob(photo, photo.full);
@@ -71,6 +77,6 @@ export async function insertPhoto(editor: Editor, photo: Photo, at?: Point): Pro
   }
   const extension = EXTENSIONS[blob.type] ?? 'jpg';
   const file = new File([blob], `${photoAssetName(photo)}.${extension}`, { type: blob.type });
-  await placeImageFiles(editor, [file], at);
+  await placeImageFiles(editor, [file], at, targetIds);
   void track(photo);
 }

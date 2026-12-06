@@ -18,7 +18,7 @@ import {
   type DockLayout,
 } from '../src/dock/layout';
 
-const KNOWN = new Set(['slides', 'layers', 'assets', 'properties', 'text', 'inspect', 'notes', 'image']);
+const KNOWN = new Set(['slides', 'layers', 'assets', 'properties', 'text', 'inspect', 'notes', 'image', 'history']);
 const VIEW = { width: 1400, height: 900 };
 
 describe('面板布局', () => {
@@ -31,10 +31,17 @@ describe('面板布局', () => {
   it('并进别的组；原来的组空了就去掉', () => {
     const moved = moveTab(DEFAULT_LAYOUT, 'properties', { kind: 'tabs', group: 'left-1', index: 1 });
     expect(moved.zones.left.groups[0]!.tabs).toEqual(['slides', 'properties', 'layers', 'assets']);
-    // 右边还剩动画、字体、图标、图片、检查；把它们也挪走，右边的组就空了，去掉
-    expect(moved.zones.right.groups[0]!.tabs).toEqual(['inspector:animation', 'text', 'icons', 'photos', 'inspect']);
+    // 右边还剩动画、图片调整、字体、图标、图片、检查；把它们也挪走，右边的组就空了，去掉
+    expect(moved.zones.right.groups[0]!.tabs).toEqual([
+      'inspector:animation',
+      'image',
+      'text',
+      'icons',
+      'photos',
+      'inspect',
+    ]);
     let next = moved;
-    for (const tab of ['inspector:animation', 'text', 'icons', 'photos', 'inspect']) {
+    for (const tab of ['inspector:animation', 'image', 'text', 'icons', 'photos', 'inspect']) {
       next = moveTab(next, tab, { kind: 'tabs', group: 'left-1', index: 2 });
     }
     expect(next.zones.right.groups).toEqual([]);
@@ -59,9 +66,9 @@ describe('面板布局', () => {
     const shown = activateTab(DEFAULT_LAYOUT, 'notes');
     expect(shown.zones.bottom.collapsed).toBe(false);
     expect(isTabVisible(shown, 'notes')).toBe(true);
-    const image = openTab(DEFAULT_LAYOUT, 'image', { float: { x: 100, y: 100, w: 300, h: 500 } });
-    expect(image.floating[0]!.tabs).toEqual(['image']);
-    expect(toggleTab(image, 'image', { zone: 'right' }).floating).toEqual([]);
+    const history = openTab(DEFAULT_LAYOUT, 'history', { float: { x: 100, y: 100, w: 300, h: 500 } });
+    expect(history.floating[0]!.tabs).toEqual(['history']);
+    expect(toggleTab(history, 'history', { zone: 'right' }).floating).toEqual([]);
     // 默认左栏收着：图层看不见，开关一下是展开它；再开关一下关掉
     const layers = toggleTab(DEFAULT_LAYOUT, 'layers', { zone: 'left' });
     expect(layers.zones.left.collapsed).toBe(false);
@@ -69,12 +76,13 @@ describe('面板布局', () => {
     expect(findTab(toggleTab(layers, 'layers', { zone: 'left' }), 'layers')).toBeNull();
   });
 
-  it('默认两边都收成图标条；右栏有属性、动画、字体、图标、图片、检查；工作区预设是展开的', () => {
+  it('默认两边都收成图标条；右栏有属性、动画、图片调整、字体、图标、图片、检查；工作区预设是展开的', () => {
     expect(DEFAULT_LAYOUT.zones.left.collapsed).toBe(true);
     expect(DEFAULT_LAYOUT.zones.right.collapsed).toBe(true);
     expect(DEFAULT_LAYOUT.zones.right.groups[0]!.tabs).toEqual([
       'properties',
       'inspector:animation',
+      'image',
       'text',
       'icons',
       'photos',
@@ -83,6 +91,10 @@ describe('面板布局', () => {
     const design = presetLayout('design', VIEW);
     expect(design.zones.left.collapsed).toBe(false);
     expect(design.zones.right.collapsed).toBe(false);
+    // 修图预设把图片调整浮到画布右边，不和右栏重复
+    const photo = presetLayout('photo', VIEW);
+    expect(photo.floating[0]!.tabs).toEqual(['image']);
+    expect(photo.zones.right.groups[0]!.tabs).not.toContain('image');
   });
 
   it('打开一个不在布局里的面板：停靠区收着时展开，切到它', () => {
@@ -93,7 +105,7 @@ describe('面板布局', () => {
     expect(isTabVisible(next, 'history')).toBe(true);
   });
 
-  it('升级时给存过的布局补上新的右栏选项卡：动画跟在属性后面，图标、图片在检查前面；已经有的不补', () => {
+  it('升级时给存过的布局补上新的右栏选项卡：动画和图片调整跟在属性后面，图标、图片在检查前面；已经有的不补', () => {
     const old: DockLayout = {
       ...DEFAULT_LAYOUT,
       zones: {
@@ -105,10 +117,11 @@ describe('面板布局', () => {
         },
       },
     };
-    const next = addRightTabs(old, ['inspector:animation', 'icons', 'photos']);
+    const next = addRightTabs(old, ['inspector:animation', 'image', 'icons', 'photos']);
     expect(next.zones.right.groups[0]!.tabs).toEqual([
       'properties',
       'inspector:animation',
+      'image',
       'text',
       'icons',
       'photos',
@@ -141,7 +154,7 @@ describe('面板布局', () => {
     raw.zones.left.groups[0]!.tabs = ['slides', 'mystery', 'layers', 'slides'];
     raw.floating.push({
       id: 'f',
-      tabs: ['layers', 'image'],
+      tabs: ['layers', 'history'],
       active: 'layers',
       x: 5000,
       y: -50,
@@ -151,8 +164,8 @@ describe('面板布局', () => {
     });
     const fixed = normalize(raw, KNOWN, VIEW);
     expect(fixed.zones.left.groups[0]!.tabs).toEqual(['slides', 'layers']);
-    expect(fixed.floating[0]!.tabs).toEqual(['image']);
-    expect(fixed.floating[0]!.active).toBe('image');
+    expect(fixed.floating[0]!.tabs).toEqual(['history']);
+    expect(fixed.floating[0]!.active).toBe('history');
     expect(fixed.floating[0]!.x).toBeLessThanOrEqual(1400 - 48);
     expect(fixed.floating[0]!.y).toBe(0);
   });

@@ -2,10 +2,10 @@ import {
   Boxes,
   Clapperboard,
   Code,
+  Contrast,
   Download,
   Grid3x3,
   History,
-  Image,
   Images,
   Layers,
   LayoutGrid,
@@ -49,15 +49,19 @@ import { registerDockPanel, registerDockPanelFactory } from './registry';
 /** 图标库用到时才加载（两千多个图标的索引不放进主包） */
 const IconLibrary = lazy(() => import('../components/IconLibrary'));
 
-/** 右栏的"图标"选项卡：以前是资源面板最下面的一节 */
+/** 右栏的"图标"选项卡：以前是资源面板最下面的一节（IconLibrary 自带 .browse-panel，这里不再多套一层 .panel-body） */
 function IconsPanel(): ReactNode {
   const { t } = useTranslation();
   return (
-    <div className="panel-body icons-panel">
-      <Suspense fallback={<p className="empty-note">{t('icons.loading')}</p>}>
-        <IconLibrary />
-      </Suspense>
-    </div>
+    <Suspense
+      fallback={
+        <div className="panel-body">
+          <p className="empty-note">{t('icons.loading')}</p>
+        </div>
+      }
+    >
+      <IconLibrary />
+    </Suspense>
   );
 }
 
@@ -66,7 +70,7 @@ const SECTION_ICONS: Record<string, ComponentType<{ size?: number }>> = {
   align: LayoutGrid,
   transform: Move3d,
   appearance: Palette,
-  image: Image,
+  image: Contrast,
   effects: Wand2,
   export: Download,
   component: Boxes,
@@ -172,7 +176,7 @@ export function registerBuiltinDockPanels(): void {
     component: ImageDockPanel,
     defaultPlace: { zone: 'right' },
     floatSize: { w: 320, h: 560 },
-    icon: Image,
+    icon: Contrast,
   });
   registerDockPanelFactory('inspector:', (panelId) => {
     const def = listPanels().find((p) => p.id === panelId);

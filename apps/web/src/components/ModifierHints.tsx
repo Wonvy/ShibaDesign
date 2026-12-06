@@ -37,6 +37,11 @@ const HINTS: Record<DragHint, readonly [key: string, label: string][]> = {
     ['alt', 'hint.breakHandles'],
     [' ', 'hint.moveAnchor'],
   ],
+  anchor: [
+    ['shift', 'hint.angle45'],
+    ['alt', 'hint.breakHandles'],
+    [' ', 'hint.moveAnchor'],
+  ],
 };
 
 /** 拖动中隔多久问一次在拖什么，毫秒 */

@@ -63,7 +63,7 @@ import {
 } from './variables';
 import { importLibraryCommand } from './library';
 import { addAutoLayout, createGroup, releaseGroup, removeAutoLayout, wrapInFrame } from './group';
-import { insertIcon } from './icon';
+import { insertIcon, replaceIcon } from './icon';
 import {
   copyImageAdjustments,
   embedImage,
@@ -213,6 +213,7 @@ export function registerBuiltinCommands(editor: Editor): void {
     .register(addAutoLayout)
     .register(removeAutoLayout)
     .register(insertIcon)
+    .register(replaceIcon)
     .register(placeFrame)
     .register(createMask)
     .register(releaseMask)
@@ -353,7 +354,19 @@ export type { ViewToggle } from './view';
 export { cloneNodes } from './edit';
 export type { OffsetPathArgs } from './path';
 export type { AddArtboardArgs, PlaceFrameArgs } from './artboard';
-export { iconPathData, insertIconNode, type IconNode, type InsertIconArgs } from './icon';
+export {
+  applyIconStyleToTree,
+  extractTargetStyle,
+  fitScale,
+  iconPathData,
+  insertIconNode,
+  replaceIconNode,
+  replaceIconNodes,
+  type IconNode,
+  type IconTargetStyle,
+  type InsertIconArgs,
+  type ReplaceIconArgs,
+} from './icon';
 export {
   animationTargetOf,
   isAnimationTarget,
@@ -372,7 +385,7 @@ export type { MakeMasterArgs } from './master';
 export type { PlaceInstanceArgs } from './component';
 export { selectionColor } from './style';
 export { hasCopiedProperties } from './properties';
-export { hasCopiedImageAdjustments } from './image';
+export { canHoldImage, hasCopiedImageAdjustments } from './image';
 export type {
   AddColorStyleArgs,
   AddEffectStyleArgs,

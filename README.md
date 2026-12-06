@@ -82,7 +82,7 @@ npm install
 npm run dev
 ```
 
-Then open <http://localhost:5173>. To try the desktop app instead, run `npm run build` and then `npm run start -w @shiba/desktop`.
+Then open <http://localhost:5178>. To try the desktop app instead, run `npm run build` and then `npm run start -w @shiba/desktop`.
 
 Background removal needs a 44 MB model that isn't in the repository: download it with `npm run fetch-models`.
 

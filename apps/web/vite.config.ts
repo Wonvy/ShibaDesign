@@ -192,7 +192,7 @@ const ISOLATION_HEADERS = {
 
 export default defineConfig({
   plugins: [react(), pdfjsAssets(), assetManifest(), preloadEngine(), precompress()],
-  server: { port: 5173, strictPort: true, headers: ISOLATION_HEADERS },
+  server: { host: '127.0.0.1', port: 5178, strictPort: true, headers: ISOLATION_HEADERS },
   preview: { headers: ISOLATION_HEADERS },
   optimizeDeps: { include: ['canvaskit-wasm'] },
 });

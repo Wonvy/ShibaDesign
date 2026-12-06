@@ -181,7 +181,7 @@ async function run() {
   // 1. 界面加载好
   await until('界面加载好', () => page(`performance.getEntriesByName('shiba:ready').length > 0`), 60000);
   // 带 --dev 跑的时候（npm run smoke -w @shiba/desktop -- --dev，要先开着 npm run dev）界面来自开发服务器
-  const home = process.argv.includes('--dev') ? 'http://localhost:5173/' : 'app://shiba/';
+  const home = process.argv.includes('--dev') ? 'http://localhost:5178/' : 'app://shiba/';
   check(`界面从 ${home} 加载`, contents.getURL() === home, contents.getURL());
   check('界面里有 shibaDesktop', await page(`typeof window.shibaDesktop === 'object'`));
   check('界面碰不到 Node', await page(`typeof require === 'undefined' && typeof process === 'undefined'`));

@@ -82,7 +82,7 @@ npm install
 npm run dev
 ```
 
-然后打开 <http://localhost:5173>。想试桌面版的话，先 `npm run build`，再 `npm run start -w @shiba/desktop`。
+然后打开 <http://localhost:5178>。想试桌面版的话，先 `npm run build`，再 `npm run start -w @shiba/desktop`。
 
 去背景要用一个 44 MB 的模型文件，不在仓库里：用 `npm run fetch-models` 下载。
 

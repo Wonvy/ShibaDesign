@@ -139,6 +139,7 @@ export class Overlay {
     if (editor.viewMode === 'canvas' || editor.viewMode === 'slides') drawPlaceholders(ctx, editor);
     this.drawHover();
     this.drawSelection();
+    this.drawDropTarget();
     drawConstraints(ctx, editor);
     drawPrototypeLinks(ctx, editor);
     // 选中对象的动作路径画在选区框上面，见 motion-handles.ts
@@ -513,6 +514,52 @@ export class Overlay {
     ctx.restore();
   }
 
+  /** 拖入图片、图标时的目标高亮：即使目标已经选中也画出来，粗强调色描边加淡淡的半透明填充，一眼看得出松手会落在哪 */
+  private drawDropTarget(): void {
+    const { ctx, editor } = this;
+    const id = editor.dropTarget;
+    const node = id ? editor.store.get(id) : undefined;
+    if (!node || !node.visible) return;
+    const color = isComponent(node) || isInstance(node) ? componentColor(editor) : editor.theme.accent;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    if (hasShapeStyle(node) && node.type !== 'boolean') {
+      const path = new Path2D(editor.geometry.outlineOf(node).toSVGString());
+      const m = this.localToScreen(node.id);
+      const scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1;
+      ctx.save();
+      ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+      // 纯线条图标（无填充、只有描边）用外框包住更醒目，闭合形状直接按轮廓铺一层淡高亮
+      if (node.type === 'path' && !node.fill && node.stroke) {
+        ctx.lineWidth = 2.5 / scale;
+        ctx.stroke(path);
+        ctx.restore();
+        const corners = this.nodeCorners(node);
+        ctx.globalAlpha = 0.12;
+        fillPolygon(ctx, corners);
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2;
+        strokePolygon(ctx, corners);
+      } else {
+        ctx.globalAlpha = 0.16;
+        ctx.fill(path);
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2.5 / scale;
+        ctx.stroke(path);
+        ctx.restore();
+      }
+    } else {
+      const corners = this.nodeCorners(node);
+      ctx.globalAlpha = 0.14;
+      fillPolygon(ctx, corners);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2.5;
+      strokePolygon(ctx, corners);
+    }
+    ctx.restore();
+  }
+
   private drawSelection(): void {
     const { ctx, editor } = this;
     const nodes = editor.selectedNodes();
@@ -638,4 +685,14 @@ function strokePolygon(ctx: CanvasRenderingContext2D, points: readonly Point[]):
   for (let i = 1; i < points.length; i++) ctx.lineTo(points[i]!.x, points[i]!.y);
   ctx.closePath();
   ctx.stroke();
+}
+
+function fillPolygon(ctx: CanvasRenderingContext2D, points: readonly Point[]): void {
+  const first = points[0];
+  if (!first) return;
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i]!.x, points[i]!.y);
+  ctx.closePath();
+  ctx.fill();
 }

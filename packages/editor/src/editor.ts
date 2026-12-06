@@ -155,6 +155,8 @@ export class Editor {
    */
   keyboardTarget: HTMLElement | null = null;
   private hoverId: NodeId | null = null;
+  /** 正在往画布上拖放图片、图标时，松手会填入或替换的那个目标节点（即使已选中也高亮） */
+  private dropTargetId: NodeId | null = null;
   /** 标尺和辅助线的操作，见 guides.ts */
   readonly guides: GuideController = new GuideController(this);
   /**
@@ -1139,6 +1141,17 @@ export class Editor {
   setHover(id: NodeId | null): void {
     if (this.hoverId === id) return;
     this.hoverId = id;
+    this.requestRender();
+  }
+
+  /** 拖放图片或图标时高亮的目标节点（只影响覆盖层，不进状态） */
+  get dropTarget(): NodeId | null {
+    return this.dropTargetId;
+  }
+
+  setDropTarget(id: NodeId | null): void {
+    if (this.dropTargetId === id) return;
+    this.dropTargetId = id;
     this.requestRender();
   }
 

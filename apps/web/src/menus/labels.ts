@@ -19,6 +19,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'tool.set|"rect"': 'tool.rect',
   'tool.set|"ellipse"': 'tool.ellipse',
   'tool.set|"pen"': 'tool.pen',
+  'tool.set|"anchor"': 'tool.anchor',
   'tool.set|"text"': 'tool.text',
 
   'edit.undo': 'action.undo',

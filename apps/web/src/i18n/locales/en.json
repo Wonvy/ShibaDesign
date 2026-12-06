@@ -21,6 +21,7 @@
       "rect": "Rectangle",
       "ellipse": "Ellipse",
       "pen": "Pen",
+      "anchor": "Anchor point (convert corner / drag handles / reshape segments)",
       "text": "Text",
       "direct": "Direct selection (edit anchors)",
       "scale": "Scale (strokes and text too)",
@@ -87,7 +88,13 @@
       },
       "prevPage": "Previous page",
       "nextPage": "Next page",
-      "pageOf": "Page {{page}}/{{pages}}"
+      "pageOf": "Page {{page}}/{{pages}}",
+      "clearSearch": "Clear search",
+      "useTranslated": "Search with “{{term}}”",
+      "translatedSearch": "Searched “{{term}}”",
+      "useOriginal": "Use original",
+      "enableTranslate": "Enable browser translation",
+      "downloadingTranslate": "Downloading translation pack…"
     },
     "slide": {
       "addBlank": "New blank slide",
@@ -347,7 +354,7 @@
       "error": "Couldn’t reach {{name}}. Check your connection",
       "limited": "Too many searches. Try again in a moment",
       "insertFailed": "Couldn’t download the image",
-      "tileHint": "Click to place in the middle of the canvas, or drag it onto the canvas",
+      "tileHint": "Click to place in the middle; double-click to replace selected shapes, or drag onto a shape to fill/replace",
       "license": {
         "cc0": "CC0",
         "pdm": "Public domain",
@@ -1878,6 +1885,7 @@
       "needsAttribution": "This set asks for attribution.",
       "brandNote": "Brand marks remain trademarks of their owners — check before you use them.",
       "insertFailed": "Couldn’t place that icon",
+      "tileHint": "Click to place in the middle; double-click to replace selected shapes, or drag onto a shape to replace",
       "onlineLoading": "Looking for icons…",
       "found": "{{count}} icons",
       "found_one": "1 icon"
@@ -1978,6 +1986,7 @@
       "edit_anchors": "Edit anchors",
       "pen": "Pen",
       "insert_icon": "Insert icon",
+      "replace_icon": "Replace icon",
       "edit_text": "Edit text",
       "create_text": "Create text",
       "type": "Type",
