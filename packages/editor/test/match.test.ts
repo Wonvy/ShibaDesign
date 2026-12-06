@@ -101,6 +101,79 @@ describe('交换位置', () => {
     s.editor.select([s.rects[0]!]);
     expect(s.editor.commands.canRun('arrange.swapPosition')).toBe(false);
   });
+
+  it('分属不同裁剪画框的两张图片交换位置：同步互换父级归属，不会被原画框裁掉', () => {
+    const s = scene(ck, []);
+    const { frameA, frameB, imgA, imgB } = s.store.transact('setup', (tx) => {
+      const fA = tx.create(
+        createNode('frame', {
+          parent: s.board,
+          index: s.store.indexOnTop(s.board),
+          seq: 1,
+          transform: translation(50, 50),
+          size: [120, 120],
+          fill: null,
+          stroke: null,
+          cornerRadius: 0,
+          clip: true,
+        }),
+      );
+      const fB = tx.create(
+        createNode('frame', {
+          parent: s.board,
+          index: s.store.indexOnTop(s.board),
+          seq: 2,
+          transform: translation(300, 80),
+          size: [120, 120],
+          fill: null,
+          stroke: null,
+          cornerRadius: 0,
+          clip: true,
+        }),
+      );
+      const iA = tx.create(
+        createNode('rect', {
+          parent: fA.id,
+          index: 'a0',
+          seq: 1,
+          transform: translation(10, 10),
+          size: [100, 100],
+          fill: { type: 'image', assetId: 'photo-a', fit: 'cover' },
+          stroke: null,
+          cornerRadius: 0,
+        }),
+      );
+      const iB = tx.create(
+        createNode('rect', {
+          parent: fB.id,
+          index: 'a0',
+          seq: 2,
+          transform: translation(10, 10),
+          size: [100, 100],
+          fill: { type: 'image', assetId: 'photo-b', fit: 'cover' },
+          stroke: null,
+          cornerRadius: 0,
+        }),
+      );
+      return { frameA: fA.id, frameB: fB.id, imgA: iA.id, imgB: iB.id };
+    });
+
+    s.editor.select([imgA, imgB]);
+    s.editor.commands.run('arrange.swapPosition');
+
+    // 父级互换且本地坐标仍在目标画框内部（10, 10），不会被裁剪消失
+    const afterA = s.store.get(imgA)!;
+    const afterB = s.store.get(imgB)!;
+    expect(afterA.parent).toBe(frameB);
+    expect(afterB.parent).toBe(frameA);
+    expect([afterA.transform[4], afterA.transform[5]]).toEqual([10, 10]);
+    expect([afterB.transform[4], afterB.transform[5]]).toEqual([10, 10]);
+
+    // 一步撤销恢复原父级和位置
+    s.store.undo();
+    expect(s.store.get(imgA)!.parent).toBe(frameA);
+    expect(s.store.get(imgB)!.parent).toBe(frameB);
+  });
 });
 
 describe('交换文本', () => {

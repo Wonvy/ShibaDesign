@@ -1,11 +1,16 @@
 import {
   applyToPoint,
+  breaksComponentRules,
   canRoundAnchor,
   hasBoxCorners,
+  invert,
+  isInstanceCopy,
+  multiply,
   rectCornerRadii,
   rotationOf,
   solid,
   topLevelOnly,
+  translated,
   worldTransform,
   type Color,
   type DocStore,
@@ -235,7 +240,9 @@ export const matchRotation: Command<MatchRotationArgs | undefined> = {
 
 /**
  * 交换位置：选中两个对象，按九宫格选定的参考点坐标互换位置（默认中心对调）。
- * 两个都在同一个自动布局画框里时，位置由布局决定，换的是它们在布局里的先后
+ * - 两个都在同一个自动布局画框里时，位置由布局决定，换的是它们在布局里的先后；
+ * - 两个分属不同父级容器（例如各自的画框、画板或蒙版组）时，连同父级与层序一起互换，
+ *   否则平移到对方位置后会因超出原容器裁剪框而看不见。
  */
 export const swapPosition: Command<SwapPositionArgs | undefined> = {
   id: 'arrange.swapPosition',
@@ -259,6 +266,30 @@ export const swapPosition: Command<SwapPositionArgs | undefined> = {
     const pb = worldAnchorOf(editor, b, origin);
     const dx = pb.x - pa.x;
     const dy = pb.y - pa.y;
+    const canSwapParent =
+      a.parent !== null &&
+      b.parent !== null &&
+      a.parent !== b.parent &&
+      a.type !== 'artboard' &&
+      b.type !== 'artboard' &&
+      !isInstanceCopy(a) &&
+      !isInstanceCopy(b) &&
+      !breaksComponentRules(store, [a.id], b.parent) &&
+      !breaksComponentRules(store, [b.id], a.parent);
+    if (canSwapParent) {
+      const invParentB = invert(worldTransform(store, b.parent!));
+      const invParentA = invert(worldTransform(store, a.parent!));
+      if (invParentA && invParentB) {
+        const localA = multiply(invParentB, translated(worldTransform(store, a.id), dx, dy));
+        const localB = multiply(invParentA, translated(worldTransform(store, b.id), -dx, -dy));
+        store.transact('swap position', (tx) => {
+          tx.update(a.id, { parent: b.parent, index: b.index, transform: localA });
+          tx.update(b.id, { parent: a.parent, index: a.index, transform: localB });
+        });
+        store.sealHistory();
+        return;
+      }
+    }
     store.transact('swap position', (tx) => {
       translateNode(tx, store, a.id, dx, dy);
       translateNode(tx, store, b.id, -dx, -dy);
