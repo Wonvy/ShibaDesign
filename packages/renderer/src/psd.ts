@@ -55,6 +55,8 @@ import { toSkMatrix } from './skia';
 export interface PsdExportOptions {
   /** 导出倍率（1 或 2），默认 1 */
   scale?: number;
+  /** 可选嵌入原始 .shiba 文档字节，再次在 ShibaDesign 打开时可无损继续编辑 */
+  shibaSource?: Uint8Array;
 }
 
 export interface PsdExportContext extends PdfExportContext {
@@ -96,6 +98,7 @@ export async function exportPsd(
     height: canvasH,
     mergedRgba,
     layers,
+    ...(options.shibaSource ? { shibaSource: options.shibaSource } : {}),
   });
 }
 

@@ -165,8 +165,8 @@ export class PdfWriter {
     return ref;
   }
 
-  /** 写出整个文件 */
-  finish(root: PdfRef, info?: PdfRef): Uint8Array {
+  /** 写出整个文件。fileId 可由调用方指定（16 字节），省略时随机生成 */
+  finish(root: PdfRef, info?: PdfRef, fileId?: Uint8Array): Uint8Array {
     const chunks: Uint8Array[] = [];
     let length = 0;
     const push = (bytes: Uint8Array): void => {
@@ -188,7 +188,7 @@ export class PdfWriter {
     let table = `xref\n0 ${this.objects.length}\n0000000000 65535 f \n`;
     for (let id = 1; id < this.objects.length; id++) table += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
     push(latin1(table));
-    const id = new PdfString(randomBytes(16));
+    const id = new PdfString(fileId && fileId.length > 0 ? fileId : randomBytes(16));
     const trailer = serialize({ Size: this.objects.length, Root: root, Info: info, ID: [id, id] });
     push(latin1(`trailer\n${trailer}\nstartxref\n${xref}\n%%EOF\n`));
 

@@ -48,7 +48,7 @@ function EffectRow(props: {
       onDragStart={(event) => {
         // 在输入框、下拉框里按下时是选文字、选项，不是拖动
         const target = event.target as HTMLElement;
-        if (target.closest('input, select, button') && !target.closest('.effect-grip')) {
+        if (target.closest('input, select, button, .field') && !target.closest('.effect-grip')) {
           event.preventDefault();
           return;
         }

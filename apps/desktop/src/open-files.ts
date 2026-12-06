@@ -7,8 +7,33 @@ import path from 'node:path';
 
 /** 能打开的扩展名，和网页"打开"能选的一样（apps/web/src/files.ts 的 OPEN_TYPES） */
 export const OPENABLE_EXTENSIONS = ['.shiba', '.pdf', '.ai', '.pptx', '.psd', '.psb', '.svg', '.svgz'] as const;
-/** 保存时能写回去的只有自己的格式：PDF、.ai、PPTX 这些是转换成一份新文档打开的，原文件不动 */
-export const WRITABLE_EXTENSIONS = ['.shiba'] as const;
+/**
+ * 保存与另存为支持的格式：原生 .shiba 以及嵌入了无损可编辑源数据的兼容格式（.ai / .pdf / .svg / .psd / .pptx）。
+ * 外部软件创建的非 ShibaDesign 文件打开时不绑定写回句柄，只有用户在存储框选过或本应用存出的文件才写回
+ */
+export const WRITABLE_EXTENSIONS = ['.shiba', '.ai', '.pdf', '.svg', '.psd', '.pptx'] as const;
+
+export interface SaveFormatFilter {
+  readonly name: string;
+  readonly extensions: readonly string[];
+}
+
+const ALL_SAVE_FILTERS: readonly SaveFormatFilter[] = [
+  { name: 'ShibaDesign', extensions: ['shiba'] },
+  { name: 'Adobe Illustrator', extensions: ['ai'] },
+  { name: 'PDF', extensions: ['pdf'] },
+  { name: 'SVG', extensions: ['svg'] },
+  { name: 'Adobe Photoshop', extensions: ['psd'] },
+  { name: 'PowerPoint', extensions: ['pptx'] },
+];
+
+/** 根据建议文件名的扩展名排列存储对话框的格式列表，把当前格式排在第一位 */
+export function saveFiltersFor(suggestedName: string): SaveFormatFilter[] {
+  const ext = path.extname(suggestedName).replace(/^\./, '').toLowerCase();
+  const idx = ext ? ALL_SAVE_FILTERS.findIndex((f) => f.extensions.includes(ext)) : -1;
+  if (idx <= 0) return [...ALL_SAVE_FILTERS];
+  return [ALL_SAVE_FILTERS[idx]!, ...ALL_SAVE_FILTERS.slice(0, idx), ...ALL_SAVE_FILTERS.slice(idx + 1)];
+}
 
 /**
  * 能链接的图片（"置入链接的图片"，见 main.ts 的 pickLinkedImages）：界面按令牌读原图，看改过没有。

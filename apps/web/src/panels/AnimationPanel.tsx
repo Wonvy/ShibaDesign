@@ -296,6 +296,11 @@ export function AnimationList(props: {
               openPanelMenu(event, editor, 'animation.item', JSON.stringify({ slideId: slide.id, id: animation.id }))
             }
             onDragStart={(event) => {
+              const target = event.target as HTMLElement;
+              if (target.closest('input, select, button, .field')) {
+                event.preventDefault();
+                return;
+              }
               setDragId(animation.id);
               event.dataTransfer.effectAllowed = 'move';
               event.dataTransfer.setData('text/plain', animation.id);

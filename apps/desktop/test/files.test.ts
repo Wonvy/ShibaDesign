@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FileTokens } from '../src/file-tokens';
-import { filesFromArgv, isLinkable, isOpenable, isWritable } from '../src/open-files';
+import { filesFromArgv, isLinkable, isOpenable, isWritable, saveFiltersFor } from '../src/open-files';
 
 const abs = (name: string): string => path.resolve('/home/user/designs', name);
 
@@ -37,10 +37,18 @@ describe('命令行里要打开的文件', () => {
       expect(isOpenable(name), name).toBe(true);
     }
     for (const name of ['a.txt', 'shiba', 'a.shiba.exe', '.shiba/x', '']) expect(isOpenable(name), name).toBe(false);
-    expect(isWritable('a.shiba')).toBe(true);
-    // PDF、PPTX 是转换成新文档打开的，原文件不许写
-    for (const name of ['a.pdf', 'a.ai', 'a.pptx', 'a.psd', 'a.svg', 'a.txt'])
+    for (const name of ['a.shiba', 'A.SHIBA', 'a.ai', 'b.pdf', 'c.svg', 'd.psd', 'e.pptx']) {
+      expect(isWritable(name), name).toBe(true);
+    }
+    // .psb、.svgz 与不认识的扩展名不允许直接写回
+    for (const name of ['a.psb', 'a.svgz', 'a.txt', 'a.shiba.exe', '']) {
       expect(isWritable(name), name).toBe(false);
+    }
+    expect(saveFiltersFor('未命名.shiba')[0]!.extensions).toEqual(['shiba']);
+    expect(saveFiltersFor('poster.ai')[0]!.extensions).toEqual(['ai']);
+    expect(saveFiltersFor('deck.PPTX')[0]!.extensions).toEqual(['pptx']);
+    expect(saveFiltersFor('photo.psd')[0]!.extensions).toEqual(['psd']);
+    expect(saveFiltersFor('unknown.foo')[0]!.extensions).toEqual(['shiba']);
   });
 });
 

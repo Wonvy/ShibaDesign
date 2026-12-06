@@ -1,4 +1,5 @@
 export * from './shiba-file';
+export * from './embedded-shiba';
 export * from './pdf';
 export * from './pdf-export';
 export * from './font';

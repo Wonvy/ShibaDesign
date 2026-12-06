@@ -245,3 +245,22 @@ export function resolveSelectionToolbar(
     sections: ['count', 'align', 'multi-structure', 'opacity', 'order', 'common'],
   };
 }
+
+/**
+ * 根据鼠标滚轮方向计算下一个参数值：向上滚（deltaY < 0）增大，向下滚减小；
+ * 按住 Shift 用大步长，结果按 min/max 夹紧并保留一位小数避免浮点尾数。
+ * deltaY 为 0（例如纯横向滚动）时返回 null 表示不处理。
+ */
+export function stepValueByWheel(
+  current: number,
+  deltaY: number,
+  options: { min?: number; max?: number; step?: number; shiftStep?: number; shiftKey?: boolean } = {},
+): number | null {
+  if (deltaY === 0 || !Number.isFinite(deltaY)) return null;
+  const step = options.shiftKey ? (options.shiftStep ?? 10) : (options.step ?? 1);
+  const direction = deltaY < 0 ? 1 : -1;
+  let next = Math.round((current + step * direction) * 10) / 10;
+  if (options.min !== undefined) next = Math.max(options.min, next);
+  if (options.max !== undefined) next = Math.min(options.max, next);
+  return next;
+}

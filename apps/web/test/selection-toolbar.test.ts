@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createNode, rgba, solid, type ImageFill, type PathNode, type RectNode, type SceneNode } from '@shiba/core';
 import { placeSelectionToolbar } from '../src/components/selection-toolbar-layout';
-import { isSelectionToolbarTool, resolveSelectionToolbar } from '../src/components/selection-toolbar-model';
+import {
+  isSelectionToolbarTool,
+  resolveSelectionToolbar,
+  stepValueByWheel,
+} from '../src/components/selection-toolbar-model';
 
 const IMG_FILL: ImageFill = { type: 'image', assetId: 'img-1', fit: 'cover' };
 
@@ -306,5 +310,25 @@ describe('选中浮动工具栏的位置摆放', () => {
     });
     // 标尺 20px + 边距 10px
     expect(pos.left).toBe(30);
+  });
+});
+
+describe('选中浮动工具栏的参数滚轮微调', () => {
+  it('向上滚增大、向下滚减小，按住 Shift 使用大步长', () => {
+    expect(stepValueByWheel(24, -100, { min: 1, max: 2000 })).toBe(25);
+    expect(stepValueByWheel(24, 100, { min: 1, max: 2000 })).toBe(23);
+    expect(stepValueByWheel(24, -100, { min: 1, max: 2000, shiftKey: true })).toBe(34);
+    expect(stepValueByWheel(24, 100, { min: 1, max: 2000, shiftKey: true })).toBe(14);
+  });
+
+  it('按自定义步长和上下限夹紧，不产生浮点尾数', () => {
+    expect(stepValueByWheel(95, -100, { min: 0, max: 100, step: 5, shiftStep: 10 })).toBe(100);
+    expect(stepValueByWheel(100, -100, { min: 0, max: 100, step: 5 })).toBe(100);
+    expect(stepValueByWheel(3, 100, { min: 0, max: 100, step: 5 })).toBe(0);
+    expect(stepValueByWheel(0.2, -100, { step: 0.1 })).toBe(0.3);
+  });
+
+  it('横向滚轮（deltaY 为 0）返回 null 不触发修改', () => {
+    expect(stepValueByWheel(24, 0, { min: 1, max: 2000 })).toBeNull();
   });
 });

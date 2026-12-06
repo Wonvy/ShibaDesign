@@ -125,6 +125,7 @@ import { placeSelectionToolbar, type LayoutRect } from './selection-toolbar-layo
 import {
   isSelectionToolbarTool,
   resolveSelectionToolbar,
+  stepValueByWheel,
   type SelectionToolbarSection,
 } from './selection-toolbar-model';
 
@@ -410,17 +411,58 @@ function FloatingPopover(props: {
   );
 }
 
-/** 紧凑数字输入框：用于字号、描边粗细、圆角，支持回车提交和上下方向键微调 */
+/**
+ * 给支持鼠标滚轮调参的控件挂非被动 wheel 监听：
+ * React 的合成 onWheel 是被动的，无法 preventDefault；这里用原生监听阻止默认滚动并拦截冒泡。
+ */
+function WheelAdjust(props: {
+  className?: string;
+  onWheelStep: (deltaY: number, shiftKey: boolean) => void;
+  children: ReactNode;
+}): ReactNode {
+  const ref = useRef<HTMLDivElement>(null);
+  const onStepRef = useRef(props.onWheelStep);
+  onStepRef.current = props.onWheelStep;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent): void => {
+      if (event.deltaY === 0 || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onStepRef.current(event.deltaY, event.shiftKey);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  return (
+    <div ref={ref} className={props.className}>
+      {props.children}
+    </div>
+  );
+}
+
+/** 紧凑数字输入框：用于字号、描边粗细、圆角，支持回车提交、上下方向键与鼠标滚轮微调 */
 function CompactNumber(props: {
   value: number | null;
   min?: number;
   max?: number;
   step?: number;
+  shiftStep?: number;
   label: string;
   width?: number;
   onCommit: (next: number) => void;
+  /** 滚轮连续调整时的提交回调（带合并键，省略时回退到 onCommit） */
+  onWheelCommit?: (next: number) => void;
+  /** 自定义滚轮处理（例如多选 mixed 字号按字分别增减） */
+  onWheelStep?: (deltaY: number, shiftKey: boolean) => void;
 }): ReactNode {
   const [draft, setDraft] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const latestRef = useRef(props);
+  latestRef.current = props;
   const shown = props.value === null ? '' : String(Math.round(props.value * 10) / 10);
   const clampVal = (v: number): number => {
     let out = v;
@@ -437,8 +479,38 @@ function CompactNumber(props: {
     const next = clampVal(n);
     if (props.value === null || next !== Math.round(props.value * 10) / 10) props.onCommit(next);
   };
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent): void => {
+      if (event.deltaY === 0 || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const cur = latestRef.current;
+      setDraft(null);
+      if (cur.onWheelStep) {
+        cur.onWheelStep(event.deltaY, event.shiftKey);
+        return;
+      }
+      const next = stepValueByWheel(cur.value ?? 0, event.deltaY, {
+        min: cur.min,
+        max: cur.max,
+        step: cur.step,
+        shiftStep: cur.shiftStep,
+        shiftKey: event.shiftKey,
+      });
+      if (next !== null && next !== cur.value) {
+        (cur.onWheelCommit ?? cur.onCommit)(next);
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
   return (
     <input
+      ref={inputRef}
       className="st-number"
       style={props.width ? { width: props.width } : undefined}
       inputMode="decimal"
@@ -522,6 +594,37 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
   const rootRef = useRef<HTMLDivElement>(null);
   const mergeKeyRef = useRef<string | null>(null);
   const draggingRef = useRef(false);
+  const wheelMergeRef = useRef<{ kind: string; key: string; timer: ReturnType<typeof setTimeout> | null } | null>(null);
+
+  // 连续滚轮调同一个参数合并成一步撤销，停顿片刻或换参数时封存
+  const sealWheelHistory = useCallback(() => {
+    const cur = wheelMergeRef.current;
+    if (!cur) return;
+    if (cur.timer) clearTimeout(cur.timer);
+    wheelMergeRef.current = null;
+    editor.store.sealHistory();
+  }, [editor]);
+
+  const wheelMergeKey = useCallback(
+    (kind: string): string => {
+      const cur = wheelMergeRef.current;
+      if (cur && cur.kind !== kind) {
+        if (cur.timer) clearTimeout(cur.timer);
+        editor.store.sealHistory();
+      }
+      const key = cur && cur.kind === kind ? cur.key : editor.newMergeKey(`st-wheel:${kind}`);
+      if (cur?.timer) clearTimeout(cur.timer);
+      const timer = setTimeout(() => {
+        wheelMergeRef.current = null;
+        editor.store.sealHistory();
+      }, 400);
+      wheelMergeRef.current = { kind, key, timer };
+      return key;
+    },
+    [editor],
+  );
+
+  useEffect(() => () => sealWheelHistory(), [sealWheelHistory]);
 
   // 选区或开关变化时关掉已打开的子菜单并清掉对齐预览
   useEffect(() => {
@@ -770,14 +873,18 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
     );
   };
 
-  const setStrokeWidth = (width: number): void => {
-    editor.updateSelection('stroke', (node) => {
-      if (!hasShapeStyle(node)) return null;
-      if (width <= 0) return { stroke: null };
-      const base = node.stroke ?? INITIAL_STROKE;
-      return { stroke: { ...base, width } };
-    });
-    editor.store.sealHistory();
+  const setStrokeWidth = (width: number, mergeKey?: string): void => {
+    editor.updateSelection(
+      'stroke',
+      (node) => {
+        if (!hasShapeStyle(node)) return null;
+        if (width <= 0) return { stroke: null };
+        const base = node.stroke ?? INITIAL_STROKE;
+        return { stroke: { ...base, width } };
+      },
+      mergeKey,
+    );
+    if (!mergeKey) editor.store.sealHistory();
   };
 
   const patchStroke = (patch: Partial<Stroke>): void => {
@@ -789,11 +896,22 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
     editor.store.sealHistory();
   };
 
-  const setCornerRadius = (radius: number): void => {
-    editor.updateSelection('corner radius', (node) =>
-      node.type === 'rect' || node.type === 'frame' ? { cornerRadius: Math.max(0, radius), corners: undefined } : null,
+  const setCornerRadius = (radius: number, mergeKey?: string): void => {
+    editor.updateSelection(
+      'corner radius',
+      (node) =>
+        node.type === 'rect' || node.type === 'frame'
+          ? { cornerRadius: Math.max(0, radius), corners: undefined }
+          : null,
+      mergeKey,
     );
-    editor.store.sealHistory();
+    if (!mergeKey) editor.store.sealHistory();
+  };
+
+  const setOpacityPercent = (percent: number, mergeKey?: string): void => {
+    const next = Math.max(0, Math.min(1, percent / 100));
+    editor.updateSelection('opacity', () => ({ opacity: next }), mergeKey);
+    if (!mergeKey) editor.store.sealHistory();
   };
 
   const setChars = (patch: Partial<CharacterStyle>, options: { mergeKey?: string; refocus?: boolean } = {}): void => {
@@ -833,6 +951,24 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
         const fontMixed = textCharState.mixed.has('fontFamily');
         const fontLabel = fontMixed ? t('text.mixed') : resolveFontLabel(textCharState.style.fontFamily[primarySlot]);
         const fontSize = textCharState.mixed.has('fontSize') ? null : textCharState.style.fontSize;
+        const stepFontSizeByWheel = (deltaY: number, shiftKey: boolean): void => {
+          const mergeKey = wheelMergeKey('fontSize');
+          if (fontSize === null) {
+            editor.commands.run('text.style', {
+              map: {
+                key: 'fontSize',
+                next: (old: number) => stepValueByWheel(old, deltaY, { min: 1, max: 2000, shiftKey }) ?? old,
+              },
+              mergeKey,
+              refocus: Boolean(textEditing),
+            });
+            return;
+          }
+          const next = stepValueByWheel(fontSize, deltaY, { min: 1, max: 2000, shiftKey });
+          if (next !== null && next !== fontSize) {
+            setChars({ fontSize: next }, { mergeKey, refocus: Boolean(textEditing) });
+          }
+        };
         return (
           <div className="st-group">
             <button
@@ -846,7 +982,7 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
               <span className="st-font-name">{fontLabel}</span>
               <ChevronDown size={11} className="st-caret" />
             </button>
-            <div className="st-stepper">
+            <WheelAdjust className="st-stepper" onWheelStep={stepFontSizeByWheel}>
               <button
                 type="button"
                 className="st-step-btn"
@@ -863,6 +999,7 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
                 max={2000}
                 width={38}
                 onCommit={(v) => setChars({ fontSize: v }, { refocus: Boolean(textEditing) })}
+                onWheelStep={stepFontSizeByWheel}
               />
               <button
                 type="button"
@@ -873,7 +1010,7 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
               >
                 <Plus size={11} />
               </button>
-            </div>
+            </WheelAdjust>
           </div>
         );
       }
@@ -1000,7 +1137,8 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
                 min={0}
                 max={200}
                 width={34}
-                onCommit={setStrokeWidth}
+                onCommit={(v) => setStrokeWidth(v)}
+                onWheelCommit={(v) => setStrokeWidth(v, wheelMergeKey('strokeWidth'))}
               />
             )}
           </div>
@@ -1038,9 +1176,13 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
           </div>
         );
 
-      case 'corner':
+      case 'corner': {
+        const stepCornerByWheel = (deltaY: number, shiftKey: boolean): void => {
+          const next = stepValueByWheel(currentRadius ?? 0, deltaY, { min: 0, max: 2000, shiftKey });
+          if (next !== null && next !== currentRadius) setCornerRadius(next, wheelMergeKey('cornerRadius'));
+        };
         return (
-          <div className="st-group st-corner-group">
+          <WheelAdjust className="st-group st-corner-group" onWheelStep={stepCornerByWheel}>
             <span className="st-mini-icon" title={t('prop.radius')}>
               <CornerIcon />
             </span>
@@ -1050,10 +1192,12 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
               min={0}
               max={2000}
               width={34}
-              onCommit={setCornerRadius}
+              onCommit={(v) => setCornerRadius(v)}
+              onWheelStep={stepCornerByWheel}
             />
-          </div>
+          </WheelAdjust>
         );
+      }
 
       case 'image-actions':
         return (
@@ -1397,9 +1541,19 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
           </div>
         );
 
-      case 'opacity':
+      case 'opacity': {
+        const stepOpacityByWheel = (deltaY: number, shiftKey: boolean): void => {
+          const next = stepValueByWheel(opacityPercent, deltaY, {
+            min: 0,
+            max: 100,
+            step: 5,
+            shiftStep: 10,
+            shiftKey,
+          });
+          if (next !== null && next !== opacityPercent) setOpacityPercent(next, wheelMergeKey('opacity'));
+        };
         return (
-          <div className="st-group">
+          <WheelAdjust className="st-group" onWheelStep={stepOpacityByWheel}>
             <button
               type="button"
               className={`st-btn st-opacity-btn${openPopover === 'opacity' ? ' is-active' : ''}`}
@@ -1411,8 +1565,9 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
             >
               {opacityPercent}%
             </button>
-          </div>
+          </WheelAdjust>
         );
+      }
 
       case 'order':
         return (
@@ -1763,7 +1918,19 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
           label={t('prop.opacity')}
           onClose={closePopover}
         >
-          <div className="st-opacity-pop">
+          <WheelAdjust
+            className="st-opacity-pop"
+            onWheelStep={(deltaY, shiftKey) => {
+              const next = stepValueByWheel(opacityPercent, deltaY, {
+                min: 0,
+                max: 100,
+                step: 5,
+                shiftStep: 10,
+                shiftKey,
+              });
+              if (next !== null && next !== opacityPercent) setOpacityPercent(next, wheelMergeKey('opacity'));
+            }}
+          >
             <span className="st-pop-heading">{t('prop.opacity')}</span>
             <input
               type="range"
@@ -1772,14 +1939,13 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
               value={opacityPercent}
               aria-label={t('prop.opacity')}
               onChange={(e) => {
-                const next = Math.max(0, Math.min(1, Number(e.target.value) / 100));
-                editor.updateSelection('opacity', () => ({ opacity: next }), mergeKeyRef.current ?? undefined);
+                setOpacityPercent(Number(e.target.value), mergeKeyRef.current ?? undefined);
               }}
               onPointerUp={() => editor.store.sealHistory()}
               onKeyUp={() => editor.store.sealHistory()}
             />
             <span className="st-opacity-val">{opacityPercent}%</span>
-          </div>
+          </WheelAdjust>
         </FloatingPopover>
       );
     }

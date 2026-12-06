@@ -1,4 +1,5 @@
 import type { BlendMode } from '@shiba/core';
+import { PSD_SHIBA_RESOURCE_ID, PSD_SHIBA_RESOURCE_NAME, buildPsdShibaResource, bytesDigest } from '../embedded-shiba';
 import { PsdBinaryWriter, encodeChannel, encodeMergedChannels } from './binary';
 import { PSD_BLEND_KEYS, lsctBlock, luniBlock, lyidBlock } from './blocks';
 
@@ -46,6 +47,8 @@ export interface PsdExportDocument {
   mergedRgba: Uint8Array;
   /** 图层列表，按从下往上的顺序排列 */
   layers: readonly PsdLayerInput[];
+  /** 可选嵌入原始 .shiba 文档字节，写入插件图像资源块 4050 */
+  shibaSource?: Uint8Array;
 }
 
 export function writePsd(doc: PsdExportDocument): Uint8Array {
@@ -73,7 +76,12 @@ export function writePsd(doc: PsdExportDocument): Uint8Array {
   // 2. Color Mode Data
   w.u32(0);
 
-  // 3. Image Resources: ResolutionInfo (ID 1005, 72 PPI)
+  // 先生成第 4、5 节（图层与蒙版 + 合并合成图），需要嵌入 .shiba 源数据时对它们算指纹，用于判断文件是否被 Photoshop 改过
+  const tail = new PsdBinaryWriter();
+  writeLayerAndMergedSections(tail, doc, width, height, pixelCount);
+  const tailBytes = tail.done();
+
+  // 3. Image Resources: ResolutionInfo (ID 1005, 72 PPI) + 可选的 ShibaDesign 私有源数据（ID 4050）
   w.section(2, () => {
     w.ascii('8BIM').u16(1005).u16(0); // 空 Pascal 字符串补齐到偶数
     w.u32(16);
@@ -83,8 +91,28 @@ export function writePsd(doc: PsdExportDocument): Uint8Array {
     w.u32(72 << 16)
       .u16(1)
       .u16(1);
+    if (doc.shibaSource) {
+      const payload = buildPsdShibaResource(doc.shibaSource, bytesDigest(tailBytes));
+      w.ascii('8BIM').u16(PSD_SHIBA_RESOURCE_ID);
+      // Pascal 字符串（长度 + 内容补齐到偶数）
+      w.u8(PSD_SHIBA_RESOURCE_NAME.length).ascii(PSD_SHIBA_RESOURCE_NAME);
+      if (((PSD_SHIBA_RESOURCE_NAME.length + 1) & 1) !== 0) w.u8(0);
+      w.u32(payload.length).bytes(payload);
+      if ((payload.length & 1) !== 0) w.u8(0);
+    }
   });
 
+  w.bytes(tailBytes);
+  return w.done();
+}
+
+function writeLayerAndMergedSections(
+  w: PsdBinaryWriter,
+  doc: PsdExportDocument,
+  width: number,
+  height: number,
+  pixelCount: number,
+): void {
   // 4. Layer and Mask Information
   w.section(4, () => {
     if (doc.layers.length > 0) {
@@ -195,8 +223,6 @@ export function writePsd(doc: PsdExportDocument): Uint8Array {
   // 5. Merged Image Data (R, G, B, A)
   const { r, g, b, a } = splitRgba(doc.mergedRgba, pixelCount);
   w.bytes(encodeMergedChannels([r, g, b, a], width, height));
-
-  return w.done();
 }
 
 function writeBlock(w: PsdBinaryWriter, key: string, data: Uint8Array): void {

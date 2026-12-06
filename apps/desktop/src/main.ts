@@ -52,7 +52,7 @@ import {
   isWritable,
   LINKABLE_EXTENSIONS,
   OPENABLE_EXTENSIONS,
-  WRITABLE_EXTENSIONS,
+  saveFiltersFor,
 } from './open-files';
 import { registerAppScheme, serveApp } from './serve';
 import { ensureThumbnailHandler, notifyArguments } from './thumbnail-handler';
@@ -225,7 +225,6 @@ function rememberWindows(): void {
 
 /** 文件对话框里的类型。名字是格式的名字，不用翻译 */
 const OPEN_FILTERS = [{ name: 'ShibaDesign / PDF / AI / PPTX / PSD / SVG', extensions: OPENABLE_EXTENSIONS.map(bare) }];
-const SAVE_FILTERS = [{ name: APP_NAME, extensions: WRITABLE_EXTENSIONS.map(bare) }];
 
 function bare(extension: string): string {
   return extension.replace(/^\./, '');
@@ -278,13 +277,15 @@ async function pickLinkedImages(window: BrowserWindow, multiple: boolean): Promi
 async function pickSaveFile(window: BrowserWindow, suggested: unknown): Promise<DesktopFile | null> {
   // 界面给的建议文件名只当文件名用：去掉路径、截短
   const name = typeof suggested === 'string' ? path.basename(suggested).slice(0, 200) : '';
+  const filters = saveFiltersFor(name).map((f) => ({ name: f.name, extensions: [...f.extensions] }));
   const { canceled, filePath } = await dialog.showSaveDialog(window, {
     ...(name ? { defaultPath: name } : {}),
-    filters: SAVE_FILTERS,
+    filters,
   });
   if (canceled || !filePath) return null;
-  // 有的系统（Linux）不替用户补扩展名
-  return describe(isWritable(filePath) ? filePath : `${filePath}${WRITABLE_EXTENSIONS[0]}`);
+  // 有的系统（Linux）不替用户补扩展名，按当前默认格式补齐
+  const fallbackExt = `.${filters[0]!.extensions[0]!}`;
+  return describe(isWritable(filePath) ? filePath : `${filePath}${fallbackExt}`);
 }
 
 /** 现在在前面的文档窗口（没有聚焦的窗口时是最近在前面的那个） */
@@ -421,7 +422,7 @@ function registerIpc(): void {
   ipcMain.handle(CHANNELS.writeFile, async (event, token: unknown, bytes: unknown): Promise<void> => {
     if (!slotOf(event)) throw new Error('forbidden');
     const file = typeof token === 'string' ? tokens.pathOf(token) : null;
-    // 只有发过令牌的 .shiba 文件能写
+    // 只有发过令牌且属于可保存文档格式（.shiba / .ai / .pdf / .svg / .psd / .pptx）的文件能写
     if (!file || !isWritable(file) || !(bytes instanceof Uint8Array)) throw new Error('forbidden');
     await writeBack(file, bytes);
     writeJson(TOKENS_FILE, tokens.toJSON());

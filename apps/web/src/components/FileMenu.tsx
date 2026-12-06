@@ -1,7 +1,7 @@
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Editor } from '@shiba/editor';
 import { useEditor } from '../editor/context';
-import { exportImage, openDocument, saveDocument, saveDocumentAs } from '../files';
+import { exportImage, openDocument, registerSaveAsFallback, saveDocument, saveDocumentAs } from '../files';
 import { useTabs } from '../tabs/context';
 import type { TabsManager } from '../tabs/manager';
 import { ExportJpegDialog } from './ExportJpegDialog';
@@ -9,6 +9,7 @@ import { ExportPsdDialog } from './ExportPsdDialog';
 import { ExportSvgDialog } from './ExportSvgDialog';
 import { ExportVideoDialog } from './ExportVideoDialog';
 import { NewDocumentDialog } from './NewDocumentDialog';
+import { SaveAsDialog } from './SaveAsDialog';
 import { SaveTemplateDialog } from './SaveTemplateDialog';
 
 /**
@@ -16,7 +17,7 @@ import { SaveTemplateDialog } from './SaveTemplateDialog';
  * 要打开对话框时调 openFileDialog
  */
 
-export type FileDialog = 'new' | 'template' | 'svg' | 'jpeg' | 'psd' | 'video';
+export type FileDialog = 'new' | 'template' | 'saveAs' | 'svg' | 'jpeg' | 'psd' | 'video';
 
 let dialog: FileDialog | null = null;
 const listeners = new Set<() => void>();
@@ -91,13 +92,22 @@ export function FileMenu(): ReactNode {
   const editor = useEditor();
   const tabs = useTabs();
   const open = useFileDialog();
+  const [saveAsName, setSaveAsName] = useState('');
   useFileShortcuts(editor, tabs);
+  useEffect(() => {
+    registerSaveAsFallback((suggested) => {
+      setSaveAsName(suggested);
+      openFileDialog('saveAs');
+    });
+    return () => registerSaveAsFallback(null);
+  }, []);
   const close = (): void => openFileDialog(null);
 
   return (
     <>
       {open === 'new' && <NewDocumentDialog onClose={close} />}
       {open === 'template' && <SaveTemplateDialog onClose={close} />}
+      {open === 'saveAs' && <SaveAsDialog initialName={saveAsName} onClose={close} />}
       {open === 'svg' && <ExportSvgDialog onClose={close} />}
       {open === 'jpeg' && <ExportJpegDialog onClose={close} />}
       {open === 'psd' && <ExportPsdDialog onClose={close} />}

@@ -196,9 +196,9 @@ export interface DesktopBridge {
    * 界面按令牌从 desktopLinkUrl 读原图；取消了是空数组。multiple 为 false 时最多一个
    */
   pickLinkedImages(multiple: boolean): Promise<DesktopFile[]>;
-  /** 弹系统的"存储"对话框，选 .shiba 文件存到哪；取消了是 null。文件到第一次写的时候才有 */
+  /** 弹系统的"存储"对话框，选文档存到哪（支持 .shiba 及兼容格式 .ai / .pdf / .svg / .psd / .pptx）；取消了是 null */
   pickSaveFile(suggestedName: string): Promise<DesktopFile | null>;
-  /** 把内容写进令牌对应的文件（只有 .shiba 文件能写）。写不了时拒绝 */
+  /** 把内容写进令牌对应的文件（仅限可保存的文档格式）。写不了时拒绝 */
   writeFile(token: string, bytes: Uint8Array): Promise<void>;
   setDocumentState(state: DesktopDocumentState): void;
   setStrings(strings: DesktopStrings): void;

@@ -8,6 +8,13 @@ import {
   type StrokeJoin,
   type TextAlign,
 } from '@shiba/core';
+import {
+  PPTX_SHIBA_DATA_PATH,
+  PPTX_SHIBA_DATA_REL,
+  PPTX_SHIBA_META_PATH,
+  PPTX_SHIBA_META_REL,
+  pptxSlidesDigest,
+} from '../embedded-shiba';
 import { emu, escXml, hexRgb, hundredthPt, pct100k, pptxAngle, tag, xmlDecl } from './xml';
 
 /**
@@ -165,6 +172,8 @@ export interface PptxDeck {
   width: number;
   height: number;
   slides: readonly PptxSlide[];
+  /** 可选嵌入原始 .shiba 文档字节，再次用 ShibaDesign 打开时可无损还原 */
+  shibaSource?: Uint8Array;
 }
 
 const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -399,10 +408,26 @@ export function writePptx(deck: PptxDeck): Uint8Array {
   layoutRels.add(REL_TYPE.slideMaster, '../slideMasters/slideMaster1.xml');
   entries['ppt/slideLayouts/_rels/slideLayout1.xml.rels'] = utf8(layoutRels.toXml());
 
-  entries['ppt/_rels/presentation.xml.rels'] = utf8(presRels.toXml());
   entries['ppt/presentation.xml'] = utf8(
     presentationXml(deck.width, deck.height, slideIdsXml.join(''), masterRId, notesMasterRId),
   );
+  if (deck.shibaSource) {
+    const digestEntries: Record<string, Uint8Array> = {};
+    for (const [key, value] of Object.entries(entries)) {
+      if (value instanceof Uint8Array) digestEntries[key] = value;
+    }
+    const digest = pptxSlidesDigest(digestEntries);
+    // .shiba 本身已是 ZIP，按 level 0 原样写入避免二次压缩，同时在 OPC 关系与 Content_Types 中正式登记
+    entries[PPTX_SHIBA_DATA_PATH] = [deck.shibaSource, { level: 0 }];
+    entries[PPTX_SHIBA_META_PATH] = utf8(JSON.stringify({ version: 1, digest }));
+    presRels.add(PPTX_SHIBA_DATA_REL, 'shiba/document.shiba');
+    presRels.add(PPTX_SHIBA_META_REL, 'shiba/meta.json');
+    slideOverrides.push(
+      tag('Override', { PartName: `/${PPTX_SHIBA_DATA_PATH}`, ContentType: 'application/vnd.shibadesign' }),
+      tag('Override', { PartName: `/${PPTX_SHIBA_META_PATH}`, ContentType: 'application/json' }),
+    );
+  }
+  entries['ppt/_rels/presentation.xml.rels'] = utf8(presRels.toXml());
   entries['ppt/presProps.xml'] = utf8(presPropsXml());
   entries['ppt/viewProps.xml'] = utf8(viewPropsXml());
   entries['ppt/tableStyles.xml'] = utf8(tableStylesXml());

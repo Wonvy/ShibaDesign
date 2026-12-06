@@ -224,7 +224,28 @@ export function NumberField(props: {
     if (next !== props.value || props.mixed) props.onCommit(next);
   };
 
-  /** 按住标签左右拖：每移动一像素加减 1（Shift 10，Alt 0.1），整个拖动合成一步撤销 */
+  /** 公共的按水平位移更新数值逻辑（标签/后缀直接拖、未聚焦输入框超过阈值后拖都共用它） */
+  const applyScrubStep = (
+    dx: number,
+    e: PointerEvent,
+    state: { base: number; last: number; applied: number; byEach: boolean },
+  ): void => {
+    const step = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
+    if (state.byEach) {
+      const total = Math.round(Math.round(dx) * step * 100) / 100;
+      const delta = Math.round((total - state.applied) * 100) / 100;
+      if (delta === 0) return;
+      state.applied = total;
+      commitByRef.current?.((old) => clamp(Math.round((old + delta) * 100) / 100));
+      return;
+    }
+    const next = clamp(Math.round((state.base + Math.round(dx) * step) * 100) / 100);
+    if (next === state.last) return;
+    state.last = next;
+    commitRef.current(next);
+  };
+
+  /** 按住标签或后缀左右拖：每移动一像素加减 1（Shift 10，Alt 0.1），整个拖动合成一步撤销 */
   const startScrub = (event: ReactPointerEvent<HTMLSpanElement>): void => {
     if (props.disabled || event.button !== 0) return;
     event.preventDefault();
@@ -236,26 +257,9 @@ export function NumberField(props: {
     }
     const startX = event.clientX;
     const base = props.mixed ? 0 : props.value;
-    let last = base;
-    /** 按各自的值改时，到上一帧为止已经加上去的量 */
-    let applied = 0;
-    const byEach = each;
+    const state = { base, last: base, applied: 0, byEach: each };
     editor?.store.beginGroup();
-    const move = (e: PointerEvent): void => {
-      const step = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
-      if (byEach) {
-        const total = Math.round(Math.round(e.clientX - startX) * step * 100) / 100;
-        const delta = Math.round((total - applied) * 100) / 100;
-        if (delta === 0) return;
-        applied = total;
-        commitByRef.current?.((old) => clamp(Math.round((old + delta) * 100) / 100));
-        return;
-      }
-      const next = clamp(Math.round((base + Math.round(e.clientX - startX) * step) * 100) / 100);
-      if (next === last) return;
-      last = next;
-      commitRef.current(next);
-    };
+    const move = (e: PointerEvent): void => applyScrubStep(e.clientX - startX, e, state);
     const up = (): void => {
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', up);
@@ -265,6 +269,57 @@ export function NumberField(props: {
     target.addEventListener('pointermove', move);
     target.addEventListener('pointerup', up);
     target.addEventListener('pointercancel', up);
+  };
+
+  /**
+   * 在未聚焦的数字输入框上按住左右拖：移动不到 3 像素算普通点击（正常聚焦输入），
+   * 超过 3 像素进入拖拽改数值。这样没有内嵌标签的数字框（如不透明度、描边粗细等）也能直接拉动。
+   */
+  const startInputScrub = (event: ReactPointerEvent<HTMLInputElement>): void => {
+    if (props.disabled || event.button !== 0) return;
+    const input = event.currentTarget;
+    if (document.activeElement === input) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const base = props.mixed ? 0 : props.value;
+    const state = { base, last: base, applied: 0, byEach: each };
+    let scrubbing = false;
+    let originX = startX;
+    const move = (e: PointerEvent): void => {
+      if (!scrubbing) {
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) < 3) return;
+        scrubbing = true;
+        originX = e.clientX;
+        input.blur();
+        window.getSelection()?.removeAllRanges();
+        try {
+          input.setPointerCapture(event.pointerId);
+        } catch {
+          // 拿不到指针也照常通过 window 监听移动
+        }
+        document.body.style.cursor = 'ew-resize';
+        editor?.store.beginGroup();
+      }
+      applyScrubStep(e.clientX - originX, e, state);
+    };
+    const up = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (scrubbing) {
+        document.body.style.cursor = '';
+        editor?.store.endGroup();
+        const suppressClick = (ce: MouseEvent): void => {
+          ce.preventDefault();
+          ce.stopPropagation();
+        };
+        window.addEventListener('click', suppressClick, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', suppressClick, true), 0);
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   };
 
   return (
@@ -278,6 +333,7 @@ export function NumberField(props: {
         value={shown}
         placeholder={props.mixed ? '—' : undefined}
         disabled={props.disabled}
+        onPointerDown={startInputScrub}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => {
@@ -300,7 +356,11 @@ export function NumberField(props: {
           }
         }}
       />
-      {props.suffix && <span className="field-suffix">{props.suffix}</span>}
+      {props.suffix && (
+        <span className={`field-suffix${props.disabled ? '' : ' is-scrubbable'}`} onPointerDown={startScrub}>
+          {props.suffix}
+        </span>
+      )}
     </label>
   );
 }

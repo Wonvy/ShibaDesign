@@ -5209,8 +5209,26 @@ input[type='range']:disabled {
 /* ───────── 新建：模板库 ───────── */
 
 .dialog.gallery {
-  width: min(860px, 100%);
-  padding-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  /* 按主窗口宽度自适应展开，宽屏下最宽到 1520px，小窗口贴边留白不溢出 */
+  width: min(1520px, max(86vw, 860px), 100%);
+  max-height: min(88vh, 100%);
+  padding: 0;
+  overflow: hidden;
+}
+
+.gallery-top {
+  flex: none;
+  padding: 18px 22px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.gallery-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 22px 20px;
 }
 
 .gallery-header {
@@ -5229,12 +5247,12 @@ input[type='range']:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 .gallery-search {
   display: flex;
-  flex: 1 1 200px;
+  flex: 1 1 240px;
   align-items: center;
   gap: 6px;
   padding: 0 8px;
@@ -5283,14 +5301,18 @@ input[type='range']:disabled {
   color: var(--text-dim);
 }
 
+.gallery-body > .gallery-heading:first-child {
+  margin-top: 14px;
+}
+
 .template-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(clamp(168px, 13.5vw, 208px), 1fr));
   gap: 12px;
 }
 
 .template-grid.presets {
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(clamp(116px, 9vw, 144px), 1fr));
 }
 
 /* 界面一组：空白尺寸下面接着放界面模板 */
@@ -7688,7 +7710,8 @@ button.template-card:hover,
 
 /* ───────── 输入控件：拖标签改数值、色板、折叠分区 ───────── */
 
-.field-label.is-scrubbable {
+.field-label.is-scrubbable,
+.field-suffix.is-scrubbable {
   cursor: ew-resize;
   user-select: none;
 }

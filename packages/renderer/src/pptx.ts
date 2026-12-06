@@ -74,6 +74,8 @@ export type PptxExportContext = PdfExportContext;
 
 export interface PptxExportOptions {
   title?: string;
+  /** 可选嵌入原始 .shiba 文档字节，再次在 ShibaDesign 打开时可无损继续编辑 */
+  shibaSource?: Uint8Array;
 }
 
 const DEFAULT_SLIDE_SIZE: readonly [number, number] = [960, 540];
@@ -105,6 +107,7 @@ export async function exportPptx(
   }
   return writePptx({
     ...(options.title ? { title: options.title } : {}),
+    ...(options.shibaSource ? { shibaSource: options.shibaSource } : {}),
     width: slideW,
     height: slideH,
     slides,

@@ -268,148 +268,158 @@ export function NewDocumentDialog(props: { onClose: () => void }): ReactNode {
           if (event.key === 'Escape') onClose();
         }}
       >
-        <div className="gallery-header">
-          <h2 className="dialog-title">{t('template.title')}</h2>
-          <button
-            type="button"
-            className="icon-btn"
-            title={t('template.close')}
-            aria-label={t('template.close')}
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
-        </div>
+        <div className="gallery-top">
+          <div className="gallery-header">
+            <h2 className="dialog-title">{t('template.title')}</h2>
+            <button
+              type="button"
+              className="icon-btn"
+              title={t('template.close')}
+              aria-label={t('template.close')}
+              onClick={onClose}
+            >
+              <X size={16} />
+            </button>
+          </div>
 
-        <div className="gallery-filter">
-          <label className="gallery-search">
-            <Search size={14} />
-            <input
-              type="search"
-              className="field-input"
-              placeholder={t('template.search')}
-              aria-label={t('template.search')}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-          <div className="gallery-chips" role="group" aria-label={t('template.categoryLabel')}>
-            {(['all', ...TEMPLATE_CATEGORIES] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                className={`chip${category === value ? ' is-active' : ''}`}
-                aria-pressed={category === value}
-                onClick={() => setCategory(value)}
-              >
-                {t(`template.category.${value}`)}
-              </button>
-            ))}
+          <div className="gallery-filter">
+            <label className="gallery-search">
+              <Search size={14} />
+              <input
+                type="search"
+                className="field-input"
+                placeholder={t('template.search')}
+                aria-label={t('template.search')}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <div className="gallery-chips" role="group" aria-label={t('template.categoryLabel')}>
+              {(['all', ...TEMPLATE_CATEGORIES] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`chip${category === value ? ' is-active' : ''}`}
+                  aria-pressed={category === value}
+                  onClick={() => setCategory(value)}
+                >
+                  {t(`template.category.${value}`)}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {recentPicked.length > 0 && (
-          <>
-            <h3 className="gallery-heading">{t('template.recent')}</h3>
-            <div className="template-grid recent-files">
-              {recentPicked.map((file) => (
-                <RecentCard
-                  key={`${file.name}:${file.at}`}
-                  file={file}
-                  onPick={() => void openRecentFile(editor, file).then(finish)}
-                />
-              ))}
-            </div>
-          </>
-        )}
-
-        {presets.some((p) => !p.group) && (
-          <>
-            <h3 className="gallery-heading">{t('template.blank')}</h3>
-            <div className="template-grid presets">
-              {presets
-                .filter((p) => !p.group)
-                .map((preset) => (
-                  <PresetCard key={preset.id} preset={preset} onPick={() => finish(newBlankDocument(editor, preset))} />
+        <div className="gallery-body">
+          {recentPicked.length > 0 && (
+            <>
+              <h3 className="gallery-heading">{t('template.recent')}</h3>
+              <div className="template-grid recent-files">
+                {recentPicked.map((file) => (
+                  <RecentCard
+                    key={`${file.name}:${file.at}`}
+                    file={file}
+                    onPick={() => void openRecentFile(editor, file).then(finish)}
+                  />
                 ))}
-            </div>
-          </>
-        )}
-
-        {(presets.some((p) => p.group === 'ui') || builtins.some((template) => template.ui)) && (
-          <h3 className="gallery-heading">{t('template.uiTitle')}</h3>
-        )}
-        <div className="template-grid presets">
-          {presets
-            .filter((p) => p.group === 'ui')
-            .map((preset) => (
-              <PresetCard key={preset.id} preset={preset} onPick={() => finish(newBlankDocument(editor, preset))} />
-            ))}
-        </div>
-        <div className="template-grid ui-templates">
-          {builtins
-            .filter((template) => template.ui)
-            .map((template) => (
-              <BuiltinCard
-                key={template.id}
-                template={template}
-                onPick={() => finish(newFromBuiltin(editor, template))}
-              />
-            ))}
-        </div>
-
-        {builtins.some((template) => !template.ui) && <h3 className="gallery-heading">{t('template.builtinTitle')}</h3>}
-        <div className="template-grid">
-          {builtins
-            .filter((template) => !template.ui)
-            .map((template) => (
-              <BuiltinCard
-                key={template.id}
-                template={template}
-                onPick={() => finish(newFromBuiltin(editor, template))}
-              />
-            ))}
-        </div>
-        {needle &&
-          builtins.length === 0 &&
-          presets.length === 0 &&
-          minePicked.length === 0 &&
-          recentPicked.length === 0 && <p className="empty-note">{t('template.noMatch')}</p>}
-
-        <h3 className="gallery-heading">
-          {t('template.mine')}
-          <button type="button" className="text-btn action-btn" onClick={() => void importTemplateFiles(editor)}>
-            <FileUp size={13} />
-            {t('template.import')}
-          </button>
-          {mine && mine.length > 1 && (
-            <button
-              type="button"
-              className="text-btn action-btn"
-              title={t('template.exportAllHint')}
-              onClick={() => void exportAllTemplates(mine)}
-            >
-              <Archive size={13} />
-              {t('template.exportAll')}
-            </button>
+              </div>
+            </>
           )}
-        </h3>
-        {failed && <p className="empty-note">{t('template.unavailable')}</p>}
-        {mine && mine.length === 0 && <p className="empty-note">{t('template.mineEmpty')}</p>}
-        {mine && mine.length > 0 && (
-          <>
-            <div className="template-grid">
-              {minePicked.map((template) => (
-                <UserCard
+
+          {presets.some((p) => !p.group) && (
+            <>
+              <h3 className="gallery-heading">{t('template.blank')}</h3>
+              <div className="template-grid presets">
+                {presets
+                  .filter((p) => !p.group)
+                  .map((preset) => (
+                    <PresetCard
+                      key={preset.id}
+                      preset={preset}
+                      onPick={() => finish(newBlankDocument(editor, preset))}
+                    />
+                  ))}
+              </div>
+            </>
+          )}
+
+          {(presets.some((p) => p.group === 'ui') || builtins.some((template) => template.ui)) && (
+            <h3 className="gallery-heading">{t('template.uiTitle')}</h3>
+          )}
+          <div className="template-grid presets">
+            {presets
+              .filter((p) => p.group === 'ui')
+              .map((preset) => (
+                <PresetCard key={preset.id} preset={preset} onPick={() => finish(newBlankDocument(editor, preset))} />
+              ))}
+          </div>
+          <div className="template-grid ui-templates">
+            {builtins
+              .filter((template) => template.ui)
+              .map((template) => (
+                <BuiltinCard
                   key={template.id}
                   template={template}
-                  onPick={() => void newFromUserTemplate(editor, template).then(finish)}
+                  onPick={() => finish(newFromBuiltin(editor, template))}
                 />
               ))}
-            </div>
-            <p className="dialog-hint">{t('template.backupHint')}</p>
-          </>
-        )}
+          </div>
+
+          {builtins.some((template) => !template.ui) && (
+            <h3 className="gallery-heading">{t('template.builtinTitle')}</h3>
+          )}
+          <div className="template-grid">
+            {builtins
+              .filter((template) => !template.ui)
+              .map((template) => (
+                <BuiltinCard
+                  key={template.id}
+                  template={template}
+                  onPick={() => finish(newFromBuiltin(editor, template))}
+                />
+              ))}
+          </div>
+          {needle &&
+            builtins.length === 0 &&
+            presets.length === 0 &&
+            minePicked.length === 0 &&
+            recentPicked.length === 0 && <p className="empty-note">{t('template.noMatch')}</p>}
+
+          <h3 className="gallery-heading">
+            {t('template.mine')}
+            <button type="button" className="text-btn action-btn" onClick={() => void importTemplateFiles(editor)}>
+              <FileUp size={13} />
+              {t('template.import')}
+            </button>
+            {mine && mine.length > 1 && (
+              <button
+                type="button"
+                className="text-btn action-btn"
+                title={t('template.exportAllHint')}
+                onClick={() => void exportAllTemplates(mine)}
+              >
+                <Archive size={13} />
+                {t('template.exportAll')}
+              </button>
+            )}
+          </h3>
+          {failed && <p className="empty-note">{t('template.unavailable')}</p>}
+          {mine && mine.length === 0 && <p className="empty-note">{t('template.mineEmpty')}</p>}
+          {mine && mine.length > 0 && (
+            <>
+              <div className="template-grid">
+                {minePicked.map((template) => (
+                  <UserCard
+                    key={template.id}
+                    template={template}
+                    onPick={() => void newFromUserTemplate(editor, template).then(finish)}
+                  />
+                ))}
+              </div>
+              <p className="dialog-hint">{t('template.backupHint')}</p>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

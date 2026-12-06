@@ -42,6 +42,7 @@ import {
   ContentStream,
   EmbeddedFont,
   OutlineFont,
+  PdfString,
   PdfWriter,
   formatNumber,
   pdfDate,
@@ -140,6 +141,8 @@ export interface PdfExportOptions {
   outputIntent?: PdfOutputIntent;
   /** 导出 Illustrator 兼容的图层（OCG）：画板里的顶层编组/画框和隐藏图层各自成为一个命名图层 */
   layers?: boolean;
+  /** 嵌入原始 .shiba 文档字节，存在 Catalog /PieceInfo /ShibaDesign 下（PDF/A、PDF/X 时忽略），重新在 ShibaDesign 打开可无损继续编辑 */
+  shibaSource?: Uint8Array;
 }
 
 /** 无障碍标签：一页里的标记内容编号和对应的结构元素 */
@@ -365,7 +368,26 @@ class PdfExporter {
       ];
     }
     // XMP 元数据：和 Info 字典的标题、日期、制作工具一致（PDF/A、PDF/X 要求）；不压缩，别的工具不用解压就能读
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const docIdBytes = crypto.getRandomValues(new Uint8Array(16));
+    const id = Array.from(docIdBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    // 可选嵌入原始 .shiba 源数据（ISO 32000-1 §14.5 PieceInfo）：外部 PDF/AI 软件照常忽略，ShibaDesign 打开时无损还原
+    if (options.shibaSource && !this.standard) {
+      const dataRef = writer.stream(
+        { Type: pdfName('EmbeddedFile'), Subtype: pdfName('application/vnd.shibadesign') },
+        options.shibaSource,
+        { compress: false },
+      );
+      catalog.PieceInfo = {
+        ShibaDesign: {
+          LastModified: pdfDate(date),
+          Private: {
+            Version: 1,
+            DocId: new PdfString(docIdBytes),
+            Data: dataRef,
+          },
+        },
+      };
+    }
     catalog.Metadata = writer.stream(
       { Type: pdfName('Metadata'), Subtype: pdfName('XML') },
       xmpMetadata({
@@ -388,7 +410,7 @@ class PdfExporter {
       ModDate: pdfDate(date),
       ...(this.standard === 'pdfx-4' ? { GTS_PDFXVersion: pdfText('PDF/X-4'), Trapped: pdfName('False') } : {}),
     });
-    return writer.finish(writer.add(catalog), info);
+    return writer.finish(writer.add(catalog), info, docIdBytes);
   }
 
   /**

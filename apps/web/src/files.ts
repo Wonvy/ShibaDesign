@@ -38,6 +38,11 @@ import {
   type SvgImportReport,
   SHIBA_MIME,
   ShibaFileError,
+  embedShibaInSvg,
+  extractShibaFromPdf,
+  extractShibaFromPptx,
+  extractShibaFromPsd,
+  extractShibaFromSvg,
   packShiba,
   unpackShiba,
   zipFiles,
@@ -125,6 +130,7 @@ const EMPTY_STATE: FileState = { name: null, dirty: false };
 const records = new WeakMap<Editor, EditorFileRecord>();
 let activeEditor: Editor | null = null;
 let tabOpener: TabOpener | null = null;
+let saveAsFallbackOpener: ((suggestedName: string) => void) | null = null;
 const listeners = new Set<() => void>();
 
 function recordOf(editor: Editor): EditorFileRecord {
@@ -157,6 +163,11 @@ function setRecord(
 
 export function registerTabOpener(opener: TabOpener | null): void {
   tabOpener = opener;
+}
+
+/** 注册降级保存框（不支持系统保存框的浏览器里用于选择文件名与格式） */
+export function registerSaveAsFallback(opener: ((suggestedName: string) => void) | null): void {
+  saveAsFallbackOpener = opener;
 }
 
 export function setActiveFileEditor(editor: Editor | null): void {
@@ -266,6 +277,69 @@ const PPTX_TYPES: PickerType[] = [{ description: 'PowerPoint', accept: { [PPTX_M
 const PSD_TYPES: PickerType[] = [{ description: 'Adobe Photoshop', accept: { [PSD_MIME]: ['.psd'] } }];
 const SVG_MIME = 'image/svg+xml';
 const SVG_TYPES: PickerType[] = [{ description: 'SVG', accept: { [SVG_MIME]: ['.svg'] } }];
+
+export type SaveFormat = 'shiba' | 'ai' | 'pdf' | 'svg' | 'psd' | 'pptx';
+
+export interface SaveFormatInfo {
+  readonly format: SaveFormat;
+  readonly extension: string;
+  readonly mime: string;
+  readonly label: string;
+  readonly pickerType: PickerType;
+}
+
+/** 保存与另存为支持的文档格式：原生 .shiba 以及内嵌完整无损源数据的兼容格式 */
+export const SAVE_FORMAT_LIST: readonly SaveFormatInfo[] = [
+  { format: 'shiba', extension: SHIBA_EXTENSION, mime: SHIBA_MIME, label: 'ShibaDesign', pickerType: SHIBA_TYPES[0]! },
+  {
+    format: 'ai',
+    extension: AI_EXTENSION,
+    mime: AI_MIME,
+    label: 'Adobe Illustrator',
+    pickerType: AI_TYPES[0]!,
+  },
+  { format: 'pdf', extension: PDF_EXTENSION, mime: PDF_MIME, label: 'PDF', pickerType: PDF_TYPES[0]! },
+  { format: 'svg', extension: '.svg', mime: SVG_MIME, label: 'SVG', pickerType: SVG_TYPES[0]! },
+  {
+    format: 'psd',
+    extension: '.psd',
+    mime: PSD_MIME,
+    label: 'Adobe Photoshop',
+    pickerType: PSD_TYPES[0]!,
+  },
+  {
+    format: 'pptx',
+    extension: PPTX_EXTENSION,
+    mime: PPTX_MIME,
+    label: 'PowerPoint',
+    pickerType: PPTX_TYPES[0]!,
+  },
+];
+
+/** 按文件名扩展名判断保存格式，不认识时归为 .shiba */
+export function saveFormatOf(name: string): SaveFormat {
+  const lower = name.toLowerCase();
+  for (const item of SAVE_FORMAT_LIST) {
+    if (lower.endsWith(item.extension)) return item.format;
+  }
+  return 'shiba';
+}
+
+function saveFormatInfo(format: SaveFormat): SaveFormatInfo {
+  return SAVE_FORMAT_LIST.find((item) => item.format === format) ?? SAVE_FORMAT_LIST[0]!;
+}
+
+/** 按建议文件名排列保存框的格式列表，把当前格式排在第一位 */
+function savePickerTypesFor(suggested: string): PickerType[] {
+  const format = saveFormatOf(suggested);
+  const idx = SAVE_FORMAT_LIST.findIndex((item) => item.format === format);
+  if (idx <= 0) return SAVE_FORMAT_LIST.map((item) => item.pickerType);
+  return [
+    SAVE_FORMAT_LIST[idx]!.pickerType,
+    ...SAVE_FORMAT_LIST.slice(0, idx).map((item) => item.pickerType),
+    ...SAVE_FORMAT_LIST.slice(idx + 1).map((item) => item.pickerType),
+  ];
+}
 const ZIP_MIME = 'application/zip';
 const VIDEO_TYPES: Record<VideoSettings['format'], { mime: string; extension: string }> = {
   mp4: { mime: 'video/mp4', extension: '.mp4' },
@@ -519,7 +593,12 @@ async function loadShiba(editor: Editor, file: File, from: SaveHandle | null): P
  * 每个画板一页（见 io 的 pdf/ai.ts）。打不开的两种——老的 PostScript 格式、没勾"PDF 兼容"存的——
  * 先看文件头、转完再看一眼认出来，提示用户在 Illustrator 里怎么重存，而不是打开一页说明或者报"不是 PDF"
  */
-async function loadPdf(editor: Editor, file: File, kind: 'pdf' | 'ai' = 'pdf'): Promise<boolean> {
+async function loadPdf(
+  editor: Editor,
+  file: File,
+  kind: 'pdf' | 'ai' = 'pdf',
+  preloadedBytes?: Uint8Array,
+): Promise<boolean> {
   // reason 是 io 给的原因（invalid、empty……）或者 .ai 自己的两种，提示按格式分开写（file.reason.pdfInvalid、aiInvalid）
   const fail = (reason: string): false => {
     const key = `${kind}${reason[0]!.toUpperCase()}${reason.slice(1)}`;
@@ -529,7 +608,7 @@ async function loadPdf(editor: Editor, file: File, kind: 'pdf' | 'ai' = 'pdf'): 
   if (file.size > MAX_PDF_BYTES) return fail('tooLarge');
   const progress = busyToast(t(`${kind}.opening`));
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = preloadedBytes ?? new Uint8Array(await file.arrayBuffer());
     if (kind === 'ai') {
       const sniffed = sniffAiFile(bytes);
       if (sniffed !== 'pdf') {
@@ -591,7 +670,7 @@ async function loadPdf(editor: Editor, file: File, kind: 'pdf' | 'ai' = 'pdf'): 
  * 把一个 PPTX 转成文档装进编辑器：每页幻灯片一个画板（#69，见 io 的 pptx/import.ts）。
  * 和 PDF 一样是一份还没保存的新文档，保存时另存为 .shiba
  */
-async function loadPptx(editor: Editor, file: File): Promise<boolean> {
+async function loadPptx(editor: Editor, file: File, preloadedBytes?: Uint8Array): Promise<boolean> {
   const fail = (reason: string): false => {
     toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
     return false;
@@ -601,7 +680,7 @@ async function loadPptx(editor: Editor, file: File): Promise<boolean> {
   try {
     // 原文件的字体本机有就直接用；没有的保留原名，显示时按无衬线、衬线、等宽换成我们有的（和打开 PDF 用同一组）
     const { importPptx } = await import('./importers');
-    const result = await importPptx(new Uint8Array(await file.arrayBuffer()), {
+    const result = await importPptx(preloadedBytes ?? new Uint8Array(await file.arrayBuffer()), {
       fonts: PDF_FONTS,
       ...(await fontOptions(editor)),
     });
@@ -676,7 +755,7 @@ function svgReason(error: unknown): string {
  * 打开 SVG：一份新文档，一个和 SVG 一样大的画板，里面的图形、文字都是可以编辑的对象（见 io 的 svg-import）。
  * 和 PDF 一样是还没保存的新文档
  */
-async function loadSvg(editor: Editor, file: File): Promise<boolean> {
+async function loadSvg(editor: Editor, file: File, preloadedBytes?: Uint8Array): Promise<boolean> {
   const fail = (reason: string): false => {
     toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
     return false;
@@ -685,7 +764,10 @@ async function loadSvg(editor: Editor, file: File): Promise<boolean> {
   try {
     const name = svgBaseName(file.name);
     const { importSvg } = await import('./importers');
-    const result = await importSvg(new Uint8Array(await file.arrayBuffer()), await svgOptions(editor, name));
+    const result = await importSvg(
+      preloadedBytes ?? new Uint8Array(await file.arrayBuffer()),
+      await svgOptions(editor, name),
+    );
     editor.setTool('select');
     editor.assets.replaceAll(result.assets);
     editor.store.load(result.document);
@@ -767,7 +849,7 @@ async function insertSvgFile(editor: Editor, file: File, at?: Point): Promise<bo
  * （#70、#198，见 io 的 psd/import.ts）。
  * 和 PDF 一样是一份还没保存的新文档
  */
-async function loadPsd(editor: Editor, file: File): Promise<boolean> {
+async function loadPsd(editor: Editor, file: File, preloadedBytes?: Uint8Array): Promise<boolean> {
   const fail = (reason: string): false => {
     toast(t('file.openFailed', { reason: t(`file.reason.${reason}`) }), 'error');
     return false;
@@ -777,7 +859,7 @@ async function loadPsd(editor: Editor, file: File): Promise<boolean> {
   try {
     const { importPsd } = await import('./importers');
     // 文字图层的字体本机有就直接用，没有的保留原名（同打开 PPTX）
-    const result = await importPsd(new Uint8Array(await file.arrayBuffer()), {
+    const result = await importPsd(preloadedBytes ?? new Uint8Array(await file.arrayBuffer()), {
       fonts: PDF_FONTS,
       ...(await fontOptions(editor)),
     });
@@ -808,23 +890,96 @@ async function loadPsd(editor: Editor, file: File): Promise<boolean> {
 }
 
 /**
- * 按文件类型打开。from 是文件选择框给的句柄，保存时可以直接写回——只对 .shiba 文件有意义。
- * 有句柄、打开成功时记进"打开最近"（PDF 也记：再打开时重新转换一次）。返回打开成功没有
+ * 尝试从兼容格式（.ai / .pdf / .svg / .pptx / .psd）中提取本应用保存时内嵌的 .shiba 源数据。
+ * 若校验通过，则直接无损还原完整文档并保留原文件句柄（后续按 Ctrl+S 直接写回原格式）；否则返回 false 退回常规导入。
+ */
+async function tryLoadEmbeddedShiba(
+  editor: Editor,
+  file: File,
+  from: SaveHandle | null,
+  bytes: Uint8Array,
+  extract: (data: Uint8Array) => Uint8Array | null,
+): Promise<Uint8Array | null | false> {
+  const embedded = extract(bytes);
+  if (!embedded) return false;
+  try {
+    const parsed = unpackShiba(embedded);
+    editor.setTool('select');
+    editor.assets.replaceAll(parsed.assets);
+    editor.store.load(parsed.document);
+    editor.zoomToFit();
+    setRecord(editor, { handle: from, name: file.name, dirty: false, untouched: false });
+    return parsed.thumbnail ?? null;
+  } catch (error) {
+    console.warn('[shiba] 内嵌的源数据校验未通过，退回常规格式导入', error);
+    return false;
+  }
+}
+
+/**
+ * 按文件类型打开。from 是文件选择框给的句柄：
+ * - .shiba 以及由本应用保存、带有完好内嵌源数据的 .ai / .pdf / .svg / .pptx / .psd 会保留句柄，保存时直接写回原格式；
+ * - 外部软件创建的文件转换成新文档打开，不绑定句柄，避免直接覆盖原文件。
+ * 有句柄、打开成功时记进"打开最近"。返回打开成功没有
  */
 async function loadFile(editor: Editor, file: File, from: SaveHandle | null): Promise<boolean> {
   // .ai 先认：有的系统把它报成 PDF 类型，按 .ai 走才有对得上的提示
-  if (isAiFile(file) || isPdfFile(file) || isPptxFile(file) || isPsdFile(file) || isSvgFile(file)) {
-    const ok = isAiFile(file)
-      ? await loadPdf(editor, file, 'ai')
-      : isPdfFile(file)
-        ? await loadPdf(editor, file)
-        : isPptxFile(file)
-          ? await loadPptx(editor, file)
-          : isPsdFile(file)
-            ? await loadPsd(editor, file)
-            : await loadSvg(editor, file);
-    if (ok && from) void rememberOpened(editor, from, null);
-    return ok;
+  if (isAiFile(file) || isPdfFile(file)) {
+    const kind = isAiFile(file) ? 'ai' : 'pdf';
+    if (file.size <= MAX_PDF_BYTES) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const embedded = await tryLoadEmbeddedShiba(editor, file, from, bytes, extractShibaFromPdf);
+      if (embedded !== false) {
+        if (from) void rememberOpened(editor, from, embedded);
+        return true;
+      }
+      const ok = await loadPdf(editor, file, kind, bytes);
+      if (ok && from) void rememberOpened(editor, from, null);
+      return ok;
+    }
+    return loadPdf(editor, file, kind);
+  }
+  if (isPptxFile(file)) {
+    if (file.size <= MAX_PPTX_BYTES) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const embedded = await tryLoadEmbeddedShiba(editor, file, from, bytes, extractShibaFromPptx);
+      if (embedded !== false) {
+        if (from) void rememberOpened(editor, from, embedded);
+        return true;
+      }
+      const ok = await loadPptx(editor, file, bytes);
+      if (ok && from) void rememberOpened(editor, from, null);
+      return ok;
+    }
+    return loadPptx(editor, file);
+  }
+  if (isPsdFile(file)) {
+    if (file.size <= MAX_PSD_BYTES) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const embedded = await tryLoadEmbeddedShiba(editor, file, from, bytes, extractShibaFromPsd);
+      if (embedded !== false) {
+        if (from) void rememberOpened(editor, from, embedded);
+        return true;
+      }
+      const ok = await loadPsd(editor, file, bytes);
+      if (ok && from) void rememberOpened(editor, from, null);
+      return ok;
+    }
+    return loadPsd(editor, file);
+  }
+  if (isSvgFile(file)) {
+    if (file.size <= MAX_PDF_BYTES) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const embedded = await tryLoadEmbeddedShiba(editor, file, from, bytes, extractShibaFromSvg);
+      if (embedded !== false) {
+        if (from) void rememberOpened(editor, from, embedded);
+        return true;
+      }
+      const ok = await loadSvg(editor, file, bytes);
+      if (ok && from) void rememberOpened(editor, from, null);
+      return ok;
+    }
+    return loadSvg(editor, file);
   }
   const loaded = await loadShiba(editor, file, from);
   if (loaded !== false && from) void rememberOpened(editor, from, loaded);
@@ -974,10 +1129,9 @@ async function writeTo(target: SaveHandle, bytes: Uint8Array): Promise<void> {
   await writable.close();
 }
 
-/**
- * 选 .shiba 文件存到哪：桌面版用系统的存储对话框，浏览器用文件系统访问接口。
- * 两样都没有时是 null（退回成下载）；用户取消了抛 AbortError
- */
+class NoContentSaveError extends Error {}
+
+/** 选文档存到哪（支持 .shiba / .ai / .pdf / .svg / .psd / .pptx）：桌面版用系统存储框，浏览器用文件系统访问接口。没有时返回 null */
 async function pickSaveTarget(suggested: string): Promise<SaveHandle | null> {
   const desktop = desktopBridge();
   if (desktop) {
@@ -986,28 +1140,147 @@ async function pickSaveTarget(suggested: string): Promise<SaveHandle | null> {
     return desktopHandle(picked);
   }
   if (!picker.showSaveFilePicker) return null;
-  return picker.showSaveFilePicker({ suggestedName: suggested, types: SHIBA_TYPES });
+  return picker.showSaveFilePicker({ suggestedName: suggested, types: savePickerTypesFor(suggested) });
+}
+
+/** 兼容格式保存时要写进页面的节点：优先所有画板，没有画板时取画布上顶层可见对象 */
+function saveRootsOf(editor: Editor): NodeId[] {
+  const boards = exportOrder(editor.store);
+  if (boards.length > 0) return boards;
+  return editor.store
+    .children(editor.store.root.id)
+    .filter((node) => node.visible)
+    .map((node) => node.id);
+}
+
+/**
+ * 按目标格式序列化文档：
+ * - .shiba：直接打包；
+ * - .ai / .pdf / .svg / .psd / .pptx：写出目标软件可直接打开编辑的画面与图层，同时嵌入完整 .shiba 源数据，
+ *   之后在 ShibaDesign 里再次打开时能无损还原全部可编辑特性。
+ */
+async function buildSavedFile(
+  editor: Editor,
+  format: SaveFormat,
+  fileName: string,
+): Promise<{ bytes: Uint8Array; thumbnail: Uint8Array | null; mime: string; singleBoardFormat?: boolean }> {
+  const built = await buildFile(editor);
+  const info = saveFormatInfo(format);
+  if (format === 'shiba') {
+    return { bytes: built.bytes, thumbnail: built.thumbnail, mime: info.mime };
+  }
+  const title = fileName.replace(/\.(shiba|pdf|ai|pptx|ps[db]|svg)$/i, '') || t('file.untitled');
+  const busy = busyToast(t('file.savingFormat', { format: info.label }));
+  try {
+    if (format === 'ai') {
+      const roots = saveRootsOf(editor);
+      if (roots.length === 0) throw new NoContentSaveError();
+      const bytes = await editor.exportPdf(roots, { title, layers: true, shibaSource: built.bytes });
+      return { bytes, thumbnail: built.thumbnail, mime: info.mime };
+    }
+    if (format === 'pdf') {
+      const roots = saveRootsOf(editor);
+      if (roots.length === 0) throw new NoContentSaveError();
+      const bytes = await editor.exportPdf(roots, {
+        title,
+        ...pdfExtras(editor, roots),
+        shibaSource: built.bytes,
+      });
+      return { bytes, thumbnail: built.thumbnail, mime: info.mime };
+    }
+    if (format === 'pptx') {
+      const roots = saveRootsOf(editor);
+      if (roots.length === 0) throw new NoContentSaveError();
+      const bytes = await editor.exportPptx(roots, { title, shibaSource: built.bytes });
+      return { bytes, thumbnail: built.thumbnail, mime: info.mime };
+    }
+    if (format === 'svg') {
+      const boards = exportOrder(editor.store);
+      const board = editor.activeArtboard ?? (boards[0] ? editor.store.get(boards[0]) : undefined);
+      let rawSvg: string;
+      if (board?.type === 'artboard') {
+        rawSvg = await editor.exportSvg(board.id, { text: 'text', title });
+      } else {
+        const roots = saveRootsOf(editor);
+        if (roots.length === 0) throw new NoContentSaveError();
+        rawSvg = await editor.exportSvgNodes(roots, { text: 'text', title });
+      }
+      const bytes = new TextEncoder().encode(embedShibaInSvg(rawSvg, built.bytes));
+      return {
+        bytes,
+        thumbnail: built.thumbnail,
+        mime: info.mime,
+        singleBoardFormat: boards.length > 1,
+      };
+    }
+    // psd
+    const boards = exportOrder(editor.store);
+    const board = editor.activeArtboard ?? (boards[0] ? editor.store.get(boards[0]) : undefined);
+    if (board?.type !== 'artboard') throw new NoContentSaveError();
+    const bytes = await editor.exportPsd(board.id, { scale: 1, shibaSource: built.bytes });
+    return {
+      bytes,
+      thumbnail: built.thumbnail,
+      mime: info.mime,
+      singleBoardFormat: boards.length > 1,
+    };
+  } finally {
+    busy.close();
+  }
+}
+
+/** 降级浏览器（无系统保存框）按用户选定的文件名和格式下载保存 */
+export async function saveDocumentAsFormat(editor: Editor, baseName: string, format: SaveFormat): Promise<void> {
+  const info = saveFormatInfo(format);
+  const name = `${fileSafe(baseName)}${info.extension}`;
+  try {
+    const built = await buildSavedFile(editor, format, name);
+    download(name, built.bytes, built.mime);
+    setRecord(editor, { handle: null, name, dirty: false, untouched: false });
+    toast(t('file.downloaded', { name }));
+    if (built.singleBoardFormat) toast(t('file.savedMultiBoardNote', { format: format.toUpperCase() }));
+  } catch (error) {
+    if (error instanceof NoContentSaveError) {
+      toast(t('file.noArtboards'), 'error');
+      return;
+    }
+    console.error(error);
+    toast(t('file.saveFailed'), 'error');
+  }
 }
 
 export async function saveDocumentAs(editor: Editor): Promise<void> {
   const rec = recordOf(editor);
   const suggested = rec.state.name ?? `${t('file.untitled')}${SHIBA_EXTENSION}`;
+  // 浏览器不支持系统文件保存框时，弹出内置"另存为"对话框让用户选格式
+  if (!desktopBridge() && !picker.showSaveFilePicker && saveAsFallbackOpener) {
+    saveAsFallbackOpener(suggested);
+    return;
+  }
   try {
-    // 先弹保存框（浏览器里要在用户点击的那一下里弹），选好了再打包
+    // 先弹保存框（浏览器里要在用户点击的那一下里弹），选好了再按目标格式打包
     const target = await pickSaveTarget(suggested);
     if (target) {
-      const built = await buildFile(editor);
+      const format = saveFormatOf(target.name);
+      const built = await buildSavedFile(editor, format, target.name);
       await writeTo(target, built.bytes);
       setRecord(editor, { handle: target, name: target.name, dirty: false, untouched: false });
       void rememberRecentFile(target, built.thumbnail ? pngBlob(built.thumbnail) : null);
       toast(t('file.saved', { name: target.name }));
+      if (built.singleBoardFormat) toast(t('file.savedMultiBoardNote', { format: format.toUpperCase() }));
       return;
     }
-    download(suggested, (await buildFile(editor)).bytes, SHIBA_MIME);
+    const format = saveFormatOf(suggested);
+    const built = await buildSavedFile(editor, format, suggested);
+    download(suggested, built.bytes, built.mime);
     setRecord(editor, { name: suggested, dirty: false, untouched: false });
     toast(t('file.downloaded', { name: suggested }));
   } catch (error) {
     if (isAbort(error)) return;
+    if (error instanceof NoContentSaveError) {
+      toast(t('file.noArtboards'), 'error');
+      return;
+    }
     console.error(error);
     toast(t('file.saveFailed'), 'error');
   }
@@ -1017,8 +1290,9 @@ export async function saveDocument(editor: Editor): Promise<void> {
   const rec = recordOf(editor);
   if (!rec.handle) return saveDocumentAs(editor);
   const target = rec.handle;
+  const format = saveFormatOf(target.name);
   try {
-    const built = await buildFile(editor);
+    const built = await buildSavedFile(editor, format, target.name);
     await writeTo(target, built.bytes);
     setRecord(editor, { dirty: false, untouched: false });
     // 存回原文件：最近文件里这一条换上新的缩略图，排到最前面
@@ -1026,6 +1300,10 @@ export async function saveDocument(editor: Editor): Promise<void> {
     toast(t('file.saved', { name: target.name }));
   } catch (error) {
     if (isAbort(error)) return;
+    if (error instanceof NoContentSaveError) {
+      toast(t('file.noArtboards'), 'error');
+      return;
+    }
     console.error(error);
     toast(t('file.saveFailed'), 'error');
   }
@@ -1121,7 +1399,7 @@ function warnLargeAudio(bytes: number): void {
  * 断网也能播，发给别人双击就能打开。
  */
 export async function exportHtml(editor: Editor): Promise<void> {
-  const title = (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.shiba$/i, '');
+  const title = documentTitle(editor);
   const compiled = await compilePresentation(editor, 'export', title);
   if (compiled.data.slides.length === 0) {
     toast(t('present.empty'), 'error');
@@ -1152,7 +1430,7 @@ export async function exportHtml(editor: Editor): Promise<void> {
  * 不能时下载下来，提示自己发到手机上。分享要用户刚点过（编译太久时浏览器会拒绝），被拒绝时也改成下载
  */
 export async function sendToPhone(editor: Editor): Promise<void> {
-  const title = (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.shiba$/i, '');
+  const title = documentTitle(editor);
   const compiled = await compilePresentation(editor, 'export', title);
   if (compiled.data.slides.length === 0) {
     toast(t('present.empty'), 'error');
@@ -1396,7 +1674,7 @@ export async function exportPsd(editor: Editor, choice: PsdExportChoice): Promis
 
 /** 当前文档的标题：文件名去掉扩展名 */
 function documentTitle(editor: Editor): string {
-  return (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.(shiba|pdf|ai|pptx|ps[db])$/i, '');
+  return (recordOf(editor).state.name ?? t('file.untitled')).replace(/\.(shiba|pdf|ai|pptx|ps[db]|svg)$/i, '');
 }
 
 /** 文件名里不能出现的字符换成下划线 */
