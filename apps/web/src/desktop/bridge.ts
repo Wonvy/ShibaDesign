@@ -143,6 +143,46 @@ export interface DesktopCloseRequest {
   forget: boolean;
 }
 
+/** 外部字体管理器（如 ShibaFont）请求给当前选中文本应用字体 */
+export interface DesktopExternalFontRequest {
+  requestId: string;
+  familyEn: string;
+  familyZh?: string;
+  postscriptName?: string;
+  displayName?: string;
+  subfamily?: string;
+  weight?: number;
+  italic?: boolean;
+  /** 主进程为本地字体文件发的只读令牌，通过 desktopFontUrl(token) 读取 */
+  fileToken?: string;
+  fileName?: string;
+}
+
+export type DesktopExternalFontCode = 'applied' | 'no_selection' | 'font_not_found' | 'invalid_font' | 'error';
+
+export interface DesktopExternalFontResult {
+  requestId: string;
+  ok: boolean;
+  code: DesktopExternalFontCode;
+  appliedFamily?: string;
+}
+
+/** 外部字体管理器请求读取当前文档使用的字体列表 */
+export interface DesktopDocumentFontsRequest {
+  requestId: string;
+}
+
+export interface DesktopDocumentFontUsage {
+  family: string;
+  styles: string[];
+}
+
+export interface DesktopDocumentFontsResult {
+  requestId: string;
+  documentName: string;
+  fonts: DesktopDocumentFontUsage[];
+}
+
 export interface DesktopBridge {
   readonly platform: 'darwin' | 'win32' | 'linux';
   /** 启动时系统要我们打开的文件（双击文件启动的）。取一次就清掉；之后再来的走 onOpenFile */
@@ -189,6 +229,12 @@ export interface DesktopBridge {
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;
   /** 关闭有未保存修改的标签页时，弹系统的保存询问框 */
   askUnsaved(message: string): Promise<DesktopUnsavedChoice>;
+  /** 外部字体管理器请求应用字体 */
+  onApplyExternalFont(listener: (request: DesktopExternalFontRequest) => void): () => void;
+  replyApplyExternalFont(result: DesktopExternalFontResult): void;
+  /** 外部字体管理器请求当前文档使用的字体 */
+  onDocumentFontsRequest(listener: (request: DesktopDocumentFontsRequest) => void): () => void;
+  replyDocumentFonts(result: DesktopDocumentFontsResult): void;
 }
 
 /** 两边通信用的频道名 */
@@ -220,6 +266,10 @@ export const DESKTOP_CHANNELS = {
   getWindowState: 'desktop:get-window-state',
   windowState: 'desktop:window-state',
   askUnsaved: 'desktop:ask-unsaved',
+  applyExternalFont: 'desktop:apply-external-font',
+  applyExternalFontResult: 'desktop:apply-external-font-result',
+  documentFontsRequest: 'desktop:document-fonts-request',
+  documentFontsResult: 'desktop:document-fonts-result',
 } as const;
 
 /**
@@ -238,6 +288,12 @@ export function desktopFileUrl(token: string): string {
 export const DESKTOP_LINK_ROUTE = '/.link/';
 export function desktopLinkUrl(token: string): string {
   return `${DESKTOP_ORIGIN}${DESKTOP_LINK_ROUTE}${encodeURIComponent(token)}`;
+}
+
+/** 外部字体管理器传入的字体文件按只读令牌从 app://shiba/.font/<令牌> 读 */
+export const DESKTOP_FONT_ROUTE = '/.font/';
+export function desktopFontUrl(token: string): string {
+  return `${DESKTOP_ORIGIN}${DESKTOP_FONT_ROUTE}${encodeURIComponent(token)}`;
 }
 
 /** 在桌面版里时是那个对象，在浏览器里是 null */

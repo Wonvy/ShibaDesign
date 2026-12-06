@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { DESKTOP_FILE_ROUTE, DESKTOP_LINK_ROUTE } from '../../web/src/desktop/bridge';
+import { DESKTOP_FILE_ROUTE, DESKTOP_FONT_ROUTE, DESKTOP_LINK_ROUTE } from '../../web/src/desktop/bridge';
 
 /**
  * 桌面版里界面的网址：app://shiba/…，对应到安装包里的 web 文件夹（就是 apps/web 构建出来的那一份）。
@@ -16,6 +16,8 @@ export const APP_URL = `${APP_ORIGIN}/`;
 export const FILE_ROUTE = DESKTOP_FILE_ROUTE;
 /** 链接的图片的原图，按链接的令牌读：app://shiba/.link/<令牌> */
 export const LINK_ROUTE = DESKTOP_LINK_ROUTE;
+/** 外部字体管理器传入的字体文件，按只读令牌读：app://shiba/.font/<令牌> */
+export const FONT_ROUTE = DESKTOP_FONT_ROUTE;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -105,6 +107,11 @@ export function fileTokenOf(url: string): string | null {
 /** 网址里要读的是哪个链接的原图；不是读原图的网址时是 null */
 export function linkTokenOf(url: string): string | null {
   return routeTokenOf(url, LINK_ROUTE);
+}
+
+/** 网址里要读的是哪个外部字体文件；不是读字体的网址时是 null */
+export function fontTokenOf(url: string): string | null {
+  return routeTokenOf(url, FONT_ROUTE);
 }
 
 function routeTokenOf(url: string, route: string): string | null {

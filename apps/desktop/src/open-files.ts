@@ -16,6 +16,9 @@ export const WRITABLE_EXTENSIONS = ['.shiba'] as const;
  */
 export const LINKABLE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif'] as const;
 
+/** 外部字体管理器传入的字体文件扩展名 */
+export const FONT_EXTENSIONS = ['.ttf', '.otf', '.ttc', '.otc', '.woff', '.woff2'] as const;
+
 function hasExtension(file: string, extensions: readonly string[]): boolean {
   return extensions.includes(path.extname(file).toLowerCase());
 }
@@ -26,6 +29,10 @@ export function isOpenable(file: string): boolean {
 
 export function isLinkable(file: string): boolean {
   return hasExtension(file, LINKABLE_EXTENSIONS);
+}
+
+export function isFontFile(file: string): boolean {
+  return hasExtension(file, FONT_EXTENSIONS);
 }
 
 export function isWritable(file: string): boolean {

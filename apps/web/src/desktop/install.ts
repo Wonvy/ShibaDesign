@@ -4,6 +4,7 @@ import { openOverlay } from '../menus/overlays';
 import type { TabsManager } from '../tabs/manager';
 import { busyToast, toast } from '../ui/toast';
 import { desktopBridge, type DesktopCloseRequest, type DesktopFile } from './bridge';
+import { applyExternalFont, collectDocumentFonts } from './external-font';
 import { desktopStrings, type Translate } from './strings';
 import { createUpdateNotices } from './updates';
 
@@ -92,7 +93,20 @@ export function installDesktop(tabs: TabsManager): () => void {
       .register({ id: 'file.newWindow', run: () => bridge.newWindow() });
   });
 
+  const offExternalFont = bridge.onApplyExternalFont((request) => {
+    void applyExternalFont(tabs.active.editor, request)
+      .then((result) => bridge.replyApplyExternalFont(result))
+      .catch(() => bridge.replyApplyExternalFont({ requestId: request.requestId, ok: false, code: 'error' }));
+  });
+
+  const offDocFonts = bridge.onDocumentFontsRequest((request) => {
+    const shown = fileState().name ?? t('file.untitled');
+    bridge.replyDocumentFonts(collectDocumentFonts(tabs.active.editor, shown, request.requestId));
+  });
+
   return () => {
+    offDocFonts();
+    offExternalFont();
     offSessions();
     offUpdates();
     offState();

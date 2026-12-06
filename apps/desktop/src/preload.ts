@@ -3,6 +3,10 @@ import {
   DESKTOP_CHANNELS as CHANNELS,
   type DesktopBridge,
   type DesktopCloseRequest,
+  type DesktopDocumentFontsRequest,
+  type DesktopDocumentFontsResult,
+  type DesktopExternalFontRequest,
+  type DesktopExternalFontResult,
   type DesktopFile,
   type DesktopMenuCommand,
   type DesktopUpdateState,
@@ -56,6 +60,11 @@ const bridge: DesktopBridge = {
   getWindowState: () => ipcRenderer.invoke(CHANNELS.getWindowState) as Promise<DesktopWindowState>,
   onWindowState: listen<DesktopWindowState>(CHANNELS.windowState),
   askUnsaved: (message) => ipcRenderer.invoke(CHANNELS.askUnsaved, message) as Promise<DesktopUnsavedChoice>,
+  onApplyExternalFont: listen<DesktopExternalFontRequest>(CHANNELS.applyExternalFont),
+  replyApplyExternalFont: (result: DesktopExternalFontResult) =>
+    ipcRenderer.send(CHANNELS.applyExternalFontResult, result),
+  onDocumentFontsRequest: listen<DesktopDocumentFontsRequest>(CHANNELS.documentFontsRequest),
+  replyDocumentFonts: (result: DesktopDocumentFontsResult) => ipcRenderer.send(CHANNELS.documentFontsResult, result),
 };
 
 // 只给主窗口的界面：演讲者视图这类弹出的空白窗口（about:blank）不需要

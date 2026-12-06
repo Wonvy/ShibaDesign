@@ -13,13 +13,14 @@ import {
   FontFormatError,
   extractFace,
   isWoff2,
+  outlineFormat,
   parseSfnt,
   readFontDetails,
   readFontFaces,
   type FontDetails,
   type FontLookup,
 } from '@shiba/io';
-import type { FontFamilySource } from '@shiba/renderer';
+import type { FontFaceSource, FontFamilySource } from '@shiba/renderer';
 import { fontLookup } from './font-names';
 import { FALLBACK_FONTS, substituteFont } from './fonts';
 import { i18n } from './i18n';
@@ -61,6 +62,12 @@ export class FontSources {
   private readonly localNames = localFontNames();
   /** 悬停字体时显示的详细信息，按家族名和它的指纹记着 */
   private readonly detailCache = new Map<string, Promise<FontDetails | null>>();
+  /** 外部字体管理器（如 ShibaFont）临时注入的字体：当前会话有效，不写进文档也不占撤销历史 */
+  private readonly external = new Map<
+    string,
+    { aliases: Set<string>; faces: Map<string, { signature: string; face: FontFaceSource }> }
+  >();
+  private externalSeq = 0;
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly editor: Editor) {
@@ -195,6 +202,72 @@ export class FontSources {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * 登记外部字体管理器传入的字体文件（只留在当前会话内存里，不嵌入文档）。
+   * 返回登记后的家族名；文件里没有可用轮廓时返回 null
+   */
+  async addExternalFont(
+    rawBytes: Uint8Array,
+    hints: {
+      familyEn?: string;
+      familyZh?: string;
+      displayName?: string;
+      postscriptName?: string;
+      weight?: number;
+      italic?: boolean;
+    } = {},
+  ): Promise<string | null> {
+    let bytes = rawBytes;
+    if (isWoff2(bytes)) bytes = (await import('./woff2')).woff2ToSfnt(bytes);
+    const faces = readFontFaces(bytes);
+    if (faces.length === 0) return null;
+
+    let chosenFamily: string | null = null;
+    const seq = ++this.externalSeq;
+    for (const face of faces) {
+      if (face.family.startsWith('.')) continue;
+      const data = extractFace(bytes, face.index);
+      if (!outlineFormat(data)) continue;
+      const family = face.family.slice(0, MAX_FONT_NAME);
+      if (!chosenFamily) chosenFamily = family;
+
+      let entry = this.external.get(family);
+      if (!entry) {
+        entry = { aliases: new Set<string>(), faces: new Map() };
+        this.external.set(family, entry);
+      }
+      for (const alias of [
+        ...face.aliases,
+        ...(hints.familyZh ? [hints.familyZh] : []),
+        ...(hints.familyEn ? [hints.familyEn] : []),
+        ...(hints.displayName ? [hints.displayName] : []),
+      ]) {
+        const trimmed = alias.trim();
+        if (trimmed && trimmed.length <= MAX_FONT_NAME && trimmed !== family) entry.aliases.add(trimmed);
+      }
+
+      const weight = Math.min(1000, Math.max(1, Math.round(face.weight)));
+      const range = face.weightRange
+        ? ([Math.max(1, Math.round(face.weightRange[0])), Math.min(1000, Math.round(face.weightRange[1]))] as const)
+        : null;
+      const copy = data.slice();
+      const faceSource: FontFaceSource = {
+        chunk: 'all',
+        weight,
+        italic: face.italic,
+        ...(range && range[0] < range[1] ? { weightRange: range } : {}),
+        load: () => Promise.resolve(copy.slice().buffer as ArrayBuffer),
+      };
+      entry.faces.set(`${weight}${face.italic ? 'i' : ''}`, {
+        signature: `${seq}:${weight}${face.italic ? 'i' : ''}${range ? `~${range.join('-')}` : ''}`,
+        face: faceSource,
+      });
+    }
+    if (!chosenFamily) return null;
+    this.sync();
+    return chosenFamily;
+  }
+
   private sync(): void {
     const { fonts } = this.editor;
     const wanted = new Map<string, { signature: string; source: FontFamilySource }>();
@@ -220,6 +293,19 @@ export class FontSources {
             instance: { postscriptName: face.postscriptName, style: face.style },
             load: () => this.loadLocal(family, face.postscriptName),
           })),
+        },
+      });
+    }
+    for (const [name, entry] of this.external) {
+      if (this.bundled.has(name)) continue;
+      const faceList = [...entry.faces.values()];
+      wanted.set(name, {
+        signature: `external:${faceList.map((f) => f.signature).join(',')}`,
+        source: {
+          name,
+          origin: 'local',
+          aliases: [...entry.aliases].slice(0, MAX_FONT_ALIASES),
+          faces: faceList.map((f) => f.face),
         },
       });
     }

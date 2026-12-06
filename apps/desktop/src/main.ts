@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { rename, unlink, writeFile } from 'node:fs/promises';
+import { rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -20,7 +21,10 @@ import {
   DESKTOP_STRING_KEYS,
   type DesktopCloseMode,
   type DesktopCloseRequest,
+  type DesktopDocumentFontsResult,
   type DesktopDocumentState,
+  type DesktopExternalFontRequest,
+  type DesktopExternalFontResult,
   type DesktopFile,
   type DesktopMenuCommand,
   type DesktopStrings,
@@ -31,9 +35,18 @@ import {
 } from '../../web/src/desktop/bridge';
 import { APP_URL, isAppUrl } from './assets';
 import { FileTokens, LINK_TOKEN_LIMIT } from './file-tokens';
+import {
+  FONT_BRIDGE_FILE,
+  startFontBridge,
+  type ExternalDocumentFontsReply,
+  type ExternalFontApplyPayload,
+  type ExternalFontApplyReply,
+  type FontBridgeServer,
+} from './font-bridge';
 import { applyMenu } from './menu';
 import {
   filesFromArgv,
+  isFontFile,
   isLinkable,
   isOpenable,
   isWritable,
@@ -122,6 +135,13 @@ let strings: DesktopStrings | null = null;
 let tokens = new FileTokens();
 /** 链接的图片的令牌（和打开的文件分开记，见 pickLinkedImages） */
 let linkTokens = new FileTokens(LINK_TOKEN_LIMIT);
+/** 外部字体管理器传入的字体文件的只读令牌（仅当前会话有效，不落盘） */
+const fontTokens = new FileTokens(64);
+let fontBridge: FontBridgeServer | null = null;
+const EXTERNAL_FONT_TIMEOUT = 8000;
+const MAX_EXTERNAL_FONT_BYTES = 64 * 1024 * 1024;
+const pendingFontApplies = new Map<string, (result: ExternalFontApplyReply) => void>();
+const pendingDocFontQueries = new Map<string, (result: ExternalDocumentFontsReply) => void>();
 let updates: Updates | null = null;
 /** 正在退出（⌘Q、装更新）：窗口一个个关，关完了退出；这时不改 windows.json，下次照样开这几个窗口 */
 let quitting = false;
@@ -497,6 +517,107 @@ function registerIpc(): void {
     installAfterClose = true;
     app.quit();
   });
+
+  ipcMain.on(CHANNELS.applyExternalFontResult, (event, value: unknown) => {
+    if (!slotOf(event) || !value || typeof value !== 'object') return;
+    const { requestId, ok, code, appliedFamily } = value as Partial<DesktopExternalFontResult>;
+    if (typeof requestId !== 'string') return;
+    const resolve = pendingFontApplies.get(requestId);
+    if (!resolve) return;
+    pendingFontApplies.delete(requestId);
+    resolve({
+      ok: ok === true,
+      code:
+        code === 'applied' ||
+        code === 'no_selection' ||
+        code === 'font_not_found' ||
+        code === 'invalid_font' ||
+        code === 'error'
+          ? code
+          : 'error',
+      ...(typeof appliedFamily === 'string' && appliedFamily ? { appliedFamily } : {}),
+    });
+  });
+
+  ipcMain.on(CHANNELS.documentFontsResult, (event, value: unknown) => {
+    if (!slotOf(event) || !value || typeof value !== 'object') return;
+    const { requestId, documentName, fonts } = value as Partial<DesktopDocumentFontsResult>;
+    if (typeof requestId !== 'string') return;
+    const resolve = pendingDocFontQueries.get(requestId);
+    if (!resolve) return;
+    pendingDocFontQueries.delete(requestId);
+    const safeFonts = Array.isArray(fonts)
+      ? fonts
+          .filter((f): f is { family: string; styles: string[] } => !!f && typeof f.family === 'string')
+          .map((f) => ({
+            family: f.family,
+            styles: Array.isArray(f.styles) ? f.styles.filter((s): s is string => typeof s === 'string') : [],
+          }))
+      : [];
+    resolve({
+      ok: true,
+      documentName: typeof documentName === 'string' ? documentName : '',
+      fonts: safeFonts,
+    });
+  });
+}
+
+async function applyExternalFontToFrontWindow(payload: ExternalFontApplyPayload): Promise<ExternalFontApplyReply> {
+  const slot = currentSlot();
+  if (!slot || !slot.ready || slot.window.isDestroyed()) return { ok: false, code: 'no_window' };
+  let fileToken: string | undefined;
+  let fileName: string | undefined;
+  if (payload.filePath && isFontFile(payload.filePath)) {
+    try {
+      const info = await stat(payload.filePath);
+      if (info.isFile() && info.size > 0 && info.size <= MAX_EXTERNAL_FONT_BYTES) {
+        fileToken = fontTokens.issue(payload.filePath);
+        fileName = path.basename(payload.filePath);
+      }
+    } catch {
+      // 文件读不到：仍按字体名尝试匹配本机/内置字体
+    }
+  }
+  const requestId = randomUUID();
+  const request: DesktopExternalFontRequest = {
+    requestId,
+    familyEn: payload.familyEn,
+    ...(payload.familyZh ? { familyZh: payload.familyZh } : {}),
+    ...(payload.postscriptName ? { postscriptName: payload.postscriptName } : {}),
+    ...(payload.displayName ? { displayName: payload.displayName } : {}),
+    ...(payload.subfamily ? { subfamily: payload.subfamily } : {}),
+    ...(payload.weight !== undefined ? { weight: payload.weight } : {}),
+    ...(payload.italic !== undefined ? { italic: payload.italic } : {}),
+    ...(fileToken ? { fileToken, fileName } : {}),
+  };
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (pendingFontApplies.delete(requestId)) resolve({ ok: false, code: 'timeout' });
+    }, EXTERNAL_FONT_TIMEOUT);
+    pendingFontApplies.set(requestId, (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+    slot.window.webContents.send(CHANNELS.applyExternalFont, request);
+  });
+}
+
+function queryDocumentFontsFromFrontWindow(): Promise<ExternalDocumentFontsReply> {
+  const slot = currentSlot();
+  if (!slot || !slot.ready || slot.window.isDestroyed()) {
+    return Promise.resolve({ ok: false, documentName: '', fonts: [] });
+  }
+  const requestId = randomUUID();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (pendingDocFontQueries.delete(requestId)) resolve({ ok: false, documentName: '', fonts: [] });
+    }, EXTERNAL_FONT_TIMEOUT);
+    pendingDocFontQueries.set(requestId, (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+    slot.window.webContents.send(CHANNELS.documentFontsRequest, { requestId });
+  });
 }
 
 /** 把更新的状态告诉界面：发给前面的那个窗口（界面还没加载好时不发，有新版本、下载好了这两种界面加载好以后会自己来取） */
@@ -784,6 +905,10 @@ function main(): void {
   });
   // 窗口都关了就退出（macOS 上也这样：没有窗口的应用留着没用）
   app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', () => {
+    void fontBridge?.close();
+    fontBridge = null;
+  });
 
   guardWebContents();
   registerIpc();
@@ -791,8 +916,17 @@ function main(): void {
   void app.whenReady().then(() => {
     tokens = FileTokens.fromJSON(readJson(TOKENS_FILE));
     linkTokens = FileTokens.fromJSON(readJson(LINKS_FILE), LINK_TOKEN_LIMIT, undefined, isLinkable);
-    serveApp(webRoot, tokens, linkTokens, devOrigin);
+    serveApp(webRoot, tokens, linkTokens, fontTokens, devOrigin);
     guardPermissions();
+    void startFontBridge({
+      infoFile: dataFile(FONT_BRIDGE_FILE),
+      applyFont: applyExternalFontToFrontWindow,
+      getDocumentFonts: queryDocumentFontsFromFrontWindow,
+    })
+      .then((bridge) => {
+        fontBridge = bridge;
+      })
+      .catch((error: unknown) => console.warn('[shiba] 字体桥接服务没开起来', error));
     try {
       updates = new Updates({ send: sendUpdateStatus, openExternal: (url) => void shell.openExternal(url) });
     } catch (error) {
