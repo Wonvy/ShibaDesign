@@ -1,13 +1,10 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Editor } from '@shiba/editor';
 import { useEditor } from '../editor/context';
-import { exportImage, openDocument, registerSaveAsFallback, saveDocument, saveDocumentAs } from '../files';
+import { openDocument, registerSaveAsFallback, saveDocument, saveDocumentAs } from '../files';
 import { useTabs } from '../tabs/context';
 import type { TabsManager } from '../tabs/manager';
-import { ExportJpegDialog } from './ExportJpegDialog';
-import { ExportPsdDialog } from './ExportPsdDialog';
-import { ExportSvgDialog } from './ExportSvgDialog';
-import { ExportVideoDialog } from './ExportVideoDialog';
+import { ExportDialog } from './ExportDialog';
 import { NewDocumentDialog } from './NewDocumentDialog';
 import { SaveAsDialog } from './SaveAsDialog';
 import { SaveTemplateDialog } from './SaveTemplateDialog';
@@ -17,12 +14,12 @@ import { SaveTemplateDialog } from './SaveTemplateDialog';
  * 要打开对话框时调 openFileDialog
  */
 
-export type FileDialog = 'new' | 'template' | 'saveAs' | 'svg' | 'jpeg' | 'psd' | 'video';
+export type FileDialog = 'new' | 'template' | 'saveAs' | 'export';
 
 let dialog: FileDialog | null = null;
 const listeners = new Set<() => void>();
 
-/** 打开文件相关的对话框（新建、存为模板、导出 SVG、导出 JPEG、导出视频）；null 关掉 */
+/** 打开文件相关的对话框（新建、存为模板、另存为、统一导出界面）；null 关掉 */
 export function openFileDialog(next: FileDialog | null): void {
   dialog = next;
   for (const listener of [...listeners]) listener();
@@ -42,7 +39,7 @@ const SHORTCUTS: Record<string, (editor: Editor, tabs: TabsManager) => void> = {
   'mod+o': (editor) => void openDocument(editor),
   'mod+s': (editor) => void saveDocument(editor),
   'mod+shift+s': (editor) => void saveDocumentAs(editor),
-  'mod+shift+e': (editor) => void exportImage(editor, 'png', 1),
+  'mod+shift+e': () => openFileDialog('export'),
   'mod+t': (_editor, tabs) => void tabs.newBlankTab(),
   'mod+w': (_editor, tabs) => void tabs.closeTab(tabs.active.id),
 };
@@ -108,10 +105,7 @@ export function FileMenu(): ReactNode {
       {open === 'new' && <NewDocumentDialog onClose={close} />}
       {open === 'template' && <SaveTemplateDialog onClose={close} />}
       {open === 'saveAs' && <SaveAsDialog initialName={saveAsName} onClose={close} />}
-      {open === 'svg' && <ExportSvgDialog onClose={close} />}
-      {open === 'jpeg' && <ExportJpegDialog onClose={close} />}
-      {open === 'psd' && <ExportPsdDialog onClose={close} />}
-      {open === 'video' && <ExportVideoDialog onClose={close} />}
+      {open === 'export' && <ExportDialog onClose={close} />}
     </>
   );
 }

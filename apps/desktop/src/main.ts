@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   nativeTheme,
@@ -19,6 +20,7 @@ import {
 import {
   DESKTOP_CHANNELS as CHANNELS,
   DESKTOP_STRING_KEYS,
+  type DesktopClipboardImage,
   type DesktopCloseMode,
   type DesktopCloseRequest,
   type DesktopDocumentFontsResult,
@@ -26,6 +28,7 @@ import {
   type DesktopExternalFontRequest,
   type DesktopExternalFontResult,
   type DesktopFile,
+  type DesktopLogEntry,
   type DesktopMenuCommand,
   type DesktopStrings,
   type DesktopUpdateState,
@@ -34,6 +37,12 @@ import {
   type DesktopWindowState,
 } from '../../web/src/desktop/bridge';
 import { APP_URL, isAppUrl } from './assets';
+import {
+  MAX_CLIPBOARD_IMAGE_BYTES,
+  parseFileUrlPath,
+  parseWindowsFileNameW,
+  readClipboardImageWithRetry,
+} from './clipboard-image';
 import { FileTokens, LINK_TOKEN_LIMIT } from './file-tokens';
 import {
   FONT_BRIDGE_FILE,
@@ -43,6 +52,7 @@ import {
   type ExternalFontApplyReply,
   type FontBridgeServer,
 } from './font-bridge';
+import { AppLogger, isLogLevel } from './logger';
 import { applyMenu } from './menu';
 import {
   filesFromArgv,
@@ -212,6 +222,79 @@ const LINKS_FILE = 'linked-images.json';
 const WINDOW_FILE = 'window-state.json';
 /** 开着的文档窗口的编号（退出时开着的那几个，下次打开时照样开） */
 const WINDOWS_FILE = 'windows.json';
+
+let appLogger: AppLogger | null = null;
+function getLogger(): AppLogger {
+  appLogger ??= new AppLogger(path.join(app.getPath('userData'), 'logs'));
+  return appLogger;
+}
+
+/** 根 tsconfig 含 DOM 库，全局 Clipboard 会遮蔽 Electron 的 clipboard 类型，这里显式声明用到的主进程方法 */
+interface ElectronClipboardApi {
+  availableFormats(): string[];
+  readBuffer(format: string): Buffer;
+  readImage(): { isEmpty(): boolean; toPNG(): Buffer };
+}
+const electronClipboard = clipboard as unknown as ElectronClipboardApi;
+
+/** 读剪贴板里附带的本地文件路径（Windows FileNameW / macOS public.file-url / Linux text/uri-list） */
+function readClipboardFilePath(): string | null {
+  try {
+    if (process.platform === 'win32') {
+      const buf = electronClipboard.readBuffer('FileNameW');
+      const parsed = parseWindowsFileNameW(buf);
+      if (parsed) return parsed;
+    }
+    for (const fmt of ['public.file-url', 'text/uri-list']) {
+      const buf = electronClipboard.readBuffer(fmt);
+      const parsed = parseFileUrlPath(buf);
+      if (parsed) return parsed;
+    }
+  } catch {
+    // 某些平台/格式读不出：忽略
+  }
+  return null;
+}
+
+async function readDesktopClipboardImage(): Promise<DesktopClipboardImage | null> {
+  const logger = getLogger();
+  return readClipboardImageWithRetry({
+    availableFormats: () => {
+      try {
+        return electronClipboard.availableFormats();
+      } catch {
+        return [];
+      }
+    },
+    readNativePng: () => {
+      try {
+        const img = electronClipboard.readImage();
+        if (img.isEmpty()) return null;
+        const png = img.toPNG();
+        return png.byteLength > 0 ? new Uint8Array(png.buffer, png.byteOffset, png.byteLength) : null;
+      } catch (error) {
+        logger.warn('clipboard', 'clipboard.readImage threw', error);
+        return null;
+      }
+    },
+    readClipboardFilePath,
+    readFileBytes: async (filePath) => {
+      try {
+        const info = await stat(filePath);
+        if (!info.isFile() || info.size <= 0 || info.size > MAX_CLIPBOARD_IMAGE_BYTES) return null;
+        const buf = await readFile(filePath);
+        return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+      } catch (error) {
+        logger.warn('clipboard', 'read clipboard filePath failed', { filePath, error: String(error) });
+        return null;
+      }
+    },
+    log: (level, message, detail) => {
+      if (level === 'warn') logger.warn('clipboard', message, detail);
+      else logger.info('clipboard', message, detail);
+    },
+  });
+}
 
 function rememberWindows(): void {
   if (quitting) return;
@@ -561,6 +644,31 @@ function registerIpc(): void {
       fonts: safeFonts,
     });
   });
+
+  ipcMain.on(CHANNELS.writeLog, (event, value: unknown) => {
+    if (!slotOf(event) || !value || typeof value !== 'object') return;
+    const { level, scope, message, detail } = value as Partial<DesktopLogEntry>;
+    if (!isLogLevel(level) || typeof scope !== 'string' || typeof message !== 'string') return;
+    getLogger().write({
+      level,
+      scope,
+      message,
+      ...(typeof detail === 'string' ? { detail } : {}),
+      source: 'renderer',
+    });
+  });
+
+  ipcMain.handle(CHANNELS.openLogsFolder, async (event) => {
+    if (!slotOf(event)) return;
+    const logger = getLogger();
+    logger.info('app', 'open logs folder requested');
+    await shell.openPath(logger.dir);
+  });
+
+  ipcMain.handle(CHANNELS.readClipboardImage, async (event) => {
+    if (!slotOf(event)) return null;
+    return readDesktopClipboardImage();
+  });
 }
 
 async function applyExternalFontToFrontWindow(payload: ExternalFontApplyPayload): Promise<ExternalFontApplyReply> {
@@ -816,7 +924,12 @@ function createWindow(id: number, files: readonly string[] = []): Slot {
   window.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) slot.ready = false;
   });
-  window.webContents.on('render-process-gone', () => {
+  window.webContents.on('render-process-gone', (_event, details) => {
+    getLogger().error('window', 'render-process-gone', {
+      windowId: id,
+      reason: details.reason,
+      exitCode: details.exitCode,
+    });
     slot.ready = false;
     resetClose(slot);
   });
@@ -915,6 +1028,16 @@ function main(): void {
   registerIpc();
 
   void app.whenReady().then(() => {
+    const logger = getLogger();
+    logger.info('app', 'desktop ready', {
+      version: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      electron: process.versions.electron,
+      packaged: app.isPackaged,
+    });
+    process.on('uncaughtException', (error) => logger.error('main', 'uncaughtException', error));
+    process.on('unhandledRejection', (reason) => logger.error('main', 'unhandledRejection', String(reason)));
     tokens = FileTokens.fromJSON(readJson(TOKENS_FILE));
     linkTokens = FileTokens.fromJSON(readJson(LINKS_FILE), LINK_TOKEN_LIMIT, undefined, isLinkable);
     serveApp(webRoot, tokens, linkTokens, fontTokens, devOrigin);

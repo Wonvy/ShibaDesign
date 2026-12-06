@@ -183,6 +183,24 @@ export interface DesktopDocumentFontsResult {
   fonts: DesktopDocumentFontUsage[];
 }
 
+export type DesktopLogLevel = 'info' | 'warn' | 'error';
+
+export interface DesktopLogEntry {
+  level: DesktopLogLevel;
+  scope: string;
+  message: string;
+  detail?: string;
+}
+
+/** 主进程从系统剪贴板直接读出的图片字节（用于绕过 Chromium paste 事件首次拿到空文件的问题） */
+export interface DesktopClipboardImage {
+  bytes: Uint8Array;
+  mime: string;
+  name: string;
+  source: 'nativeImage' | 'filePath';
+  attempts: number;
+}
+
 export interface DesktopBridge {
   readonly platform: 'darwin' | 'win32' | 'linux';
   /** 启动时系统要我们打开的文件（双击文件启动的）。取一次就清掉；之后再来的走 onOpenFile */
@@ -235,6 +253,12 @@ export interface DesktopBridge {
   /** 外部字体管理器请求当前文档使用的字体 */
   onDocumentFontsRequest(listener: (request: DesktopDocumentFontsRequest) => void): () => void;
   replyDocumentFonts(result: DesktopDocumentFontsResult): void;
+  /** 写一条渲染进程日志到桌面版日志文件（app.log） */
+  writeLog(entry: DesktopLogEntry): void;
+  /** 用系统文件管理器打开日志目录 */
+  openLogsFolder(): Promise<void>;
+  /** 通过主进程原生剪贴板 API 读取图片（带延迟渲染重试与本地图片文件兜底） */
+  readClipboardImage(): Promise<DesktopClipboardImage | null>;
 }
 
 /** 两边通信用的频道名 */
@@ -270,6 +294,9 @@ export const DESKTOP_CHANNELS = {
   applyExternalFontResult: 'desktop:apply-external-font-result',
   documentFontsRequest: 'desktop:document-fonts-request',
   documentFontsResult: 'desktop:document-fonts-result',
+  writeLog: 'desktop:write-log',
+  openLogsFolder: 'desktop:open-logs-folder',
+  readClipboardImage: 'desktop:read-clipboard-image',
 } as const;
 
 /**

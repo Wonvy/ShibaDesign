@@ -44,6 +44,8 @@ import {
   OutlineFont,
   PdfString,
   PdfWriter,
+  bleedTransparent,
+  encodeJpeg,
   formatNumber,
   pdfDate,
   pdfName,
@@ -126,12 +128,36 @@ export interface PdfOutputIntent {
   info?: string;
 }
 
+/** 目标页面尺寸（单位：PDF 点，1 pt = 1/72 英寸，1 mm = 72 / 25.4 pt） */
+export interface PdfPageSize {
+  width: number;
+  height: number;
+  /** 适配方式：contain 居中完整适配（留白，默认）；cover 居中铺满（超出裁剪）；center 原尺寸居中不缩放 */
+  fit?: 'contain' | 'cover' | 'center';
+  /** 四周页边距（单位：点，默认 0） */
+  margin?: number;
+  /** 按每页内容本身的横竖方向自动旋转目标纸张（宽屏画板用横向、竖版用纵向），默认 false */
+  autoOrientation?: boolean;
+}
+
+/** 导出 PDF 时的图片压缩和最大分辨率控制（用于减小文件体积） */
+export interface PdfImageOptions {
+  /** 压缩方式：auto 保持原样（未调整的 JPEG 直出、其余无损，默认）；jpeg 全部按 JPEG 压缩；lossless 全部无损 */
+  compression?: 'auto' | 'jpeg' | 'lossless';
+  /** JPEG 压缩质量（1–100，默认 85） */
+  quality?: number;
+  /** 图片最大有效分辨率（DPI，按导出到 PDF 后的显示尺寸计算；省略或 ≤ 0 时不降采样） */
+  maxDpi?: number;
+}
+
 export interface PdfExportOptions {
   title?: string;
   /** 文件里记的创建时间，默认是现在 */
   date?: Date;
   /** 每一页的书签（和 roots 一一对应，null 的页不出书签） */
   bookmarks?: readonly (PdfBookmark | null)[];
+  /** 是否保留链接注释（打开网址、跳页、文字超链接），默认 true */
+  includeLinks?: boolean;
   /** 加无障碍标签：文字是段落、图片是插图、别的是装饰，屏幕朗读、重排按它来 */
   tagged?: boolean;
   /** 文档的语言（BCP 47，比如 zh-CN），无障碍标签用 */
@@ -139,6 +165,18 @@ export interface PdfExportOptions {
   /** 符合的标准：PDF/A-2b（长期存档）、PDF/X-4（印刷，印刷条件见 outputIntent，要给输出设备类的配置文件；不给时按 sRGB） */
   standard?: 'pdfa-2b' | 'pdfx-4';
   outputIntent?: PdfOutputIntent;
+  /** 统一目标页面尺寸（不设时每页按画板或对象自身大小） */
+  pageSize?: PdfPageSize;
+  /** 四周出血宽度（单位：点，例如 3 mm ≈ 8.504 pt），默认 0 */
+  bleed?: number;
+  /** 在成品线外绘制裁切标记，默认 false */
+  cropMarks?: boolean;
+  /** 所有文字转成矢量轮廓（不再嵌入字体，适合印刷防缺字），默认 false */
+  outlineText?: boolean;
+  /** 图片压缩与分辨率设置 */
+  images?: PdfImageOptions;
+  /** 投影、模糊等无法写成矢量的内容的光栅化倍率（如 1 / 2 / 3，默认 2；供调用方按需调整清晰度与体积） */
+  rasterScale?: number;
   /** 导出 Illustrator 兼容的图层（OCG）：画板里的顶层编组/画框和隐藏图层各自成为一个命名图层 */
   layers?: boolean;
   /** 嵌入原始 .shiba 文档字节，存在 Catalog /PieceInfo /ShibaDesign 下（PDF/A、PDF/X 时忽略），重新在 ShibaDesign 打开可无损继续编辑 */
@@ -232,8 +270,12 @@ class PdfExporter {
   /** 字形库 → 用它的字形做的 Type3 字体（一个字体只能放 256 个字形，所以可能有好几个） */
   private readonly outlineFonts = new Map<string, { name: string; ref: PdfRef; font: OutlineFont }[]>();
   private readonly shaped = new Map<NodeId, ShapedText>();
-  /** 用了不许嵌入的字体的文字：画成轮廓（按颜色分开的路径，节点本地坐标），见 prepareText */
+  /** 用了不许嵌入的字体的文字（或用户勾选了文字转轮廓）：画成轮廓（按颜色分开的路径，节点本地坐标），见 prepareText */
   private readonly outlined = new Map<NodeId, TextOutlinePart[]>();
+  /** 文字转轮廓时剥离出来的彩色表情（单独贴图），见 prepareText */
+  private readonly outlinedEmoji = new Map<NodeId, readonly ShapedEmoji[]>();
+  /** 文字转轮廓失败时强制走位图回退的节点（包括原本按 frozen 字形显示的文字） */
+  private readonly forceRasterText = new Set<NodeId>();
   private readonly shaper: TextShaper;
   private counter = 0;
   /** 当前页面用到了透明度或混合模式 */
@@ -257,6 +299,18 @@ class PdfExporter {
   private readonly boardPages = new Map<NodeId, PdfRef>();
   private standard: PdfExportOptions['standard'];
   private layers = false;
+  private includeLinks = true;
+  private pageSize: PdfPageSize | undefined;
+  private bleed = 0;
+  private cropMarks = false;
+  private outlineText = false;
+  private imagesOpt: PdfImageOptions | undefined;
+  private jpegQuality = 85;
+  /** 当前页从内容源坐标到 PDF 成品坐标的缩放比例（用来计算图片的有效 DPI） */
+  private pageScale = 1;
+  /** 当前页对应的根画板 id 和向外延伸的出血量（画板本地坐标） */
+  private currentRootBoard: NodeId | null = null;
+  private currentBoardBleed = 0;
   /** 可选内容组（OCG）：用于导出 Illustrator 图层，资源名 → OCG 引用 */
   private readonly ocgProperties: Record<string, PdfRef> = {};
   private readonly ocgs: { ref: PdfRef; visible: boolean }[] = [];
@@ -272,6 +326,17 @@ class PdfExporter {
       .map((id) => this.c.store.get(id))
       .filter((node): node is SceneNode => !!node && node.type !== 'page');
     this.layers = Boolean(options.layers);
+    this.includeLinks = options.includeLinks !== false;
+    this.pageSize = options.pageSize;
+    this.bleed = Math.max(0, Number.isFinite(options.bleed) ? options.bleed! : 0);
+    this.cropMarks = Boolean(options.cropMarks);
+    this.outlineText = Boolean(options.outlineText);
+    this.imagesOpt = options.images;
+    const rawQuality = options.images?.quality;
+    this.jpegQuality =
+      typeof rawQuality === 'number' && Number.isFinite(rawQuality)
+        ? Math.min(100, Math.max(1, Math.round(rawQuality)))
+        : 85;
     await this.prepareText(nodes);
     this.standard = options.standard;
     if (options.tagged) {
@@ -478,7 +543,7 @@ class PdfExporter {
    * 一页上的链接：画板里点击时打开网址、跳到另一页（导出了的画板）的对象，按它在页面上的范围放一个链接注释。
    * 其余的交互（弹窗、悬停、返回）PDF 里没有对应的写法
    */
-  private links(board: ArtboardNode, height: number, unit: number, tags: PageTags | null): PdfRef[] {
+  private links(board: ArtboardNode, layout: PageLayout, tags: PageTags | null): PdfRef[] {
     const out: PdfRef[] = [];
     const inverse = invert(worldTransform(this.c.store, board.id));
     if (!inverse) return out;
@@ -489,18 +554,19 @@ class PdfExporter {
         [box.x + box.w, box.y],
         [box.x, box.y + box.h],
         [box.x + box.w, box.y + box.h],
-      ].map(([x, y]) => [
-        inverse[0] * x! + inverse[2] * y! + inverse[4],
-        inverse[1] * x! + inverse[3] * y! + inverse[5],
-      ]);
+      ].map(([x, y]) => {
+        const bx = inverse[0] * x! + inverse[2] * y! + inverse[4];
+        const by = inverse[1] * x! + inverse[3] * y! + inverse[5];
+        return [layout.offset + layout.tx + bx * layout.scale, layout.offset + layout.ty + by * layout.scale];
+      });
       const xs = corners.map((c) => c[0]!);
       const ys = corners.map((c) => c[1]!);
       // PDF 的 y 向上
       const rect = [
-        Math.min(...xs) / unit,
-        (height - Math.max(...ys)) / unit,
-        Math.max(...xs) / unit,
-        (height - Math.min(...ys)) / unit,
+        Math.min(...xs) / layout.unit,
+        (layout.mediaH - Math.max(...ys)) / layout.unit,
+        Math.max(...xs) / layout.unit,
+        (layout.mediaH - Math.min(...ys)) / layout.unit,
       ];
       const annot = this.writer.alloc();
       const key = this.tagging && tags ? this.tagging.nextKey++ : null;
@@ -574,23 +640,62 @@ class PdfExporter {
 
   private page(board: ArtboardNode, parent: PdfRef, ref: PdfRef): PdfRef {
     const [width, height] = board.size;
-    const unit = Math.max(1, Math.max(width, height) / MAX_PAGE_SIDE);
+    const layout = computePageLayout(width, height, this.pageSize, this.bleed, this.cropMarks, true);
     const content = new ContentStream();
     this.transparent = false;
+    this.pageScale = layout.scale;
+    this.currentRootBoard = board.id;
+    this.currentBoardBleed = layout.boardBleed;
     const tags = this.beginPage(content, ref);
     // PDF 的 y 轴向上，原点在左下角；翻过来以后就和文档坐标一样了
-    content.transform([1 / unit, 0, 0, -1 / unit, 0, height / unit]);
-    this.drawNode(content, board, [1, 0, 0, 1, 0, 0], [0, 0, width, height], [1, 0, 0, 1, 0, 0]);
+    content.transform([1 / layout.unit, 0, 0, -1 / layout.unit, 0, layout.mediaH / layout.unit]);
+    const pageRect: [number, number, number, number] = [
+      (-layout.bleed - layout.tx) / layout.scale,
+      (-layout.bleed - layout.ty) / layout.scale,
+      (layout.trimW + layout.bleed - layout.tx) / layout.scale,
+      (layout.trimH + layout.bleed - layout.ty) / layout.scale,
+    ];
+    content.save();
+    if (layout.clipToBleed) {
+      const bleedRect: Rect = {
+        x: layout.offset - layout.bleed,
+        y: layout.offset - layout.bleed,
+        w: layout.trimW + layout.bleed * 2,
+        h: layout.trimH + layout.bleed * 2,
+      };
+      this.clipTo(content, { data: boxData(bleedRect, 0), evenOdd: false });
+    }
+    if (layout.scale !== 1 || layout.offset !== 0 || layout.tx !== 0 || layout.ty !== 0) {
+      content.transform([layout.scale, 0, 0, layout.scale, layout.offset + layout.tx, layout.offset + layout.ty]);
+    }
+    this.drawNode(content, board, [1, 0, 0, 1, 0, 0], pageRect, [1, 0, 0, 1, 0, 0]);
+    content.restore();
+    if (this.cropMarks) drawCropMarks(content, layout, Boolean(this.tagging));
+    this.currentRootBoard = null;
+    this.currentBoardBleed = 0;
     const contents = this.writer.stream({}, content.toBytes());
-    const annots = this.links(board, height, unit, tags);
-    const box = [0, 0, width / unit, height / unit];
+    const annots = this.includeLinks ? this.links(board, layout, tags) : [];
+    const mediaBox = [0, 0, layout.mediaW / layout.unit, layout.mediaH / layout.unit];
+    const trimBox = [
+      layout.offset / layout.unit,
+      layout.offset / layout.unit,
+      (layout.offset + layout.trimW) / layout.unit,
+      (layout.offset + layout.trimH) / layout.unit,
+    ];
+    const bleedBox = [
+      (layout.offset - layout.bleed) / layout.unit,
+      (layout.offset - layout.bleed) / layout.unit,
+      (layout.offset + layout.trimW + layout.bleed) / layout.unit,
+      (layout.offset + layout.trimH + layout.bleed) / layout.unit,
+    ];
     this.writer.set(ref, {
       Type: pdfName('Page'),
       Parent: parent,
-      MediaBox: box,
-      // PDF/X：成品的范围（我们的页面就是成品）
-      TrimBox: this.standard === 'pdfx-4' ? box : undefined,
-      UserUnit: unit > 1 ? unit : undefined,
+      MediaBox: mediaBox,
+      // 成品框：PDF/X 或带出血/裁切标记时写出
+      TrimBox: this.standard === 'pdfx-4' || layout.bleed > 0 || this.cropMarks ? trimBox : undefined,
+      BleedBox: layout.bleed > 0 ? bleedBox : undefined,
+      UserUnit: layout.unit > 1 ? layout.unit : undefined,
       Resources: this.resourcesRef,
       Contents: contents,
       Annots: annots.length > 0 ? annots : undefined,
@@ -660,25 +765,60 @@ class PdfExporter {
     const bounds = transformRect(world, this.c.geometry.drawnBounds(node));
     if (!(bounds.w > 0 && bounds.h > 0)) return null;
     const { w: width, h: height } = bounds;
-    const unit = Math.max(1, Math.max(width, height) / MAX_PAGE_SIDE);
+    const layout = computePageLayout(width, height, this.pageSize, this.bleed, this.cropMarks, false);
     const content = new ContentStream();
     this.transparent = false;
+    this.pageScale = layout.scale;
+    this.currentRootBoard = null;
+    this.currentBoardBleed = 0;
     const tags = this.beginPage(content, ref);
-    content.transform([1 / unit, 0, 0, -1 / unit, 0, height / unit]);
+    content.transform([1 / layout.unit, 0, 0, -1 / layout.unit, 0, layout.mediaH / layout.unit]);
+    const pageRect: [number, number, number, number] = [
+      (-layout.bleed - layout.tx) / layout.scale,
+      (-layout.bleed - layout.ty) / layout.scale,
+      (layout.trimW + layout.bleed - layout.tx) / layout.scale,
+      (layout.trimH + layout.bleed - layout.ty) / layout.scale,
+    ];
     // 父节点坐标 → 页面坐标：先按父节点的世界变换换到世界坐标，再把范围的左上角挪到原点
     const parentToPage = multiply(translation(-bounds.x, -bounds.y), parentWorld);
     content.save();
+    if (layout.clipToBleed) {
+      const bleedRect: Rect = {
+        x: layout.offset - layout.bleed,
+        y: layout.offset - layout.bleed,
+        w: layout.trimW + layout.bleed * 2,
+        h: layout.trimH + layout.bleed * 2,
+      };
+      this.clipTo(content, { data: boxData(bleedRect, 0), evenOdd: false });
+    }
+    if (layout.scale !== 1 || layout.offset !== 0 || layout.tx !== 0 || layout.ty !== 0) {
+      content.transform([layout.scale, 0, 0, layout.scale, layout.offset + layout.tx, layout.offset + layout.ty]);
+    }
     content.transform(parentToPage);
-    this.drawNode(content, node, node.transform, [0, 0, width, height], parentToPage);
+    this.drawNode(content, node, node.transform, pageRect, parentToPage);
     content.restore();
+    if (this.cropMarks) drawCropMarks(content, layout, Boolean(this.tagging));
     const contents = this.writer.stream({}, content.toBytes());
-    const box = [0, 0, width / unit, height / unit];
+    const mediaBox = [0, 0, layout.mediaW / layout.unit, layout.mediaH / layout.unit];
+    const trimBox = [
+      layout.offset / layout.unit,
+      layout.offset / layout.unit,
+      (layout.offset + layout.trimW) / layout.unit,
+      (layout.offset + layout.trimH) / layout.unit,
+    ];
+    const bleedBox = [
+      (layout.offset - layout.bleed) / layout.unit,
+      (layout.offset - layout.bleed) / layout.unit,
+      (layout.offset + layout.trimW + layout.bleed) / layout.unit,
+      (layout.offset + layout.trimH + layout.bleed) / layout.unit,
+    ];
     this.writer.set(ref, {
       Type: pdfName('Page'),
       Parent: parent,
-      MediaBox: box,
-      TrimBox: this.standard === 'pdfx-4' ? box : undefined,
-      UserUnit: unit > 1 ? unit : undefined,
+      MediaBox: mediaBox,
+      TrimBox: this.standard === 'pdfx-4' || layout.bleed > 0 || this.cropMarks ? trimBox : undefined,
+      BleedBox: layout.bleed > 0 ? bleedBox : undefined,
+      UserUnit: layout.unit > 1 ? layout.unit : undefined,
       Resources: this.resourcesRef,
       Contents: contents,
       StructParents: tags?.index,
@@ -814,15 +954,26 @@ class PdfExporter {
     if (decor) content.raw('/Artifact BMC');
     // 投影烤成图片垫在矢量内容下面，内阴影烤成图片盖在上面
     if (effects.some((e) => e.type === 'dropShadow')) this.drawEffectImage(content, node, 'below', paint);
+    const boardBleed = node.type === 'artboard' && node.id === this.currentRootBoard ? this.currentBoardBleed : 0;
+    const boardOutline =
+      boardBleed > 0 && node.type === 'artboard'
+        ? { data: boxData({ x: 0, y: 0, w: node.size[0], h: node.size[1] }, boardBleed), evenOdd: false }
+        : null;
     switch (node.type) {
       case 'page':
       case 'group':
         break;
       case 'artboard':
         if (node.fill?.type === 'gradient') {
-          this.fillGradient(content, this.outline(node), node.fill, this.c.geometry.localBounds(node), paint);
+          this.fillGradient(
+            content,
+            boardOutline ?? this.outline(node),
+            node.fill,
+            this.c.geometry.localBounds(node),
+            paint,
+          );
         } else if (node.fill) {
-          this.fillPath(content, this.outline(node), node.fill.color, paint);
+          this.fillPath(content, boardOutline ?? this.outline(node), node.fill.color, paint);
         }
         break;
       case 'text':
@@ -830,13 +981,13 @@ class PdfExporter {
         break;
       default:
         if (def.draw) this.drawRaster(content, node);
-        else this.drawShape(content, node, paint, def.strokeOver ? 'fill' : 'all');
+        else this.drawShape(content, node, paint, def.strokeOver ? 'fill' : 'all', toPage);
     }
     if (decor) content.raw('EMC');
 
     if (def.children === 'clip') {
       content.save();
-      if (clipsChildren(def, node)) this.clipTo(content, this.outline(node));
+      if (clipsChildren(def, node)) this.clipTo(content, boardOutline ?? this.outline(node));
       if (this.layers && node.type === 'artboard') {
         this.drawArtboardLayers(content, node, page, toPage);
       } else {
@@ -853,7 +1004,7 @@ class PdfExporter {
     }
     // 画框的描边画在里面的东西上面
     if (decor) content.raw('/Artifact BMC');
-    if (def.strokeOver && !def.draw) this.drawShape(content, node, paint, 'stroke');
+    if (def.strokeOver && !def.draw) this.drawShape(content, node, paint, 'stroke', toPage);
     if (effects.some((e) => e.type === 'innerShadow')) this.drawEffectImage(content, node, 'above', paint);
     if (decor) content.raw('EMC');
   }
@@ -1063,7 +1214,13 @@ class PdfExporter {
     content.restore();
   }
 
-  private drawShape(content: ContentStream, node: SceneNode, paint: Paint, parts: ShapeParts = 'all'): void {
+  private drawShape(
+    content: ContentStream,
+    node: SceneNode,
+    paint: Paint,
+    parts: ShapeParts = 'all',
+    toPage: Matrix = IDENTITY,
+  ): void {
     if (!hasShapeStyle(node)) return;
     const outline = this.outline(node);
     if (outline.data.length === 0) return;
@@ -1096,7 +1253,7 @@ class PdfExporter {
     if (fill?.type === 'solid') this.fillPath(content, outline, fill.color, paint);
     else if (fill?.type === 'gradient') {
       this.fillGradient(content, outline, fill, this.c.geometry.localBounds(node), paint);
-    } else if (fill?.type === 'image') this.drawImageFill(content, node, fill, outline, paint);
+    } else if (fill?.type === 'image') this.drawImageFill(content, node, fill, outline, paint, toPage);
     if (stroke?.gradient) {
       // 渐变描边：PDF 的描边只能用一种颜色（或者图案），把描边算成形状再用渐变填（相对位置还是按节点的外框）
       const { ck } = this.c;
@@ -1286,6 +1443,7 @@ class PdfExporter {
     fill: ImageFill,
     outline: { data: number[]; evenOdd: boolean },
     paint: Paint,
+    toPage: Matrix,
   ): void {
     const image = this.c.images.get(fill.assetId);
     if (!image) {
@@ -1295,7 +1453,9 @@ class PdfExporter {
     }
     const box = this.c.geometry.localBounds(node);
     const place = placeImage(image.width(), image.height(), box, fill);
-    const placed = this.imageObject(fill, image, place.sx);
+    const pageScaleX = Math.hypot(toPage[0], toPage[1]) * this.pageScale;
+    const pageScaleY = Math.hypot(toPage[2], toPage[3]) * this.pageScale;
+    const placed = this.imageObject(fill, image, place.sx, place.sy, pageScaleX, pageScaleY);
     if (!placed) return;
     content.save();
     this.clipTo(content, outline);
@@ -1312,26 +1472,48 @@ class PdfExporter {
 
   /**
    * 图片资源。没调整过（也没去背景）的 JPEG 原样放；其余的取像素，调色、蒙版和模糊先在像素上做好。
-   * 模糊之后图片边缘会向外扩散（"适应"铺放时尤其明显），所以四周留出一圈空白，pad 是它的宽度（像素）。
-   * @param scale 图片的一个像素在本地坐标里有多大，用来把模糊半径换算成像素
+   * 设了 maxDpi 或压缩方式时按在 PDF 页面上的显示尺寸降采样、按需转 JPEG（带透明时分离成 JPEG + SMask）。
+   * 返回的 width/height 始终是原图坐标系下的逻辑尺寸（含模糊 pad），由 PDF 的单位正方形矩阵自动缩放铺满。
    */
   private imageObject(
     fill: ImageFill,
     image: Image,
-    scale: number,
+    sx: number,
+    sy: number,
+    pageScaleX: number,
+    pageScaleY: number,
   ): { name: string; width: number; height: number; pad: number } | null {
     const { ck } = this.c;
-    const plan = bakePlan(fill, image, scale);
-    const width = image.width() + plan.pad * 2;
-    const height = image.height() + plan.pad * 2;
-    const cached = this.imageNames.get(plan.key);
-    if (cached) return { name: cached, width, height, pad: plan.pad };
+    const plan = bakePlan(fill, image, sx);
+    const baseW = image.width() + plan.pad * 2;
+    const baseH = image.height() + plan.pad * 2;
+    const compression = this.imagesOpt?.compression ?? 'auto';
+    const maxDpi = this.imagesOpt?.maxDpi ?? 0;
+
+    let outW = baseW;
+    let outH = baseH;
+    if (maxDpi > 0) {
+      const dispW = baseW * sx * pageScaleX;
+      const dispH = baseH * sy * pageScaleY;
+      const limitW = Math.max(1, Math.ceil((dispW / 72) * maxDpi));
+      const limitH = Math.max(1, Math.ceil((dispH / 72) * maxDpi));
+      const down = Math.min(1, limitW / baseW, limitH / baseH);
+      // 只有明显高于目标 DPI 时才重采样，避免为差一两个像素损失清晰度
+      if (down < 0.95) {
+        outW = Math.max(1, Math.round(baseW * down));
+        outH = Math.max(1, Math.round(baseH * down));
+      }
+    }
+    const downsampled = outW !== baseW || outH !== baseH;
+    const cacheKey = `${plan.key}|${compression}|${compression === 'lossless' ? '' : this.jpegQuality}|${outW}x${outH}`;
+    const cached = this.imageNames.get(cacheKey);
+    if (cached) return { name: cached, width: baseW, height: baseH, pad: plan.pad };
 
     let ref: PdfRef | null = null;
-    // 没调过色、没模糊、没锐化的 JPEG 原样放；只去了背景的也原样放，蒙版另外写成软蒙版（SMask），
-    // 比整张烤成 RGBA 小得多（512 × 512 的鹦鹉：烤成 RGBA 446 KB，原样放加蒙版约一百 KB）
+    const isJpegAsset = this.c.assets.meta(fill.assetId)?.mime === 'image/jpeg';
+    // 没调过色、没模糊、没锐化且不需要降采样/重压缩的 JPEG 原样放；只去了背景的也原样放，蒙版另外写成软蒙版（SMask）
     const untouched = !plan.matrix && !plan.look && plan.sigma === 0 && !plan.retouch && !plan.hasLocal;
-    if (untouched && this.c.assets.meta(fill.assetId)?.mime === 'image/jpeg') {
+    if (untouched && isJpegAsset && !downsampled && compression === 'auto') {
       const bytes = this.c.assets.get(fill.assetId);
       const smask = plan.matte ? this.alphaMask(plan.matte) : undefined;
       if (bytes && smask !== null) ref = writeJpeg(this.writer, bytes, smask);
@@ -1340,23 +1522,99 @@ class PdfExporter {
       const cube = fill.lut ? this.c.images.lut(fill.lut.assetId) : null;
       const matte = plan.matte ? this.c.images.get(plan.matte) : null;
       const retouch = plan.retouch ? this.c.images.get(plan.retouch) : null;
-      const baked = bakeImage(ck, fill, image, scale, cube, matte, retouch, this.c.images);
+      const baked = bakeImage(ck, fill, image, sx, cube, matte, retouch, this.c.images);
       if (!baked) return null;
-      const pixels = baked.image.readPixels(0, 0, {
-        width,
-        height,
-        colorType: ck.ColorType.RGBA_8888,
-        alphaType: ck.AlphaType.Unpremul,
-        colorSpace: ck.ColorSpace.SRGB,
-      });
+      let target = baked.image;
+      let resized: Image | null = null;
+      if (downsampled) {
+        resized = this.resizeSkImage(baked.image, outW, outH);
+        if (resized) target = resized;
+      }
+      // auto 模式下：原本是 JPEG 的照片降采样后仍按 JPEG 写出，避免变成无损 RGB 反而比原图更大
+      const preferJpeg = compression === 'jpeg' || (compression === 'auto' && isJpegAsset && downsampled);
+      ref = this.writeSkImage(target, preferJpeg);
+      if (resized) resized.delete();
       baked.dispose();
-      if (!pixels) return null;
-      ref = writeRgbaImage(this.writer, { width, height, pixels: pixels as Uint8Array });
+      if (!ref) return null;
     }
     const name = `I${this.imageNames.size + 1}`;
-    this.imageNames.set(plan.key, name);
+    this.imageNames.set(cacheKey, name);
     this.xobjects[name] = ref;
-    return { name, width, height, pad: plan.pad };
+    return { name, width: baseW, height: baseH, pad: plan.pad };
+  }
+
+  /** 把一张 SkImage 缩放到目标像素尺寸（调用方负责 delete 返回值） */
+  private resizeSkImage(image: Image, width: number, height: number): Image | null {
+    const { ck } = this.c;
+    const surface = ck.MakeSurface(width, height);
+    if (!surface) return null;
+    const paint = new ck.Paint();
+    try {
+      const canvas = surface.getCanvas();
+      canvas.drawImageRectOptions(
+        image,
+        ck.LTRBRect(0, 0, image.width(), image.height()),
+        ck.LTRBRect(0, 0, width, height),
+        ck.FilterMode.Linear,
+        ck.MipmapMode.Linear,
+        paint,
+      );
+      return surface.makeImageSnapshot();
+    } finally {
+      paint.delete();
+      surface.delete();
+    }
+  }
+
+  /** 把一张 SkImage 写入 PDF：preferJpeg 为真时编成 JPEG（带透明时拆出 SMask，并做边缘颜色扩散防暗边），否则无损写出 */
+  private writeSkImage(image: Image, preferJpeg: boolean): PdfRef | null {
+    const { ck } = this.c;
+    const width = image.width();
+    const height = image.height();
+    const pixels = image.readPixels(0, 0, {
+      width,
+      height,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    });
+    if (!pixels) return null;
+    const rgba = pixels as Uint8Array;
+    if (preferJpeg) {
+      const count = width * height;
+      let opaque = true;
+      let clear = false;
+      for (let i = 0; i < count; i++) {
+        const a = rgba[i * 4 + 3]!;
+        if (a !== 255) opaque = false;
+        if (a === 0) {
+          clear = true;
+          break;
+        }
+      }
+      if (opaque) {
+        const encoded = encodeRgbaToJpeg(rgba, width, height, this.jpegQuality);
+        const ref = writeJpeg(this.writer, encoded);
+        if (ref) return ref;
+      } else {
+        const bled = clear ? bleedTransparent(rgba, width, height) : rgba;
+        const opaqueRgba = new Uint8Array(count * 4);
+        const alpha = new Uint8Array(count);
+        for (let i = 0; i < count; i++) {
+          const at = i * 4;
+          opaqueRgba[at] = bled[at]!;
+          opaqueRgba[at + 1] = bled[at + 1]!;
+          opaqueRgba[at + 2] = bled[at + 2]!;
+          opaqueRgba[at + 3] = 255;
+          alpha[i] = bled[at + 3]!;
+        }
+        const encoded = encodeRgbaToJpeg(opaqueRgba, width, height, this.jpegQuality);
+        const smask = writeAlphaMask(this.writer, alpha, width, height);
+        const ref = writeJpeg(this.writer, encoded, smask);
+        if (ref) return ref;
+      }
+    }
+    return writeRgbaImage(this.writer, { width, height, pixels: rgba });
   }
 
   /** 去背景的蒙版写成软蒙版（只要它的透明度）；同一张蒙版只写一次。蒙版还没解码好时是 null */
@@ -1395,20 +1653,12 @@ class PdfExporter {
     const { ck } = this.c;
     const image = ck.MakeImageFromEncoded(png);
     if (!image) return;
-    const width = image.width();
-    const height = image.height();
-    const pixels = image.readPixels(0, 0, {
-      width,
-      height,
-      colorType: ck.ColorType.RGBA_8888,
-      alphaType: ck.AlphaType.Unpremul,
-      colorSpace: ck.ColorSpace.SRGB,
-    });
+    const ref = this.writeSkImage(image, this.imagesOpt?.compression === 'jpeg');
     image.delete();
-    if (!pixels) return;
+    if (!ref) return;
     const name = `I${this.imageNames.size + 1}`;
     this.imageNames.set(`raster:${name}`, name);
-    this.xobjects[name] = writeRgbaImage(this.writer, { width, height, pixels: pixels as Uint8Array });
+    this.xobjects[name] = ref;
     content
       .save()
       .transform([box.w, 0, 0, -box.h, box.x, box.y + box.h])
@@ -1423,6 +1673,26 @@ class PdfExporter {
    * 取字体文件是异步的，所以放在写页面之前一次做完。
    */
   private async prepareText(boards: readonly SceneNode[]): Promise<void> {
+    if (this.outlineText) {
+      const toOutline: TextNode[] = [];
+      const visitOutline = (node: SceneNode, forceVisible = false): void => {
+        if (!node.visible && !forceVisible) return;
+        if (node.type === 'text') toOutline.push(node);
+        const forceChildren = this.layers && node.type === 'artboard';
+        for (const child of this.c.store.children(node.id)) visitOutline(child, forceChildren);
+      };
+      for (const board of boards) visitOutline(board);
+      if (toOutline.length > 0) {
+        const parts = await outlineTexts(this.c, toOutline, this.outlinedEmoji);
+        for (const node of toOutline) {
+          const outline = parts.get(node.id);
+          if (outline) this.outlined.set(node.id, outline);
+          else this.forceRasterText.add(node.id);
+        }
+      }
+      return;
+    }
+
     const needed = new Map<string, LoadedFace>();
     const visit = (node: SceneNode, forceVisible = false): void => {
       if (!node.visible && !forceVisible) return;
@@ -1487,11 +1757,32 @@ class PdfExporter {
   }
 
   private drawText(content: ContentStream, node: TextNode, paint: Paint): void {
+    if (this.forceRasterText.has(node.id)) {
+      this.drawRaster(content, node);
+      return;
+    }
     const outlined = this.outlined.get(node.id);
     if (outlined) {
-      for (const part of outlined) {
-        this.fillPath(content, { data: toPathData(this.c.ck, part.path), evenOdd: false }, part.color, paint);
+      if (node.fillGradient) {
+        const bounds = this.c.geometry.localBounds(node);
+        for (const part of outlined) {
+          const evenOdd = part.path.getFillType() === this.c.ck.FillType.EvenOdd;
+          this.fillGradient(
+            content,
+            { data: toPathData(this.c.ck, part.path), evenOdd },
+            node.fillGradient,
+            bounds,
+            paint,
+          );
+        }
+      } else {
+        for (const part of outlined) {
+          const evenOdd = part.path.getFillType() === this.c.ck.FillType.EvenOdd;
+          this.fillPath(content, { data: toPathData(this.c.ck, part.path), evenOdd }, part.color, paint);
+        }
       }
+      const emoji = this.outlinedEmoji.get(node.id);
+      if (emoji && emoji.length > 0) this.drawEmoji(content, emoji, paint);
       return;
     }
     if (this.shaper.frozen(node)) {
@@ -2008,4 +2299,137 @@ function boxData(r: Rect, pad: number): number[] {
   const x1 = r.x + r.w + pad;
   const y1 = r.y + r.h + pad;
   return [0, x0, y0, 1, x1, y0, 1, x1, y1, 1, x0, y1, 4];
+}
+
+interface PageLayout {
+  trimW: number;
+  trimH: number;
+  bleed: number;
+  offset: number;
+  mediaW: number;
+  mediaH: number;
+  unit: number;
+  scale: number;
+  tx: number;
+  ty: number;
+  clipToBleed: boolean;
+  boardBleed: number;
+}
+
+/** 裁切标记占用的外扩空间（pt）：足够在出血线外留出空隙并画 12 pt 裁切线 */
+const CROP_MARK_PAD = 20;
+const CROP_MARK_LENGTH = 12;
+
+function computePageLayout(
+  srcW: number,
+  srcH: number,
+  pageSize: PdfPageSize | undefined,
+  bleed: number,
+  cropMarks: boolean,
+  isArtboard: boolean,
+): PageLayout {
+  const safeBleed = Math.max(0, Number.isFinite(bleed) ? bleed : 0);
+  const offset = safeBleed + (cropMarks ? CROP_MARK_PAD : 0);
+  let trimW = srcW;
+  let trimH = srcH;
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  let clipToBleed = safeBleed > 0 || cropMarks;
+  let boardBleed = isArtboard ? safeBleed : 0;
+
+  if (pageSize && pageSize.width > 0 && pageSize.height > 0) {
+    trimW = Math.max(1, pageSize.width);
+    trimH = Math.max(1, pageSize.height);
+    if (pageSize.autoOrientation && srcW > srcH !== trimW > trimH) {
+      [trimW, trimH] = [trimH, trimW];
+    }
+    const maxMargin = Math.max(0, Math.min(trimW, trimH) / 2 - 0.5);
+    const margin = Math.max(0, Math.min(pageSize.margin ?? 0, maxMargin));
+    const availW = Math.max(1, trimW - margin * 2);
+    const availH = Math.max(1, trimH - margin * 2);
+    const fit = pageSize.fit ?? 'contain';
+    scale =
+      fit === 'center'
+        ? 1
+        : fit === 'cover'
+          ? Math.max(availW / srcW, availH / srcH)
+          : Math.min(availW / srcW, availH / srcH);
+    tx = (trimW - srcW * scale) / 2;
+    ty = (trimH - srcH * scale) / 2;
+    clipToBleed = true;
+    const fillsTrim =
+      margin === 0 &&
+      (fit === 'cover' || (Math.abs(srcW * scale - trimW) < 0.5 && Math.abs(srcH * scale - trimH) < 0.5));
+    boardBleed = isArtboard && safeBleed > 0 && fillsTrim ? safeBleed / scale : 0;
+  }
+
+  const mediaW = trimW + offset * 2;
+  const mediaH = trimH + offset * 2;
+  const unit = Math.max(1, Math.max(mediaW, mediaH) / MAX_PAGE_SIDE);
+  return { trimW, trimH, bleed: safeBleed, offset, mediaW, mediaH, unit, scale, tx, ty, clipToBleed, boardBleed };
+}
+
+/** 在成品线四角外侧绘制印刷裁切标记（y 向下的 Media 坐标系） */
+function drawCropMarks(content: ContentStream, layout: PageLayout, tagged: boolean): void {
+  const { offset, trimW, trimH, bleed } = layout;
+  const left = offset;
+  const top = offset;
+  const right = offset + trimW;
+  const bottom = offset + trimH;
+  const gap = Math.max(bleed + 3, 6);
+  const len = CROP_MARK_LENGTH;
+  const lines = [
+    // 左上
+    [left - gap - len, top, left - gap, top],
+    [left, top - gap - len, left, top - gap],
+    // 右上
+    [right + gap, top, right + gap + len, top],
+    [right, top - gap - len, right, top - gap],
+    // 左下
+    [left - gap - len, bottom, left - gap, bottom],
+    [left, bottom + gap, left, bottom + gap + len],
+    // 右下
+    [right + gap, bottom, right + gap + len, bottom],
+    [right, bottom + gap, right, bottom + gap + len],
+  ];
+  content.save();
+  if (tagged) content.raw('/Artifact BMC');
+  content.strokeColor({ r: 0, g: 0, b: 0, a: 1 }).lineWidth(0.25);
+  const data: number[] = [];
+  for (const [x1, y1, x2, y2] of lines) data.push(0, x1!, y1!, 1, x2!, y2!);
+  content.path(data).stroke();
+  if (tagged) content.raw('EMC');
+  content.restore();
+}
+
+/**
+ * 把不透明 RGBA 像素编成 Baseline JPEG：
+ * 浏览器里走原生 Canvas 2D（硬件/libjpeg 编码，速度快、压缩率高），
+ * Node 单元测试或无 DOM 环境走 @shiba/io 的纯 TypeScript Baseline JPEG 编码器。
+ */
+function encodeRgbaToJpeg(rgba: Uint8Array, width: number, height: number, quality: number): Uint8Array {
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const imageData = ctx.createImageData(width, height);
+        imageData.data.set(rgba);
+        ctx.putImageData(imageData, 0, 0);
+        const url = canvas.toDataURL('image/jpeg', quality / 100);
+        if (url.startsWith('data:image/jpeg;base64,')) {
+          const binary = atob(url.slice(23));
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          return bytes;
+        }
+      }
+    } catch {
+      // 回退到纯 TS 编码器
+    }
+  }
+  return encodeJpeg(rgba, width, height, quality);
 }

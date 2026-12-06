@@ -14,5 +14,14 @@ export {
 } from './objects';
 export { ContentStream } from './content';
 export { EmbeddedFont, OutlineFont, TYPE3_CAPACITY, subsetTag, type OutlineGlyph } from './fonts';
-export { jpegInfo, writeAlphaMask, writeJpeg, writeRgbaImage, type JpegInfo, type RgbaImage } from './images';
+export {
+  bleedTransparent,
+  jpegInfo,
+  writeAlphaMask,
+  writeJpeg,
+  writeRgbaImage,
+  type JpegInfo,
+  type RgbaImage,
+} from './images';
+export { encodeJpeg } from './jpeg';
 export { srgbProfile, xmpMetadata, type XmpFields } from './standards';

@@ -18,7 +18,7 @@ export interface RgbaImage {
  * PDF 阅读器缩放图片时颜色和透明度是分开插值的：透明处的颜色要是黑的，
  * 半透明的边缘就会混进黑色，出现一圈暗边。模糊过的图片、透明底的标志都会遇到。
  */
-function bleedTransparent(pixels: Uint8Array | Uint8ClampedArray, width: number, height: number): Uint8Array {
+export function bleedTransparent(pixels: Uint8Array | Uint8ClampedArray, width: number, height: number): Uint8Array {
   const out = Uint8Array.from(pixels);
   const count = width * height;
   const reached = new Uint8Array(count);

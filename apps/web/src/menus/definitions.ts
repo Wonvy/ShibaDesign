@@ -24,15 +24,8 @@ import {
   type SceneNode,
 } from '@shiba/core';
 import {
-  exportAi,
-  exportBySettings,
-  exportOriginalImage,
-  exportHtml,
-  sendToPhone,
   exportImage,
-  exportPdf,
-  exportPptx,
-  hasHiddenSlides,
+  exportOriginalImage,
   openDocument,
   openRecentFile,
   pickAndPlaceImages,
@@ -42,6 +35,7 @@ import {
   supportsRecentFiles,
 } from '../files';
 import { i18n } from '../i18n';
+import { downloadLogs } from '../logger';
 import {
   canLinkImages,
   linkSelectedImage,
@@ -950,60 +944,7 @@ export function registerBuiltinMenus(): void {
 
   // ───────────── 顶部菜单栏 ─────────────
 
-  /** 导出的那些项：文件菜单里有，标题栏最右边的导出按钮（components/ExportMenu.tsx）弹出的也是这些 */
-  // 导出菜单（导出按钮和文件菜单共用）：按导出成什么分组——PDF、给别的设计软件的、图片、网页和视频、按导出设置
-  const exportEntries = (ctx: MenuContext): MenuEntry[] => [
-    { id: 'file.exportPdf', labelKey: 'file.exportPdf', run: (c: MenuContext) => void exportPdf(c.editor) },
-    // 有隐藏的幻灯片时：也可以不带它们，和演示时一样
-    ...(hasHiddenSlides(ctx.editor.store)
-      ? [
-          {
-            id: 'file.exportPdfPlayable',
-            labelKey: 'file.exportPdfPlayable',
-            run: (c: MenuContext) => void exportPdf(c.editor, true),
-          },
-        ]
-      : []),
-    // 符合标准的 PDF：长期存档（PDF/A-2b）、印刷（PDF/X-4，按 SWOP 的印刷条件）
-    {
-      id: 'file.exportPdfA',
-      labelKey: 'file.exportPdfA',
-      run: (c: MenuContext) => void exportPdf(c.editor, false, 'pdfa-2b'),
-    },
-    {
-      id: 'file.exportPdfX',
-      labelKey: 'file.exportPdfX',
-      run: (c: MenuContext) => void exportPdf(c.editor, false, 'pdfx-4'),
-    },
-    'separator',
-    { id: 'file.exportAi', labelKey: 'file.exportAi', run: (c: MenuContext) => void exportAi(c.editor) },
-    { id: 'file.exportPptx', labelKey: 'file.exportPptx', run: (c: MenuContext) => void exportPptx(c.editor) },
-    { id: 'file.exportPsd', labelKey: 'file.exportPsd', run: () => openFileDialog('psd') },
-    { id: 'file.exportSvg', labelKey: 'file.exportSvg', run: () => openFileDialog('svg') },
-    'separator',
-    {
-      id: 'file.exportPng',
-      labelKey: 'file.exportPng',
-      shortcut: 'mod+shift+e',
-      run: (c: MenuContext) => void exportImage(c.editor, 'png', 1),
-    },
-    {
-      id: 'file.exportPng2x',
-      labelKey: 'file.exportPng2x',
-      run: (c: MenuContext) => void exportImage(c.editor, 'png', 2),
-    },
-    { id: 'file.exportJpeg', labelKey: 'file.exportJpeg', run: () => openFileDialog('jpeg') },
-    'separator',
-    { id: 'file.exportHtml', labelKey: 'file.exportHtml', run: (c: MenuContext) => void exportHtml(c.editor) },
-    { id: 'file.sendToPhone', labelKey: 'file.sendToPhone', run: (c: MenuContext) => void sendToPhone(c.editor) },
-    { id: 'file.exportVideo', labelKey: 'file.exportVideo', run: () => openFileDialog('video') },
-    'separator',
-    { id: 'file.exportAll', labelKey: 'export.all', run: (c: MenuContext) => void exportBySettings(c.editor) },
-  ];
-
-  registerMenu('bar.export', (ctx) => exportEntries(ctx));
-
-  registerMenu('bar.file', (ctx) => [
+  registerMenu('bar.file', () => [
     { id: 'file.new', labelKey: 'file.new', run: () => openFileDialog('new') },
     { id: 'file.newTab', labelKey: 'tab.newTab', shortcut: 'mod+t', command: 'file.newTab' },
     // 桌面版才有（命令在 desktop/install.ts 里注册）：再开一个窗口，各自一份文档（#214）
@@ -1023,7 +964,12 @@ export function registerBuiltinMenus(): void {
     { id: 'file.saveAsTemplate', labelKey: 'file.saveAsTemplate', run: () => openFileDialog('template') },
     { id: 'file.closeTab', labelKey: 'tab.closeTab', shortcut: 'mod+w', command: 'file.closeTab' },
     'separator',
-    ...exportEntries(ctx),
+    {
+      id: 'file.export',
+      labelKey: 'exportDialog.menuItem',
+      shortcut: 'mod+shift+e',
+      run: () => openFileDialog('export'),
+    },
     'separator',
     // 主题、界面语言（以前是标题栏右边的两个按钮）
     cmd('app.settings', undefined, { shortcut: 'mod+,' }),
@@ -1265,16 +1211,31 @@ export function registerBuiltinMenus(): void {
     cmd('dock.toggleHidden', undefined, { checked: () => getLayout().hidden }),
   ]);
 
-  registerMenu('bar.help', () => [
-    { id: 'help.commandPalette', labelKey: 'menu.commandPalette', command: 'help.commandPalette' },
-    { id: 'help.shortcuts', labelKey: 'menu.shortcuts', command: 'help.shortcuts' },
-    'separator',
-    // 桌面版才有（命令在 desktop/install.ts 里注册）
-    ...(desktopBridge()
-      ? [{ id: 'help.checkForUpdates', labelKey: 'desktop.checkForUpdates', command: 'help.checkForUpdates' }]
-      : []),
-    { id: 'help.about', labelKey: 'about.menu', command: 'help.about' },
-  ]);
+  registerMenu('bar.help', () => {
+    const desktop = desktopBridge();
+    return [
+      { id: 'help.commandPalette', labelKey: 'menu.commandPalette', command: 'help.commandPalette' },
+      { id: 'help.shortcuts', labelKey: 'menu.shortcuts', command: 'help.shortcuts' },
+      'separator',
+      desktop
+        ? {
+            id: 'help.openLogs',
+            labelKey: 'menu.openLogs',
+            run: () => void desktop.openLogsFolder(),
+          }
+        : {
+            id: 'help.exportLogs',
+            labelKey: 'menu.exportLogs',
+            run: () => downloadLogs(),
+          },
+      'separator',
+      // 桌面版才有（命令在 desktop/install.ts 里注册）
+      ...(desktop
+        ? [{ id: 'help.checkForUpdates', labelKey: 'desktop.checkForUpdates', command: 'help.checkForUpdates' }]
+        : []),
+      { id: 'help.about', labelKey: 'about.menu', command: 'help.about' },
+    ];
+  });
 }
 
 /** 顶部菜单栏的几栏，按顺序 */

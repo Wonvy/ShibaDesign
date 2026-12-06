@@ -2,12 +2,14 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   DESKTOP_CHANNELS as CHANNELS,
   type DesktopBridge,
+  type DesktopClipboardImage,
   type DesktopCloseRequest,
   type DesktopDocumentFontsRequest,
   type DesktopDocumentFontsResult,
   type DesktopExternalFontRequest,
   type DesktopExternalFontResult,
   type DesktopFile,
+  type DesktopLogEntry,
   type DesktopMenuCommand,
   type DesktopUpdateState,
   type DesktopUpdateStatus,
@@ -65,6 +67,9 @@ const bridge: DesktopBridge = {
     ipcRenderer.send(CHANNELS.applyExternalFontResult, result),
   onDocumentFontsRequest: listen<DesktopDocumentFontsRequest>(CHANNELS.documentFontsRequest),
   replyDocumentFonts: (result: DesktopDocumentFontsResult) => ipcRenderer.send(CHANNELS.documentFontsResult, result),
+  writeLog: (entry: DesktopLogEntry) => ipcRenderer.send(CHANNELS.writeLog, entry),
+  openLogsFolder: () => ipcRenderer.invoke(CHANNELS.openLogsFolder) as Promise<void>,
+  readClipboardImage: () => ipcRenderer.invoke(CHANNELS.readClipboardImage) as Promise<DesktopClipboardImage | null>,
 };
 
 // 只给主窗口的界面：演讲者视图这类弹出的空白窗口（about:blank）不需要

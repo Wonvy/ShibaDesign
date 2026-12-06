@@ -54,6 +54,13 @@ import { buildPresentationHtml } from '@shiba/player';
 import type { PdfExportOptions, PdfOutputIntent } from '@shiba/renderer/pdf';
 import { i18n } from './i18n';
 import { displayName } from './names';
+import {
+  DEFAULT_PDF_CHOICE,
+  buildPdfExportOptions,
+  parseIccProfile,
+  parsePageRange,
+  type PdfExportChoice,
+} from './pdf-export';
 import { compilePresentation } from './present/compile';
 import type { TemplateDef } from './templates/builtin';
 import { addTemplate, templateFile, type TemplateMeta } from './templates/library';
@@ -75,6 +82,7 @@ import { fontSourcesOf } from './font-sources';
 import { BUNDLED_FAMILIES, PDF_FONTS } from './fonts';
 import { desktopBridge, type DesktopFile } from './desktop/bridge';
 import { desktopHandle, isDesktopHandle } from './desktop/handle';
+import { logInfo, logWarn } from './logger';
 
 /**
  * 文件操作：新建、打开、保存 .shiba 文件，打开 PDF，导出图片、PDF、SVG、网页和视频，导入图片。
@@ -835,7 +843,7 @@ export async function replaceSvg(
   }
 }
 
-async function insertSvgFile(editor: Editor, file: File, at?: Point): Promise<boolean> {
+export async function insertSvgFile(editor: Editor, file: File, at?: Point): Promise<boolean> {
   const name = svgBaseName(file.name || t('node.group'));
   if (file.size > MAX_SVG_BYTES) {
     toast(t('svg.insertFailed', { name, reason: t('file.reason.svgTooLarge') }), 'error');
@@ -1343,6 +1351,49 @@ export function imageExportIds(editor: Editor): NodeId[] {
   return board ? [board.id] : [];
 }
 
+/** 估算当前 PNG / JPEG 导出结果的像素尺寸与字节大小 */
+export async function estimateImageExport(
+  editor: Editor,
+  format: ImageFormat,
+  scale: number,
+  quality = DEFAULT_JPEG_QUALITY,
+): Promise<{ width: number; height: number; bytes: number } | null> {
+  const ids = imageExportIds(editor);
+  if (ids.length === 0) return null;
+  const png = await editor.exportPngNodes(ids, scale);
+  if (!png) return null;
+  const size = pngSize(png);
+  if (!size) return null;
+  const bytes = format === 'jpeg' ? await pngToJpeg(png, jpegQuality({ quality })) : png;
+  if (!bytes) return null;
+  return { width: size.width, height: size.height, bytes: bytes.length };
+}
+
+/** 统计文档里通过“导出设置”面板配置了多少对象与导出任务，以及总画板数/幻灯片数 */
+export function exportDocumentSummary(editor: Editor): {
+  artboards: number;
+  slides: number;
+  batchNodes: number;
+  batchJobs: number;
+} {
+  const { store } = editor;
+  let batchNodes = 0;
+  let batchJobs = 0;
+  for (const node of store.all()) {
+    const count = node.exports?.length ?? 0;
+    if (count > 0) {
+      batchNodes++;
+      batchJobs += count;
+    }
+  }
+  return {
+    artboards: exportOrder(store, false).length,
+    slides: playableSlides(editor).length,
+    batchNodes,
+    batchJobs,
+  };
+}
+
 /**
  * 导出 PNG 或 JPEG：选中了对象就导出它们，几个对象合成一张，画面正好框住它们；没选中时导出当前画板。
  * @param quality JPEG 的压缩质量（1～100），省略时用默认的 92
@@ -1498,45 +1549,118 @@ function pdfExtras(
   return { bookmarks, tagged: true, language: hasCjk ? 'zh-CN' : 'en' };
 }
 
-/**
- * PDF/X 的印刷条件：让用户选印刷厂给的色彩配置文件（.icc），要是输出设备（打印机）类的 CMYK、RGB 或灰度配置文件。
- * 我们不随应用带印刷用的配置文件（版权、而且印刷条件因厂而异）。取消时返回 null，配置文件不对时提示后返回 null
- */
-async function pickOutputIntent(): Promise<PdfOutputIntent | null> {
-  const [file] = await pickFiles('.icc,.icm', false);
-  if (!file) return null;
-  const profile = new Uint8Array(await file.arrayBuffer());
-  const tag = (at: number): string => String.fromCharCode(...profile.subarray(at, at + 4));
-  const components = { CMYK: 4, 'RGB ': 3, GRAY: 1 }[tag(16)];
-  if (profile.length < 132 || tag(36) !== 'acsp' || tag(12) !== 'prtr' || !components) {
-    toast(t('file.iccInvalid'), 'error');
-    return null;
+export interface PdfExportTargets {
+  all: number;
+  playable: number;
+  current: string | null;
+  selection: number;
+  hasHidden: boolean;
+}
+
+/** 导出 PDF 时有哪些可选目标：画板数量、当前画板名、选中对象数量、有没有隐藏幻灯片 */
+export function pdfExportTargets(editor: Editor): PdfExportTargets {
+  const { store } = editor;
+  const all = exportOrder(store, false).length;
+  const playable = exportOrder(store, true).length;
+  const active = editor.activeArtboard;
+  return {
+    all,
+    playable,
+    current: active ? displayName(active, t) : null,
+    selection: selectionExportIds(editor).length,
+    hasHidden: hasHiddenSlides(store),
+  };
+}
+
+/** 按用户的范围选择决定导出哪些页面（画板或选中的对象） */
+export function resolvePdfPages(editor: Editor, choice: PdfExportChoice): NodeId[] {
+  const { store } = editor;
+  if (choice.scope === 'current') {
+    const active = editor.activeArtboard;
+    return active ? [active.id] : [];
   }
-  const name = file.name.replace(/\.ic[cm]$/i, '');
-  return { profile, components: components as 3 | 4, condition: 'Custom', info: name };
+  if (choice.scope === 'selection') {
+    return selectionExportIds(editor);
+  }
+  const all = exportOrder(store, choice.scope === 'all' && choice.skipHidden);
+  if (choice.scope === 'range') {
+    const parsed = parsePageRange(choice.pageRange, all.length);
+    if (!parsed.ok) return [];
+    return parsed.indices.map((i) => all[i]!);
+  }
+  return all;
 }
 
 /**
- * 导出 PDF：每个画板一页，图形是矢量，文字可以搜索和复制，带书签、链接、无障碍标签。
- * 能直接写文件的浏览器先选好保存位置再导出：导出要取字体文件，可能要好几秒，
- * 而选择保存位置的对话框只能在用户刚点过菜单时弹出。
- * skipHidden 为 true 时不带隐藏的幻灯片（和演示时一样）；standard 是要符合的标准（PDF/A-2b、PDF/X-4）
+ * PDF/X 的印刷条件：让用户选印刷厂给的色彩配置文件（.icc / .icm），要是输出设备（打印机）类的 CMYK、RGB 或灰度配置文件。
+ * 我们不随应用带印刷用的配置文件（版权、而且印刷条件因厂而异）
+ */
+export async function pickPdfIccProfile(): Promise<
+  { status: 'ok'; intent: PdfOutputIntent; fileName: string } | { status: 'invalid' } | { status: 'cancelled' }
+> {
+  const [file] = await pickFiles('.icc,.icm', false);
+  if (!file) return { status: 'cancelled' };
+  const profile = new Uint8Array(await file.arrayBuffer());
+  const intent = parseIccProfile(profile, file.name);
+  if (!intent) return { status: 'invalid' };
+  return { status: 'ok', intent, fileName: file.name };
+}
+
+/** 按指定选项渲染 PDF 字节（正式导出与对话框内估算文件大小共用） */
+async function renderPdfBytes(
+  editor: Editor,
+  pages: readonly NodeId[],
+  choice: PdfExportChoice,
+  title: string,
+  outputIntent?: PdfOutputIntent,
+): Promise<Uint8Array> {
+  const extras = pdfExtras(editor, pages);
+  let shibaSource: Uint8Array | undefined;
+  if (choice.embedSource && choice.standard === 'standard') {
+    shibaSource = (await buildFile(editor)).bytes;
+  }
+  const options = buildPdfExportOptions(choice, {
+    title,
+    bookmarks: extras.bookmarks,
+    language: extras.language,
+    outputIntent,
+    shibaSource,
+  });
+  return editor.exportPdf(pages, options);
+}
+
+/** 估算按当前选项导出的 PDF 大小（字节）；没有可导出的页时返回 null */
+export async function estimatePdfBytes(
+  editor: Editor,
+  choice: PdfExportChoice,
+  outputIntent?: PdfOutputIntent,
+): Promise<{ pages: number; bytes: number } | null> {
+  const pages = resolvePdfPages(editor, choice);
+  if (pages.length === 0) return null;
+  const bytes = await renderPdfBytes(editor, pages, choice, documentTitle(editor), outputIntent);
+  return { pages: pages.length, bytes: bytes.length };
+}
+
+/**
+ * 导出 PDF：按用户选定的范围、格式标准（标准 PDF / PDF/A-2b / PDF/X-4）、纸张尺寸、出血与裁切标记、
+ * 图片压缩与分辨率、文字转轮廓等选项写出。
+ * 能直接写文件的浏览器先选好保存位置再导出：导出要取字体文件、压缩图片，可能要好几秒，
+ * 而选择保存位置的对话框只能在用户刚点过按钮时弹出。
  */
 export async function exportPdf(
   editor: Editor,
-  skipHidden = false,
-  standard?: PdfExportOptions['standard'],
+  choice: PdfExportChoice = DEFAULT_PDF_CHOICE,
+  outputIntent?: PdfOutputIntent,
 ): Promise<void> {
-  const pages = exportOrder(editor.store, skipHidden);
-  // PDF/X：先选印刷条件的配置文件
-  const outputIntent = standard === 'pdfx-4' && pages.length > 0 ? await pickOutputIntent() : undefined;
-  if (outputIntent === null) return;
+  const pages = resolvePdfPages(editor, choice);
   if (pages.length === 0) {
-    toast(t('file.noArtboards'), 'error');
+    toast(t(choice.scope === 'selection' ? 'file.nothingSelected' : 'file.noArtboards'), 'error');
     return;
   }
   const title = documentTitle(editor);
-  const name = `${title}.pdf`;
+  const singleNode = pages.length === 1 && choice.scope !== 'all' ? editor.store.get(pages[0]!) : undefined;
+  const baseName = fileSafe(singleNode ? displayName(singleNode, t) : title);
+  const name = `${baseName}.pdf`;
   let out: SaveHandle | null = null;
   try {
     if (picker.showSaveFilePicker) out = await picker.showSaveFilePicker({ suggestedName: name, types: PDF_TYPES });
@@ -1548,12 +1672,7 @@ export async function exportPdf(
   const busy = busyToast(t('file.exportingPdf', { count: pages.length }));
   let bytes: Uint8Array;
   try {
-    bytes = await editor.exportPdf(pages, {
-      title,
-      ...pdfExtras(editor, pages),
-      ...(standard ? { standard } : {}),
-      ...(outputIntent ? { outputIntent } : {}),
-    });
+    bytes = await renderPdfBytes(editor, pages, choice, title, outputIntent);
   } catch (error) {
     console.error(error);
     busy.close();
@@ -2069,51 +2188,169 @@ export async function exportVideo(editor: Editor, settings: VideoSettings): Prom
 
 // ───────────── 导入图片 ─────────────
 
+/** 取前若干字节的十六进制，写进日志便于判断是空文件还是损坏/不支持的格式头 */
+function bytesHeadHex(bytes: Uint8Array, limit = 16): string {
+  const n = Math.min(bytes.byteLength, limit);
+  let out = '';
+  for (let i = 0; i < n; i++) {
+    if (i > 0) out += ' ';
+    out += bytes[i]!.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+/** 兜底用 <img> 标签解码（某些剪贴板图片或带特殊色域的图在 createImageBitmap 下可能失败） */
+async function decodeViaImgElement(blob: Blob): Promise<HTMLImageElement | null> {
+  if (typeof Image === 'undefined' || typeof URL === 'undefined') return null;
+  const url = URL.createObjectURL(blob);
+  try {
+    return await new Promise<HTMLImageElement | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null);
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /**
  * 用浏览器自己的解码器把图片转成 PNG。两种情况会用到：
- * 渲染引擎不认识的格式（比如 WebP、AVIF），以及需要缩小的大图。
+ * 渲染引擎不认识的格式（比如 WebP、AVIF、BMP），以及需要缩小的大图。
  */
-async function transcode(file: Blob, maxSide: number): Promise<Uint8Array | null> {
+async function transcode(blob: Blob, maxSide: number): Promise<Uint8Array | null> {
   try {
-    const bitmap = await createImageBitmap(file);
+    const bitmap = await createImageBitmap(blob);
     const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
     const canvas = new OffscreenCanvas(
       Math.max(1, Math.round(bitmap.width * scale)),
       Math.max(1, Math.round(bitmap.height * scale)),
     );
     const context = canvas.getContext('2d');
-    if (!context) return null;
+    if (!context) {
+      bitmap.close();
+      return null;
+    }
     context.imageSmoothingQuality = 'high';
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
     return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
-  } catch {
+  } catch (error) {
+    logWarn('image', 'createImageBitmap transcode failed, trying <img> fallback', {
+      size: blob.size,
+      type: blob.type,
+      error: String(error),
+    });
+  }
+  try {
+    const img = await decodeViaImgElement(blob);
+    if (!img) return null;
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return pngBlob ? new Uint8Array(await pngBlob.arrayBuffer()) : null;
+  } catch (error) {
+    logWarn('image', '<img> fallback transcode failed', { error: String(error) });
     return null;
   }
 }
 
-/** 把一个图片文件收进资源库，返回资源 id；失败时提示并返回 null */
-export async function importImageFile(editor: Editor, file: File): Promise<string | null> {
-  const fail = (): null => {
-    toast(t('image.unsupported', { name: file.name || t('node.image') }), 'error');
+export interface ImportImageOptions {
+  /** 已在剪贴板 paste 同步阶段预读进内存的字节，避免事件结束后临时 File 句柄失效 */
+  prefetchedBytes?: Uint8Array | null;
+  /** 静默模式：失败时不弹错误 toast，由调用方在重试/兜底都失败后统一提示 */
+  silent?: boolean;
+}
+
+/** 直接把内存里的图片字节收进资源库，返回资源 id；失败时记录详细诊断日志并返回 null */
+export async function importImageBytes(
+  editor: Editor,
+  rawBytes: Uint8Array,
+  info: { mime?: string; name?: string; silent?: boolean } = {},
+): Promise<string | null> {
+  const display = info.name || t('node.image');
+  const fail = (reason: string, detail?: Record<string, unknown>): null => {
+    logWarn('image', `importImageBytes failed: ${reason}`, {
+      name: info.name ?? '',
+      mime: info.mime ?? '',
+      bytes: rawBytes.byteLength,
+      head: bytesHeadHex(rawBytes),
+      ...detail,
+    });
+    if (!info.silent) toast(t('image.unsupported', { name: display }), 'error');
     return null;
   };
-  if (file.size > MAX_IMAGE_BYTES) return fail();
+  if (rawBytes.byteLength === 0) return fail('empty-bytes');
+  if (rawBytes.byteLength > MAX_IMAGE_BYTES) return fail('exceeds-max-bytes', { limit: MAX_IMAGE_BYTES });
 
-  let bytes: Uint8Array = new Uint8Array(await file.arrayBuffer());
-  let mime = file.type || 'image/png';
+  let bytes = rawBytes;
+  let mime = info.mime || 'image/png';
   // 先看文件头就知道多大（PNG、JPEG、GIF、WebP），不用把大图整张解码一遍；别的格式解码试试
   const size = encodedImageSize(bytes) ?? editor.images.probe(bytes);
   const tooBig = size !== null && Math.max(size.width, size.height) > MAX_IMAGE_SIDE;
   if (!size || tooBig) {
-    const converted = await transcode(file, MAX_IMAGE_SIDE);
-    if (!converted) return fail();
+    // 用已读进内存的 bytes 构造 Blob，避免二次读取临时剪贴板 File 句柄时失败
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const converted = await transcode(new Blob([copy], { type: mime }), MAX_IMAGE_SIDE);
+    if (!converted) return fail(tooBig ? 'downscale-failed' : 'unrecognized-and-transcode-failed', { size });
     bytes = converted;
     mime = 'image/png';
-    if (tooBig) toast(t('image.downscaled', { name: file.name, size: MAX_IMAGE_SIDE }));
+    if (tooBig) toast(t('image.downscaled', { name: display, size: MAX_IMAGE_SIDE }));
   }
-  const meta = await editor.importImage(bytes, { mime, name: file.name || undefined });
-  return meta ? meta.id : fail();
+  const meta = await editor.importImage(bytes, { mime, name: info.name || undefined });
+  if (!meta) return fail('editor-import-returned-null', { finalBytes: bytes.byteLength, mime });
+  logInfo('image', 'image imported', {
+    id: meta.id,
+    name: info.name ?? '',
+    mime,
+    bytes: bytes.byteLength,
+    width: meta.width,
+    height: meta.height,
+  });
+  return meta.id;
+}
+
+/** 把一个图片文件收进资源库，返回资源 id；失败时记录日志并（非静默时）提示并返回 null */
+export async function importImageFile(
+  editor: Editor,
+  file: File,
+  options: ImportImageOptions = {},
+): Promise<string | null> {
+  const display = file.name || t('node.image');
+  if (file.size > MAX_IMAGE_BYTES) {
+    logWarn('image', 'file.size exceeds MAX_IMAGE_BYTES', { name: file.name, type: file.type, size: file.size });
+    if (!options.silent) toast(t('image.unsupported', { name: display }), 'error');
+    return null;
+  }
+
+  let bytes: Uint8Array | null = options.prefetchedBytes ?? null;
+  if (!bytes) {
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch (error) {
+      logWarn('image', 'file.arrayBuffer() threw', {
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        error: String(error),
+      });
+      if (!options.silent) toast(t('image.unsupported', { name: display }), 'error');
+      return null;
+    }
+  }
+  return importImageBytes(editor, bytes, {
+    mime: file.type || 'image/png',
+    name: file.name || undefined,
+    silent: options.silent,
+  });
 }
 
 /**

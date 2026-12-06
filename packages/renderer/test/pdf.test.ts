@@ -26,7 +26,16 @@ import {
   type Stroke,
   type TextNode,
 } from '@shiba/core';
-import { encodePng, importPdf, parseSfnt, readCmap, srgbProfile, toSfnt, type PdfEnvironment } from '@shiba/io';
+import {
+  encodeJpeg,
+  encodePng,
+  importPdf,
+  parseSfnt,
+  readCmap,
+  srgbProfile,
+  toSfnt,
+  type PdfEnvironment,
+} from '@shiba/io';
 import {
   FontManager,
   GeometryCache,
@@ -1902,5 +1911,230 @@ describe('不许嵌入的字体', () => {
         (op === pdfjs.OPS.constructPath && fills.includes((ops.argsArray[i] as unknown[])[0] as number)),
     );
     expect(filled.length).toBeGreaterThan(0);
+  });
+});
+
+describe('PDF 导出选项（页面尺寸、出血裁切、压缩降采样、文字转轮廓与链接开关）', () => {
+  async function openPdf(bytes: Uint8Array) {
+    const { standardFontDataUrl, cMapUrl } = environment;
+    const task = pdfjs.getDocument({ data: bytes.slice(), standardFontDataUrl, cMapUrl });
+    return { doc: await task.promise, task };
+  }
+
+  it('目标纸张尺寸与自动方向适配：宽屏画板自动横向、竖版自动纵向，链接热区跟着缩放和偏移', async () => {
+    const env = setup();
+    // 第 1 页：800×400 宽屏，带点击外链的按钮
+    env.store.transact('wide', (tx) => {
+      tx.update(env.board.id, { size: [800, 400] });
+      tx.create(
+        createNode('rect', {
+          parent: env.board.id,
+          index: env.store.indexOnTop(env.board.id),
+          seq: 2,
+          transform: [1, 0, 0, 1, 100, 50],
+          size: [200, 100],
+          fill: solid(rgba(0.2, 0.4, 0.8)),
+          stroke: null,
+          cornerRadius: 0,
+          interactions: [{ trigger: 'click', action: { type: 'url', url: 'https://example.com' } }],
+        }),
+      );
+    });
+    // 第 2 页：300×600 竖版
+    const portrait = env.store.transact('tall', (tx) =>
+      tx.create(
+        createNode('artboard', {
+          parent: env.store.root.id,
+          index: env.store.indexOnTop(env.store.root.id),
+          seq: 3,
+          transform: [1, 0, 0, 1, 900, 0],
+          size: [300, 600],
+          fill: solid(rgba(1, 1, 1)),
+          deck: null,
+        }),
+      ),
+    );
+
+    const a4W = (210 * 72) / 25.4;
+    const a4H = (297 * 72) / 25.4;
+    const bytes = await exportPdf(env.context, [env.board.id, portrait.id], {
+      pageSize: { width: a4W, height: a4H, fit: 'contain', margin: 20, autoOrientation: true },
+    });
+    const { doc, task } = await openPdf(bytes);
+    const p1 = await doc.getPage(1);
+    const p2 = await doc.getPage(2);
+    // 第 1 页宽屏 → 横向 A4
+    expect(p1.view[2]).toBeCloseTo(a4H, 1);
+    expect(p1.view[3]).toBeCloseTo(a4W, 1);
+    // 第 2 页竖版 → 纵向 A4
+    expect(p2.view[2]).toBeCloseTo(a4W, 1);
+    expect(p2.view[3]).toBeCloseTo(a4H, 1);
+    // 校验第 1 页超链接的坐标经过缩放和居中偏移
+    const annots = await p1.getAnnotations();
+    expect(annots.length).toBe(1);
+    const scale = Math.min((a4H - 40) / 800, (a4W - 40) / 400);
+    const tx = (a4H - 800 * scale) / 2;
+    const ty = (a4W - 400 * scale) / 2;
+    const rect = annots[0].rect as [number, number, number, number];
+    expect(rect[0]).toBeCloseTo(tx + 100 * scale, 1);
+    expect(rect[2]).toBeCloseTo(tx + 300 * scale, 1);
+    expect(rect[3]).toBeCloseTo(a4W - (ty + 50 * scale), 1);
+    expect(rect[1]).toBeCloseTo(a4W - (ty + 150 * scale), 1);
+    await task.destroy();
+  });
+
+  it('出血与裁切标记：正确写出 MediaBox、BleedBox、TrimBox 并绘制裁切线', async () => {
+    const env = setup();
+    const bytes = await exportPdf(env.context, [env.board.id], { bleed: 9, cropMarks: true });
+    const raw = new TextDecoder('latin1').decode(bytes);
+    // offset = 9 + 20 = 29，画板 400×300 → MediaBox [0 0 458 358]，TrimBox [29 29 429 329]，BleedBox [20 20 438 338]
+    expect(raw).toContain('/MediaBox [0 0 458 358]');
+    expect(raw).toContain('/TrimBox [29 29 429 329]');
+    expect(raw).toContain('/BleedBox [20 20 438 338]');
+
+    const { doc, task } = await openPdf(bytes);
+    const page = await doc.getPage(1);
+    expect(page.view).toEqual([0, 0, 458, 358]);
+    await task.destroy();
+
+    // 只有出血没有裁切标记时 MediaBox 等于 BleedBox
+    const bleedOnly = await exportPdf(env.context, [env.board.id], { bleed: 9 });
+    const raw2 = new TextDecoder('latin1').decode(bleedOnly);
+    expect(raw2).toContain('/MediaBox [0 0 418 318]');
+    expect(raw2).toContain('/TrimBox [9 9 409 309]');
+    expect(raw2).toContain('/BleedBox [0 0 418 318]');
+  });
+
+  it('图片压缩与最大 DPI 降采样：显著减小文件体积，且透明图片保留 SMask', async () => {
+    const env = setup();
+    // 造一张 800×600 的彩色纹理 PNG（不透明）和一张 400×400 半透明 PNG
+    const makePng = (w: number, h: number, withAlpha: boolean): Uint8Array => {
+      const pixels = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          pixels[i] = Math.round((x / w) * 255);
+          pixels[i + 1] = Math.round((y / h) * 255);
+          pixels[i + 2] = ((x * 7 + y * 13) ^ (x >> 2)) & 255;
+          pixels[i + 3] = withAlpha && x < w / 2 ? 128 : 255;
+        }
+      }
+      return encodePng(w, h, pixels, 4);
+    };
+    const opaquePng = makePng(800, 600, false);
+    const alphaPng = makePng(400, 400, true);
+    const opaqueAsset = await env.assets.add(opaquePng, { mime: 'image/png', width: 800, height: 600 });
+    const alphaAsset = await env.assets.add(alphaPng, { mime: 'image/png', width: 400, height: 400 });
+
+    env.store.transact('photos', (tx) => {
+      tx.create(
+        createNode('rect', {
+          parent: env.board.id,
+          index: env.store.indexOnTop(env.board.id),
+          seq: 2,
+          transform: [1, 0, 0, 1, 10, 10],
+          size: [200, 150],
+          fill: { type: 'image', assetId: opaqueAsset.id, fit: 'cover' },
+          stroke: null,
+          cornerRadius: 0,
+        }),
+      );
+      tx.create(
+        createNode('rect', {
+          parent: env.board.id,
+          index: env.store.indexOnTop(env.board.id),
+          seq: 3,
+          transform: [1, 0, 0, 1, 220, 10],
+          size: [150, 150],
+          fill: { type: 'image', assetId: alphaAsset.id, fit: 'cover' },
+          stroke: null,
+          cornerRadius: 0,
+        }),
+      );
+    });
+
+    const lossless = await exportPdf(env.context, [env.board.id], { images: { compression: 'lossless' } });
+    const jpegFull = await exportPdf(env.context, [env.board.id], { images: { compression: 'jpeg', quality: 75 } });
+    const jpegSmall = await exportPdf(env.context, [env.board.id], {
+      images: { compression: 'jpeg', quality: 70, maxDpi: 72 },
+    });
+
+    expect(jpegFull.length).toBeLessThan(lossless.length);
+    expect(jpegSmall.length).toBeLessThan(jpegFull.length);
+
+    const rawJpeg = new TextDecoder('latin1').decode(jpegFull);
+    expect(rawJpeg).toContain('/Filter /DCTDecode');
+    // 含透明像素的图片被拆成了 DCTDecode 图像 + SMask
+    expect(rawJpeg).toContain('/SMask ');
+
+    // 72 DPI 下 200×150 pt 显示区域对应约 200×150 像素（从 800×600 降采样）
+    const rawSmall = new TextDecoder('latin1').decode(jpegSmall);
+    expect(rawSmall).not.toContain('/Width 800');
+    expect(rawSmall).toContain('/Width 200');
+    expect(rawSmall).toContain('/Height 150');
+
+    // 验证内置 Baseline JPEG 编码器编出的字节能被 CanvasKit 正常解码，且颜色准确还原
+    const sample = new Uint8Array(32 * 32 * 4);
+    for (let i = 0; i < 32 * 32; i++) {
+      sample[i * 4] = 220;
+      sample[i * 4 + 1] = 80;
+      sample[i * 4 + 2] = 40;
+      sample[i * 4 + 3] = 255;
+    }
+    const decoded = ck.MakeImageFromEncoded(encodeJpeg(sample, 32, 32, 90));
+    expect(decoded).not.toBeNull();
+    expect(decoded!.width()).toBe(32);
+    expect(decoded!.height()).toBe(32);
+    const back = decoded!.readPixels(0, 0, {
+      width: 32,
+      height: 32,
+      colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Unpremul,
+      colorSpace: ck.ColorSpace.SRGB,
+    }) as Uint8Array;
+    decoded!.delete();
+    // 中心像素与原色 (220, 80, 40) 误差极小
+    const mid = (16 * 32 + 16) * 4;
+    expect(Math.abs(back[mid]! - 220)).toBeLessThanOrEqual(4);
+    expect(Math.abs(back[mid + 1]! - 80)).toBeLessThanOrEqual(4);
+    expect(Math.abs(back[mid + 2]! - 40)).toBeLessThanOrEqual(4);
+  });
+
+  it('文字转轮廓：不嵌入字体、不可提取文本但保留矢量轮廓；includeLinks=false 去掉超链接', async () => {
+    const env = setup();
+    const t = text(env, 'Outline 文字');
+    env.store.transact('link', (tx) =>
+      tx.create(
+        createNode('rect', {
+          parent: env.board.id,
+          index: env.store.indexOnTop(env.board.id),
+          seq: 4,
+          transform: [1, 0, 0, 1, 10, 100],
+          size: [100, 40],
+          fill: solid(rgba(0.1, 0.5, 0.9)),
+          stroke: null,
+          cornerRadius: 0,
+          interactions: [{ trigger: 'click', action: { type: 'url', url: 'https://shiba.design' } }],
+        }),
+      ),
+    );
+    await ensureTextFonts(env.fonts, t);
+
+    const normal = await exportPdf(env.context, [env.board.id]);
+    const outlined = await exportPdf(env.context, [env.board.id], { outlineText: true, includeLinks: false });
+
+    const normalRaw = new TextDecoder('latin1').decode(normal);
+    const outlinedRaw = new TextDecoder('latin1').decode(outlined);
+    expect(normalRaw).toContain('/Subtype /Link');
+    expect(outlinedRaw).not.toContain('/Subtype /Link');
+    expect(outlinedRaw).not.toContain('/Type /Font');
+
+    const { doc, task } = await openPdf(outlined);
+    const page = await doc.getPage(1);
+    const content = await page.getTextContent();
+    expect(content.items.length).toBe(0);
+    const annots = await page.getAnnotations();
+    expect(annots.length).toBe(0);
+    await task.destroy();
   });
 });

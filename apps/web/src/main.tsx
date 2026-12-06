@@ -6,12 +6,14 @@ import { registerBuiltinDockPanels } from './dock/panels';
 import { registerBuiltinPanels } from './panels';
 import { registerOffline } from './offline';
 import { desktopBridge } from './desktop/bridge';
+import { installGlobalErrorLogging } from './logger';
 import { initTheme } from './theme';
 import { installOverflowTitles } from './ui/overflow-title';
 import './styles.css';
 
 const desktop = desktopBridge();
 if (desktop) document.documentElement.dataset.desktop = desktop.platform;
+installGlobalErrorLogging();
 initTheme();
 registerOffline();
 installOverflowTitles();

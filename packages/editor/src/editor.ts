@@ -1823,7 +1823,7 @@ export class Editor {
       import('@shiba/renderer/pdf'),
       ...roots.map((id) => this.fontsReady(id)),
     ]);
-    return this.withOriginals(() => exportPdf(this.exportContext(), roots, options));
+    return this.withOriginals(() => exportPdf(this.exportContext(options.rasterScale), roots, options));
   }
 
   /** 把一组画板导出成静态 PPTX（用到时才加载） */
@@ -1919,8 +1919,9 @@ export class Editor {
     }
   }
 
-  /** 导出 PDF、SVG 共用的上下文 */
-  private exportContext(): PdfExportContext {
+  /** 导出 PDF、SVG 共用的上下文；rasterScale 控制非矢量效果和回退内容的光栅化倍率（默认 2） */
+  private exportContext(rasterScale = 2): PdfExportContext {
+    const scale = Math.max(0.5, Math.min(4, Number.isFinite(rasterScale) ? rasterScale : 2));
     return {
       ck: this.ck,
       store: this.store,
@@ -1931,12 +1932,12 @@ export class Editor {
       appearances: this.textAppearances,
       images: this.images,
       assets: this.assets,
-      // 不知道怎么写成矢量的节点画成两倍图放进去
-      rasterize: (node) => this.rasterize(node.id, 2),
-      // 效果（PDF 里没有模糊）也画成两倍图
-      rasterizeEffects: (node, part) => this.rasterizeEffects(node.id, part, 2),
-      // Photoshop 独有的混合模式：连同下面的东西烤成两倍图
-      rasterizeComposite: (node) => this.renderer?.renderComposite(node.id, 2) ?? null,
+      // 不知道怎么写成矢量的节点按倍率画成图放进去
+      rasterize: (node) => this.rasterize(node.id, scale),
+      // 效果（PDF 里没有模糊）也按同一倍率画成图
+      rasterizeEffects: (node, part) => this.rasterizeEffects(node.id, part, scale),
+      // Photoshop 独有的混合模式：连同下面的东西烤成图
+      rasterizeComposite: (node) => this.renderer?.renderComposite(node.id, scale) ?? null,
     };
   }
 
