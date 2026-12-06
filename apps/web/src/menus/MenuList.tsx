@@ -1,5 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { formatShortcut } from '../ui/shortcut';
 import { resolveItem, runItem, tidy, type MenuContext, type MenuEntry, type ResolvedItem } from './model';
@@ -21,6 +22,8 @@ export function MenuList(props: {
   onBack?: () => void;
   /** 打开时把焦点放在第一项上（键盘打开、子菜单用键盘打开时） */
   autoFocus?: boolean;
+  /** 嵌套层级（0 为顶层，子菜单逐级递增，用于叠放顺序） */
+  depth?: number;
   className?: string;
   style?: React.CSSProperties;
 }): ReactNode {
@@ -175,6 +178,7 @@ export function MenuList(props: {
                 ctx={ctx}
                 anchor={buttons.current[index] ?? null}
                 autoFocus={open.focus}
+                depth={(props.depth ?? 0) + 1}
                 onDone={props.onDone}
                 onBack={() => {
                   setOpen(null);
@@ -193,18 +197,23 @@ export function MenuList(props: {
   );
 }
 
-/** 子菜单：放在那一项的右边，右边放不下时放左边；比窗口还矮时往上挪 */
+/**
+ * 子菜单：挂在 document.body 上（脱离父菜单的 backdrop-filter 与 overflow-y: auto，
+ * 避免父菜单把子菜单裁掉并撑出横竖滚动条）。放在那一项的右边，右边放不下时放左边；比窗口还矮时往上挪
+ */
 function Submenu(props: {
   entries: readonly MenuEntry[];
   ctx: MenuContext;
   anchor: HTMLElement | null;
   autoFocus: boolean;
+  depth: number;
   onDone: () => void;
   onBack: () => void;
   onEnter: () => void;
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<React.CSSProperties>({ visibility: 'hidden', position: 'fixed' });
+  const zIndex = 75 + props.depth;
+  const [style, setStyle] = useState<React.CSSProperties>({ visibility: 'hidden', position: 'fixed', zIndex });
 
   useLayoutEffect(() => {
     const anchor = props.anchor?.getBoundingClientRect();
@@ -216,18 +225,20 @@ function Submenu(props: {
     let top = anchor.top - 6;
     if (top + box.height > window.innerHeight - margin)
       top = Math.max(margin, window.innerHeight - margin - box.height);
-    setStyle({ position: 'fixed', left, top, maxHeight: window.innerHeight - margin * 2 });
-  }, [props.anchor]);
+    setStyle({ position: 'fixed', left, top, zIndex, maxHeight: window.innerHeight - margin * 2 });
+  }, [props.anchor, props.entries, zIndex]);
 
-  return (
+  const content = (
     <div ref={ref} className="menu-submenu" style={style} onMouseEnter={props.onEnter}>
       <MenuList
         entries={props.entries}
         ctx={props.ctx}
+        depth={props.depth}
         onDone={props.onDone}
         onBack={props.onBack}
         autoFocus={props.autoFocus}
       />
     </div>
   );
+  return typeof document === 'undefined' ? content : createPortal(content, document.body);
 }

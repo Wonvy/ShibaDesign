@@ -5603,6 +5603,7 @@ button.template-card:hover,
 
 .menu-list {
   max-height: calc(100vh - 60px);
+  overflow-x: hidden;
   overflow-y: auto;
   outline: none;
   border-radius: 9px;
