@@ -98,6 +98,7 @@ import {
   rotateNodes,
   type Handle,
 } from '../resize';
+import { rotateCursor } from './cursors';
 import type { Tool } from './tool';
 
 const DRAG_THRESHOLD = 3;
@@ -695,7 +696,7 @@ export function createSelectTool(): Tool {
           return;
         }
         const hit = editor.selection.length > 0 ? overlay?.hitHandle(e.x, e.y) : null;
-        if (hit?.kind === 'rotate') editor.setCursor('grab');
+        if (hit?.kind === 'rotate') editor.setCursor(rotateCursor(hit.angle));
         else if (hit?.kind === 'resize') editor.setCursor(handleCursor(hit.handle, overlay?.frameAngle() ?? 0));
         else if (hit) editor.setCursor('pointer');
         else {
@@ -1026,9 +1027,11 @@ export function createSelectTool(): Tool {
 
       if (drag.kind === 'rotate') {
         const { ids, originals, pivot, key } = drag;
-        let angle = Math.atan2(e.world.y - pivot.y, e.world.x - pivot.x) - drag.startAngle;
+        const currentAngle = Math.atan2(e.world.y - pivot.y, e.world.x - pivot.x);
+        let angle = currentAngle - drag.startAngle;
         if (e.shift) angle = Math.round(angle / ROTATE_SNAP) * ROTATE_SNAP;
         drag.at = { x: e.x, y: e.y };
+        editor.setCursor(rotateCursor(currentAngle));
         store.transact('rotate', (tx) => rotateNodes(tx, store, originals, ids, pivot, angle), { mergeKey: key });
       }
     },

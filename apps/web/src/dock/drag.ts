@@ -37,8 +37,12 @@ export function useTabDrag(): TabDragState | null {
   );
 }
 
-/** 在选项卡上按下：开始跟踪，挪够了就开始拖 */
-export function beginTabPointer(tab: string, event: PointerEvent | React.PointerEvent): void {
+/** 在选项卡（或收起图标条按钮）上按下：开始跟踪，挪够了就开始拖；没拖开就触发点击 */
+export function beginTabPointer(
+  tab: string,
+  event: PointerEvent | React.PointerEvent,
+  options?: { onStart?: () => void; onClick?: () => void },
+): void {
   if (event.button !== 0) return;
   const startX = event.clientX;
   const startY = event.clientY;
@@ -48,6 +52,7 @@ export function beginTabPointer(tab: string, event: PointerEvent | React.Pointer
     if (!started) {
       if (Math.hypot(e.clientX - startX, e.clientY - startY) < START_DISTANCE) return;
       started = true;
+      options?.onStart?.();
     }
     const hit = dropTargetAt(tab, e.clientX, e.clientY);
     state = { tab, x: e.clientX, y: e.clientY, target: hit.target, indicator: hit.indicator };
@@ -62,7 +67,10 @@ export function beginTabPointer(tab: string, event: PointerEvent | React.Pointer
     emit();
     if (!apply) return;
     if (started && target) setLayout((current) => moveTab(current, tab, target));
-    else if (!started) setLayout((current) => activateTab(current, tab));
+    else if (!started) {
+      if (options?.onClick) options.onClick();
+      else setLayout((current) => activateTab(current, tab));
+    }
   };
   const onUp = (): void => finish(true);
   const onKey = (e: KeyboardEvent): void => {
@@ -99,12 +107,54 @@ function dropTargetAt(tab: string, x: number, y: number): { target: DropTarget; 
       indicator: { left: lineX - 1, top: barRect.top + 4, width: 2, height: barRect.height - 8 },
     };
   }
-  // 收起的停靠区那条细边：放进这个停靠区
+  // 收起的停靠区图标条：已有选项卡时按指针位置在图标之间插入排序；空的停靠区则拆出新组
   const strip = element?.closest<HTMLElement>('[data-dock-strip]');
   if (strip) {
+    const zone = strip.dataset.dockStrip as ZoneId;
+    const stripTabs = [...strip.querySelectorAll<HTMLElement>('[data-dock-tab]')];
     const r = strip.getBoundingClientRect();
+    if (stripTabs.length > 0) {
+      const horizontal = zone === 'bottom';
+      let index = stripTabs.length;
+      for (let i = 0; i < stripTabs.length; i++) {
+        const tr = stripTabs[i]!.getBoundingClientRect();
+        const mid = horizontal ? tr.left + tr.width / 2 : tr.top + tr.height / 2;
+        if ((horizontal ? x : y) < mid) {
+          index = i;
+          break;
+        }
+      }
+      const refEl = stripTabs[index] ?? stripTabs.at(-1)!;
+      const targetGroup = refEl.dataset.dockGroupId;
+      if (targetGroup) {
+        // 换算成目标组内的下标（一个收起停靠区里可能有多组）
+        let groupIndex = 0;
+        for (let i = 0; i < index; i++) {
+          if (stripTabs[i]!.dataset.dockGroupId === targetGroup) groupIndex++;
+        }
+        const refRect = stripTabs[index]?.getBoundingClientRect();
+        const lastRect = stripTabs.at(-1)!.getBoundingClientRect();
+        const indicator = horizontal
+          ? {
+              left: (refRect ? refRect.left - 1 : lastRect.right + 1) - 1,
+              top: r.top + 4,
+              width: 2,
+              height: r.height - 8,
+            }
+          : {
+              left: r.left + 4,
+              top: (refRect ? refRect.top - 1 : lastRect.bottom + 1) - 1,
+              width: r.width - 8,
+              height: 2,
+            };
+        return {
+          target: { kind: 'tabs', group: targetGroup, index: groupIndex },
+          indicator,
+        };
+      }
+    }
     return {
-      target: { kind: 'split', zone: strip.dataset.dockStrip as ZoneId, index: 0 },
+      target: { kind: 'split', zone, index: 0 },
       indicator: { left: r.left, top: r.top, width: r.width, height: r.height },
     };
   }

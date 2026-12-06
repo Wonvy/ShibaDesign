@@ -498,8 +498,7 @@ function computeStepBlendPlan(
     const size = actualSize(editor, node);
     const angle = rotationOf(worldTransform(editor.store, node.id));
     const anchor = localAnchorInWorld(editor, node, origin);
-    const color =
-      'fill' in node && node.fill?.type === 'solid' && node.type !== 'artboard' ? node.fill.color : null;
+    const color = 'fill' in node && node.fill?.type === 'solid' && node.type !== 'artboard' ? node.fill.color : null;
     return {
       node,
       box,
@@ -524,19 +523,9 @@ function computeStepBlendPlan(
   const endOpacityDiff =
     first.opacity !== null && last.opacity !== null && Math.abs(last.opacity - first.opacity) > 0.005;
   const endColorDiff = first.color !== null && last.color !== null && colorsDiffer(first.color, last.color);
-  const endPosDiff =
-    includePosition &&
-    items.some((it, i) => {
-      const t = i / (n - 1);
-      const ex = lerp(first.anchor.x, last.anchor.x, t);
-      const ey = lerp(first.anchor.y, last.anchor.y, t);
-      return Math.hypot(it.anchor.x - ex, it.anchor.y - ey) > 0.5;
-    });
+  const hasAttrDiff = endSizeDiff || endAngleDiff || endCornerDiff || endOpacityDiff || endColorDiff;
 
-  const hasEndpointDiff =
-    endSizeDiff || endAngleDiff || endCornerDiff || endOpacityDiff || endColorDiff || endPosDiff;
-
-  // 若首尾无差异，检查组内是否有尺寸/旋转差异；完全一致时做 0.5× → 1.5× 默认尺寸阶梯
+  // 若首尾无属性差异，检查组内是否有尺寸/旋转差异；完全一致时做 0.5× → 1.5× 默认尺寸阶梯
   let startW = first.size.w;
   let endW = last.size.w;
   let startH = first.size.h;
@@ -547,7 +536,7 @@ function computeStepBlendPlan(
   let angleDelta = endAngleDelta;
   let blendAngle = endAngleDiff;
 
-  if (!hasEndpointDiff) {
+  if (!hasAttrDiff) {
     const ws = items.map((it) => it.size.w);
     const hs = items.map((it) => it.size.h);
     const minW = Math.min(...ws);
@@ -583,10 +572,11 @@ function computeStepBlendPlan(
     }
   }
 
+  const tidy = (v: number): number => Math.round(v * 1000) / 1000;
   return items.map((item, i) => {
     const t = i / (n - 1);
-    const targetW = blendSize && item.size.w > 0 ? Math.max(1, lerp(startW, endW, t)) : item.size.w;
-    const targetH = blendSize && item.size.h > 0 ? Math.max(1, lerp(startH, endH, t)) : item.size.h;
+    const targetW = blendSize && item.size.w > 0 ? Math.max(1, tidy(lerp(startW, endW, t))) : item.size.w;
+    const targetH = blendSize && item.size.h > 0 ? Math.max(1, tidy(lerp(startH, endH, t))) : item.size.h;
     const targetAngle = blendAngle ? startAngle + angleDelta * t : item.angle;
     const targetAnchor = includePosition
       ? { x: lerp(first.anchor.x, last.anchor.x, t), y: lerp(first.anchor.y, last.anchor.y, t) }

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { activeModeOf, nodeMode, variableModes } from '@shiba/core';
+import { Select } from '../ui/Select';
 import type { PanelProps } from './registry';
 
 /** 文档有变量模式、选中的全是画板或画框时才有这块 */
@@ -44,25 +45,17 @@ export function VariableModePanel({ editor, nodes }: PanelProps): ReactNode {
     <div className="prop-row">
       <span className="prop-label">{label}</span>
       <div className="prop-controls">
-        <select
-          className="select"
-          aria-label={label}
+        <Select
+          ariaLabel={label}
           title={frames ? t('variables.frameModeHint') : t('variables.boardModeHint')}
           value={value}
-          onChange={(e) => editor.commands.run('variables.setBoardMode', { modeId: e.target.value || null })}
-        >
-          {value === '*' && (
-            <option value="*" disabled>
-              {t('text.mixed')}
-            </option>
-          )}
-          <option value="">{follow}</option>
-          {modes.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
+          options={[
+            ...(value === '*' ? [{ value: '*', label: t('text.mixed'), disabled: true }] : []),
+            { value: '', label: follow },
+            ...modes.map((m) => ({ value: m.id, label: m.name })),
+          ]}
+          onChange={(v) => editor.commands.run('variables.setBoardMode', { modeId: v || null })}
+        />
       </div>
     </div>
   );

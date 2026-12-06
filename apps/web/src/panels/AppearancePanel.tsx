@@ -1,5 +1,6 @@
 import { Image as ImageIcon, ImagePlus, Minus, Plus, Replace, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   BLEND_MODE_GROUPS,
@@ -118,21 +119,57 @@ function StrokeAlignIcon({ align }: { align: StrokeAlign }): ReactNode {
     case 'center':
       return (
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="3" y="3" width="10" height="10" rx="1.5" stroke="currentColor" strokeWidth="3.2" strokeOpacity="0.38" />
-          <rect x="3" y="3" width="10" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 1.5" />
+          <rect
+            x="3"
+            y="3"
+            width="10"
+            height="10"
+            rx="1.5"
+            stroke="currentColor"
+            strokeWidth="3.2"
+            strokeOpacity="0.38"
+          />
+          <rect
+            x="3"
+            y="3"
+            width="10"
+            height="10"
+            rx="1.5"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeDasharray="2 1.5"
+          />
         </svg>
       );
     case 'inside':
       return (
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="4" y="4" width="8" height="8" rx="0.8" stroke="currentColor" strokeWidth="2.8" strokeOpacity="0.45" />
+          <rect
+            x="4"
+            y="4"
+            width="8"
+            height="8"
+            rx="0.8"
+            stroke="currentColor"
+            strokeWidth="2.8"
+            strokeOpacity="0.45"
+          />
           <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6" stroke="currentColor" strokeWidth="1.25" />
         </svg>
       );
     case 'outside':
       return (
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="1.8" stroke="currentColor" strokeWidth="2.8" strokeOpacity="0.45" />
+          <rect
+            x="2.6"
+            y="2.6"
+            width="10.8"
+            height="10.8"
+            rx="1.8"
+            stroke="currentColor"
+            strokeWidth="2.8"
+            strokeOpacity="0.45"
+          />
           <rect x="4.5" y="4.5" width="7" height="7" rx="0.8" stroke="currentColor" strokeWidth="1.25" />
         </svg>
       );
@@ -305,15 +342,70 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
   const fillEditing = useEditorState((s) => s.fillEditing);
   const hasStrokeAdvanced = Boolean(
     stroke &&
-      ((stroke.align && stroke.align !== 'center') ||
-        kind !== 'solid' ||
-        (stroke.cap && stroke.cap !== 'butt') ||
-        (stroke.join && stroke.join !== 'miter') ||
-        (stroke.miterLimit !== undefined && stroke.miterLimit !== DEFAULT_MITER_LIMIT) ||
-        stroke.arrowStart ||
-        stroke.arrowEnd),
+    ((stroke.align && stroke.align !== 'center') ||
+      kind !== 'solid' ||
+      (stroke.cap && stroke.cap !== 'butt') ||
+      (stroke.join && stroke.join !== 'miter') ||
+      (stroke.miterLimit !== undefined && stroke.miterLimit !== DEFAULT_MITER_LIMIT) ||
+      stroke.arrowStart ||
+      stroke.arrowEnd),
   );
   const [strokeMore, setStrokeMore] = useState(false);
+  const strokeMoreAnchorRef = useRef<HTMLSpanElement>(null);
+  const strokePopoverRef = useRef<HTMLDivElement>(null);
+  const [strokePopoverPos, setStrokePopoverPos] = useState<{ left: number; top: number; up: boolean }>({
+    left: 0,
+    top: 0,
+    up: false,
+  });
+
+  // 描边被删除时自动收起高级弹出菜单
+  useEffect(() => {
+    if (!stroke && strokeMore) setStrokeMore(false);
+  }, [stroke, strokeMore]);
+
+  // 打开描边高级菜单时自动判断向下或向上弹出，避免超出视口底边，且不占属性栏垂直空间
+  useLayoutEffect(() => {
+    if (!strokeMore || !strokeMoreAnchorRef.current) return;
+    const rect = strokeMoreAnchorRef.current.getBoundingClientRect();
+    const gap = 6;
+    const margin = 8;
+    const popoverW = strokePopoverRef.current?.offsetWidth || 228;
+    const popoverH = strokePopoverRef.current?.offsetHeight || 220;
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+    const up = spaceBelow < popoverH + gap && spaceAbove > spaceBelow;
+    const left = Math.max(margin, Math.min(rect.right - popoverW, window.innerWidth - popoverW - margin));
+    const top = up ? rect.top - gap : rect.bottom + gap;
+    setStrokePopoverPos({ left, top, up });
+  }, [strokeMore, kind, hasClosedShape, hasOpenPath, Boolean(stroke?.arrowStart || stroke?.arrowEnd)]);
+
+  // 点击菜单外面、按 Esc、窗口缩放时关闭描边高级菜单（点中内部 Select 的下拉框不关）
+  useEffect(() => {
+    if (!strokeMore) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (strokeMoreAnchorRef.current?.contains(target) || strokePopoverRef.current?.contains(target)) return;
+      if (target.closest('.select-dropdown')) return;
+      setStrokeMore(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setStrokeMore(false);
+      }
+    };
+    const onResize = (): void => setStrokeMore(false);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [strokeMore]);
 
   const removeFill = (
     <IconButton
@@ -402,7 +494,11 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
           <div className="prop-controls">
             {fill ? (
               <>
-                <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.fill')}>
+                <div
+                  className="segmented segmented-small segmented-icons"
+                  role="radiogroup"
+                  aria-label={t('prop.fill')}
+                >
                   {kinds.map((kind) => (
                     <button
                       key={kind}
@@ -505,7 +601,11 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
           <div className="prop-controls">
             {stroke ? (
               <>
-                <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.stroke')}>
+                <div
+                  className="segmented segmented-small segmented-icons"
+                  role="radiogroup"
+                  aria-label={t('prop.stroke')}
+                >
                   {(['solid', 'gradient'] as const).map((strokeKind) => (
                     <button
                       key={strokeKind}
@@ -605,197 +705,215 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
               }}
             />
             <NumberVarPicker editor={editor} nodes={strokable} target="strokeWidth" />
-            <IconButton
-              title={t('prop.strokeMore')}
-              active={strokeMore}
-              className={hasStrokeAdvanced && !strokeMore ? 'has-dot' : undefined}
-              onClick={() => setStrokeMore((open) => !open)}
-            >
-              <SlidersHorizontal size={13} />
-            </IconButton>
+            <span ref={strokeMoreAnchorRef} className="stroke-more-anchor">
+              <IconButton
+                title={t('prop.strokeMore')}
+                active={strokeMore}
+                className={hasStrokeAdvanced && !strokeMore ? 'has-dot' : undefined}
+                onClick={() => setStrokeMore((open) => !open)}
+              >
+                <SlidersHorizontal size={13} />
+              </IconButton>
+            </span>
           </div>
         </div>
       )}
 
-      {stroke && strokeMore && (
-        <div className="stroke-advanced">
-          {hasClosedShape && (
+      {stroke &&
+        strokeMore &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={strokePopoverRef}
+            className="stroke-advanced stroke-advanced-popover menu-list"
+            role="dialog"
+            aria-label={t('prop.strokeMore')}
+            data-placement={strokePopoverPos.up ? 'top' : 'bottom'}
+            style={{ left: strokePopoverPos.left, top: strokePopoverPos.top }}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            {hasClosedShape && (
+              <div className="prop-row">
+                <span className="prop-label">{t('prop.strokeAlign')}</span>
+                <div className="prop-controls">
+                  <div
+                    className="segmented segmented-small segmented-icons"
+                    role="radiogroup"
+                    aria-label={t('prop.strokeAlign')}
+                  >
+                    {STROKE_ALIGNS.map((align) => (
+                      <button
+                        key={align}
+                        type="button"
+                        role="radio"
+                        aria-checked={(stroke.align ?? 'center') === align}
+                        aria-label={t(ALIGN_LABELS[align])}
+                        className={(stroke.align ?? 'center') === align ? 'is-active' : ''}
+                        title={
+                          hasOpenPath && align !== 'center'
+                            ? `${t(ALIGN_LABELS[align])}: ${t('prop.strokeAlignOpenHint')}`
+                            : t(ALIGN_LABELS[align])
+                        }
+                        onClick={() => patchStroke({ align: align === 'center' ? undefined : align })}
+                      >
+                        <StrokeAlignIcon align={align} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="prop-row">
-              <span className="prop-label">{t('prop.strokeAlign')}</span>
+              <span className="prop-label">{t('prop.strokeStyle')}</span>
               <div className="prop-controls">
                 <div
                   className="segmented segmented-small segmented-icons"
                   role="radiogroup"
-                  aria-label={t('prop.strokeAlign')}
+                  aria-label={t('prop.strokeStyle')}
                 >
-                  {STROKE_ALIGNS.map((align) => (
+                  {DASH_KINDS.map((option) => (
                     <button
-                      key={align}
+                      key={option}
                       type="button"
                       role="radio"
-                      aria-checked={(stroke.align ?? 'center') === align}
-                      aria-label={t(ALIGN_LABELS[align])}
-                      className={(stroke.align ?? 'center') === align ? 'is-active' : ''}
-                      title={
-                        hasOpenPath && align !== 'center'
-                          ? `${t(ALIGN_LABELS[align])}: ${t('prop.strokeAlignOpenHint')}`
-                          : t(ALIGN_LABELS[align])
-                      }
-                      onClick={() => patchStroke({ align: align === 'center' ? undefined : align })}
+                      aria-checked={kind === option}
+                      aria-label={t(`prop.${option}`)}
+                      title={t(`prop.${option}`)}
+                      className={kind === option ? 'is-active' : ''}
+                      onClick={() => patchStroke(dashPreset(option, stroke.width))}
                     >
-                      <StrokeAlignIcon align={align} />
+                      <StrokeStyleIcon kind={option} />
                     </button>
                   ))}
                 </div>
               </div>
             </div>
-          )}
 
-          <div className="prop-row">
-            <span className="prop-label">{t('prop.strokeStyle')}</span>
-            <div className="prop-controls">
-              <div
-                className="segmented segmented-small segmented-icons"
-                role="radiogroup"
-                aria-label={t('prop.strokeStyle')}
-              >
-                {DASH_KINDS.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    role="radio"
-                    aria-checked={kind === option}
-                    aria-label={t(`prop.${option}`)}
-                    title={t(`prop.${option}`)}
-                    className={kind === option ? 'is-active' : ''}
-                    onClick={() => patchStroke(dashPreset(option, stroke.width))}
-                  >
-                    <StrokeStyleIcon kind={option} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {kind !== 'solid' && (
-            <div className="prop-row">
-              <span className="prop-label">{t('prop.dashPattern')}</span>
-              <div className="prop-controls field-grid">
-                <DashField
-                  label={t('prop.dashPattern')}
-                  value={stroke.dash ?? []}
-                  onCommit={(dash) => patchStroke({ dash: dash.length > 0 ? dash : undefined })}
-                />
-                <NumberField
-                  label={t('prop.dashOffset')}
-                  value={stroke.dashOffset ?? 0}
-                  min={-100000}
-                  max={100000}
-                  onCommit={(v) => patchStroke({ dashOffset: v === 0 ? undefined : v })}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="prop-row">
-            <span className="prop-label">{t('prop.cap')}</span>
-            <div className="prop-controls">
-              <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.cap')}>
-                {STROKE_CAPS.map((cap) => (
-                  <button
-                    key={cap}
-                    type="button"
-                    role="radio"
-                    aria-checked={(stroke.cap ?? 'butt') === cap}
-                    aria-label={t(CAP_LABELS[cap])}
-                    title={t(CAP_LABELS[cap])}
-                    className={(stroke.cap ?? 'butt') === cap ? 'is-active' : ''}
-                    onClick={() => patchStroke({ cap: cap === 'butt' ? undefined : cap })}
-                  >
-                    <StrokeCapIcon cap={cap} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="prop-row">
-            <span className="prop-label">{t('prop.join')}</span>
-            <div className="prop-controls">
-              <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.join')}>
-                {STROKE_JOINS.map((join) => (
-                  <button
-                    key={join}
-                    type="button"
-                    role="radio"
-                    aria-checked={(stroke.join ?? 'miter') === join}
-                    aria-label={t(JOIN_LABELS[join])}
-                    title={t(JOIN_LABELS[join])}
-                    className={(stroke.join ?? 'miter') === join ? 'is-active' : ''}
-                    onClick={() => patchStroke({ join: join === 'miter' ? undefined : join })}
-                  >
-                    <StrokeJoinIcon join={join} />
-                  </button>
-                ))}
-              </div>
-              {(stroke.join ?? 'miter') === 'miter' && (
-                <span className="stroke-miter-field" title={t('prop.miterLimit')}>
-                  <NumberField
-                    label={t('prop.miterLimitShort')}
-                    value={miterLimitOf(stroke)}
-                    min={MIN_MITER_LIMIT}
-                    max={MAX_MITER_LIMIT}
-                    suffix="×"
-                    onCommit={(v) => patchStroke({ miterLimit: v === DEFAULT_MITER_LIMIT ? undefined : v })}
+            {kind !== 'solid' && (
+              <div className="prop-row">
+                <span className="prop-label">{t('prop.dashPattern')}</span>
+                <div className="prop-controls field-grid">
+                  <DashField
+                    label={t('prop.dashPattern')}
+                    value={stroke.dash ?? []}
+                    onCommit={(dash) => patchStroke({ dash: dash.length > 0 ? dash : undefined })}
                   />
-                </span>
-              )}
-            </div>
-          </div>
+                  <NumberField
+                    label={t('prop.dashOffset')}
+                    value={stroke.dashOffset ?? 0}
+                    min={-100000}
+                    max={100000}
+                    onCommit={(v) => patchStroke({ dashOffset: v === 0 ? undefined : v })}
+                  />
+                </div>
+              </div>
+            )}
 
-          {hasOpenPath && (
             <div className="prop-row">
-              <span className="prop-label">{t('prop.arrows')}</span>
-              <div className="prop-controls arrow-controls">
-                {(['arrowStart', 'arrowEnd'] as const).map((end) => (
-                  <Select
-                    key={end}
-                    ariaLabel={t(`prop.${end}`)}
-                    title={t(`prop.${end}`)}
-                    value={stroke[end] ?? 'none'}
-                    options={[
-                      { value: 'none', label: t('prop.arrowNone') },
-                      ...ARROW_HEADS.map((head) => ({ value: head, label: t(`prop.arrow_${head}`) })),
-                    ]}
-                    onChange={(value) => {
-                      patchStroke({ [end]: value === 'none' ? undefined : (value as ArrowHead) });
+              <span className="prop-label">{t('prop.cap')}</span>
+              <div className="prop-controls">
+                <div className="segmented segmented-small segmented-icons" role="radiogroup" aria-label={t('prop.cap')}>
+                  {STROKE_CAPS.map((cap) => (
+                    <button
+                      key={cap}
+                      type="button"
+                      role="radio"
+                      aria-checked={(stroke.cap ?? 'butt') === cap}
+                      aria-label={t(CAP_LABELS[cap])}
+                      title={t(CAP_LABELS[cap])}
+                      className={(stroke.cap ?? 'butt') === cap ? 'is-active' : ''}
+                      onClick={() => patchStroke({ cap: cap === 'butt' ? undefined : cap })}
+                    >
+                      <StrokeCapIcon cap={cap} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="prop-row">
+              <span className="prop-label">{t('prop.join')}</span>
+              <div className="prop-controls">
+                <div
+                  className="segmented segmented-small segmented-icons"
+                  role="radiogroup"
+                  aria-label={t('prop.join')}
+                >
+                  {STROKE_JOINS.map((join) => (
+                    <button
+                      key={join}
+                      type="button"
+                      role="radio"
+                      aria-checked={(stroke.join ?? 'miter') === join}
+                      aria-label={t(JOIN_LABELS[join])}
+                      title={t(JOIN_LABELS[join])}
+                      className={(stroke.join ?? 'miter') === join ? 'is-active' : ''}
+                      onClick={() => patchStroke({ join: join === 'miter' ? undefined : join })}
+                    >
+                      <StrokeJoinIcon join={join} />
+                    </button>
+                  ))}
+                </div>
+                {(stroke.join ?? 'miter') === 'miter' && (
+                  <span className="stroke-miter-field" title={t('prop.miterLimit')}>
+                    <NumberField
+                      label={t('prop.miterLimitShort')}
+                      value={miterLimitOf(stroke)}
+                      min={MIN_MITER_LIMIT}
+                      max={MAX_MITER_LIMIT}
+                      suffix="×"
+                      onCommit={(v) => patchStroke({ miterLimit: v === DEFAULT_MITER_LIMIT ? undefined : v })}
+                    />
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {hasOpenPath && (
+              <div className="prop-row">
+                <span className="prop-label">{t('prop.arrows')}</span>
+                <div className="prop-controls arrow-controls">
+                  {(['arrowStart', 'arrowEnd'] as const).map((end) => (
+                    <Select
+                      key={end}
+                      ariaLabel={t(`prop.${end}`)}
+                      title={t(`prop.${end}`)}
+                      value={stroke[end] ?? 'none'}
+                      options={[
+                        { value: 'none', label: t('prop.arrowNone') },
+                        ...ARROW_HEADS.map((head) => ({ value: head, label: t(`prop.arrow_${head}`) })),
+                      ]}
+                      onChange={(value) => {
+                        patchStroke({ [end]: value === 'none' ? undefined : (value as ArrowHead) });
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {hasOpenPath && (stroke.arrowStart || stroke.arrowEnd) && (
+              <div className="prop-row">
+                <span className="prop-label">{t('prop.arrowSize')}</span>
+                <div className="prop-controls">
+                  <NumberField
+                    label=""
+                    value={Math.round((stroke.arrowScale ?? 1) * 100)}
+                    min={MIN_ARROW_SCALE * 100}
+                    max={MAX_ARROW_SCALE * 100}
+                    suffix="%"
+                    onCommit={(v) => {
+                      const scale = Math.round(v) / 100;
+                      patchStroke({ arrowScale: Math.abs(scale - 1) < 1e-9 ? undefined : scale });
                     }}
                   />
-                ))}
+                </div>
               </div>
-            </div>
-          )}
-
-          {hasOpenPath && (stroke.arrowStart || stroke.arrowEnd) && (
-            <div className="prop-row">
-              <span className="prop-label">{t('prop.arrowSize')}</span>
-              <div className="prop-controls">
-                <NumberField
-                  label=""
-                  value={Math.round((stroke.arrowScale ?? 1) * 100)}
-                  min={MIN_ARROW_SCALE * 100}
-                  max={MAX_ARROW_SCALE * 100}
-                  suffix="%"
-                  onCommit={(v) => {
-                    const scale = Math.round(v) / 100;
-                    patchStroke({ arrowScale: Math.abs(scale - 1) < 1e-9 ? undefined : scale });
-                  }}
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+          </div>,
+          document.body,
+        )}
 
       <div className="prop-row">
         <span className="prop-label">{t('prop.opacity')}</span>
@@ -837,26 +955,22 @@ export function AppearancePanel({ editor, nodes }: PanelProps): ReactNode {
       <div className="prop-row">
         <span className="prop-label">{t('prop.blendMode')}</span>
         <div className="prop-controls">
-          <select
-            className="select"
-            aria-label={t('prop.blendMode')}
+          {/* 按 Photoshop 的分组排；Photoshop 独有的几种导出 PDF、SVG 时连同下面的东西烤成图片 */}
+          <Select
+            ariaLabel={t('prop.blendMode')}
             value={first.blendMode}
-            onChange={(e) => {
-              editor.updateSelection('blend', () => ({ blendMode: e.target.value as BlendMode }));
+            options={BLEND_MODE_GROUPS.flatMap((group, i) =>
+              group.map((mode) => ({
+                value: mode,
+                label: t(`blend.${mode}`),
+                group: t(`blendGroup.${i}`),
+              })),
+            )}
+            onChange={(mode) => {
+              editor.updateSelection('blend', () => ({ blendMode: mode as BlendMode }));
               seal();
             }}
-          >
-            {/* 按 Photoshop 的分组排；Photoshop 独有的几种导出 PDF、SVG 时连同下面的东西烤成图片 */}
-            {BLEND_MODE_GROUPS.map((group, i) => (
-              <optgroup key={i} label={t(`blendGroup.${i}`)}>
-                {group.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {t(`blend.${mode}`)}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+          />
         </div>
       </div>
     </div>

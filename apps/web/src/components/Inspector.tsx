@@ -1,4 +1,4 @@
-import { Component, ExternalLink, LayoutGrid } from 'lucide-react';
+import { Component, LayoutGrid } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
@@ -6,7 +6,7 @@ import { displayName } from '../names';
 import { SlidePanel, listPanels } from '../panels';
 import { hasComponentContext } from '../panels/ComponentPanel';
 import { findTab } from '../dock/layout';
-import { focusPanel, showPanel, useDockLayout } from '../dock/store';
+import { focusPanel, useDockLayout } from '../dock/store';
 import { Section } from '../ui/controls';
 import { openArrangeArtboardsDialog } from './ArrangeArtboardsDialog';
 import { FramePresets } from './FramePresets';
@@ -114,23 +114,7 @@ export function Inspector(): ReactNode {
               {t('dock.inFloating', { name: t(panel.titleKey) })}
             </button>
           ) : (
-            <Section
-              key={panel.id}
-              id={panel.id}
-              title={t(panel.titleKey)}
-              defaultCollapsed={collapsedByDefault}
-              actions={
-                <button
-                  type="button"
-                  className="section-popout"
-                  title={t('dock.popOut')}
-                  aria-label={`${t('dock.popOut')}: ${t(panel.titleKey)}`}
-                  onClick={() => showPanel(dockIdOf(panel.id), 'float')}
-                >
-                  <ExternalLink size={12} />
-                </button>
-              }
-            >
+            <Section key={panel.id} id={panel.id} title={t(panel.titleKey)} defaultCollapsed={collapsedByDefault}>
               <panel.component {...props} />
             </Section>
           );

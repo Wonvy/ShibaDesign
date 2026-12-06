@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Select } from '../ui/Select';
 import {
   BULLET_CHOICES,
   DEFAULT_BULLETS,
@@ -402,23 +403,15 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
 
             <div className="text-grid-2">
               <div className="text-cell">
-                <select
-                  className="select"
-                  aria-label={t('text.weight')}
-                  value={mixed.has('fontWeight') ? MIXED : String(style.fontWeight)}
-                  onChange={(e) => {
-                    if (e.target.value !== MIXED) setChars({ fontWeight: Number(e.target.value) }, { refocus: true });
+                <Select
+                  ariaLabel={t('text.weight')}
+                  value={mixed.has('fontWeight') ? '' : String(style.fontWeight)}
+                  placeholder="—"
+                  options={[...weights].sort((a, b) => a - b).map((w) => ({ value: String(w), label: weightLabel(w) }))}
+                  onChange={(v) => {
+                    if (v) setChars({ fontWeight: Number(v) }, { refocus: true });
                   }}
-                >
-                  {mixed.has('fontWeight') && <option value={MIXED}>—</option>}
-                  {[...weights]
-                    .sort((a, b) => a - b)
-                    .map((w) => (
-                      <option key={w} value={String(w)}>
-                        {weightLabel(w)}
-                      </option>
-                    ))}
-                </select>
+                />
                 {weightRange && (
                   <span
                     className="weight-exact"
@@ -681,23 +674,18 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
               <div className="text-inline-row">
                 <span className="text-row-label">{t('text.bulletChar')}</span>
                 <div className="text-cell">
-                  <select
-                    className="select"
-                    aria-label={t('text.bulletChar')}
-                    value={paragraph.mixed.has('bullet') ? MIXED : (paragraph.style.bullet ?? 'auto')}
-                    onChange={(e) => {
-                      const value = e.target.value;
+                  <Select
+                    ariaLabel={t('text.bulletChar')}
+                    value={paragraph.mixed.has('bullet') ? '' : (paragraph.style.bullet ?? 'auto')}
+                    placeholder="—"
+                    options={[
+                      { value: 'auto', label: t('text.bulletAuto', { bullets: DEFAULT_BULLETS.join(' ') }) },
+                      ...bullets.map((bullet) => ({ value: bullet, label: bullet })),
+                    ]}
+                    onChange={(value) => {
                       if (value) setParagraphs({ bullet: value === 'auto' ? null : value });
                     }}
-                  >
-                    {paragraph.mixed.has('bullet') && <option value={MIXED}>—</option>}
-                    <option value="auto">{t('text.bulletAuto', { bullets: DEFAULT_BULLETS.join(' ') })}</option>
-                    {bullets.map((bullet) => (
-                      <option key={bullet} value={bullet}>
-                        {bullet}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   <input
                     key={paragraph.style.bullet ?? ''}
                     className="field-input bullet-input"

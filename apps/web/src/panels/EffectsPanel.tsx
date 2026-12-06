@@ -253,22 +253,18 @@ function EffectStyleRow(props: { editor: PanelProps['editor']; linked?: string; 
     <div className="prop-row">
       <span className="prop-label">{t('style.effectStyle')}</span>
       <div className="prop-controls">
-        <select
-          className="select"
-          aria-label={t('style.effectStyle')}
+        <Select
+          ariaLabel={t('style.effectStyle')}
           value={linked}
-          onChange={(e) => {
-            if (e.target.value) editor.commands.run('style.effect.apply', { id: e.target.value });
+          options={[
+            { value: '', label: t('style.none') },
+            ...styles.map((style) => ({ value: style.id, label: style.name })),
+          ]}
+          onChange={(v) => {
+            if (v) editor.commands.run('style.effect.apply', { id: v });
             else editor.commands.run('style.effect.detach');
           }}
-        >
-          <option value="">{t('style.none')}</option>
-          {styles.map((style) => (
-            <option key={style.id} value={style.id}>
-              {style.name}
-            </option>
-          ))}
-        </select>
+        />
         <IconButton
           title={t('style.newFromEffects')}
           disabled={!props.hasEffects}

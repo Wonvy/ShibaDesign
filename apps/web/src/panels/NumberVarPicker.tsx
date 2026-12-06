@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { readNumberTarget, type NumberTarget, type SceneNode } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
+import { Select } from '../ui/Select';
 
 /** 文档里有数字变量、选中的对象里有这一项时，才有可绑的（没有时界面上不放这一行） */
 export function canBindNumber(editor: Editor, nodes: readonly SceneNode[], target: NumberTarget): boolean {
@@ -34,19 +35,16 @@ export function NumberVarPicker(props: {
   const bound = ids.size === 1 ? [...ids][0]! : '';
   const name = variables.find((v) => v.id === bound)?.name;
   return (
-    <select
-      className={`select var-select${bound ? ' is-bound' : ''}`}
-      aria-label={label ? `${label} · ${t('variables.bind')}` : t('variables.bind')}
+    <Select
+      className={`var-select${bound ? ' is-bound' : ''}`}
+      ariaLabel={label ? `${label} · ${t('variables.bind')}` : t('variables.bind')}
       title={(label ? `${label}：` : '') + (name ? t('variables.boundTo', { name }) : t('variables.bindHint'))}
       value={bound}
-      onChange={(e) => editor.commands.run('variables.bind', { target, variableId: e.target.value || null })}
-    >
-      <option value="">{t('variables.unbound')}</option>
-      {variables.map((v) => (
-        <option key={v.id} value={v.id}>
-          {v.name} · {Math.round(v.value * 100) / 100}
-        </option>
-      ))}
-    </select>
+      options={[
+        { value: '', label: t('variables.unbound') },
+        ...variables.map((v) => ({ value: v.id, label: `${v.name} · ${Math.round(v.value * 100) / 100}` })),
+      ]}
+      onChange={(v) => editor.commands.run('variables.bind', { target, variableId: v || null })}
+    />
   );
 }

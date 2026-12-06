@@ -27,6 +27,7 @@ import { useEditor, useEditorState } from '../editor/context';
 import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
 import { onRenameRequest } from '../ui/rename';
+import { Select } from '../ui/Select';
 import { layerIcon } from './layer-icon';
 
 type LayerIcon = ReturnType<typeof layerIcon>;
@@ -397,7 +398,7 @@ export function LayersPanel(): ReactNode {
   return (
     <div className="layers-panel" role="tabpanel">
       <div className="layers-toolbar" ref={viewMenuRef}>
-        <label className="layers-search">
+        <div className="layers-search">
           <Search size={13} />
           <input
             className="field-input"
@@ -409,20 +410,15 @@ export function LayersPanel(): ReactNode {
             }}
             aria-label={t('layers.search')}
           />
-          <select
+          <Select
             className="layers-kind"
             value={kind}
-            aria-label={t('layers.kind')}
+            ariaLabel={t('layers.kind')}
             title={t('layers.kind')}
-            onChange={(event) => setKind(event.target.value as LayerKind)}
-          >
-            {LAYER_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {t(`layers.kinds.${k}`)}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={LAYER_KINDS.map((k) => ({ value: k, label: t(`layers.kinds.${k}`) }))}
+            onChange={(v) => setKind(v as LayerKind)}
+          />
+        </div>
         <button
           type="button"
           className={`layers-view-btn${layerView !== 'compact' ? ' is-active' : ''}`}

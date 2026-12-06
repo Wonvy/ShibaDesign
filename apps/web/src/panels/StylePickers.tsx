@@ -15,6 +15,7 @@ import {
 import type { ColorTarget, Editor } from '@shiba/editor';
 import { ColorField, IconButton } from '../ui/controls';
 import { Menu, MenuItem } from '../ui/Menu';
+import { Select } from '../ui/Select';
 
 /** 列表里第一个没被用过的名字，比如"颜色 3" */
 export function nextStyleName(existing: readonly { name: string }[], make: (n: number) => string): string {
@@ -146,22 +147,18 @@ export function TextStyleRow({
   const styles = textStyles(editor.store);
   const linked = styles.some((s) => s.id === node.textStyle) ? node.textStyle! : '';
   const select = (
-    <select
-      className="select"
-      aria-label={t('style.textStyle')}
+    <Select
+      ariaLabel={t('style.textStyle')}
       value={linked}
-      onChange={(e) => {
-        if (e.target.value) editor.commands.run('style.text.apply', { id: e.target.value });
+      options={[
+        { value: '', label: t('style.none') },
+        ...styles.map((style) => ({ value: style.id, label: style.name })),
+      ]}
+      onChange={(v) => {
+        if (v) editor.commands.run('style.text.apply', { id: v });
         else editor.commands.run('style.text.detach');
       }}
-    >
-      <option value="">{t('style.none')}</option>
-      {styles.map((style) => (
-        <option key={style.id} value={style.id}>
-          {style.name}
-        </option>
-      ))}
-    </select>
+    />
   );
   const createBtn = (
     <IconButton
@@ -207,22 +204,18 @@ export function GradientStyleRow({ editor, linked }: { editor: Editor; linked?: 
     <div className="prop-row">
       <span className="prop-label">{t('style.gradientStyle')}</span>
       <div className="prop-controls">
-        <select
-          className="select"
-          aria-label={t('style.gradientStyle')}
+        <Select
+          ariaLabel={t('style.gradientStyle')}
           value={value}
-          onChange={(e) => {
-            if (e.target.value) editor.commands.run('style.gradient.apply', { id: e.target.value });
+          options={[
+            { value: '', label: t('style.none') },
+            ...styles.map((style) => ({ value: style.id, label: style.name })),
+          ]}
+          onChange={(v) => {
+            if (v) editor.commands.run('style.gradient.apply', { id: v });
             else editor.commands.run('style.gradient.detach');
           }}
-        >
-          <option value="">{t('style.none')}</option>
-          {styles.map((style) => (
-            <option key={style.id} value={style.id}>
-              {style.name}
-            </option>
-          ))}
-        </select>
+        />
         <IconButton
           title={t('style.newFromGradient')}
           onClick={() =>

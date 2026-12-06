@@ -371,36 +371,52 @@ function CollapsedZone({ zone, layout }: { zone: ZoneId; layout: DockLayout }): 
           openPanelMenu(event, editor, 'dock.strip', tab);
         }}
       >
-        {tabs.map((tab) => {
-          const Icon = getDockPanel(tab)?.icon ?? PanelTop;
-          return (
-            <button
-              key={tab}
-              type="button"
-              className={`dock-strip-tab${shown === tab ? ' is-active' : ''}${
-                peek.pinned === tab ? ' is-pinned' : ''
-              }${labelMode === 'icon' ? '' : ` is-${labelMode}`}`}
-              data-dock-tab={tab}
-              aria-label={title(tab)}
-              aria-pressed={peek.pinned === tab}
-              onPointerEnter={(event) => {
-                if (event.pointerType === 'mouse') hoverOpen(tab, event.buttons);
-              }}
-              onPointerLeave={(event) => {
-                // 鼠标只是划过这个图标就离开：立刻取消待触发的切换
-                if (event.pointerType === 'mouse') cancelOpen();
-              }}
-              onClick={() => {
-                // 点一下固定住；已经固定着的再点一下收回去
-                clearTimers();
-                setPeek((current) => clickPanel(current, tab));
-              }}
-            >
-              {labelMode !== 'text' && <Icon size={labelMode === 'large' ? 22 : 16} />}
-              {(horizontal || labelMode === 'text') && <span>{title(tab)}</span>}
-            </button>
-          );
-        })}
+        {data.groups.flatMap((group) =>
+          group.tabs.map((tab) => {
+            const Icon = getDockPanel(tab)?.icon ?? PanelTop;
+            return (
+              <button
+                key={tab}
+                type="button"
+                className={`dock-strip-tab${shown === tab ? ' is-active' : ''}${
+                  peek.pinned === tab ? ' is-pinned' : ''
+                }${labelMode === 'icon' ? '' : ` is-${labelMode}`}`}
+                data-dock-tab={tab}
+                data-dock-group-id={group.id}
+                aria-label={title(tab)}
+                aria-pressed={peek.pinned === tab}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === 'mouse') hoverOpen(tab, event.buttons);
+                }}
+                onPointerLeave={(event) => {
+                  // 鼠标只是划过这个图标就离开：立刻取消待触发的切换
+                  if (event.pointerType === 'mouse') cancelOpen();
+                }}
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  beginTabPointer(tab, event, {
+                    onStart: clearTimers,
+                    onClick: () => {
+                      // 点一下固定住；已经固定着的再点一下收回去
+                      clearTimers();
+                      setPeek((current) => clickPanel(current, tab));
+                    },
+                  });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    clearTimers();
+                    setPeek((current) => clickPanel(current, tab));
+                  }
+                }}
+              >
+                {labelMode !== 'text' && <Icon size={labelMode === 'large' ? 22 : 16} />}
+                {(horizontal || labelMode === 'text') && <span>{title(tab)}</span>}
+              </button>
+            );
+          }),
+        )}
       </div>
       {shown && (
         <div

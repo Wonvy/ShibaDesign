@@ -223,6 +223,7 @@
       "fill": "Fill",
       "stroke": "Stroke",
       "strokeWidth": "Width",
+      "strokeMore": "Stroke options",
       "strokeStyle": "Style",
       "solid": "Solid",
       "dashed": "Dashed",
@@ -475,7 +476,25 @@
     "settings": {
       "menu": "Settings…",
       "title": "Settings",
-      "done": "Done"
+      "done": "Done",
+      "canvas": "Canvas & interaction",
+      "selectionToolbar": "Show floating toolbar on selection",
+      "selectionToolbarHint": "Display a dynamic toolbar of context-aware actions near the cursor when selecting objects"
+    },
+    "selectionToolbar": {
+      "label": "Selection floating toolbar",
+      "selectedCount_one": "{{count}} object selected",
+      "selectedCount": "{{count}} objects selected",
+      "paragraphAndList": "Paragraph alignment & lists",
+      "matchW": "Same W",
+      "matchH": "Same H",
+      "swapPos": "Swap pos",
+      "swapText": "Swap text",
+      "clearFill": "Remove fill",
+      "clearStroke": "Remove stroke",
+      "more": "More actions",
+      "disable": "Hide selection toolbar",
+      "disabledHint": "Selection floating toolbar hidden. Re-enable it anytime in View menu or Settings."
     },
     "theme": {
       "label": "Theme",
@@ -870,6 +889,8 @@
       "curves": "Curves",
       "detail": "Detail",
       "frame": "Framing",
+      "groupCutout": "Cutout & retouch",
+      "groupFrameInfo": "Frame & info",
       "zoom": "Zoom",
       "panX": "Horizontal position",
       "panY": "Vertical position",
@@ -1560,6 +1581,7 @@
     "layout": {
       "heading": "Choose a layout",
       "autoLayout": "Auto layout",
+      "moreOptions": "More layout options",
       "blank": "Blank",
       "title": "Title",
       "titleContent": "Title and content",
@@ -1781,6 +1803,7 @@
       "newSlideWithLayout": "New slide with layout",
       "cornerHandles": "Corner radius handles",
       "modifierHints": "Modifier key hints while dragging",
+      "selectionToolbar": "Selection floating toolbar",
       "applyEffectStyle": "Apply to selection",
       "applyGridStyle": "Apply to the selected artboards and frames",
       "combineVariants": "Combine as variants",
@@ -1856,6 +1879,7 @@
     "effects": {
       "drag": "Drag to reorder (later shadows draw over earlier ones)",
       "knockout": "Only show outside the object",
+      "toggleParams": "Toggle parameters",
       "knockoutHint": "Cut the shadow out under the object so it doesn't show through when the object is translucent (like CSS box-shadow)",
       "dropShadow": "Drop shadow",
       "innerShadow": "Inner shadow",

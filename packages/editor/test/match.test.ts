@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createNode, rgba, rotation, solid, translation, type NodeId, type RectNode, type TextNode } from '@shiba/core';
 import type { CanvasKit } from '@shiba/renderer';
-import { matchReference, previewAnchorOrigin, previewMatchSize, previewSwapPosition } from '../src';
+import { matchReference, previewAnchorOrigin, previewMatchSize, previewStepBlend, previewSwapPosition } from '../src';
 import { canvasKit, scene, type Scene } from './helpers';
 
 let ck: CanvasKit;
@@ -270,5 +270,98 @@ describe('九宫格参考点、统一旋转/圆角与预览', () => {
     const swapPreview = previewSwapPosition(s.editor, 'tl')!;
     expect(swapPreview.swapLine).toEqual({ a: { x: 100, y: 100 }, b: { x: 300, y: 200 } });
     expect(swapPreview.ghostBoxes).toHaveLength(2);
+  });
+});
+
+describe('递进过渡（类似 Illustrator 混合）', () => {
+  it('按首尾对象等步递进尺寸、旋转、圆角、不透明度与纯色填充，且按九宫格固定锚点并支持一步撤销', () => {
+    const s = scene(ck, [
+      [100, 200, 40, 40],
+      [220, 200, 40, 40],
+      [340, 200, 40, 40],
+      [460, 200, 40, 40],
+      [580, 200, 40, 40],
+    ]);
+    const [n0, n1, n2, n3, n4] = s.rects as [NodeId, NodeId, NodeId, NodeId, NodeId];
+    const rot80 = (80 * Math.PI) / 180;
+    s.store.transact('setup', (tx) => {
+      tx.update(n0, { fill: solid(rgba(1, 0, 0)), cornerRadius: 0, opacity: 0.2 });
+      const m = rotation(rot80);
+      tx.update(n4, {
+        size: [200, 120],
+        transform: [m[0], m[1], m[2], m[3], 580, 200],
+        fill: solid(rgba(0, 0, 1)),
+        cornerRadius: 20,
+        opacity: 1,
+      });
+    });
+
+    // 乱序选中也能按空间从左到右自动排序，绕中心锚点递进
+    s.editor.select([n2, n4, n0, n3, n1]);
+    expect(s.editor.commands.canRun('arrange.stepBlend')).toBe(true);
+    const preview = previewStepBlend(s.editor, { origin: 'mc' })!;
+    expect(preview.ghostBoxes).toHaveLength(5);
+    expect(preview.anchorPoints).toHaveLength(2);
+
+    const beforeCenter2 = s.editor.geometry.worldBounds(s.store.get(n2)!);
+    s.editor.commands.run('arrange.stepBlend', { origin: 'mc' });
+
+    // 尺寸等分：40 → 80 → 120 → 160 → 200；高度 40 → 60 → 80 → 100 → 120
+    expect([size(s, n0), size(s, n1), size(s, n2), size(s, n3), size(s, n4)]).toEqual([
+      [40, 40],
+      [80, 60],
+      [120, 80],
+      [160, 100],
+      [200, 120],
+    ]);
+    // 旋转角度等分：0° → 20° → 40° → 60° → 80°
+    const deg = (id: NodeId) => {
+      const m = s.store.get(id)!.transform;
+      return (Math.atan2(m[1], m[0]) * 180) / Math.PI;
+    };
+    expect(deg(n0)).toBeCloseTo(0, 4);
+    expect(deg(n1)).toBeCloseTo(20, 4);
+    expect(deg(n2)).toBeCloseTo(40, 4);
+    expect(deg(n3)).toBeCloseTo(60, 4);
+    expect(deg(n4)).toBeCloseTo(80, 4);
+
+    // 中心锚点保持不动
+    const afterCenter2 = s.editor.geometry.worldBounds(s.store.get(n2)!);
+    expect(afterCenter2.x + afterCenter2.w / 2).toBeCloseTo(beforeCenter2.x + beforeCenter2.w / 2, 3);
+    expect(afterCenter2.y + afterCenter2.h / 2).toBeCloseTo(beforeCenter2.y + beforeCenter2.h / 2, 3);
+
+    // 圆角、不透明度、纯色填充等分插值
+    const mid = s.store.get(n2) as RectNode;
+    expect(mid.cornerRadius).toBeCloseTo(10, 4);
+    expect(mid.opacity).toBeCloseTo(0.6, 4);
+    expect(mid.fill).toEqual(solid(rgba(0.5, 0, 0.5)));
+
+    // 一步撤销全部恢复
+    s.store.undo();
+    expect(size(s, n2)).toEqual([40, 40]);
+    expect(deg(n2)).toBeCloseTo(0, 4);
+  });
+
+  it('5 个完全相同的图形点递进过渡时自动生成 0.5×→1.5× 从小到大阶梯；Shift 同时过渡位置；少于 3 个不可用', () => {
+    const s = scene(ck, [
+      [100, 100, 100, 100],
+      [200, 300, 100, 100],
+      [300, 150, 100, 100],
+      [400, 260, 100, 100],
+      [500, 100, 100, 100],
+    ]);
+    // 只有 2 个不可用
+    s.editor.select([s.rects[0]!, s.rects[1]!]);
+    expect(s.editor.commands.canRun('arrange.stepBlend')).toBe(false);
+
+    // 5 个完全相同图形：按 0.5× → 1.5× 从小到大阶梯，且 Shift 同步沿首尾连线摆平位置
+    s.editor.select([...s.rects]);
+    s.editor.commands.run('arrange.stepBlend', { origin: 'mc', includePosition: true });
+    expect(s.rects.map((id) => size(s, id)[0])).toEqual([50, 75, 100, 125, 150]);
+    // 中间对象中心 Y 均落在 y=150（首尾中心 Y 都是 150）
+    for (const id of s.rects) {
+      const b = s.editor.geometry.worldBounds(s.store.get(id)!);
+      expect(b.y + b.h / 2).toBeCloseTo(150, 3);
+    }
   });
 });

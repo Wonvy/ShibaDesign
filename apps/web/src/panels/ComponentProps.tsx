@@ -27,6 +27,7 @@ import {
 import type { Editor } from '@shiba/editor';
 import { displayName } from '../names';
 import { NumberField } from '../ui/controls';
+import { Select } from '../ui/Select';
 
 /**
  * 组件面板里变体和组件属性的几块（数据见 core 的 component-props.ts，命令见 editor 的 commands/variants.ts）
@@ -240,24 +241,18 @@ export function InstanceVariants({
         <div className="prop-row" key={property.name}>
           <span className="prop-label">{property.name}</span>
           <div className="prop-controls">
-            <select
-              className="select"
-              aria-label={property.name}
+            <Select
+              ariaLabel={property.name}
               value={main.variant?.[property.name] ?? ''}
-              onChange={(e) =>
+              options={property.values.map((value) => ({ value, label: value }))}
+              onChange={(v) =>
                 editor.commands.run('component.setInstanceVariant', {
                   property: property.name,
-                  value: e.target.value,
+                  value: v,
                   ...(ids ? { ids } : {}),
                 })
               }
-            >
-              {property.values.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
+            />
           </div>
         </div>
       ))}
@@ -335,19 +330,13 @@ export function InstanceProps({
             <div className="prop-row" key={prop.id}>
               <span className="prop-label">{prop.name}</span>
               <div className="prop-controls">
-                <select
-                  className="select"
-                  aria-label={prop.name}
+                <Select
+                  ariaLabel={prop.name}
                   title={t('component.swapPropHint')}
                   value={current}
-                  onChange={(e) => set(prop.id, e.target.value)}
-                >
-                  {choices.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {displayName(c, t, editor.store)}
-                    </option>
-                  ))}
-                </select>
+                  options={choices.map((c) => ({ value: c.id, label: displayName(c, t, editor.store) }))}
+                  onChange={(v) => set(prop.id, v)}
+                />
               </div>
             </div>
           );
@@ -550,13 +539,16 @@ export function LayerBindings({ editor, layer }: { editor: Editor; layer: SceneN
     <div className="prop-row" key={`${type}-${target ?? ''}`}>
       <span className="prop-label">{label}</span>
       <div className="prop-controls">
-        <select
-          className="select"
-          aria-label={label}
+        <Select
+          ariaLabel={label}
           title={t('component.bindHint')}
           value={current ?? ''}
-          onChange={(e) => {
-            const value = e.target.value;
+          options={[
+            { value: '', label: t('component.bindNone') },
+            ...props.filter((p) => p.type === type).map((p) => ({ value: p.id, label: p.name })),
+            { value: '__new__', label: t('component.bindNew') },
+          ]}
+          onChange={(value) => {
             if (value === '__new__') {
               editor.commands.run('component.addProp', {
                 type,
@@ -573,17 +565,7 @@ export function LayerBindings({ editor, layer }: { editor: Editor; layer: SceneN
               });
             }
           }}
-        >
-          <option value="">{t('component.bindNone')}</option>
-          {props
-            .filter((p) => p.type === type)
-            .map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          <option value="__new__">{t('component.bindNew')}</option>
-        </select>
+        />
       </div>
     </div>
   );

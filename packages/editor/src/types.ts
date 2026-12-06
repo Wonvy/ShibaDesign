@@ -287,6 +287,8 @@ export interface ViewOptions {
   cornerHandles: boolean;
   /** 拖动时画布底部的修饰键提示（"⇧ 锁定角度 · ⌥ 复制"） */
   modifierHints: boolean;
+  /** 选中元素时在鼠标附近弹出动态浮动工具栏 */
+  selectionToolbar: boolean;
   /** 标尺上的单位（辅助线的位置也按它显示和输入） */
   rulerUnit: RulerUnit;
 }
@@ -309,6 +311,7 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   scaleByConstraints: false,
   cornerHandles: true,
   modifierHints: true,
+  selectionToolbar: true,
   rulerUnit: 'document',
 };
 

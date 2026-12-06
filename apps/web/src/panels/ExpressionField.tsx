@@ -19,6 +19,7 @@ import {
   type TrackProperty,
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
+import { Select } from '../ui/Select';
 import { completionsAt, highlightExpression, type Completion } from './expression-hints';
 
 /**
@@ -316,25 +317,20 @@ export function ExpressionField(props: {
             {link.linked ? <Unlink2 size={13} /> : <Link2 size={13} />}
           </button>
         )}
-        <select
-          className="select kf-expr-snippets"
-          aria-label={t('expression.snippets')}
+        <Select
+          className="kf-expr-snippets"
+          ariaLabel={t('expression.snippets')}
           title={t('expression.snippets')}
           value=""
-          onChange={(e) => {
-            const snippet = EXPRESSION_SNIPPETS.find((s) => s.id === e.target.value);
+          placeholder={t('expression.snippets')}
+          options={EXPRESSION_SNIPPETS.map((s) => ({ value: s.id, label: t(`expression.snippet.${s.id}`) }))}
+          onChange={(v) => {
+            const snippet = EXPRESSION_SNIPPETS.find((s) => s.id === v);
             if (!snippet) return;
             setDraft(snippet.code);
             onChange(snippet.code);
           }}
-        >
-          <option value="">{t('expression.snippets')}</option>
-          {EXPRESSION_SNIPPETS.map((s) => (
-            <option key={s.id} value={s.id}>
-              {t(`expression.snippet.${s.id}`)}
-            </option>
-          ))}
-        </select>
+        />
         <button
           type="button"
           className="icon-btn"

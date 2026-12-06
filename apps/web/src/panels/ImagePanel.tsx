@@ -1,5 +1,7 @@
 import {
   Bandage,
+  ChevronDown,
+  ChevronRight,
   ClipboardPaste,
   Contrast,
   Copy,
@@ -17,7 +19,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   HSL_BANDS,
@@ -282,6 +284,136 @@ function AltTextField({ editor, nodes }: { editor: Editor; nodes: readonly Scene
   );
 }
 
+const IMAGE_GROUPS_KEY = 'shiba.image.openGroups';
+type ImageGroupId = 'cutout' | 'filter' | 'color' | 'tone' | 'hsl' | 'curves' | 'detail' | 'frame';
+const IMAGE_GROUP_IDS: readonly ImageGroupId[] = [
+  'cutout',
+  'filter',
+  'color',
+  'tone',
+  'hsl',
+  'curves',
+  'detail',
+  'frame',
+];
+
+/** 读取上次展开的单个手风琴分组（兼容旧版多选布尔表格式） */
+function loadOpenImageGroup(): ImageGroupId | null {
+  try {
+    const raw = localStorage.getItem(IMAGE_GROUPS_KEY);
+    if (!raw) return 'color';
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null) return null;
+    if (typeof parsed === 'string' && (IMAGE_GROUP_IDS as readonly string[]).includes(parsed)) {
+      return parsed as ImageGroupId;
+    }
+    if (parsed && typeof parsed === 'object') {
+      const map = parsed as Record<string, unknown>;
+      for (const key of IMAGE_GROUP_IDS) {
+        if (map[key] === true) return key;
+      }
+      return null;
+    }
+    return 'color';
+  } catch {
+    return 'color';
+  }
+}
+
+function saveOpenImageGroup(id: ImageGroupId | null): void {
+  try {
+    localStorage.setItem(IMAGE_GROUPS_KEY, JSON.stringify(id));
+  } catch {
+    // 隐私模式下忽略
+  }
+}
+
+const IMAGE_RETOUCH_TOOLS = new Set([
+  'matte-brush',
+  'magic-wand',
+  'quick-select',
+  'clone-stamp',
+  'patch',
+  'spot-healing',
+  'mosaic-brush',
+]);
+
+/** 选区运算图示（替换 / 加选 / 减选 / 交叉），参考 Photoshop / Illustrator 选区工具图标 */
+function SelectionOpIcon({ mode }: { mode: PixelSelectionOp }): ReactNode {
+  const common = {
+    width: 14,
+    height: 14,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.4,
+    'aria-hidden': true as const,
+  };
+  switch (mode) {
+    case 'replace':
+      return (
+        <svg {...common}>
+          <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" fillOpacity="0.22" />
+        </svg>
+      );
+    case 'add':
+      return (
+        <svg {...common}>
+          <rect x="2.2" y="2.2" width="7.2" height="7.2" rx="1.2" fill="currentColor" fillOpacity="0.28" />
+          <rect x="6.6" y="6.6" width="7.2" height="7.2" rx="1.2" fill="currentColor" fillOpacity="0.28" />
+        </svg>
+      );
+    case 'subtract':
+      return (
+        <svg {...common}>
+          <rect x="2.2" y="2.2" width="7.2" height="7.2" rx="1.2" fill="currentColor" fillOpacity="0.32" />
+          <rect x="6.6" y="6.6" width="7.2" height="7.2" rx="1.2" strokeDasharray="2 1.5" />
+        </svg>
+      );
+    case 'intersect':
+      return (
+        <svg {...common}>
+          <rect x="2.2" y="2.2" width="7.2" height="7.2" rx="1.2" strokeOpacity="0.55" />
+          <rect x="6.6" y="6.6" width="7.2" height="7.2" rx="1.2" strokeOpacity="0.55" />
+          <rect x="6.6" y="6.6" width="2.8" height="2.8" fill="currentColor" stroke="none" />
+        </svg>
+      );
+  }
+}
+
+/** 可折叠的图片调整手风琴分组：平时仅露标题与修改状态点，避免几十条滑块一次性铺开 */
+function ImageAccordion(props: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  changed?: boolean;
+  onReset?: () => void;
+  resetTitle?: string;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <div className={`img-group${props.open ? ' is-open' : ''}`}>
+      <div className="img-group-head">
+        <button type="button" className="img-group-toggle" aria-expanded={props.open} onClick={props.onToggle}>
+          {props.open ? (
+            <ChevronDown size={13} className="img-group-caret" />
+          ) : (
+            <ChevronRight size={13} className="img-group-caret" />
+          )}
+          <span className="img-group-title">{props.title}</span>
+          {props.changed && <span className="img-group-dot" aria-hidden="true" />}
+        </button>
+        {props.changed && props.onReset && (
+          <IconButton title={props.resetTitle ?? ''} onClick={props.onReset}>
+            <RotateCcw size={12} />
+          </IconButton>
+        )}
+      </div>
+      {props.open && <div className="img-group-body">{props.children}</div>}
+    </div>
+  );
+}
+
 export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const { store } = editor;
@@ -289,11 +421,35 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
   const fillEditing = useEditorState((s) => s.fillEditing);
   const activeLocalId = useEditorState((s) => s.activeLocalAdjustmentId);
   const quickMask = useEditorState((s) => s.quickMask);
+  const activeTool = useEditorState((s) => s.tool);
+  const pixelSelection = useEditorState((s) => s.pixelSelection);
   // 复制调整记在编辑器里（不会让面板重画），复制以后自己刷新一下，"粘贴调整"才亮起来
   const [, refresh] = useState(0);
   const [hslBand, setHslBand] = useState<HslBand>('red');
+  const [openGroup, setOpenGroup] = useState<ImageGroupId | null>(loadOpenImageGroup);
   const first = nodes.map(imageFillOf).find((fill) => fill !== null);
+  const ids = nodes.map((n) => n.id);
+  const cutoutActive =
+    IMAGE_RETOUCH_TOOLS.has(activeTool) || (pixelSelection !== null && ids.includes(pixelSelection.nodeId));
+  const prevCutoutActive = useRef(cutoutActive);
+  // 刚切到抠图/修补工具或刚产生像素选区时自动切开该组，之后仍可点任意其他组互斥折叠
+  useEffect(() => {
+    if (cutoutActive && !prevCutoutActive.current) {
+      setOpenGroup('cutout');
+      saveOpenImageGroup('cutout');
+    }
+    prevCutoutActive.current = cutoutActive;
+  }, [cutoutActive]);
   if (!first) return null;
+
+  /** 手风琴互斥展开：点击一个组时展开它并自动折叠其他所有组；再次点击已展开的组则收起 */
+  const toggleGroup = (id: ImageGroupId): void => {
+    setOpenGroup((prev) => {
+      const next = prev === id ? null : id;
+      saveOpenImageGroup(next);
+      return next;
+    });
+  };
 
   const localList = first.localAdjustments ?? [];
   const activeLocal = activeLocalId ? (localList.find((it) => it.id === activeLocalId) ?? null) : null;
@@ -448,24 +604,12 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
     seal();
   };
 
-  /** 每一节标题右边的"重置这一节"，这一节改过时才显示（曲线自己的工具条上有重置） */
-  const title = (section: ImageSection, labelKey: string): ReactNode => (
-    <h4 className="image-subtitle">
-      <span>{t(labelKey)}</span>
-      {imageSectionChanged(targetFill, section) && (
-        <IconButton
-          title={t('adjust.resetSection', { section: t(labelKey) })}
-          onClick={() => {
-            updateLook('reset image section', (fill) => resetImageSection(fill, section));
-            seal();
-          }}
-        >
-          <RotateCcw size={12} />
-        </IconButton>
-      )}
-    </h4>
-  );
-  const ids = nodes.map((n) => n.id);
+  const resetSection = (section: ImageSection) => () => {
+    updateLook('reset image section', (fill) => resetImageSection(fill, section));
+    seal();
+  };
+  const cutoutChanged = Boolean(first.matte || first.retouch);
+  const frameInfoChanged = Boolean(imageSectionChanged(first, 'frame') || first.link || nodes[0]?.alt);
 
   const changed = activeLocal
     ? (['filter', 'color', 'tone', 'hsl', 'curves', 'detail'] as const).some((s) => imageSectionChanged(targetFill, s))
@@ -493,11 +637,6 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
 
   return (
     <div className="image-panel">
-      <ImageLinkRow editor={editor} fill={first} />
-      <AltTextField editor={editor} nodes={nodes} />
-      <MatteSection editor={editor} nodes={nodes} first={first} update={update} />
-      <RetouchSection editor={editor} nodes={nodes} first={first} />
-
       {localList.length > 0 && (
         <div className="local-adjust-section">
           <h4 className="image-subtitle">
@@ -508,7 +647,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
               type="button"
               role="tab"
               aria-selected={activeLocal === null}
-              className={`text-btn text-btn-small local-adjust-chip${activeLocal === null ? ' is-primary' : ''}`}
+              className={`text-btn text-btn-small local-adjust-chip${activeLocal === null ? ' is-active' : ''}`}
               onClick={() => editor.setActiveLocalAdjustment(null)}
             >
               {t('localAdjust.whole')}
@@ -522,7 +661,7 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  className={`text-btn text-btn-small local-adjust-chip${selected ? ' is-primary' : ''}${item.hidden ? ' is-hidden' : ''}`}
+                  className={`text-btn text-btn-small local-adjust-chip${selected ? ' is-active' : ''}${item.hidden ? ' is-hidden' : ''}`}
                   onClick={() => editor.setActiveLocalAdjustment(item.id)}
                 >
                   {label}
@@ -572,140 +711,207 @@ export function ImagePanel({ editor, nodes }: PanelProps): ReactNode {
         </div>
       )}
 
-      {title('filter', 'adjust.filter')}
-      <FilterPresets editor={editor} fill={targetFill} onSelect={setFilter} />
-      {targetFill.filter && (
-        <div className="appearance">
-          <SliderRow
-            label={t('adjust.filterAmount')}
-            value={targetFill.filter.amount}
-            min={0}
-            max={100}
-            fallback={100}
-            onChange={setFilterAmount}
-            onCommit={seal}
-          />
-        </div>
-      )}
-      <div className="image-lut">
-        {targetFill.lut ? (
-          <>
-            <div className="image-lut-row">
-              <span className="image-lut-name" title={t('adjust.lut')}>
-                {targetFill.lut.name || t('adjust.lut')}
-              </span>
-              <IconButton title={t('adjust.lutRemove')} onClick={removeLut}>
-                <X size={14} />
-              </IconButton>
-            </div>
+      <div className="img-accordion">
+        <ImageAccordion
+          title={t('adjust.groupCutout')}
+          open={openGroup === 'cutout'}
+          onToggle={() => toggleGroup('cutout')}
+          changed={cutoutChanged}
+        >
+          <MatteSection editor={editor} nodes={nodes} first={first} update={update} />
+          <RetouchSection editor={editor} nodes={nodes} first={first} />
+        </ImageAccordion>
+
+        <ImageAccordion
+          title={t('adjust.filter')}
+          open={openGroup === 'filter'}
+          onToggle={() => toggleGroup('filter')}
+          changed={imageSectionChanged(targetFill, 'filter')}
+          onReset={resetSection('filter')}
+          resetTitle={t('adjust.resetSection', { section: t('adjust.filter') })}
+        >
+          <FilterPresets editor={editor} fill={targetFill} onSelect={setFilter} />
+          {targetFill.filter && (
             <div className="appearance">
               <SliderRow
                 label={t('adjust.filterAmount')}
-                value={targetFill.lut.amount}
+                value={targetFill.filter.amount}
                 min={0}
                 max={100}
                 fallback={100}
-                onChange={setLutAmount}
+                onChange={setFilterAmount}
                 onCommit={seal}
               />
             </div>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="text-btn text-btn-small"
-            title={t('adjust.lutImportHint')}
-            onClick={() => void importLut()}
-          >
-            {t('adjust.lutImport')}
-          </button>
-        )}
-      </div>
+          )}
+          <div className="image-lut">
+            {targetFill.lut ? (
+              <>
+                <div className="image-lut-row">
+                  <span className="image-lut-name" title={t('adjust.lut')}>
+                    {targetFill.lut.name || t('adjust.lut')}
+                  </span>
+                  <IconButton title={t('adjust.lutRemove')} onClick={removeLut}>
+                    <X size={14} />
+                  </IconButton>
+                </div>
+                <div className="appearance">
+                  <SliderRow
+                    label={t('adjust.filterAmount')}
+                    value={targetFill.lut.amount}
+                    min={0}
+                    max={100}
+                    fallback={100}
+                    onChange={setLutAmount}
+                    onCommit={seal}
+                  />
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="text-btn text-btn-small"
+                title={t('adjust.lutImportHint')}
+                onClick={() => void importLut()}
+              >
+                {t('adjust.lutImport')}
+              </button>
+            )}
+          </div>
+        </ImageAccordion>
 
-      {title('color', 'adjust.color')}
-      <div className="appearance">{COLOR.map((spec) => slider(spec))}</div>
+        <ImageAccordion
+          title={t('adjust.color')}
+          open={openGroup === 'color'}
+          onToggle={() => toggleGroup('color')}
+          changed={imageSectionChanged(targetFill, 'color')}
+          onReset={resetSection('color')}
+          resetTitle={t('adjust.resetSection', { section: t('adjust.color') })}
+        >
+          <div className="appearance">{COLOR.map((spec) => slider(spec))}</div>
+        </ImageAccordion>
 
-      {title('tone', 'adjust.tone')}
-      <div className="appearance">{TONE.map((spec) => slider(spec))}</div>
+        <ImageAccordion
+          title={t('adjust.tone')}
+          open={openGroup === 'tone'}
+          onToggle={() => toggleGroup('tone')}
+          changed={imageSectionChanged(targetFill, 'tone')}
+          onReset={resetSection('tone')}
+          resetTitle={t('adjust.resetSection', { section: t('adjust.tone') })}
+        >
+          <div className="appearance">{TONE.map((spec) => slider(spec))}</div>
+        </ImageAccordion>
 
-      {title('hsl', 'adjust.hsl')}
-      <div className="hsl-swatches" role="radiogroup" aria-label={t('adjust.hsl')}>
-        {HSL_BANDS.map((band) => {
-          const b = targetFill.hsl?.[band];
-          const edited = Boolean(b && (b.hue || b.saturation || b.lightness));
-          return (
-            <button
-              key={band}
-              type="button"
-              role="radio"
-              aria-checked={hslBand === band}
-              aria-label={t(`hsl.band.${band}`)}
-              title={t(`hsl.band.${band}`)}
-              className={`hsl-swatch${hslBand === band ? ' is-active' : ''}${edited ? ' has-edit' : ''}`}
-              onClick={() => setHslBand(band)}
-            >
-              <span className="hsl-swatch-dot" style={{ background: HSL_SWATCH_COLORS[band] }} />
-            </button>
-          );
-        })}
-      </div>
-      <div className="appearance">
-        {HSL_SLIDERS.map(({ key, labelKey }) => (
-          <SliderRow
-            key={key}
-            label={t(labelKey)}
-            value={bandAdjust?.[key] ?? 0}
-            min={-100}
-            max={100}
-            fallback={0}
-            onChange={(value, dragging) => setHsl(hslBand, key, value, dragging)}
-            onCommit={seal}
-          />
-        ))}
-      </div>
-
-      <h4 className="image-subtitle">{t('adjust.curves')}</h4>
-      <CurveEditor
-        curves={targetFill.curves}
-        histogram={editor.imageHistogram(first, activeLocal?.id)}
-        onChange={setCurves}
-        onCommit={seal}
-      />
-
-      {title('detail', 'adjust.detail')}
-      <div className="appearance">
-        {DETAIL.map((spec) => slider(spec, spec.key === 'sharpenRadius' && !adjust.sharpen))}
-      </div>
-
-      {!activeLocal && (
-        <>
-          {title('frame', 'adjust.frame')}
+        <ImageAccordion
+          title={t('adjust.hsl')}
+          open={openGroup === 'hsl'}
+          onToggle={() => toggleGroup('hsl')}
+          changed={imageSectionChanged(targetFill, 'hsl')}
+          onReset={resetSection('hsl')}
+          resetTitle={t('adjust.resetSection', { section: t('adjust.hsl') })}
+        >
+          <div className="hsl-swatches" role="radiogroup" aria-label={t('adjust.hsl')}>
+            {HSL_BANDS.map((band) => {
+              const b = targetFill.hsl?.[band];
+              const edited = Boolean(b && (b.hue || b.saturation || b.lightness));
+              return (
+                <button
+                  key={band}
+                  type="button"
+                  role="radio"
+                  aria-checked={hslBand === band}
+                  aria-label={t(`hsl.band.${band}`)}
+                  title={t(`hsl.band.${band}`)}
+                  className={`hsl-swatch${hslBand === band ? ' is-active' : ''}${edited ? ' has-edit' : ''}`}
+                  onClick={() => setHslBand(band)}
+                >
+                  <span className="hsl-swatch-dot" style={{ background: HSL_SWATCH_COLORS[band] }} />
+                </button>
+              );
+            })}
+          </div>
           <div className="appearance">
-            {FRAME.map(({ key, min, max, fallback }) => (
+            {HSL_SLIDERS.map(({ key, labelKey }) => (
               <SliderRow
                 key={key}
-                label={t(`adjust.${key}`)}
-                value={Math.round((first[key] ?? fallback / 100) * 100)}
-                min={min}
-                max={max}
-                fallback={fallback}
-                onChange={(value, dragging) => setFrame(key, value, fallback, dragging)}
+                label={t(labelKey)}
+                value={bandAdjust?.[key] ?? 0}
+                min={-100}
+                max={100}
+                fallback={0}
+                onChange={(value, dragging) => setHsl(hslBand, key, value, dragging)}
                 onCommit={seal}
               />
             ))}
           </div>
-        </>
-      )}
-      <div className="button-row image-actions">
-        {!activeLocal && nodes.length === 1 && (
-          <button
-            type="button"
-            className={`text-btn reset-btn${onCanvas ? ' is-primary' : ''}`}
-            onClick={() => editor.setFillEditing(onCanvas ? null : { id: nodes[0]!.id, kind: 'image' })}
+        </ImageAccordion>
+
+        <ImageAccordion
+          title={t('adjust.curves')}
+          open={openGroup === 'curves'}
+          onToggle={() => toggleGroup('curves')}
+          changed={imageSectionChanged(targetFill, 'curves')}
+        >
+          <CurveEditor
+            curves={targetFill.curves}
+            histogram={editor.imageHistogram(first, activeLocal?.id)}
+            onChange={setCurves}
+            onCommit={seal}
+          />
+        </ImageAccordion>
+
+        <ImageAccordion
+          title={t('adjust.detail')}
+          open={openGroup === 'detail'}
+          onToggle={() => toggleGroup('detail')}
+          changed={imageSectionChanged(targetFill, 'detail')}
+          onReset={resetSection('detail')}
+          resetTitle={t('adjust.resetSection', { section: t('adjust.detail') })}
+        >
+          <div className="appearance">
+            {DETAIL.map((spec) => slider(spec, spec.key === 'sharpenRadius' && !adjust.sharpen))}
+          </div>
+        </ImageAccordion>
+
+        {!activeLocal && (
+          <ImageAccordion
+            title={t('adjust.groupFrameInfo')}
+            open={openGroup === 'frame'}
+            onToggle={() => toggleGroup('frame')}
+            changed={frameInfoChanged}
+            onReset={imageSectionChanged(first, 'frame') ? resetSection('frame') : undefined}
+            resetTitle={t('adjust.resetSection', { section: t('adjust.frame') })}
           >
-            {t('adjust.onCanvas')}
-          </button>
+            <div className="appearance">
+              {FRAME.map(({ key, min, max, fallback }) => (
+                <SliderRow
+                  key={key}
+                  label={t(`adjust.${key}`)}
+                  value={Math.round((first[key] ?? fallback / 100) * 100)}
+                  min={min}
+                  max={max}
+                  fallback={fallback}
+                  onChange={(value, dragging) => setFrame(key, value, fallback, dragging)}
+                  onCommit={seal}
+                />
+              ))}
+            </div>
+            {nodes.length === 1 && (
+              <button
+                type="button"
+                className={`text-btn text-btn-small image-oncanvas-btn${onCanvas ? ' is-active' : ''}`}
+                onClick={() => editor.setFillEditing(onCanvas ? null : { id: nodes[0]!.id, kind: 'image' })}
+              >
+                {t('adjust.onCanvas')}
+              </button>
+            )}
+            <ImageLinkRow editor={editor} fill={first} />
+            <AltTextField editor={editor} nodes={nodes} />
+          </ImageAccordion>
         )}
+      </div>
+
+      <div className="button-row image-actions">
         <button type="button" className="text-btn reset-btn" disabled={!changed} onClick={reset}>
           {activeLocal ? t('localAdjust.reset') : t('adjust.reset')}
         </button>
@@ -792,7 +998,7 @@ function MatteSection(props: {
       <div className="button-row matte-actions">
         <button
           type="button"
-          className={`text-btn text-btn-small${matte ? '' : ' is-primary'}`}
+          className="text-btn text-btn-small"
           disabled={status.busy}
           title={t('matte.runHint')}
           onClick={() => void removeBackground(editor, ids)}
@@ -802,7 +1008,7 @@ function MatteSection(props: {
         {canBrush && (
           <button
             type="button"
-            className={`text-btn text-btn-small${brushing ? ' is-primary' : ''}`}
+            className={`text-btn text-btn-small${brushing ? ' is-active' : ''}`}
             disabled={status.busy}
             onClick={() =>
               brushing
@@ -815,7 +1021,6 @@ function MatteSection(props: {
             {brushing ? t('matte.brushDone') : matte ? t('matte.brush') : t('matte.manual')}
           </button>
         )}
-        <span className="image-actions-gap" />
         {matte && (
           <IconButton
             title={matte.hidden ? t('matte.show') : t('matte.hide')}
@@ -949,17 +1154,19 @@ function RetouchSection(props: { editor: Editor; nodes: readonly SceneNode[]; fi
         )}
       </h4>
 
-      <div className="retouch-tool-grid">
+      <div className="retouch-icon-bar" role="toolbar" aria-label={t('retouch.title')}>
         {tools.map(({ id, icon: Icon, label }) => (
           <button
             key={id}
             type="button"
-            className={`text-btn text-btn-small retouch-tool-btn${tool === id ? ' is-primary' : ''}`}
+            className={`design-btn${tool === id ? ' is-active' : ''}`}
+            title={label}
+            aria-label={label}
+            aria-pressed={tool === id}
             disabled={patchBusy}
             onClick={() => toggleTool(id)}
           >
-            <Icon size={13} />
-            <span>{label}</span>
+            <Icon size={14} />
           </button>
         ))}
       </div>
@@ -969,27 +1176,31 @@ function RetouchSection(props: { editor: Editor; nodes: readonly SceneNode[]; fi
       {tool === 'magic-wand' && (
         <>
           <div className="appearance retouch-options">
-            <div className="retouch-mode-block">
+            <div className="prop-row">
               <span className="prop-label">{t('retouch.selectionMode')}</span>
-              <div
-                className="segmented segmented-small retouch-seg-full"
-                role="radiogroup"
-                aria-label={t('retouch.selectionMode')}
-              >
-                {(['replace', 'add', 'subtract', 'intersect'] as const satisfies readonly PixelSelectionOp[]).map(
-                  (mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      role="radio"
-                      aria-checked={magicWand.mode === mode}
-                      className={magicWand.mode === mode ? 'is-active' : ''}
-                      onClick={() => editor.setMagicWand({ mode })}
-                    >
-                      {t(`retouch.op.${mode}`)}
-                    </button>
-                  ),
-                )}
+              <div className="prop-controls">
+                <div
+                  className="segmented segmented-small segmented-icons"
+                  role="radiogroup"
+                  aria-label={t('retouch.selectionMode')}
+                >
+                  {(['replace', 'add', 'subtract', 'intersect'] as const satisfies readonly PixelSelectionOp[]).map(
+                    (mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="radio"
+                        aria-checked={magicWand.mode === mode}
+                        aria-label={t(`retouch.op.${mode}`)}
+                        title={t(`retouch.op.${mode}`)}
+                        className={magicWand.mode === mode ? 'is-active' : ''}
+                        onClick={() => editor.setMagicWand({ mode })}
+                      >
+                        <SelectionOpIcon mode={mode} />
+                      </button>
+                    ),
+                  )}
+                </div>
               </div>
             </div>
             <SliderRow
@@ -1281,7 +1492,7 @@ function RetouchSection(props: { editor: Editor; nodes: readonly SceneNode[]; fi
             <span className="retouch-header-actions">
               <button
                 type="button"
-                className={`text-btn text-btn-small${quickMask ? ' is-primary' : ''}`}
+                className={`text-btn text-btn-small${quickMask ? ' is-active' : ''}`}
                 title={t('retouch.quickMaskHint')}
                 onClick={() => editor.commands.run('image.selection.quickMask')}
               >
@@ -1300,7 +1511,7 @@ function RetouchSection(props: { editor: Editor; nodes: readonly SceneNode[]; fi
           <div className="retouch-selection-primary">
             <button
               type="button"
-              className="text-btn text-btn-small is-primary"
+              className="text-btn text-btn-small"
               disabled={patchBusy}
               title={t('retouch.contentAwareFillHint')}
               onClick={() => editor.commands.run('image.selection.contentAwareFill')}
@@ -1309,7 +1520,7 @@ function RetouchSection(props: { editor: Editor; nodes: readonly SceneNode[]; fi
             </button>
             <button
               type="button"
-              className="text-btn text-btn-small is-primary"
+              className="text-btn text-btn-small"
               disabled={patchBusy}
               title={t('retouch.toLocalAdjustHint')}
               onClick={() => editor.commands.run('image.selection.toLocalAdjustment')}

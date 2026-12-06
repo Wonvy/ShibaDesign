@@ -223,6 +223,7 @@
       "fill": "填充",
       "stroke": "描边",
       "strokeWidth": "粗细",
+      "strokeMore": "描边设置",
       "strokeStyle": "线型",
       "solid": "实线",
       "dashed": "虚线",
@@ -471,7 +472,24 @@
     "settings": {
       "menu": "设置…",
       "title": "设置",
-      "done": "完成"
+      "done": "完成",
+      "canvas": "画布与交互",
+      "selectionToolbar": "选中元素时显示浮动工具栏",
+      "selectionToolbarHint": "点击选中单个或多个对象后，在鼠标附近动态呈现常用操作"
+    },
+    "selectionToolbar": {
+      "label": "选中对象浮动工具栏",
+      "selectedCount": "已选中 {{count}} 个对象",
+      "paragraphAndList": "段落对齐与列表",
+      "matchW": "等宽",
+      "matchH": "等高",
+      "swapPos": "互换位置",
+      "swapText": "互换文字",
+      "clearFill": "移除填充",
+      "clearStroke": "移除描边",
+      "more": "更多操作",
+      "disable": "关闭选中浮动工具栏",
+      "disabledHint": "已关闭选中浮动工具栏，可随时在「视图」菜单或「设置」中重新开启"
     },
     "theme": {
       "label": "主题",
@@ -861,6 +879,8 @@
       "curves": "曲线",
       "detail": "细节",
       "frame": "画面",
+      "groupCutout": "抠图与修补",
+      "groupFrameInfo": "画面与信息",
       "zoom": "缩放",
       "panX": "水平位置",
       "panY": "垂直位置",
@@ -1546,6 +1566,7 @@
     "layout": {
       "heading": "选择版式",
       "autoLayout": "自动布局",
+      "moreOptions": "高级布局选项",
       "blank": "空白",
       "title": "标题页",
       "titleContent": "标题和正文",
@@ -1766,6 +1787,7 @@
       "newSlideWithLayout": "按版式新建幻灯片",
       "cornerHandles": "圆角控件",
       "modifierHints": "拖动时的按键提示",
+      "selectionToolbar": "选中浮动工具栏",
       "applyEffectStyle": "套用到选中的对象",
       "applyGridStyle": "套用到选中的画板、画框",
       "combineVariants": "合并为变体",
@@ -1839,6 +1861,7 @@
     "effects": {
       "drag": "拖动调整顺序（后面的投影盖在前面的上面）",
       "knockout": "只在对象外面显示",
+      "toggleParams": "展开或收起参数",
       "knockoutHint": "挖掉对象下面的阴影：对象半透明时阴影不会从里面透出来（和 CSS 的 box-shadow 一样）",
       "dropShadow": "投影",
       "innerShadow": "内阴影",

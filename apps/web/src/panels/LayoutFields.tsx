@@ -69,12 +69,12 @@ export function FrameLayoutFields({ editor, frames }: { editor: Editor; frames: 
   });
   const hasAdvanced = Boolean(
     layout.wrap ||
-      layout.firstOnTop ||
-      layout.baseline ||
-      first.layoutLimits?.minW ||
-      first.layoutLimits?.maxW ||
-      first.layoutLimits?.minH ||
-      first.layoutLimits?.maxH,
+    layout.firstOnTop ||
+    layout.baseline ||
+    first.layoutLimits?.minW ||
+    first.layoutLimits?.maxW ||
+    first.layoutLimits?.minH ||
+    first.layoutLimits?.maxH,
   );
   const [showAdvanced, setShowAdvanced] = useState(hasAdvanced);
   const update = (label: string, patch: (layout: AutoLayout) => Partial<AutoLayout>): void => {
@@ -333,19 +333,21 @@ export function ItemLayoutFields({ editor, nodes }: { editor: Editor; nodes: rea
       {!ignored && (
         <div className="layout-row">
           {(['h', 'v'] as const).map((axis) => (
-            <label className="field layout-sizing" key={axis}>
+            <div className="layout-sizing-item" key={axis}>
               <span className="field-label">{t(axis === 'h' ? 'layout.width' : 'layout.height')}</span>
-              <select
-                className="select"
+              <Select
+                ariaLabel={t(axis === 'h' ? 'layout.width' : 'layout.height')}
                 value={
                   nodes.some((n) => (n.layoutSizing ?? DEFAULT_ITEM_SIZING)[axis] !== sizing[axis]) ? '' : sizing[axis]
                 }
-                onChange={(event) => setSizing(axis, event.target.value as 'fixed' | 'fill')}
-              >
-                <option value="fixed">{t('layout.fixed')}</option>
-                <option value="fill">{t('layout.fill')}</option>
-              </select>
-            </label>
+                placeholder="—"
+                options={[
+                  { value: 'fixed', label: t('layout.fixed') },
+                  { value: 'fill', label: t('layout.fill') },
+                ]}
+                onChange={(v) => setSizing(axis, v as 'fixed' | 'fill')}
+              />
+            </div>
           ))}
         </div>
       )}

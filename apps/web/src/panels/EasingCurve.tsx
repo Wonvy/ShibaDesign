@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Select } from '../ui/Select';
 import {
   MAX_BEZIER_OVERSHOOT,
   bezierEase,
@@ -285,28 +286,23 @@ export function SpeedCurveField(props: {
       <div className="prop-row">
         <span className="prop-label">{t('curve.speedCurve')}</span>
         <div className="prop-controls">
-          <select
-            className="select"
-            aria-label={t('curve.speedCurve')}
+          <Select
+            ariaLabel={t('curve.speedCurve')}
             title={t('curve.speedCurveHint')}
             value={selected}
-            onChange={(e) => {
-              const next = e.target.value;
+            options={[
+              { value: 'effect', label: t('curve.effect') },
+              ...SPEED_PRESETS.map((name) => ({ value: name, label: t(`keyframes.easings.${name}`) })),
+              { value: 'back', label: t('keyframes.easings.back') },
+              { value: 'custom', label: t('keyframes.easings.custom') },
+            ]}
+            onChange={(next) => {
               if (next === 'effect') onChange(undefined);
               else if (next === 'back') onChange(BACK_EASING);
               else if (next === 'custom') onChange(curve ?? [0.42, 0, 0.58, 1]);
               else onChange(next as KeyEasing);
             }}
-          >
-            <option value="effect">{t('curve.effect')}</option>
-            {SPEED_PRESETS.map((name) => (
-              <option key={name} value={name}>
-                {t(`keyframes.easings.${name}`)}
-              </option>
-            ))}
-            <option value="back">{t('keyframes.easings.back')}</option>
-            <option value="custom">{t('keyframes.easings.custom')}</option>
-          </select>
+          />
         </div>
       </div>
       {curve && <EasingCurve value={curve} onChange={(bezier) => onChange(bezier)} />}

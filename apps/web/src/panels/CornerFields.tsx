@@ -71,7 +71,17 @@ const CORNER_LABELS = ['prop.cornerTopLeft', 'prop.cornerTopRight', 'prop.corner
 /** 圆角样式图示（圆角 / 反向圆角 / 倒角），参考 Illustrator 边角类型图标 */
 function CornerStyleIcon({ style }: { style: (typeof CORNER_STYLES)[number] }): ReactNode {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       {style === 'round' && <path d="M3.5 13V8.5a5 5 0 0 1 5-5H13" />}
       {style === 'inverted' && <path d="M3.5 13V9a4.5 4.5 0 0 0 5.5-5.5H13" />}
       {style === 'chamfer' && <path d="M3.5 13V8.5l5-5H13" />}
@@ -114,20 +124,27 @@ export function CornerFields({ editor, nodes }: { editor: Editor; nodes: Rounded
           onCommit={(v) => update('radius', (node) => radiusPatch(node, v))}
           onCommitBy={(next) => update('radius', (node) => radiusPatchBy(node, next))}
         />
-        <NumberVarPicker editor={editor} nodes={nodes} target="cornerRadius" />
-        {rects.length === nodes.length && (
-          <IconButton title={t('prop.cornersSeparate')} active={expanded} onClick={() => setExpanded((open) => !open)}>
-            <Scan size={14} />
+        <span className="transform-mid-spacer" aria-hidden="true" />
+        <div className="corner-row-actions">
+          {rects.length === nodes.length && (
+            <IconButton
+              title={t('prop.cornersSeparate')}
+              active={expanded}
+              onClick={() => setExpanded((open) => !open)}
+            >
+              <Scan size={15} />
+            </IconButton>
+          )}
+          <IconButton
+            title={t('prop.cornerMore')}
+            active={showAdvanced}
+            className={hasAdvanced && !showAdvanced ? 'has-dot' : undefined}
+            onClick={() => setShowAdvanced((open) => !open)}
+          >
+            <SlidersHorizontal size={15} />
           </IconButton>
-        )}
-        <IconButton
-          title={t('prop.cornerMore')}
-          active={showAdvanced}
-          className={hasAdvanced && !showAdvanced ? 'has-dot' : undefined}
-          onClick={() => setShowAdvanced((open) => !open)}
-        >
-          <SlidersHorizontal size={13} />
-        </IconButton>
+          <NumberVarPicker editor={editor} nodes={nodes} target="cornerRadius" />
+        </div>
       </div>
       {expanded && radii && (
         <div className="corner-grid">

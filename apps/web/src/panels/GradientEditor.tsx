@@ -32,7 +32,16 @@ function GradientKindIcon({ kind }: { kind: GradientKind }): ReactNode {
               <stop offset="100%" stopColor="currentColor" stopOpacity="0.12" />
             </linearGradient>
           </defs>
-          <rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="url(#shiba-grad-lin)" stroke="currentColor" strokeWidth="1.15" />
+          <rect
+            x="1.5"
+            y="1.5"
+            width="11"
+            height="11"
+            rx="2"
+            fill="url(#shiba-grad-lin)"
+            stroke="currentColor"
+            strokeWidth="1.15"
+          />
         </svg>
       );
     case 'radial':

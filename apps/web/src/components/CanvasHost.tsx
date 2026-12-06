@@ -10,6 +10,7 @@ import { COMPONENT_DRAG_TYPE, ICON_DRAG_TYPE } from './AssetsPanel';
 import { CanvasNotice } from './CanvasNotice';
 import { FloatingToolbar } from './FloatingToolbar';
 import { ModifierHints } from './ModifierHints';
+import { SelectionToolbar } from './SelectionToolbar';
 
 /** 鼠标下面最里层的那个组件实例（嵌套在实例里的也算），能换成 componentId 时才返回 */
 function instanceUnder(editor: Editor, world: Point, componentId: string | null): SceneNode | null {
@@ -190,6 +191,7 @@ export function CanvasHost(): ReactNode {
     >
       <CanvasNotice />
       <ModifierHints editor={editor} host={ref} />
+      <SelectionToolbar editor={editor} host={ref} />
       <FloatingToolbar />
     </div>
   );

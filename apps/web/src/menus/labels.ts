@@ -190,6 +190,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'view.rulerUnit|"cm"': 'ruler.unit.cm',
   'view.rulerUnit|"in"': 'ruler.unit.in',
   'view.toggle|"modifierHints"': 'menu.modifierHints',
+  'view.toggle|"selectionToolbar"': 'menu.selectionToolbar',
   'image.pick': 'image.place',
   'guides.clearAll': 'menu.clearGuides',
   'guides.clear': 'menu.clearBoardGuides',

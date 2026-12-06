@@ -16,6 +16,7 @@ import {
 } from '@shiba/core';
 import { mainOf, type Editor } from '@shiba/editor';
 import { displayName } from '../names';
+import { Select } from '../ui/Select';
 import {
   CombineVariants,
   ExposedInstances,
@@ -64,22 +65,16 @@ function SwapSelect({ editor, instance }: { editor: Editor; instance: SceneNode 
     <div className="prop-row">
       <span className="prop-label">{t('component.swap')}</span>
       <div className="prop-controls">
-        <select
-          className="select"
-          aria-label={t('component.swap')}
+        <Select
+          ariaLabel={t('component.swap')}
           title={t('component.swapHint')}
           value=""
-          onChange={(e) => {
-            if (e.target.value) editor.commands.run('component.swap', e.target.value);
+          placeholder={t('component.swapPick')}
+          options={choices.map((c) => ({ value: c.id, label: displayName(c, t) }))}
+          onChange={(v) => {
+            if (v) editor.commands.run('component.swap', v);
           }}
-        >
-          <option value="">{t('component.swapPick')}</option>
-          {choices.map((c) => (
-            <option key={c.id} value={c.id}>
-              {displayName(c, t)}
-            </option>
-          ))}
-        </select>
+        />
       </div>
     </div>
   );
@@ -143,17 +138,15 @@ export function ComponentPanel({ editor, nodes }: PanelProps): ReactNode {
         <div className="prop-row">
           <span className="prop-label">{t('component.resizeMode')}</span>
           <div className="prop-controls">
-            <select
-              className="select"
-              aria-label={t('component.resizeMode')}
+            <Select
+              ariaLabel={t('component.resizeMode')}
               value={only.instanceBox ? 'constraints' : 'scale'}
-              onChange={(e) =>
-                editor.commands.run('component.resizeMode', { mode: e.target.value as 'scale' | 'constraints' })
-              }
-            >
-              <option value="scale">{t('component.resizeScale')}</option>
-              <option value="constraints">{t('component.resizeConstraints')}</option>
-            </select>
+              options={[
+                { value: 'scale', label: t('component.resizeScale') },
+                { value: 'constraints', label: t('component.resizeConstraints') },
+              ]}
+              onChange={(v) => editor.commands.run('component.resizeMode', { mode: v as 'scale' | 'constraints' })}
+            />
           </div>
         </div>
         {only.instanceBox && <p className="menu-hint">{t('component.resizeConstraintsHint')}</p>}

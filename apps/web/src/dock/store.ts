@@ -82,6 +82,8 @@ function load(): DockLayout {
 const RIGHT_TABS_MIGRATED_KEY = 'shiba.dock.rightTabs2';
 /** 2026-12 把图片调整单独放到右栏选项卡里，给存过布局的用户一次性补上 */
 const IMAGE_TAB_MIGRATED_KEY = 'shiba.dock.imageTab';
+/** 2026-12 默认把"动画"放到"代码（检查）"前面，给仍处于旧默认顺序的布局一次性调整 */
+const ANIM_ORDER_MIGRATED_KEY = 'shiba.dock.animBeforeInspect';
 /** 收起停靠区图标条上钉住的面板（按停靠区记），重置布局时一起清掉 */
 export const STRIP_PINNED_KEY = 'shiba.dock.stripPinned';
 
@@ -105,6 +107,31 @@ function addNewRightTabs(raw: unknown, layout: DockLayout): DockLayout {
         next,
         ['image'].filter((tab) => isKnownPanel(tab)),
       );
+    }
+    if (raw && !localStorage.getItem(ANIM_ORDER_MIGRATED_KEY)) {
+      localStorage.setItem(ANIM_ORDER_MIGRATED_KEY, '1');
+      const groups = next.zones.right.groups;
+      const target = groups.find((g) => g.tabs.includes('inspector:animation') && g.tabs.includes('inspect'));
+      if (target) {
+        const animIdx = target.tabs.indexOf('inspector:animation');
+        const propIdx = target.tabs.indexOf('properties');
+        // 仅当"动画"还在旧默认位置（紧跟在属性后面）时挪到"检查（代码）"前面
+        if (propIdx >= 0 && animIdx === propIdx + 1) {
+          const tabs = target.tabs.filter((t) => t !== 'inspector:animation');
+          const inspectIdx = tabs.indexOf('inspect');
+          tabs.splice(inspectIdx >= 0 ? inspectIdx : tabs.length, 0, 'inspector:animation');
+          next = {
+            ...next,
+            zones: {
+              ...next.zones,
+              right: {
+                ...next.zones.right,
+                groups: groups.map((g) => (g === target ? { ...g, tabs } : g)),
+              },
+            },
+          };
+        }
+      }
     }
   } catch {
     return next;

@@ -8,6 +8,7 @@ import { exportBySettings, exportPreview, exportsToFolder, setExportsToFolder, s
 import { formatBytes } from '../export-helpers';
 import { bitmapToPng } from '../templates/preview';
 import { IconButton, NumberField } from '../ui/controls';
+import { Select } from '../ui/Select';
 import type { PanelProps } from './registry';
 
 /** 预览的缩略图最大多大（CSS 像素的两倍，高分屏上也清楚） */
@@ -101,19 +102,13 @@ function ExportFields({ editor, first }: { editor: Editor; first: SceneNode }): 
       {settings.map((setting, index) => (
         <div className="export-item" key={index}>
           <div className="export-row">
-            <select
-              className="select"
-              aria-label={t('export.scale')}
-              value={setting.scale}
+            <Select
+              ariaLabel={t('export.scale')}
+              value={String(setting.scale)}
               disabled={setting.format === 'svg' || setting.format === 'pdf'}
-              onChange={(event) => update(index, { scale: Number(event.target.value) })}
-            >
-              {EXPORT_SCALES.map((scale) => (
-                <option key={scale} value={scale}>
-                  {scale}x
-                </option>
-              ))}
-            </select>
+              options={EXPORT_SCALES.map((scale) => ({ value: String(scale), label: `${scale}x` }))}
+              onChange={(v) => update(index, { scale: Number(v) })}
+            />
             <input
               className="field-input export-suffix"
               aria-label={t('export.suffix')}
@@ -130,23 +125,17 @@ function ExportFields({ editor, first }: { editor: Editor; first: SceneNode }): 
                 if (event.key === 'Enter') event.currentTarget.blur();
               }}
             />
-            <select
-              className="select"
-              aria-label={t('export.format')}
+            <Select
+              ariaLabel={t('export.format')}
               value={setting.format}
-              onChange={(event) => {
-                const format = event.target.value as ExportSetting['format'];
+              options={EXPORT_FORMATS.map((format) => ({ value: format, label: format.toUpperCase() }))}
+              onChange={(v) => {
+                const format = v as ExportSetting['format'];
                 // 质量只对 JPEG 有用，换成别的格式时去掉
                 const { quality: _quality, ...rest } = setting;
                 write(settings.map((s, i) => (i === index ? { ...(format === 'jpeg' ? setting : rest), format } : s)));
               }}
-            >
-              {EXPORT_FORMATS.map((format) => (
-                <option key={format} value={format}>
-                  {format.toUpperCase()}
-                </option>
-              ))}
-            </select>
+            />
             <IconButton title={t('prop.remove')} onClick={() => write(settings.filter((_, i) => i !== index))}>
               <Minus size={14} />
             </IconButton>

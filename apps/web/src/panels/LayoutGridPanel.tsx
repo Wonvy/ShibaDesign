@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { LAYOUT_GRID_TYPES, defaultLayoutGrid, gridStyles, type LayoutGrid, type SceneNode } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { ColorField, IconButton, NumberField } from '../ui/controls';
+import { Select } from '../ui/Select';
 import type { PanelProps } from './registry';
 import { nextStyleName } from './StylePickers';
 
@@ -21,22 +22,18 @@ function GridStyleRow({ editor, node }: { editor: Editor; node: SceneNode }): Re
     <div className="prop-row">
       <span className="prop-label">{t('style.gridStyle')}</span>
       <div className="prop-controls">
-        <select
-          className="select"
-          aria-label={t('style.gridStyle')}
+        <Select
+          ariaLabel={t('style.gridStyle')}
           value={value}
-          onChange={(e) => {
-            if (e.target.value) editor.commands.run('style.grid.apply', { id: e.target.value });
+          options={[
+            { value: '', label: t('style.none') },
+            ...styles.map((style) => ({ value: style.id, label: style.name })),
+          ]}
+          onChange={(v) => {
+            if (v) editor.commands.run('style.grid.apply', { id: v });
             else editor.commands.run('style.grid.detach');
           }}
-        >
-          <option value="">{t('style.none')}</option>
-          {styles.map((style) => (
-            <option key={style.id} value={style.id}>
-              {style.name}
-            </option>
-          ))}
-        </select>
+        />
         <IconButton
           title={t('style.addGrid')}
           disabled={gridsOf(node).length === 0}
@@ -80,22 +77,16 @@ export function LayoutGridPanel({ editor, nodes }: PanelProps): ReactNode {
       {grids.map((grid, index) => (
         <div className="effect" key={index}>
           <div className="effect-head">
-            <select
-              className="select"
-              aria-label={t('grids.type')}
+            <Select
+              ariaLabel={t('grids.type')}
               value={grid.type}
-              onChange={(event) => {
-                const type = event.target.value as LayoutGrid['type'];
+              options={LAYOUT_GRID_TYPES.map((type) => ({ value: type, label: t(`grids.${type}`) }))}
+              onChange={(v) => {
+                const type = v as LayoutGrid['type'];
                 const next = defaultLayoutGrid(type);
                 commit(index, { ...next, color: grid.color, ...(grid.hidden ? { hidden: true } : {}) } as LayoutGrid);
               }}
-            >
-              {LAYOUT_GRID_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {t(`grids.${type}`)}
-                </option>
-              ))}
-            </select>
+            />
             <IconButton
               title={t(grid.hidden ? 'grids.show' : 'grids.hide')}
               onClick={() => commit(index, { ...grid, hidden: grid.hidden ? undefined : true })}

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { runPlayer, type PlayerHandle, type PlayerState } from '@shiba/player';
 import { useEditor } from '../editor/context';
+import { Select } from '../ui/Select';
 import { toast } from '../ui/toast';
 import { compilePresentation, type CompiledPresentation } from './compile';
 import { openPresenterWindow } from './popup';
@@ -200,18 +201,13 @@ export function Presenter(props: { startSlide: number; onClose: () => void }): R
       {status !== 'ready' && <div className="presenter-message">{t(`present.${status}`)}</div>}
       <div className="presenter-actions">
         {device && (
-          <select
+          <Select
             className="presenter-select"
-            aria-label={t('present.deviceModel')}
+            ariaLabel={t('present.deviceModel')}
             value={device.id}
-            onChange={(event) => setDeviceId(event.target.value)}
-          >
-            {DEVICES.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name} · {d.width}×{d.height}
-              </option>
-            ))}
-          </select>
+            options={DEVICES.map((d) => ({ value: d.id, label: `${d.name} · ${d.width}×${d.height}` }))}
+            onChange={(v) => setDeviceId(v)}
+          />
         )}
         <button
           type="button"

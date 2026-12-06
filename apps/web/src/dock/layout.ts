@@ -79,8 +79,8 @@ export function newGroupId(prefix = 'g'): string {
   return `${prefix}${Date.now().toString(36)}${(nextId++).toString(36)}`;
 }
 
-/** 右栏默认的选项卡：属性、动画、图片调整（后两者从属性栏单独拆成选项卡）、字体、图标、图片、检查 */
-export const RIGHT_TABS = ['properties', 'inspector:animation', 'image', 'text', 'icons', 'photos', 'inspect'] as const;
+/** 右栏默认的选项卡：属性、图片调整、字体、图标、图片、动画、检查（代码） */
+export const RIGHT_TABS = ['properties', 'image', 'text', 'icons', 'photos', 'inspector:animation', 'inspect'] as const;
 
 export const DEFAULT_LAYOUT: DockLayout = {
   version: 1,
@@ -111,7 +111,7 @@ export const DEFAULT_LAYOUT: DockLayout = {
 
 /**
  * 给存过的布局补上新加的右栏选项卡（升级时一次性用，见 store.ts）：补进"属性"所在的那一组，
- * "动画"和"图片调整"紧跟在属性后面，别的放在"检查"前面（没有检查就放最后）。已经在布局里的（停靠着、浮动着都算）不补；
+ * "图片调整"紧跟在属性后面，其余（图标、图片、动画）放在"检查"前面（没有检查就放最后）。已经在布局里的（停靠着、浮动着都算）不补；
  * 右栏一组都没有时新开一组。两边收不收起不动
  */
 export function addRightTabs(layout: DockLayout, tabs: readonly string[]): DockLayout {
@@ -125,22 +125,14 @@ export function addRightTabs(layout: DockLayout, tabs: readonly string[]): DockL
     return next;
   }
   const next = [...target.tabs];
-  if (missing.includes('inspector:animation')) {
-    const after = next.indexOf('properties');
-    next.splice(after >= 0 ? after + 1 : next.length, 0, 'inspector:animation');
-  }
   if (missing.includes('image')) {
-    const afterAnim = next.indexOf('inspector:animation');
     const afterProp = next.indexOf('properties');
-    const anchor = afterAnim >= 0 ? afterAnim : afterProp;
-    next.splice(anchor >= 0 ? anchor + 1 : next.length, 0, 'image');
+    next.splice(afterProp >= 0 ? afterProp + 1 : next.length, 0, 'image');
   }
+  const rest = missing.filter((tab) => tab !== 'image' && tab !== 'inspector:animation');
+  if (missing.includes('inspector:animation')) rest.push('inspector:animation');
   const inspect = next.indexOf('inspect');
-  next.splice(
-    inspect >= 0 ? inspect : next.length,
-    0,
-    ...missing.filter((tab) => tab !== 'inspector:animation' && tab !== 'image'),
-  );
+  next.splice(inspect >= 0 ? inspect : next.length, 0, ...rest);
   return {
     ...layout,
     zones: {

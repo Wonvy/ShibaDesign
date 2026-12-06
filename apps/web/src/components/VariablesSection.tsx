@@ -12,6 +12,7 @@ import {
 } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { NumberField } from '../ui/controls';
+import { Select } from '../ui/Select';
 
 /**
  * 资源面板的"变量"一节（#167，数据见 core 的 variables.ts）：模式（亮色、暗色……）一排，点一个就切换整份设计；
@@ -131,24 +132,21 @@ export function VariablesSection({ editor }: { editor: Editor }): ReactNode {
           {(numbers.length > 1 || modes.length > 1) && (
             <div className="number-var-extra">
               {numbers.length > 1 && (
-                <select
-                  className={`select var-select${variable.aliases?.[key] ? ' is-bound' : ''}`}
-                  aria-label={t('variables.alias', { name: variable.name })}
+                <Select
+                  className={`var-select${variable.aliases?.[key] ? ' is-bound' : ''}`}
+                  ariaLabel={t('variables.alias', { name: variable.name })}
                   title={t('variables.aliasHint')}
                   value={variable.aliases?.[key] ?? ''}
-                  onChange={(e) =>
-                    editor.commands.run('variables.number.alias', { id: variable.id, targetId: e.target.value || null })
+                  options={[
+                    { value: '', label: t('variables.aliasNone') },
+                    ...numbers
+                      .filter((v) => v.id !== variable.id)
+                      .map((v) => ({ value: v.id, label: t('variables.aliasTo', { name: v.name }) })),
+                  ]}
+                  onChange={(v) =>
+                    editor.commands.run('variables.number.alias', { id: variable.id, targetId: v || null })
                   }
-                >
-                  <option value="">{t('variables.aliasNone')}</option>
-                  {numbers
-                    .filter((v) => v.id !== variable.id)
-                    .map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {t('variables.aliasTo', { name: v.name })}
-                      </option>
-                    ))}
-                </select>
+                />
               )}
               {modes.length > 1 && (
                 <span className="asset-meta" title={t('variables.otherModes')}>

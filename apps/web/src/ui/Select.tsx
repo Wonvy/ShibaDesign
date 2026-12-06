@@ -1,30 +1,36 @@
 import { Check, ChevronDown } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface SelectOption {
   value: string;
   label: string;
   /** 右侧弱化显示的附注（例如图标集的开源许可） */
   meta?: string;
+  /** 可选分组名（连续相同分组前显示一个极简分组标题，如混合模式、动画分类） */
+  group?: string;
+  /** 是否禁用该选项 */
+  disabled?: boolean;
 }
 
 /**
  * 美化后的下拉选择框：
- * - 触发按钮单行显示，文字过长自动省略（绝不折两行），带旋转箭头；
- * - 下拉列表通过 Portal 挂到 body，带圆角阴影、6px 细滚动条、选中勾选和键盘导航；
+ * - 触发按钮单行显示，文字过长自动省略（绝不折两行），带平滑旋转单箭头；
+ * - 下拉列表通过 Portal 挂到 body，带圆角阴影、毛玻璃、6px 细滚动条、分组标题、选中勾选和键盘导航；
  * - 列表带 menu-list 类名，在收起停靠区的弹出面板里点击不会被当成"点到外面"而收起面板。
  */
 export function Select(props: {
+  id?: string;
   value: string;
   options: readonly SelectOption[];
   onChange: (value: string) => void;
-  ariaLabel: string;
+  ariaLabel?: string;
   title?: string;
   placeholder?: string;
+  disabled?: boolean;
   className?: string;
 }): ReactNode {
-  const { value, options, onChange, ariaLabel, title, placeholder, className } = props;
+  const { id, value, options, onChange, ariaLabel, title, placeholder, disabled, className } = props;
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number; minWidth: number; maxHeight: number; up: boolean }>({
     left: 0,
@@ -91,13 +97,17 @@ export function Select(props: {
     };
   }, [open]);
 
+  const isPlaceholder = !matched && placeholder !== undefined;
   const onTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    if (disabled) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      const idx = options.findIndex((o) => o.value === value);
-      if (idx < 0) return;
-      const next =
-        event.key === 'ArrowDown' ? options[Math.min(options.length - 1, idx + 1)] : options[Math.max(0, idx - 1)];
+      const enabled = options.filter((o) => !o.disabled);
+      if (enabled.length === 0) return;
+      const idx = enabled.findIndex((o) => o.value === value);
+      const nextIdx =
+        idx < 0 ? 0 : event.key === 'ArrowDown' ? Math.min(enabled.length - 1, idx + 1) : Math.max(0, idx - 1);
+      const next = enabled[nextIdx];
       if (next && next.value !== value) onChange(next.value);
     }
   };
@@ -105,21 +115,26 @@ export function Select(props: {
   return (
     <>
       <button
+        id={id}
         ref={triggerRef}
         type="button"
         role="combobox"
         aria-label={ariaLabel}
         aria-expanded={open}
         aria-haspopup="listbox"
+        disabled={disabled}
         title={title ? `${title}: ${fullLabel}` : fullLabel}
-        className={`select-trigger${open ? ' is-open' : ''}${className ? ` ${className}` : ''}`}
-        onClick={() => setOpen((v) => !v)}
+        className={`select-trigger${open ? ' is-open' : ''}${isPlaceholder ? ' is-placeholder' : ''}${className ? ` ${className}` : ''}`}
+        onClick={() => {
+          if (!disabled) setOpen((v) => !v);
+        }}
         onKeyDown={onTriggerKeyDown}
       >
         <span className="select-trigger-label">{displayLabel}</span>
         <ChevronDown size={13} className="select-trigger-arrow" aria-hidden="true" />
       </button>
       {open &&
+        !disabled &&
         createPortal(
           <div
             ref={listRef}
@@ -134,27 +149,32 @@ export function Select(props: {
               transform: pos.up ? 'translateY(-100%)' : undefined,
             }}
           >
-            {options.map((option) => {
+            {options.map((option, idx) => {
               const active = option.value === value;
+              const showGroup = option.group && option.group !== options[idx - 1]?.group;
               return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  className={`select-option${active ? ' is-selected' : ''}`}
-                  title={option.meta ? `${option.label} · ${option.meta}` : option.label}
-                  onClick={() => {
-                    onChange(option.value);
-                    setOpen(false);
-                  }}
-                >
-                  <span className="select-option-check" aria-hidden="true">
-                    {active && <Check size={12} />}
-                  </span>
-                  <span className="select-option-label">{option.label}</span>
-                  {option.meta && <span className="select-option-meta">{option.meta}</span>}
-                </button>
+                <Fragment key={`${option.group ?? ''}:${option.value}:${idx}`}>
+                  {showGroup && <div className={`select-group-label${idx > 0 ? ' has-sep' : ''}`}>{option.group}</div>}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    disabled={option.disabled}
+                    className={`select-option${active ? ' is-selected' : ''}`}
+                    title={option.meta ? `${option.label} · ${option.meta}` : option.label}
+                    onClick={() => {
+                      if (option.disabled) return;
+                      onChange(option.value);
+                      setOpen(false);
+                    }}
+                  >
+                    <span className="select-option-check" aria-hidden="true">
+                      {active && <Check size={12} />}
+                    </span>
+                    <span className="select-option-label">{option.label}</span>
+                    {option.meta && <span className="select-option-meta">{option.meta}</span>}
+                  </button>
+                </Fragment>
               );
             })}
           </div>,

@@ -32,17 +32,17 @@ describe('面板布局', () => {
   it('并进别的组；原来的组空了就去掉', () => {
     const moved = moveTab(DEFAULT_LAYOUT, 'properties', { kind: 'tabs', group: 'left-1', index: 1 });
     expect(moved.zones.left.groups[0]!.tabs).toEqual(['slides', 'properties', 'layers', 'assets']);
-    // 右边还剩动画、图片调整、字体、图标、图片、检查；把它们也挪走，右边的组就空了，去掉
+    // 右边还剩图片调整、字体、图标、图片、动画、检查；把它们也挪走，右边的组就空了，去掉
     expect(moved.zones.right.groups[0]!.tabs).toEqual([
-      'inspector:animation',
       'image',
       'text',
       'icons',
       'photos',
+      'inspector:animation',
       'inspect',
     ]);
     let next = moved;
-    for (const tab of ['inspector:animation', 'image', 'text', 'icons', 'photos', 'inspect']) {
+    for (const tab of ['image', 'text', 'icons', 'photos', 'inspector:animation', 'inspect']) {
       next = moveTab(next, tab, { kind: 'tabs', group: 'left-1', index: 2 });
     }
     expect(next.zones.right.groups).toEqual([]);
@@ -77,16 +77,16 @@ describe('面板布局', () => {
     expect(findTab(toggleTab(layers, 'layers', { zone: 'left' }), 'layers')).toBeNull();
   });
 
-  it('默认两边都收成图标条；右栏有属性、动画、图片调整、字体、图标、图片、检查；工作区预设是展开的', () => {
+  it('默认两边都收成图标条；右栏有属性、图片调整、字体、图标、图片、动画、检查；工作区预设是展开的', () => {
     expect(DEFAULT_LAYOUT.zones.left.collapsed).toBe(true);
     expect(DEFAULT_LAYOUT.zones.right.collapsed).toBe(true);
     expect(DEFAULT_LAYOUT.zones.right.groups[0]!.tabs).toEqual([
       'properties',
-      'inspector:animation',
       'image',
       'text',
       'icons',
       'photos',
+      'inspector:animation',
       'inspect',
     ]);
     const design = presetLayout('design', VIEW);
@@ -106,7 +106,7 @@ describe('面板布局', () => {
     expect(isTabVisible(next, 'history')).toBe(true);
   });
 
-  it('升级时给存过的布局补上新的右栏选项卡：动画和图片调整跟在属性后面，图标、图片在检查前面；已经有的不补', () => {
+  it('升级时给存过的布局补上新的右栏选项卡：图片调整跟在属性后面，图标、图片、动画在检查前面；已经有的不补', () => {
     const old: DockLayout = {
       ...DEFAULT_LAYOUT,
       zones: {
@@ -121,11 +121,11 @@ describe('面板布局', () => {
     const next = addRightTabs(old, ['inspector:animation', 'image', 'icons', 'photos']);
     expect(next.zones.right.groups[0]!.tabs).toEqual([
       'properties',
-      'inspector:animation',
       'image',
       'text',
       'icons',
       'photos',
+      'inspector:animation',
       'inspect',
     ]);
     // 当前看的那个、收不收起都不变

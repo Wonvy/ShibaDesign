@@ -23,6 +23,7 @@ import {
 import type { Editor } from '@shiba/editor';
 import { displayName } from '../names';
 import { IconButton, NumberField } from '../ui/controls';
+import { Select } from '../ui/Select';
 import type { PanelProps } from './registry';
 
 const DIRECTIONS = ['left', 'right', 'top', 'bottom'] as const;
@@ -145,60 +146,54 @@ function InteractionRow(props: {
   return (
     <div className="prototype-row">
       <div className="prototype-row-head">
-        <select
-          className="select prototype-trigger"
-          aria-label={t('prototype.triggerLabel')}
+        <Select
+          className="prototype-trigger"
+          ariaLabel={t('prototype.triggerLabel')}
           value={trigger}
-          onChange={(event) => props.onTrigger(event.target.value as InteractionTrigger)}
-        >
-          {props.triggers.map((option) => (
-            <option key={option} value={option} disabled={!!action && !actionFitsTrigger(action.type, option)}>
-              {t(`prototype.trigger.${option}`)}
-            </option>
-          ))}
-        </select>
+          options={props.triggers.map((option) => ({
+            value: option,
+            label: t(`prototype.trigger.${option}`),
+            disabled: !!action && !actionFitsTrigger(action.type, option),
+          }))}
+          onChange={(v) => props.onTrigger(v as InteractionTrigger)}
+        />
         {interaction && (
           <IconButton title={t('prototype.remove')} onClick={() => props.onChange(null)}>
             <Minus size={14} />
           </IconButton>
         )}
       </div>
-      <label className="field prototype-field">
+      <div className="field prototype-field">
         <span className="field-label">{t('prototype.action')}</span>
-        <select
-          className="select"
+        <Select
+          ariaLabel={t('prototype.action')}
           value={showUrl ? 'url' : actionValue(action)}
-          onChange={(event) => setAction(event.target.value)}
-        >
-          <option value="">{t('prototype.none')}</option>
-          <option value="back">{t('prototype.back')}</option>
-          {canUrl && <option value="url">{t('prototype.openUrl')}</option>}
-          <option value="close">{t('prototype.close')}</option>
-          <optgroup label={t('prototype.goTo')}>
-            {deck.map((slide, i) => (
-              <option key={slide.id} value={slide.id}>
-                {i + 1}. {displayName(slide, t)}
-              </option>
-            ))}
-          </optgroup>
-          <optgroup label={t('prototype.openOverlay')}>
-            {artboards.map((board) => (
-              <option key={board.id} value={`overlay:${board.id}`}>
-                {displayName(board, t)}
-              </option>
-            ))}
-          </optgroup>
-          {canSwap && (
-            <optgroup label={t('prototype.swap')}>
-              {candidates.map((node) => (
-                <option key={node.id} value={`swap:${node.id}`}>
-                  {displayName(node, t)}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
-      </label>
+          options={[
+            { value: '', label: t('prototype.none') },
+            { value: 'back', label: t('prototype.back') },
+            ...(canUrl ? [{ value: 'url', label: t('prototype.openUrl') }] : []),
+            { value: 'close', label: t('prototype.close') },
+            ...deck.map((slide, i) => ({
+              value: slide.id,
+              label: `${i + 1}. ${displayName(slide, t)}`,
+              group: t('prototype.goTo'),
+            })),
+            ...artboards.map((board) => ({
+              value: `overlay:${board.id}`,
+              label: displayName(board, t),
+              group: t('prototype.openOverlay'),
+            })),
+            ...(canSwap
+              ? candidates.map((node) => ({
+                  value: `swap:${node.id}`,
+                  label: displayName(node, t),
+                  group: t('prototype.swap'),
+                }))
+              : []),
+          ]}
+          onChange={setAction}
+        />
+      </div>
       {showUrl && (
         <UrlField
           value={action?.type === 'url' ? action.url : ''}
@@ -210,20 +205,18 @@ function InteractionRow(props: {
       )}
       {action?.type === 'overlay' && (
         <>
-          <label className="field prototype-field">
+          <div className="field prototype-field">
             <span className="field-label">{t('prototype.position')}</span>
-            <select
-              className="select"
+            <Select
+              ariaLabel={t('prototype.position')}
               value={action.position ?? 'center'}
-              onChange={(event) => setOverlay({ position: event.target.value as OverlayPosition })}
-            >
-              {OVERLAY_POSITIONS.map((position) => (
-                <option key={position} value={position}>
-                  {t(`prototype.pos.${position}`)}
-                </option>
-              ))}
-            </select>
-          </label>
+              options={OVERLAY_POSITIONS.map((position) => ({
+                value: position,
+                label: t(`prototype.pos.${position}`),
+              }))}
+              onChange={(v) => setOverlay({ position: v as OverlayPosition })}
+            />
+          </div>
           <label className="check-row">
             <input
               type="checkbox"
@@ -244,28 +237,27 @@ function InteractionRow(props: {
       )}
       {interaction && moves && (
         <>
-          <label className="field prototype-field">
+          <div className="field prototype-field">
             <span className="field-label">{t('prototype.transition')}</span>
-            <select
-              className="select"
+            <Select
+              ariaLabel={t('prototype.transition')}
               value={transition?.effect ?? ''}
-              onChange={(event) => {
-                const effect = event.target.value as TransitionEffect | '';
+              options={[
+                {
+                  value: '',
+                  label:
+                    action?.type === 'overlay' ? t('prototype.overlayTransition') : t('prototype.targetTransition'),
+                },
+                ...TRANSITION_EFFECTS.filter((effect) => action?.type !== 'overlay' || effect !== 'smooth').map(
+                  (effect) => ({ value: effect, label: t(`transition.${effect}`) }),
+                ),
+              ]}
+              onChange={(v) => {
+                const effect = v as TransitionEffect | '';
                 setTransition(effect ? { effect } : null);
               }}
-            >
-              <option value="">
-                {action?.type === 'overlay' ? t('prototype.overlayTransition') : t('prototype.targetTransition')}
-              </option>
-              {TRANSITION_EFFECTS.filter((effect) => action?.type !== 'overlay' || effect !== 'smooth').map(
-                (effect) => (
-                  <option key={effect} value={effect}>
-                    {t(`transition.${effect}`)}
-                  </option>
-                ),
-              )}
-            </select>
-          </label>
+            />
+          </div>
           {transition && transition.effect !== 'none' && (
             <div className="field-grid">
               <NumberField
@@ -277,22 +269,15 @@ function InteractionRow(props: {
                 onCommit={(v) => setTransition({ duration: v })}
               />
               {transition.effect === 'push' && (
-                <label className="field">
+                <div className="field prototype-field">
                   <span className="field-label">{t('prototype.direction')}</span>
-                  <select
-                    className="select"
+                  <Select
+                    ariaLabel={t('prototype.direction')}
                     value={transition.direction ?? 'left'}
-                    onChange={(event) =>
-                      setTransition({ direction: event.target.value as SlideTransition['direction'] })
-                    }
-                  >
-                    {DIRECTIONS.map((d) => (
-                      <option key={d} value={d}>
-                        {t(`direction.${d}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={DIRECTIONS.map((d) => ({ value: d, label: t(`direction.${d}`) }))}
+                    onChange={(v) => setTransition({ direction: v as SlideTransition['direction'] })}
+                  />
+                </div>
               )}
             </div>
           )}
@@ -384,27 +369,24 @@ export function PrototypePanel({ editor, nodes }: PanelProps): ReactNode {
       {list.length > 0 && <p className="panel-hint">{t('prototype.hint')}</p>}
       {frames.length > 0 && (
         <>
-          <label className="field prototype-field">
+          <div className="field prototype-field">
             <span className="field-label">{t('prototype.scroll')}</span>
-            <select
-              className="select"
+            <Select
+              ariaLabel={t('prototype.scroll')}
               value={scroll ?? ''}
-              onChange={(event) => {
-                const value = event.target.value as FrameScroll | '';
+              options={[
+                { value: '', label: t('prototype.scrollNone') },
+                ...FRAME_SCROLLS.map((option) => ({ value: option, label: t(`prototype.scroll_${option}`) })),
+              ]}
+              onChange={(v) => {
+                const value = v as FrameScroll | '';
                 editor.updateSelection('prototype_scroll', (node) =>
                   node.type === 'frame' ? { scroll: value || undefined } : null,
                 );
                 editor.store.sealHistory();
               }}
-            >
-              <option value="">{t('prototype.scrollNone')}</option>
-              {FRAME_SCROLLS.map((option) => (
-                <option key={option} value={option}>
-                  {t(`prototype.scroll_${option}`)}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
           {scroll && <p className="panel-hint">{t('prototype.scrollHint')}</p>}
           {needsClip && <p className="panel-hint is-error">{t('prototype.scrollNeedsClip')}</p>}
         </>

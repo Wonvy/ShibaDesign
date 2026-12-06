@@ -172,12 +172,37 @@ const PRECISE_BY_CURSOR = new Map<string, string>([
   [PEN_CONTINUE_CURSOR, preciseCrosshairCursor('continue')],
 ]);
 
+const ROTATE_CURSORS = new Map<number, string>();
+const ROTATE_CURSOR_SET = new Set<string>();
+
+/**
+ * 旋转光标（Figma / Illustrator 风格的双头弯箭头，带白色描边外衬与黑色主体，热点在中心 (14, 14)）。
+ * `outwardRad` 是从选区中心指向当前角点或旋转手柄的屏幕方向弧度，按 15° 量化缓存。
+ */
+export function rotateCursor(outwardRad: number): string {
+  const raw = Math.round(((outwardRad * 180) / Math.PI + 90) / 15) * 15;
+  const deg = ((raw % 360) + 360) % 360;
+  const cached = ROTATE_CURSORS.get(deg);
+  if (cached) return cached;
+  // 默认 0° 对应顶部（outward = -90°）：弧线向上微凸，两端箭头分别指向左下方与右下方
+  const arc = 'M 7.5 16.5 A 7.8 7.8 0 0 1 20.5 16.5';
+  const leftHead = 'M 5.4 13.4 L 7.4 16.8 L 10.9 15.6';
+  const rightHead = 'M 22.6 13.4 L 20.6 16.8 L 17.1 15.6';
+  const paths = [arc, leftHead, rightHead];
+  const inner = `<g transform="rotate(${deg} 14 14)">${strokeGroup(paths, '#ffffff', 3.4, 'round', 'round')}${strokeGroup(paths, '#111111', 1.6, 'round', 'round')}</g>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${BOX}" height="${BOX}" viewBox="0 0 ${BOX} ${BOX}" fill="none">${inner}</svg>`;
+  const value = `url("data:image/svg+xml,${encodeURIComponent(svg)}") 14 14, grab`;
+  ROTATE_CURSORS.set(deg, value);
+  ROTATE_CURSOR_SET.add(value);
+  return value;
+}
+
 /**
  * 按 Caps Lock 的状态挑指针：打开时图形光标换成精确中空十字准星（钢笔各状态保留对应右下角角标），
- * 系统自带的那些（text、grab、default……）不动。
+ * 系统自带的那些（text、grab、default……）以及旋转光标不动。
  * 怎么知道 Caps Lock 开着：键盘、鼠标事件上的 `getModifierState('CapsLock')`，见 input.ts
  */
 export function preciseCursor(cursor: string, capsLock: boolean): string {
-  if (!capsLock || !cursor.startsWith('url(')) return cursor;
+  if (!capsLock || !cursor.startsWith('url(') || ROTATE_CURSOR_SET.has(cursor)) return cursor;
   return PRECISE_BY_CURSOR.get(cursor) ?? PRECISE_CURSOR;
 }

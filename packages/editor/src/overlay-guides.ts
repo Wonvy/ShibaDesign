@@ -433,15 +433,14 @@ function formatCoord(editor: Editor, value: number): string {
   return unit === 'document' ? text : `${text} ${unit}`;
 }
 
-/** 预览主色：常规对齐用参考线洋红，Shift 整体偏移用紫色，Ctrl 延伸用蓝色，调整/九宫格用琥珀橙 */
+/** 预览主色：常规对齐用参考线洋红，Shift 整体偏移用紫色，延伸与调整/九宫格统一用主题强调色 */
 function previewColor(editor: Editor, tone: 'align' | 'shift' | 'stretch' | 'adjust'): string {
   switch (tone) {
     case 'shift':
       return '#a855f7';
     case 'stretch':
-      return '#3b82f6';
     case 'adjust':
-      return '#f59e0b';
+      return editor.theme.accent;
     default:
       return editor.theme.snap ?? SNAP_COLOR;
   }

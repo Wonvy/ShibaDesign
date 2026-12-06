@@ -12,6 +12,7 @@ import {
 import { useEditor, useEditorState, useSelectedNodes } from '../editor/context';
 import { ImagePanel } from '../panels/ImagePanel';
 import { IconButton } from '../ui/controls';
+import { Select } from '../ui/Select';
 
 const FIT_LABELS: Record<ImageFit, string> = {
   cover: 'image.fitCover',
@@ -181,19 +182,14 @@ export function ImageDockPanel(): ReactNode {
       </div>
 
       <div className="browse-bar image-dock-bar">
-        <select
-          className="select image-dock-fit"
-          aria-label={t('image.fit')}
+        <Select
+          className="image-dock-fit"
+          ariaLabel={t('image.fit')}
           title={t('image.fit')}
           value={fill.fit}
-          onChange={(event) => setFit(event.target.value as ImageFit)}
-        >
-          {IMAGE_FITS.map((fit) => (
-            <option key={fit} value={fit}>
-              {t(FIT_LABELS[fit])}
-            </option>
-          ))}
-        </select>
+          options={IMAGE_FITS.map((fit) => ({ value: fit, label: t(FIT_LABELS[fit]) }))}
+          onChange={(v) => setFit(v as ImageFit)}
+        />
         <span className="browse-info" />
         <button type="button" className="text-btn" disabled={!changed} onClick={reset}>
           <RotateCcw size={12} />

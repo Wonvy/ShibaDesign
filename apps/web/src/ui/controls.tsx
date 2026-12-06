@@ -1,5 +1,14 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { evaluateNumberInput, hasExplicitAlpha, parseColorText, toHex, type Color } from '@shiba/core';
 import { useEditorMaybe } from '../editor/context';
@@ -76,6 +85,20 @@ export function revealSection(id: string): void {
   for (const listener of [...revealListeners]) listener(id);
 }
 
+interface SectionHeaderHandle {
+  /** 临时覆盖当前分区的标题（例如悬停对齐/调整按钮时实时显示操作名），传 null 恢复原标题 */
+  setTitleOverride: (title: string | null) => void;
+  /** 分区标题栏右侧的扩展槽，供子面板挂载紧凑控件（如对齐参照下拉） */
+  actionsSlot: HTMLSpanElement | null;
+}
+
+const SectionHeaderContext = createContext<SectionHeaderHandle | null>(null);
+
+/** 子面板用来临时改写所属分区的标题，或往标题栏右侧放紧凑控件 */
+export function useSectionHeader(): SectionHeaderHandle | null {
+  return useContext(SectionHeaderContext);
+}
+
 /** 属性栏的一节。给了 id 时标题可以点，折起来或展开，记住用户显式操作过的结果 */
 export function Section(props: {
   id?: string;
@@ -87,8 +110,15 @@ export function Section(props: {
   const { id } = props;
   const [userPref, setUserPref] = useState<boolean | undefined>(() => (id ? loadSectionPrefs()[id] : undefined));
   const [flash, setFlash] = useState(false);
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLSpanElement | null>(null);
   const ref = useRef<HTMLElement>(null);
   const collapsed = userPref !== undefined ? userPref : Boolean(props.defaultCollapsed);
+  const headerCtx = useMemo<SectionHeaderHandle>(() => ({ setTitleOverride, actionsSlot }), [actionsSlot]);
+
+  useEffect(() => {
+    if (collapsed) setTitleOverride(null);
+  }, [collapsed]);
 
   useEffect(() => {
     if (!id) return;
@@ -115,20 +145,24 @@ export function Section(props: {
     saveSectionPref(id, next);
     setUserPref(next);
   };
+  const shownTitle = titleOverride ?? props.title;
   return (
     <section ref={ref} className={`section${collapsed ? ' is-collapsed' : ''}${flash ? ' is-flash' : ''}`}>
       <h3 className="section-title">
         {id ? (
           <button type="button" className="section-toggle" aria-expanded={!collapsed} onClick={toggle}>
             {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-            <span>{props.title}</span>
+            <span className={titleOverride ? 'section-title-live' : undefined}>{shownTitle}</span>
           </button>
         ) : (
-          <span>{props.title}</span>
+          <span className={titleOverride ? 'section-title-live' : undefined}>{shownTitle}</span>
         )}
-        {props.actions}
+        <span className="section-title-right">
+          <span ref={setActionsSlot} className="section-extra-actions" />
+          {props.actions}
+        </span>
       </h3>
-      {!collapsed && props.children}
+      <SectionHeaderContext.Provider value={headerCtx}>{!collapsed && props.children}</SectionHeaderContext.Provider>
     </section>
   );
 }

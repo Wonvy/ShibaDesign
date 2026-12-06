@@ -1,6 +1,7 @@
 import { Trash2 } from 'lucide-react';
 import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Select } from '../ui/Select';
 import {
   COLOR_PROPERTIES,
   KEYFRAME_EASINGS,
@@ -468,26 +469,21 @@ export function KeyEditor(props: {
           <div className="prop-row">
             <span className="prop-label">{t('keyframes.easing')}</span>
             <div className="prop-controls">
-              <select
-                className="select"
-                aria-label={t('keyframes.easing')}
+              <Select
+                ariaLabel={t('keyframes.easing')}
                 title={t('keyframes.easingHint')}
                 value={custom ? 'custom' : easing}
-                onChange={(e) => {
-                  const value = e.target.value;
+                options={[
+                  ...KEYFRAME_EASINGS.map((name) => ({ value: name, label: t(`keyframes.easings.${name}`) })),
+                  { value: 'back', label: t('keyframes.easings.back') },
+                  { value: 'custom', label: t('keyframes.easings.custom') },
+                ]}
+                onChange={(value) => {
                   if (value === 'back') setEasing(BACK_EASING);
                   else if (value === 'custom') setEasing(easingBezier(easing) ?? [0.42, 0, 0.58, 1]);
                   else setEasing(value as KeyEasing);
                 }}
-              >
-                {KEYFRAME_EASINGS.map((name) => (
-                  <option key={name} value={name}>
-                    {t(`keyframes.easings.${name}`)}
-                  </option>
-                ))}
-                <option value="back">{t('keyframes.easings.back')}</option>
-                <option value="custom">{t('keyframes.easings.custom')}</option>
-              </select>
+              />
             </div>
           </div>
           {easing !== 'hold' && (

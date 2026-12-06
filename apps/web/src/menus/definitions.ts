@@ -1098,6 +1098,7 @@ export function registerBuiltinMenus(): void {
     toggle('sizeLabel'),
     toggle('cornerHandles'),
     toggle('modifierHints'),
+    toggle('selectionToolbar'),
     toggle('marqueeContain'),
     snapItems(),
     cmd('guides.clearAll'),

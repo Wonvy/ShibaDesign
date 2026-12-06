@@ -2,6 +2,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bold,
+  ChevronDown,
   Copy,
   Italic,
   List,
@@ -11,8 +12,10 @@ import {
   Strikethrough,
   Trash2,
 } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { Select } from '../ui/Select';
 import {
   ANIMATION_KINDS,
   ANIMATION_STARTS,
@@ -62,13 +65,88 @@ function parseRepeat(value: string): SlideAnimation['repeat'] {
   return n > 1 ? n : undefined;
 }
 
+/** 动效预览卡片里的微型动图（CSS 关键帧循环播放，像 GIF 示意图一样直观看懂每个效果） */
+function EffectPreview({ id }: { id: string }): ReactNode {
+  const slug = id.replace(/\./g, '-');
+  if (id === 'motion.line') {
+    return (
+      <span className="anim-card-stage" aria-hidden="true">
+        <svg className="anim-motion-guide" viewBox="0 0 48 26" fill="none">
+          <line x1="8" y1="13" x2="40" y2="13" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2.5 2.5" />
+          <circle cx="8" cy="13" r="1.6" fill="currentColor" opacity="0.55" />
+          <circle cx="40" cy="13" r="1.6" fill="currentColor" opacity="0.55" />
+        </svg>
+        <span className={`anim-demo anim-demo-dot anim-fx-${slug}`} />
+      </span>
+    );
+  }
+  if (id === 'motion.arc') {
+    return (
+      <span className="anim-card-stage" aria-hidden="true">
+        <svg className="anim-motion-guide" viewBox="0 0 48 26" fill="none">
+          <path d="M8 20 Q 24 3 40 20" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2.5 2.5" />
+        </svg>
+        <span className={`anim-demo anim-demo-dot anim-fx-${slug}`} />
+      </span>
+    );
+  }
+  if (id === 'motion.circle') {
+    return (
+      <span className="anim-card-stage" aria-hidden="true">
+        <svg className="anim-motion-guide" viewBox="0 0 48 26" fill="none">
+          <ellipse cx="24" cy="13" rx="13" ry="8" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2.5 2.5" />
+        </svg>
+        <span className={`anim-demo anim-demo-dot anim-fx-${slug}`} />
+      </span>
+    );
+  }
+  if (id === CUSTOM_MOTION_EFFECT) {
+    return (
+      <span className="anim-card-stage" aria-hidden="true">
+        <svg className="anim-motion-guide" viewBox="0 0 48 26" fill="none">
+          <path
+            d="M7 19 C 15 5, 23 23, 31 11 S 41 18, 42 8"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeDasharray="2.5 2.5"
+          />
+        </svg>
+        <span className={`anim-demo anim-demo-dot anim-fx-${slug}`} />
+      </span>
+    );
+  }
+  if (id === KEYFRAMES_EFFECT) {
+    return (
+      <span className="anim-card-stage" aria-hidden="true">
+        <span className="anim-kf-track">
+          <span className="anim-kf-diamond" />
+          <span className="anim-kf-diamond is-mid" />
+          <span className="anim-kf-diamond" />
+        </span>
+        <span className={`anim-demo anim-demo-box anim-fx-${slug}`} />
+      </span>
+    );
+  }
+  return (
+    <span className="anim-card-stage" aria-hidden="true">
+      <span className={`anim-demo anim-demo-box anim-fx-${slug}`} />
+    </span>
+  );
+}
+
 /**
- * 下拉框：选一个效果，给选中的对象加一条动画。效果列表直接来自效果注册表。
+ * 添加动画的分组动效卡片选择器：按进入 / 强调 / 退出 / 动作路径分组，每个效果用循环动效示意图展示。
  * "自定义路径"不是马上加，而是换成画路径的工具，在画布上从对象中心画出来
  */
 function AddAnimation({ editor }: { editor: Editor }): ReactNode {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<CSSProperties>({});
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
   const choose = (effect: string): void => {
+    setOpen(false);
     if (effect !== CUSTOM_MOTION_EFFECT) {
       editor.commands.run('animation.add', { effect });
       return;
@@ -76,28 +154,97 @@ function AddAnimation({ editor }: { editor: Editor }): ReactNode {
     if (editor.commands.run('animation.drawPath')) toast(t('animation.drawPathHint'));
     else toast(t('animation.drawPathNeedsOne'), 'error');
   };
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const width = Math.min(296, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    const spaceBelow = window.innerHeight - rect.bottom - 10;
+    const spaceAbove = rect.top - 10;
+    const openUp = spaceBelow < 260 && spaceAbove > spaceBelow;
+    const maxHeight = Math.min(460, Math.max(180, (openUp ? spaceAbove : spaceBelow) - 6));
+    setPos(
+      openUp
+        ? { left, bottom: window.innerHeight - rect.top + 4, width, maxHeight }
+        : { left, top: rect.bottom + 4, width, maxHeight },
+    );
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent): void => {
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
   return (
-    <select
-      className="select add-animation"
-      aria-label={t('animation.add')}
-      value=""
-      onChange={(e) => {
-        if (e.target.value) choose(e.target.value);
-      }}
-    >
-      <option value="">{t('animation.add')}</option>
-      {ANIMATION_KINDS.map((kind) => (
-        <optgroup key={kind} label={t(`kind.${kind}`)}>
-          {listEffects(kind).map((def) => (
-            <option key={def.id} value={def.id}>
-              {/* 自定义路径选了之后还要在画布上画，名字后面加省略号 */}
-              {t(`effect.${def.id}`)}
-              {def.id === CUSTOM_MOTION_EFFECT ? '…' : ''}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`select-trigger add-animation is-placeholder${open ? ' is-open' : ''}`}
+        aria-label={t('animation.add')}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="select-trigger-label">{t('animation.add')}</span>
+        <ChevronDown size={13} className="select-trigger-arrow" aria-hidden="true" />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            className="anim-picker-popover"
+            role="dialog"
+            aria-label={t('animation.add')}
+            style={pos}
+          >
+            {ANIMATION_KINDS.map((kind) => (
+              <div key={kind} className={`anim-picker-group is-${kind}`}>
+                <div className="anim-picker-group-head">
+                  <span className="anim-picker-dot" aria-hidden="true" />
+                  <span>{t(`kind.${kind}`)}</span>
+                </div>
+                <div className="anim-picker-grid">
+                  {listEffects(kind).map((def) => {
+                    const label = `${t(`effect.${def.id}`)}${def.id === CUSTOM_MOTION_EFFECT ? '…' : ''}`;
+                    return (
+                      <button
+                        key={def.id}
+                        type="button"
+                        className="anim-card"
+                        title={label}
+                        onClick={() => choose(def.id)}
+                      >
+                        <EffectPreview id={def.id} />
+                        <span className="anim-card-label">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
 
@@ -192,18 +339,12 @@ export function AnimationList(props: {
                 <div className="prop-row">
                   <span className="prop-label">{t('animation.start')}</span>
                   <div className="prop-controls">
-                    <select
-                      className="select"
-                      aria-label={t('animation.start')}
+                    <Select
+                      ariaLabel={t('animation.start')}
                       value={animation.start}
-                      onChange={(e) => update(animation.id, { start: e.target.value as AnimationStart })}
-                    >
-                      {ANIMATION_STARTS.map((start) => (
-                        <option key={start} value={start}>
-                          {t(`start.${start}`)}
-                        </option>
-                      ))}
-                    </select>
+                      options={ANIMATION_STARTS.map((start) => ({ value: start, label: t(`start.${start}`) }))}
+                      onChange={(v) => update(animation.id, { start: v as AnimationStart })}
+                    />
                   </div>
                 </div>
                 {!def?.instant && (
@@ -266,18 +407,15 @@ export function AnimationList(props: {
                   <div className="prop-row">
                     <span className="prop-label">{t('animation.direction')}</span>
                     <div className="prop-controls">
-                      <select
-                        className="select"
-                        aria-label={t('animation.direction')}
+                      <Select
+                        ariaLabel={t('animation.direction')}
                         value={animation.direction ?? 'left'}
-                        onChange={(e) => update(animation.id, { direction: e.target.value as Direction })}
-                      >
-                        {DIRECTIONS.map((direction) => (
-                          <option key={direction} value={direction}>
-                            {t(`direction.${direction}`)}
-                          </option>
-                        ))}
-                      </select>
+                        options={DIRECTIONS.map((direction) => ({
+                          value: direction,
+                          label: t(`direction.${direction}`),
+                        }))}
+                        onChange={(v) => update(animation.id, { direction: v as Direction })}
+                      />
                     </div>
                   </div>
                 )}
@@ -285,12 +423,15 @@ export function AnimationList(props: {
                   <div className="prop-row">
                     <span className="prop-label">{t('animation.textUnit')}</span>
                     <div className="prop-controls">
-                      <select
-                        className="select"
-                        aria-label={t('animation.textUnit')}
+                      <Select
+                        ariaLabel={t('animation.textUnit')}
                         value={animation.textUnit ?? ''}
-                        onChange={(e) => {
-                          const unit = (e.target.value || undefined) as TextUnit | undefined;
+                        options={[
+                          { value: '', label: t('textUnit.whole') },
+                          ...TEXT_UNITS.map((unit) => ({ value: unit, label: t(`textUnit.${unit}`) })),
+                        ]}
+                        onChange={(v) => {
+                          const unit = (v || undefined) as TextUnit | undefined;
                           // 换单位时间隔回到这个单位的默认值；每段单击一次只对按段落有用
                           update(animation.id, {
                             textUnit: unit,
@@ -298,14 +439,7 @@ export function AnimationList(props: {
                             ...(unit !== 'paragraph' ? { paragraphClick: undefined } : {}),
                           });
                         }}
-                      >
-                        <option value="">{t('textUnit.whole')}</option>
-                        {TEXT_UNITS.map((unit) => (
-                          <option key={unit} value={unit}>
-                            {t(`textUnit.${unit}`)}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
                   </div>
                 )}
@@ -341,29 +475,26 @@ export function AnimationList(props: {
                   <div className="prop-row">
                     <span className="prop-label">{t('animation.repeat')}</span>
                     <div className="prop-controls">
-                      <select
-                        className="select"
-                        aria-label={t('animation.repeat')}
+                      <Select
+                        ariaLabel={t('animation.repeat')}
                         value={String(animation.repeat ?? 1)}
-                        onChange={(e) => update(animation.id, { repeat: parseRepeat(e.target.value) })}
-                      >
-                        {/* 文件里存的次数不在常用的几个里时也列出来 */}
-                        {[
+                        options={[
                           ...REPEAT_CHOICES,
                           ...(typeof animation.repeat === 'number' &&
                           !(REPEAT_CHOICES as readonly string[]).includes(String(animation.repeat))
                             ? [String(animation.repeat)]
                             : []),
-                        ].map((choice) => (
-                          <option key={choice} value={choice}>
-                            {choice === UNTIL_CLICK
+                        ].map((choice) => ({
+                          value: choice,
+                          label:
+                            choice === UNTIL_CLICK
                               ? t('repeat.untilClick')
                               : choice === '1'
                                 ? t('repeat.none')
-                                : t('repeat.times', { count: Number(choice) })}
-                          </option>
-                        ))}
-                      </select>
+                                : t('repeat.times', { count: Number(choice) }),
+                        }))}
+                        onChange={(v) => update(animation.id, { repeat: parseRepeat(v) })}
+                      />
                     </div>
                   </div>
                 )}
@@ -554,18 +685,12 @@ export function SlidePanel({ editor, slide }: { editor: Editor; slide: ArtboardN
           <div className="prop-row">
             <span className="prop-label">{t('transition.effect')}</span>
             <div className="prop-controls">
-              <select
-                className="select"
-                aria-label={t('transition.effect')}
+              <Select
+                ariaLabel={t('transition.effect')}
                 value={transition.effect}
-                onChange={(e) => set({ effect: e.target.value as TransitionEffect })}
-              >
-                {TRANSITION_EFFECTS.map((effect) => (
-                  <option key={effect} value={effect}>
-                    {t(`transition.${effect}`)}
-                  </option>
-                ))}
-              </select>
+                options={TRANSITION_EFFECTS.map((effect) => ({ value: effect, label: t(`transition.${effect}`) }))}
+                onChange={(v) => set({ effect: v as TransitionEffect })}
+              />
             </div>
           </div>
           {transition.effect !== 'none' && (
@@ -586,18 +711,12 @@ export function SlidePanel({ editor, slide }: { editor: Editor; slide: ArtboardN
             <div className="prop-row">
               <span className="prop-label">{t('animation.direction')}</span>
               <div className="prop-controls">
-                <select
-                  className="select"
-                  aria-label={t('animation.direction')}
+                <Select
+                  ariaLabel={t('animation.direction')}
                   value={transition.direction ?? 'right'}
-                  onChange={(e) => set({ direction: e.target.value as Direction })}
-                >
-                  {DIRECTIONS.map((direction) => (
-                    <option key={direction} value={direction}>
-                      {t(`direction.${direction}`)}
-                    </option>
-                  ))}
-                </select>
+                  options={DIRECTIONS.map((direction) => ({ value: direction, label: t(`direction.${direction}`) }))}
+                  onChange={(v) => set({ direction: v as Direction })}
+                />
               </div>
             </div>
           )}

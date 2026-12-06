@@ -48,8 +48,8 @@ const HANDLE_HIT = 7;
 const ROTATE_OFFSET = 24;
 const ROTATE_RADIUS = 4.5;
 const ROTATE_HIT = 9;
-/** 鼠标在选区框四个角外侧这么远以内时也能旋转（手柄被别的东西挡住时也转得了），屏幕像素 */
-const ROTATE_CORNER_ZONE = 20;
+/** 鼠标在选区框四个角外侧这么远以内时也能旋转（和 Figma / Illustrator 一致），屏幕像素 */
+const ROTATE_CORNER_ZONE = 28;
 const LABEL_FONT = '12px system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
 const LABEL_HEIGHT = 18;
 
@@ -64,7 +64,7 @@ interface LabelBox extends Rect {
 
 export type HandleHit =
   | { kind: 'resize'; handle: Handle }
-  | { kind: 'rotate' }
+  | { kind: 'rotate'; /** 从选区中心指向命中角点/手柄的方向弧度，用来旋转弯曲箭头光标 */ angle: number }
   /** 在画布上调整渐变时的手柄 */
   | { kind: 'gradient'; point: GradientPoint }
   /** 渐变线上的色标（按位置排好的第几个） */
@@ -205,12 +205,19 @@ export class Overlay {
       const p = handlePoint(frame, handle);
       if (Math.abs(x - p.x) <= HANDLE_HIT && Math.abs(y - p.y) <= HANDLE_HIT) return { kind: 'resize', handle };
     }
-    if (frame.rotate && Math.hypot(x - frame.rotate.x, y - frame.rotate.y) <= ROTATE_HIT) return { kind: 'rotate' };
+    const [tl, , br] = frame.corners;
+    const cx = (tl.x + br.x) / 2;
+    const cy = (tl.y + br.y) / 2;
+    if (frame.rotate && Math.hypot(x - frame.rotate.x, y - frame.rotate.y) <= ROTATE_HIT) {
+      return { kind: 'rotate', angle: Math.atan2(frame.rotate.y - cy, frame.rotate.x - cx) };
+    }
     // 角外侧的旋转感应区让给名字标签：页面上的画框能旋转，缩得很小时名字就落在左上角的感应区里，拖名字应该是挪动
     if (frame.rotate && !insidePolygon(frame.corners, x, y) && !this.hitArtboardLabel(x, y)) {
       for (const corner of frame.corners) {
         const distance = Math.hypot(x - corner.x, y - corner.y);
-        if (distance > HANDLE_HIT && distance <= ROTATE_CORNER_ZONE) return { kind: 'rotate' };
+        if (distance > HANDLE_HIT && distance <= ROTATE_CORNER_ZONE) {
+          return { kind: 'rotate', angle: Math.atan2(corner.y - cy, corner.x - cx) };
+        }
       }
     }
     return null;

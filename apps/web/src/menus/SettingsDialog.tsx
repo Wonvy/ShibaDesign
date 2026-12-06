@@ -1,5 +1,5 @@
 import { Download, Trash2, Upload } from 'lucide-react';
-import { useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   PackError,
@@ -10,6 +10,7 @@ import {
   setLocale,
   subscribeLocales,
 } from '../i18n';
+import { useEditor, useEditorState } from '../editor/context';
 import { THEMES, setThemePreference, useTheme } from '../theme';
 import { toast } from '../ui/toast';
 import { openOverlay } from './overlays';
@@ -29,6 +30,8 @@ function download(filename: string, content: string): void {
  * 语言这里还能导出当前的语言包去翻译、导入翻译好的语言包、移除导入的语言包
  */
 export function SettingsDialog(): ReactNode {
+  const editor = useEditor();
+  const selectionToolbar = useEditorState((s) => s.view.selectionToolbar);
   const { t, i18n } = useTranslation();
   const { preference } = useTheme();
   const locales = useSyncExternalStore(subscribeLocales, listLocales);
@@ -36,6 +39,17 @@ export function SettingsDialog(): ReactNode {
   const current = i18n.language;
   const close = (): void => openOverlay(null);
   const themes = [{ id: 'system', labelKey: 'theme.system' }, ...THEMES];
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      openOverlay(null);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   const onFile = async (file: File | undefined): Promise<void> => {
     if (!file) return;
@@ -89,6 +103,21 @@ export function SettingsDialog(): ReactNode {
               </button>
             ))}
           </div>
+        </fieldset>
+
+        <fieldset className="dialog-field">
+          <legend>{t('settings.canvas')}</legend>
+          <label className="dialog-option">
+            <input
+              type="checkbox"
+              checked={selectionToolbar}
+              onChange={(event) => editor.setView({ selectionToolbar: event.target.checked })}
+            />
+            <span className="dialog-option-text">
+              <span>{t('settings.selectionToolbar')}</span>
+              <span className="dialog-hint">{t('settings.selectionToolbarHint')}</span>
+            </span>
+          </label>
         </fieldset>
 
         <fieldset className="dialog-field">
