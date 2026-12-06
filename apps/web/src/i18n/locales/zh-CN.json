@@ -477,6 +477,19 @@
       "selectionToolbar": "选中元素时显示浮动工具栏",
       "selectionToolbarHint": "点击选中单个或多个对象后，在鼠标附近动态呈现常用操作"
     },
+    "pasteStyle": {
+      "menu": "粘贴样式选项",
+      "title": "粘贴图层样式选项",
+      "hint": "粘贴图层样式时只套用勾选的属性；图片内容本身不会被替换",
+      "fill": "填充（颜色 / 渐变）",
+      "stroke": "描边",
+      "opacity": "不透明度与混合模式",
+      "corners": "圆角",
+      "effects": "效果（投影 / 模糊）",
+      "text": "文字样式",
+      "imageAdjust": "图片调色与滤镜",
+      "selectAll": "全部勾选"
+    },
     "selectionToolbar": {
       "label": "选中对象浮动工具栏",
       "selectedCount": "已选中 {{count}} 个对象",

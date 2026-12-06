@@ -1,3 +1,4 @@
+import { DEFAULT_PASTE_STYLE_OPTIONS, PASTE_STYLE_KEYS, type PasteStyleKey } from '@shiba/editor';
 import { Download, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +33,11 @@ function download(filename: string, content: string): void {
 export function SettingsDialog(): ReactNode {
   const editor = useEditor();
   const selectionToolbar = useEditorState((s) => s.view.selectionToolbar);
+  const pasteStyle = useEditorState((s) => s.view.pasteStyle);
+  const togglePasteStyle = (key: PasteStyleKey, checked: boolean): void => {
+    editor.setView({ pasteStyle: { ...pasteStyle, [key]: checked } });
+  };
+  const allPasteChecked = PASTE_STYLE_KEYS.every((k) => pasteStyle[k]);
   const { t, i18n } = useTranslation();
   const { preference } = useTheme();
   const locales = useSyncExternalStore(subscribeLocales, listLocales);
@@ -118,6 +124,34 @@ export function SettingsDialog(): ReactNode {
               <span className="dialog-hint">{t('settings.selectionToolbarHint')}</span>
             </span>
           </label>
+        </fieldset>
+
+        <fieldset className="dialog-field">
+          <legend>{t('pasteStyle.title')}</legend>
+          <p className="dialog-hint">{t('pasteStyle.hint')}</p>
+          <div className="settings-paste-grid">
+            {PASTE_STYLE_KEYS.map((key) => (
+              <label key={key} className="dialog-option">
+                <input
+                  type="checkbox"
+                  checked={pasteStyle[key]}
+                  onChange={(event) => togglePasteStyle(key, event.target.checked)}
+                />
+                <span>{t(`pasteStyle.${key}`)}</span>
+              </label>
+            ))}
+          </div>
+          {!allPasteChecked && (
+            <div className="settings-pack">
+              <button
+                type="button"
+                className="text-btn text-btn-small"
+                onClick={() => editor.setView({ pasteStyle: { ...DEFAULT_PASTE_STYLE_OPTIONS } })}
+              >
+                {t('pasteStyle.selectAll')}
+              </button>
+            </div>
+          )}
         </fieldset>
 
         <fieldset className="dialog-field">

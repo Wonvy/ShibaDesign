@@ -60,7 +60,7 @@ import { openArrangeArtboardsDialog } from '../components/ArrangeArtboardsDialog
 import { openOffsetPathDialog } from '../components/OffsetPathDialog';
 import { requestSectionRename, setSectionCollapsed, slidesForMenu } from '../components/SlideStrip';
 import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
-import { RULER_UNITS, type ViewToggle } from '@shiba/editor';
+import { DEFAULT_PASTE_STYLE_OPTIONS, PASTE_STYLE_KEYS, RULER_UNITS, type ViewToggle } from '@shiba/editor';
 import {
   WORKSPACE_PRESETS,
   activateTab,
@@ -124,6 +124,28 @@ function clipboardItems(ctx: MenuContext, here: boolean): MenuEntry[] {
     sub('copyAs', 'menu.copyAs', () => [cmd('edit.copyAsPng'), cmd('edit.copyAsSvg'), cmd('edit.copyAsCss')]),
     cmd('edit.copyProperties'),
     cmd('edit.pasteProperties'),
+    sub('pasteStyleOptions', 'pasteStyle.menu', () => {
+      const current = ctx.editor.view.pasteStyle;
+      const allChecked = PASTE_STYLE_KEYS.every((k) => current[k]);
+      return [
+        ...PASTE_STYLE_KEYS.map((key) => ({
+          id: `pasteStyle.${key}`,
+          labelKey: `pasteStyle.${key}`,
+          checked: () => ctx.editor.view.pasteStyle[key],
+          run: () => {
+            const latest = ctx.editor.view.pasteStyle;
+            ctx.editor.setView({ pasteStyle: { ...latest, [key]: !latest[key] } });
+          },
+        })),
+        'separator',
+        {
+          id: 'pasteStyle.selectAll',
+          labelKey: 'pasteStyle.selectAll',
+          enabled: () => !allChecked,
+          run: () => ctx.editor.setView({ pasteStyle: { ...DEFAULT_PASTE_STYLE_OPTIONS } }),
+        },
+      ];
+    }),
   ];
 }
 

@@ -4,6 +4,7 @@ import {
   type Effect,
   type Fill,
   type GradientFill,
+  type ImageFill,
   type NodePatch,
   type RectNode,
   type SceneNode,
@@ -12,6 +13,7 @@ import {
   type TextStyle,
 } from '@shiba/core';
 import type { Editor } from '../editor';
+import { DEFAULT_PASTE_STYLE_OPTIONS, type PasteStyleOptions } from '../types';
 import type { Command } from './command';
 
 /**
@@ -81,14 +83,39 @@ function propertiesOf(node: SceneNode): PropertySet {
   return props;
 }
 
-/** 把复制来的属性换成对某个节点有意义的修改；文本支持纯色和渐变，画板不收图片 */
-function patchFor(node: SceneNode, props: PropertySet): NodePatch | null {
+/** 把来源图片的调色与滤镜套到目标图片上，保留目标自己的图片内容、裁切、蒙版与修补层 */
+function mergeImageStyle(target: ImageFill, source: ImageFill): ImageFill {
+  const next: ImageFill = { ...target };
+  if (source.adjust !== undefined) next.adjust = source.adjust;
+  else delete next.adjust;
+  if (source.curves !== undefined) next.curves = source.curves;
+  else delete next.curves;
+  if (source.hsl !== undefined) next.hsl = source.hsl;
+  else delete next.hsl;
+  if (source.filter !== undefined) next.filter = source.filter;
+  else delete next.filter;
+  if (source.lut !== undefined) next.lut = source.lut;
+  else delete next.lut;
+  return next;
+}
+
+/**
+ * 把复制来的属性换成对某个节点有意义的修改；文本支持纯色和渐变，画板不收图片。
+ * preserveImage 为 true（拷贝/粘贴图层样式）时不替换图片本身：
+ * 图片 → 图片按 options.imageAdjust 决定是否同步调色与滤镜，普通形状与图片之间互不覆盖填充
+ */
+function patchFor(
+  node: SceneNode,
+  props: PropertySet,
+  preserveImage: boolean,
+  options: PasteStyleOptions = DEFAULT_PASTE_STYLE_OPTIONS,
+): NodePatch | null {
   const patch: Record<string, unknown> = {};
-  if (node.type !== 'artboard') {
+  if (options.opacity && node.type !== 'artboard') {
     patch.opacity = props.opacity;
     patch.blendMode = props.blendMode;
   }
-  if (node.type !== 'page' && props.hasEffects) {
+  if (options.effects && node.type !== 'page' && props.hasEffects) {
     // 来源没有效果时把目标的效果也去掉（和填充、描边一样整套换过去）
     patch.effects = props.effects;
     patch.effectStyle = props.effectStyle;
@@ -96,37 +123,48 @@ function patchFor(node: SceneNode, props: PropertySet): NodePatch | null {
   if ('fill' in node && props.fill !== undefined) {
     const fill = props.fill;
     if (node.type === 'text') {
-      if (fill === null || fill.type === 'solid') {
-        patch.fill = fill;
-        patch.fillGradient = undefined;
-      } else if (fill.type === 'gradient') {
-        patch.fillGradient = fill;
-        if (fill.stops[0]) patch.fill = { type: 'solid', color: fill.stops[0].color };
+      if (options.fill) {
+        if (fill === null || fill.type === 'solid') {
+          patch.fill = fill;
+          patch.fillGradient = undefined;
+        } else if (fill.type === 'gradient') {
+          patch.fillGradient = fill;
+          if (fill.stops[0]) patch.fill = { type: 'solid', color: fill.stops[0].color };
+        }
       }
     } else if (node.type === 'artboard') {
-      if (fill === null || fill.type !== 'image') patch.fill = fill;
-    } else {
+      if (options.fill && (fill === null || fill.type !== 'image')) patch.fill = fill;
+    } else if (preserveImage) {
+      const targetFill = node.fill;
+      if (targetFill?.type === 'image') {
+        if (options.imageAdjust && fill?.type === 'image') patch.fill = mergeImageStyle(targetFill, fill);
+      } else if (options.fill && fill?.type !== 'image') {
+        patch.fill = fill;
+      }
+    } else if (options.fill) {
       patch.fill = fill;
     }
   }
-  if ('stroke' in node && props.stroke !== undefined) patch.stroke = props.stroke;
-  if (hasBoxCorners(node) && props.cornerRadius !== undefined) {
-    patch.cornerRadius = props.cornerRadius;
-    Object.assign(patch, props.corners);
-  } else if (node.type === 'polygon' && props.cornerRadius !== undefined) {
-    patch.cornerRadius = props.cornerRadius;
-    if (props.corners) {
-      patch.cornerStyle = props.corners.cornerStyle;
-      patch.cornerSmoothing = props.corners.cornerSmoothing;
+  if (options.stroke && 'stroke' in node && props.stroke !== undefined) patch.stroke = props.stroke;
+  if (options.corners) {
+    if (hasBoxCorners(node) && props.cornerRadius !== undefined) {
+      patch.cornerRadius = props.cornerRadius;
+      Object.assign(patch, props.corners);
+    } else if (node.type === 'polygon' && props.cornerRadius !== undefined) {
+      patch.cornerRadius = props.cornerRadius;
+      if (props.corners) {
+        patch.cornerStyle = props.corners.cornerStyle;
+        patch.cornerSmoothing = props.corners.cornerSmoothing;
+      }
     }
   }
-  if (node.type === 'text' && props.text) {
+  if (options.text && node.type === 'text' && props.text) {
     patch.style = props.text.style;
     patch.align = props.text.align;
     patch.textStyle = props.text.textStyle;
     patch.autoSpace = props.text.autoSpace;
     patch.squeezePunctuation = props.text.squeezePunctuation;
-    if (props.text.fillGradient !== undefined) patch.fillGradient = props.text.fillGradient;
+    if (options.fill && props.text.fillGradient !== undefined) patch.fillGradient = props.text.fillGradient;
   }
   return Object.keys(patch).length > 0 ? (patch as NodePatch) : null;
 }
@@ -142,15 +180,16 @@ export const copyProperties: Command = {
   },
 };
 
-export const pasteProperties: Command = {
+export const pasteProperties: Command<Partial<PasteStyleOptions> | undefined> = {
   id: 'edit.pasteProperties',
   enabled: (editor) => copied.has(editor) && editor.selection.length > 0,
-  run(editor) {
+  run(editor, override) {
     const props = copied.get(editor);
     if (!props) return;
+    const options: PasteStyleOptions = override ? { ...editor.view.pasteStyle, ...override } : editor.view.pasteStyle;
     let applied = false;
     editor.updateSelection('paste properties', (node) => {
-      const patch = patchFor(node, props);
+      const patch = patchFor(node, props, true, options);
       if (patch) applied = true;
       return patch;
     });
@@ -168,7 +207,7 @@ export function hasCopiedProperties(editor: Editor): boolean {
 export function applyPropertiesFrom(editor: Editor, source: SceneNode, fillOnly: boolean): void {
   const props = propertiesOf(source);
   editor.updateSelection('eyedropper', (node) => {
-    const patch = patchFor(node, props);
+    const patch = patchFor(node, props, false);
     if (!patch || !fillOnly) return patch;
     if (node.type === 'text') {
       const out: Record<string, unknown> = {};

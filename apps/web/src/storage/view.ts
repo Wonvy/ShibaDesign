@@ -1,11 +1,14 @@
 import {
   ALIGN_REFERENCES,
   ANCHOR_POINTS,
+  DEFAULT_PASTE_STYLE_OPTIONS,
   DEFAULT_VIEW_OPTIONS,
+  PASTE_STYLE_KEYS,
   RULER_UNITS,
   type AlignReference,
   type AnchorPoint,
   type Editor,
+  type PasteStyleOptions,
   type RulerUnit,
   type ViewOptions,
 } from '@shiba/editor';
@@ -34,6 +37,14 @@ function load(): Partial<ViewOptions> {
     }
     if (ANCHOR_POINTS.includes(data.transformOrigin as AnchorPoint)) {
       out.transformOrigin = data.transformOrigin as AnchorPoint;
+    }
+    if (data.pasteStyle && typeof data.pasteStyle === 'object') {
+      const saved = data.pasteStyle as Record<string, unknown>;
+      const pasteStyle: PasteStyleOptions = { ...DEFAULT_PASTE_STYLE_OPTIONS };
+      for (const k of PASTE_STYLE_KEYS) {
+        if (typeof saved[k] === 'boolean') pasteStyle[k] = saved[k];
+      }
+      out.pasteStyle = pasteStyle;
     }
     return out;
   } catch {

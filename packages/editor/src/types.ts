@@ -289,9 +289,28 @@ export interface ViewOptions {
   modifierHints: boolean;
   /** 选中元素时在鼠标附近弹出动态浮动工具栏 */
   selectionToolbar: boolean;
+  /** 粘贴图层样式（Ctrl+Shift+V）时要套用哪些属性；图片内容本身永不被替换 */
+  pasteStyle: PasteStyleOptions;
   /** 标尺上的单位（辅助线的位置也按它显示和输入） */
   rulerUnit: RulerUnit;
 }
+
+/** 粘贴图层样式时可以单独开关的各项属性 */
+export const PASTE_STYLE_KEYS = ['fill', 'stroke', 'opacity', 'corners', 'effects', 'text', 'imageAdjust'] as const;
+
+export type PasteStyleKey = (typeof PASTE_STYLE_KEYS)[number];
+
+export type PasteStyleOptions = Record<PasteStyleKey, boolean>;
+
+export const DEFAULT_PASTE_STYLE_OPTIONS: PasteStyleOptions = {
+  fill: true,
+  stroke: true,
+  opacity: true,
+  corners: true,
+  effects: true,
+  text: true,
+  imageAdjust: true,
+};
 
 export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   rulers: false,
@@ -312,6 +331,7 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   cornerHandles: true,
   modifierHints: true,
   selectionToolbar: true,
+  pasteStyle: { ...DEFAULT_PASTE_STYLE_OPTIONS },
   rulerUnit: 'document',
 };
 

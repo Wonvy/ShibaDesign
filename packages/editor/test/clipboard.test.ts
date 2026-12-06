@@ -378,6 +378,140 @@ describe('复制属性、纯文字、创建副本', () => {
     expect(s(st.store.get(rect2)).fill).toEqual(gradient);
   });
 
+  it('拷贝/粘贴图层样式：涉及图片时不替换图片内容本身，图片之间只同步调色与滤镜', () => {
+    const st = scene(ck, [
+      [0, 0, 100, 100],
+      [150, 0, 100, 100],
+      [300, 0, 100, 100],
+    ]);
+    const adjustA = {
+      brightness: 20,
+      contrast: 10,
+      saturation: -15,
+      temperature: 0,
+      tint: 0,
+      hue: 0,
+      blur: 0,
+    };
+    const imgA = {
+      type: 'image' as const,
+      assetId: 'photo-a',
+      fit: 'cover' as const,
+      zoom: 1.5,
+      panX: 0.2,
+      adjust: adjustA,
+      filter: { preset: 'vivid', amount: 80 },
+    };
+    const imgB = {
+      type: 'image' as const,
+      assetId: 'photo-b',
+      fit: 'contain' as const,
+      zoom: 1.2,
+      panY: -0.3,
+    };
+    st.store.transact('setup', (tx) => {
+      tx.update(st.rects[0]!, {
+        fill: imgA,
+        stroke: { color: rgba(1, 0, 0), width: 4 },
+        cornerRadius: 12,
+        opacity: 0.8,
+      });
+      tx.update(st.rects[1]!, { fill: imgB });
+      tx.update(st.rects[2]!, { fill: solid(rgba(0, 0.5, 1)) });
+    });
+
+    // 1. 图片 A → 图片 B：保留图 B 自己的 assetId/fit/zoom/pan，只同步调色、滤镜、描边、圆角、不透明度
+    st.editor.select([st.rects[0]!]);
+    st.editor.commands.run('edit.copyProperties');
+    st.editor.select([st.rects[1]!]);
+    st.editor.commands.run('edit.pasteProperties');
+    const bAfter = s(st.store.get(st.rects[1]!));
+    expect(bAfter.fill).toEqual({
+      type: 'image',
+      assetId: 'photo-b',
+      fit: 'contain',
+      zoom: 1.2,
+      panY: -0.3,
+      adjust: adjustA,
+      filter: { preset: 'vivid', amount: 80 },
+    });
+    expect(bAfter.stroke).toEqual({ color: rgba(1, 0, 0), width: 4 });
+    expect(bAfter.cornerRadius).toBe(12);
+    expect(bAfter.opacity).toBe(0.8);
+
+    // 2. 图片 A → 普通形状：不把图片塞进普通形状，保留原纯色填充，只贴圆角/描边/不透明度
+    st.editor.select([st.rects[2]!]);
+    st.editor.commands.run('edit.pasteProperties');
+    const cAfter = s(st.store.get(st.rects[2]!));
+    expect(cAfter.fill).toEqual(solid(rgba(0, 0.5, 1)));
+    expect(cAfter.stroke).toEqual({ color: rgba(1, 0, 0), width: 4 });
+    expect(cAfter.cornerRadius).toBe(12);
+
+    // 3. 普通形状 → 图片 B：不把图片替换成纯色，图片内容保留，只贴圆角/描边
+    st.store.transact('style-c', (tx) => tx.update(st.rects[2]!, { cornerRadius: 24, stroke: null }));
+    st.editor.select([st.rects[2]!]);
+    st.editor.commands.run('edit.copyProperties');
+    st.editor.select([st.rects[1]!]);
+    st.editor.commands.run('edit.pasteProperties');
+    const bAfterShape = s(st.store.get(st.rects[1]!));
+    expect(bAfterShape.fill).toMatchObject({ type: 'image', assetId: 'photo-b' });
+    expect(bAfterShape.cornerRadius).toBe(24);
+    expect(bAfterShape.stroke).toBeNull();
+  });
+
+  it('粘贴图层样式按 view.pasteStyle 选项过滤属性，支持关闭图片调色或只贴部分样式', () => {
+    const st = scene(ck, [
+      [0, 0, 100, 100],
+      [150, 0, 100, 100],
+    ]);
+    const adjustA = {
+      brightness: 30,
+      contrast: 15,
+      saturation: 10,
+      temperature: 0,
+      tint: 0,
+      hue: 0,
+      blur: 0,
+    };
+    st.store.transact('setup', (tx) => {
+      tx.update(st.rects[0]!, {
+        fill: { type: 'image', assetId: 'photo-a', fit: 'cover', adjust: adjustA },
+        stroke: { color: rgba(0, 1, 0), width: 5 },
+        cornerRadius: 16,
+        opacity: 0.6,
+      });
+      tx.update(st.rects[1]!, {
+        fill: { type: 'image', assetId: 'photo-b', fit: 'cover' },
+        stroke: null,
+        cornerRadius: 0,
+        opacity: 1,
+      });
+    });
+
+    // 只勾选圆角和描边，关闭不透明度与图片调色
+    st.editor.setView({
+      pasteStyle: {
+        fill: false,
+        stroke: true,
+        opacity: false,
+        corners: true,
+        effects: false,
+        text: false,
+        imageAdjust: false,
+      },
+    });
+    st.editor.select([st.rects[0]!]);
+    st.editor.commands.run('edit.copyProperties');
+    st.editor.select([st.rects[1]!]);
+    st.editor.commands.run('edit.pasteProperties');
+
+    const target = s(st.store.get(st.rects[1]!));
+    expect(target.fill).toEqual({ type: 'image', assetId: 'photo-b', fit: 'cover' });
+    expect(target.stroke).toEqual({ color: rgba(0, 1, 0), width: 5 });
+    expect(target.cornerRadius).toBe(16);
+    expect(target.opacity).toBe(1);
+  });
+
   it('粘贴纯文字：建一个文本，长段落改成自动折行', () => {
     const st = scene(ck, []);
     st.editor.setActiveArtboard(st.board);

@@ -481,6 +481,19 @@
       "selectionToolbar": "Show floating toolbar on selection",
       "selectionToolbarHint": "Display a dynamic toolbar of context-aware actions near the cursor when selecting objects"
     },
+    "pasteStyle": {
+      "menu": "Paste style options",
+      "title": "Paste layer style options",
+      "hint": "Only checked properties are applied when pasting layer styles; image content itself is never replaced",
+      "fill": "Fill (color / gradient)",
+      "stroke": "Stroke",
+      "opacity": "Opacity & blend mode",
+      "corners": "Corner radius",
+      "effects": "Effects (shadows / blur)",
+      "text": "Text style",
+      "imageAdjust": "Image adjustments & filters",
+      "selectAll": "Select all"
+    },
     "selectionToolbar": {
       "label": "Selection floating toolbar",
       "selectedCount_one": "{{count}} object selected",
