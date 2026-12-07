@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PdfOutputIntent } from '@shiba/renderer/pdf';
 import { useEditor } from '../editor/context';
+import { quickEstimatePdf } from '../export-estimate';
 import { formatBytes } from '../export-helpers';
-import { estimatePdfBytes, exportPdf, pdfExportTargets, pickPdfIccProfile } from '../files';
+import { estimatePdfBytes, exportPdf, pdfExportTargets, pickPdfIccProfile, resolvePdfPages } from '../files';
 import {
   DEFAULT_PDF_CHOICE,
   PDF_DPI_OPTIONS,
@@ -30,8 +31,10 @@ import { Select, type SelectOption } from '../ui/Select';
 
 /** 上次的导出 PDF 设置记在浏览器里，下次打开沿用 */
 const STORAGE_KEY = 'shiba.pdfExport';
-/** 改完参数后防抖多久重新估算文件大小 */
-const ESTIMATE_DELAY = 420;
+
+/** 让浏览器先完成一次重绘（把“正在计算…”画出来），再执行同步重计算 */
+const nextPaint = (): Promise<void> =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
 const QUICK_PRESETS: readonly PdfQuickPreset[] = ['standard', 'small', 'print', 'archive', 'pdfx'];
 const UNITS: readonly PdfUnit[] = ['mm', 'pt', 'in'];
@@ -60,8 +63,8 @@ function saveChoice(choice: PdfExportChoice): void {
   }
 }
 
-type SizeEstimate =
-  { status: 'idle' | 'pending' | 'empty' | 'error' } | { status: 'ready'; pages: number; bytes: number };
+type ExactEstimate =
+  { key: string; status: 'pending' | 'error' } | { key: string; status: 'ready'; pages: number; bytes: number };
 
 /** 统一导出窗口内的 PDF 选项卡面板 */
 export function ExportPdfTab(props: { onClose: () => void }): ReactNode {
@@ -80,8 +83,16 @@ export function ExportPdfTab(props: { onClose: () => void }): ReactNode {
   const [qualityDraft, setQualityDraft] = useState(String(choice.jpegQuality));
   const [customIntent, setCustomIntent] = useState<{ intent: PdfOutputIntent; fileName: string } | null>(null);
   const [iccError, setIccError] = useState<string | null>(null);
-  const [estimate, setEstimate] = useState<SizeEstimate>({ status: 'idle' });
+  const [exact, setExact] = useState<ExactEstimate | null>(null);
+  const exactSeq = useRef(0);
   const [paperExpanded, setPaperExpanded] = useState(() => choice.paper !== 'artboard');
+
+  useEffect(
+    () => () => {
+      exactSeq.current++;
+    },
+    [],
+  );
 
   const set = (patch: Partial<PdfExportChoice>): void => {
     setChoice((prev) => {
@@ -108,37 +119,34 @@ export function ExportPdfTab(props: { onClose: () => void }): ReactNode {
   const canExport = pageCount > 0;
   const isStandardPdf = choice.standard === 'standard';
 
-  const estimateKey = JSON.stringify(choice);
-  useEffect(() => {
-    if (!canExport) {
-      setEstimate({ status: 'empty' });
-      return;
+  const activeIntent = choice.standard === 'pdfx-4' ? customIntent?.intent : undefined;
+  const estimateKey = `${JSON.stringify(choice)}|${customIntent?.fileName ?? ''}`;
+
+  // 毫秒级纯元数据即时估算：绝不解码原图或执行完整导出，切换选项和拖动滑块零卡顿
+  const quickEstimate = useMemo(() => {
+    if (!canExport) return null;
+    const pages = resolvePdfPages(editor, choice);
+    return quickEstimatePdf(editor, pages, choice, activeIntent);
+  }, [editor, choice, activeIntent, canExport]);
+
+  const activeExact = exact && exact.key === estimateKey ? exact : null;
+
+  const runExactMeasure = async (): Promise<void> => {
+    if (!canExport) return;
+    const seq = ++exactSeq.current;
+    const key = estimateKey;
+    setExact({ key, status: 'pending' });
+    await nextPaint();
+    if (exactSeq.current !== seq) return;
+    try {
+      const result = await estimatePdfBytes(editor, choice, activeIntent);
+      if (exactSeq.current !== seq) return;
+      if (!result) setExact({ key, status: 'error' });
+      else setExact({ key, status: 'ready', pages: result.pages, bytes: result.bytes });
+    } catch {
+      if (exactSeq.current === seq) setExact({ key, status: 'error' });
     }
-    let cancelled = false;
-    setEstimate({ status: 'pending' });
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const result = await estimatePdfBytes(
-            editor,
-            choice,
-            choice.standard === 'pdfx-4' ? customIntent?.intent : undefined,
-          );
-          if (cancelled) return;
-          if (!result) setEstimate({ status: 'empty' });
-          else setEstimate({ status: 'ready', pages: result.pages, bytes: result.bytes });
-        } catch {
-          if (!cancelled) setEstimate({ status: 'error' });
-        }
-      })();
-    }, ESTIMATE_DELAY);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-    // choice 按序列化后的 estimateKey 触发防抖
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor, estimateKey, customIntent, canExport]);
+  };
 
   const standardOptions: SelectOption[] = useMemo(
     () => [
@@ -202,11 +210,12 @@ export function ExportPdfTab(props: { onClose: () => void }): ReactNode {
 
   const estimateLabel = (): string => {
     if (!canExport) return t('pdfExport.nothingToExport');
-    if (estimate.status === 'pending' || estimate.status === 'idle') {
-      return t('pdfExport.estimating', { count: pageCount });
+    if (activeExact?.status === 'pending') return t('pdfExport.estimating', { count: pageCount });
+    if (activeExact?.status === 'ready') {
+      return t('pdfExport.exactReady', { count: activeExact.pages, size: formatBytes(activeExact.bytes) });
     }
-    if (estimate.status === 'ready') {
-      return t('pdfExport.estimateReady', { count: estimate.pages, size: formatBytes(estimate.bytes) });
+    if (quickEstimate) {
+      return t('pdfExport.estimateReady', { count: quickEstimate.pages, size: formatBytes(quickEstimate.bytes) });
     }
     return t('pdfExport.pageCountOnly', { count: pageCount });
   };
@@ -694,9 +703,21 @@ export function ExportPdfTab(props: { onClose: () => void }): ReactNode {
       </div>
 
       <div className="export-pane-foot">
-        <span className="pdf-estimate" aria-live="polite">
-          {estimateLabel()}
-        </span>
+        <div className="export-estimate-wrap">
+          <span className="pdf-estimate" aria-live="polite">
+            {estimateLabel()}
+          </span>
+          {canExport && activeExact?.status !== 'ready' && (
+            <button
+              type="button"
+              className="export-measure-btn"
+              disabled={activeExact?.status === 'pending'}
+              onClick={() => void runExactMeasure()}
+            >
+              {t('exportDialog.measureExact')}
+            </button>
+          )}
+        </div>
         <div className="dialog-actions">
           <button type="button" className="text-btn" onClick={onClose}>
             {t('pdfExport.cancel')}

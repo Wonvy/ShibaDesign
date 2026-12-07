@@ -1203,7 +1203,10 @@
       "batchSummary": "{{nodes}} objects have {{count}} export items configured.",
       "batchSummary_one": "{{nodes}} object has 1 export item configured.",
       "batchCount": "{{count}} items",
-      "batchCount_one": "1 item"
+      "batchCount_one": "1 item",
+      "approxSize": "~{{size}}",
+      "measureExact": "Exact size",
+      "sizeOverflow": "Export size exceeds 8192 px limit"
     },
     "pdfExport": {
       "title": "Export PDF",
@@ -1298,6 +1301,8 @@
       "estimating_one": "1 page · Estimating size…",
       "estimateReady": "{{count}} pages · ~{{size}}",
       "estimateReady_one": "1 page · ~{{size}}",
+      "exactReady": "{{count}} pages · {{size}}",
+      "exactReady_one": "1 page · {{size}}",
       "pageCountOnly": "{{count}} pages",
       "pageCountOnly_one": "1 page",
       "export": "Export PDF",

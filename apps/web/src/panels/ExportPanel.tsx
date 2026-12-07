@@ -1,11 +1,13 @@
 import { Download, Minus, Plus } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_JPEG_QUALITY, EXPORT_FORMATS, EXPORT_SCALES, type ExportSetting, type SceneNode } from '@shiba/core';
 import type { Editor } from '@shiba/editor';
 import { useEditorState } from '../editor/context';
-import { exportBySettings, exportPreview, exportsToFolder, setExportsToFolder, supportsFolderExport } from '../files';
+import { quickEstimateExportSetting } from '../export-estimate';
+import { exportBySettings, exportsToFolder, setExportsToFolder, supportsFolderExport } from '../files';
 import { formatBytes } from '../export-helpers';
+import { DEFAULT_PDF_CHOICE } from '../pdf-export';
 import { bitmapToPng } from '../templates/preview';
 import { IconButton, NumberField } from '../ui/controls';
 import { Select } from '../ui/Select';
@@ -13,14 +15,14 @@ import type { PanelProps } from './registry';
 
 /** 预览的缩略图最大多大（CSS 像素的两倍，高分屏上也清楚） */
 const PREVIEW_SIZE = 240;
-/** 改了以后等这么久再算预览：拖滑块、连续改的时候不用每一下都导出一遍 */
+/** 改了以后等这么久再重画小缩略图 */
 const PREVIEW_DELAY = 400;
 
-type PreviewSize = { bytes: number; width?: number; height?: number } | null | 'pending';
+type PreviewSize = { bytes: number; width?: number; height?: number } | null;
 
 /**
- * 导出的预览：对象的缩略图，每条设置导出来多大（像素、文件大小）。真的按这条设置导出一遍量出来的，
- * 文档改了、设置改了以后停一会儿再算
+ * 导出的预览：小缩略图防抖绘制；每条设置的尺寸与文件大小改用毫秒级纯元数据即时估算，
+ * 不再因为每次文档改动在主线程全量导出 PNG / PDF 而卡住编辑。
  */
 function usePreview(
   editor: Editor,
@@ -29,12 +31,21 @@ function usePreview(
 ): { thumb: string | null; sizes: PreviewSize[] } {
   const version = useEditorState((s) => s.docVersion);
   const [thumb, setThumb] = useState<string | null>(null);
-  const [sizes, setSizes] = useState<PreviewSize[]>([]);
   const key = JSON.stringify(settings);
+
+  const sizes = useMemo<PreviewSize[]>(
+    () => settings.map((setting) => quickEstimateExportSetting(editor, node, setting, DEFAULT_PDF_CHOICE)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editor, node, key, version],
+  );
+
   useEffect(() => {
+    if (settings.length === 0) {
+      setThumb(null);
+      return;
+    }
     let cancelled = false;
     let url: string | null = null;
-    setSizes(settings.map(() => 'pending'));
     const timer = setTimeout(() => {
       void (async () => {
         await editor.fontsReady(node.id);
@@ -45,16 +56,6 @@ function usePreview(
           url = URL.createObjectURL(blob);
           setThumb(url);
         }
-        const next: PreviewSize[] = [];
-        for (const setting of settings) {
-          if (cancelled) return;
-          try {
-            next.push(await exportPreview(editor, node, setting));
-          } catch {
-            next.push(null);
-          }
-        }
-        if (!cancelled) setSizes(next);
       })();
     }, PREVIEW_DELAY);
     return () => {
@@ -62,9 +63,9 @@ function usePreview(
       clearTimeout(timer);
       if (url) URL.revokeObjectURL(url);
     };
-    // 设置按内容比（key），文档每改一次重算一次
+    // 缩略图仅在有导出设置、且文档变动后防抖重画
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor, node.id, key, version]);
+  }, [editor, node.id, settings.length > 0, version]);
   return { thumb, sizes };
 }
 
@@ -143,10 +144,9 @@ function ExportFields({ editor, first }: { editor: Editor; first: SceneNode }): 
           <p className="export-size" aria-live="polite">
             {(() => {
               const size = preview.sizes[index];
-              if (size === 'pending' || size === undefined) return t('export.measuring');
-              if (size === null) return t('export.sizeUnknown');
+              if (!size) return t('export.sizeUnknown');
               const pixels = size.width && size.height ? `${size.width} × ${size.height} · ` : '';
-              return `${pixels}${formatBytes(size.bytes)}`;
+              return `${pixels}${t('exportDialog.approxSize', { size: formatBytes(size.bytes) })}`;
             })()}
           </p>
           {setting.format === 'jpeg' && (

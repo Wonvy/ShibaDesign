@@ -1,8 +1,9 @@
 import { X } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_JPEG_QUALITY } from '@shiba/core';
 import { useEditor } from '../editor/context';
+import { quickEstimateImage } from '../export-estimate';
 import { formatBytes } from '../export-helpers';
 import {
   estimateImageExport,
@@ -54,7 +55,10 @@ const VIDEO_STORAGE_KEY = 'shiba.videoExport';
 const VALID_TABS = new Set<ExportTabId>(['pdf', 'png', 'jpeg', 'svg', 'psd', 'ai', 'pptx', 'html', 'video', 'batch']);
 const PNG_SCALES = [1, 2, 3, 4] as const;
 const JPEG_SCALES = [1, 2, 3] as const;
-const IMAGE_ESTIMATE_DELAY = 320;
+
+/** 让浏览器先完成一次重绘，再执行可能耗时的精确渲染测算 */
+const nextPaint = (): Promise<void> =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
 interface TabGroup {
   groupKey: string;
@@ -204,50 +208,70 @@ export function ExportDialog(props: { initialTab?: ExportTabId; onClose: () => v
 
 // ───────────── PNG / JPEG 选项卡 ─────────────
 
-type ImageEstimate =
-  | { status: 'idle' | 'pending' | 'empty' | 'error' }
-  | { status: 'ready'; width: number; height: number; bytes: number };
+type ExactImageEstimate =
+  | { key: string; status: 'pending' | 'error' }
+  | { key: string; status: 'ready'; width: number; height: number; bytes: number };
 
-function useImageTargetLabel(): { hasTarget: boolean; label: string } {
+function useImageTarget(): { ids: readonly string[]; hasTarget: boolean; label: string } {
   const editor = useEditor();
   const { t } = useTranslation();
   return useMemo(() => {
     const ids = imageExportIds(editor);
-    if (ids.length === 0) return { hasTarget: false, label: t('jpegExport.nothing') };
-    if (ids.length > 1) return { hasTarget: true, label: t('jpegExport.selection', { count: ids.length }) };
+    if (ids.length === 0) return { ids, hasTarget: false, label: t('jpegExport.nothing') };
+    if (ids.length > 1) return { ids, hasTarget: true, label: t('jpegExport.selection', { count: ids.length }) };
     const first = editor.store.get(ids[0]!);
-    return { hasTarget: true, label: first ? displayName(first, t) : t('jpegExport.nothing') };
+    return { ids, hasTarget: true, label: first ? displayName(first, t) : t('jpegExport.nothing') };
   }, [editor, t]);
 }
 
-function useImageEstimate(format: 'png' | 'jpeg', scale: number, quality: number, enabled: boolean): ImageEstimate {
+/**
+ * PNG / JPEG 瞬时尺寸与体积估算 + 按需点击精确测算：
+ * 平时纯元数据零渲染，切 1x–4x 和拖 JPEG 质量滑块完全不卡顿。
+ */
+function useImageEstimate(
+  ids: readonly string[],
+  format: 'png' | 'jpeg',
+  scale: number,
+  quality: number,
+): {
+  quick: ReturnType<typeof quickEstimateImage>;
+  exact: ExactImageEstimate | null;
+  measure: () => Promise<void>;
+} {
   const editor = useEditor();
-  const [estimate, setEstimate] = useState<ImageEstimate>({ status: 'idle' });
-  useEffect(() => {
-    if (!enabled) {
-      setEstimate({ status: 'empty' });
-      return;
+  const [exact, setExact] = useState<ExactImageEstimate | null>(null);
+  const seqRef = useRef(0);
+  useEffect(
+    () => () => {
+      seqRef.current++;
+    },
+    [],
+  );
+
+  const key = `${ids.join(',')}|${format}|${scale}|${format === 'jpeg' ? quality : ''}`;
+  const quick = useMemo(
+    () => quickEstimateImage(editor, ids, format, scale, quality),
+    [editor, ids, format, scale, quality],
+  );
+  const activeExact = exact && exact.key === key ? exact : null;
+
+  const measure = async (): Promise<void> => {
+    if (!quick || 'overflow' in quick) return;
+    const seq = ++seqRef.current;
+    setExact({ key, status: 'pending' });
+    await nextPaint();
+    if (seqRef.current !== seq) return;
+    try {
+      const result = await estimateImageExport(editor, format, scale, quality);
+      if (seqRef.current !== seq) return;
+      if (!result) setExact({ key, status: 'error' });
+      else setExact({ key, status: 'ready', ...result });
+    } catch {
+      if (seqRef.current === seq) setExact({ key, status: 'error' });
     }
-    let cancelled = false;
-    setEstimate({ status: 'pending' });
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const result = await estimateImageExport(editor, format, scale, quality);
-          if (cancelled) return;
-          if (!result) setEstimate({ status: 'error' });
-          else setEstimate({ status: 'ready', ...result });
-        } catch {
-          if (!cancelled) setEstimate({ status: 'error' });
-        }
-      })();
-    }, IMAGE_ESTIMATE_DELAY);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [editor, format, scale, quality, enabled]);
-  return estimate;
+  };
+
+  return { quick, exact: activeExact, measure };
 }
 
 function loadPngScale(): number {
@@ -265,15 +289,19 @@ function ExportPngTab(props: { onClose: () => void }): ReactNode {
   const { t } = useTranslation();
   const { onClose } = props;
   const [scale, setScale] = useState<number>(loadPngScale);
-  const target = useImageTargetLabel();
-  const estimate = useImageEstimate('png', scale, DEFAULT_JPEG_QUALITY, target.hasTarget);
+  const target = useImageTarget();
+  const { quick, exact, measure } = useImageEstimate(target.ids, 'png', scale, DEFAULT_JPEG_QUALITY);
+  const overflow = Boolean(quick && 'overflow' in quick);
+  const canExport = target.hasTarget && !overflow;
 
   const footerText = (): string => {
     if (!target.hasTarget) return t('exportDialog.nothingToExport');
-    if (estimate.status === 'ready') {
-      return `${estimate.width} × ${estimate.height} · ${formatBytes(estimate.bytes)}`;
+    if (overflow) return t('exportDialog.sizeOverflow');
+    if (exact?.status === 'pending') return t('export.measuring');
+    if (exact?.status === 'ready') return `${exact.width} × ${exact.height} · ${formatBytes(exact.bytes)}`;
+    if (quick && !('overflow' in quick)) {
+      return `${quick.width} × ${quick.height} · ${t('exportDialog.approxSize', { size: formatBytes(quick.bytes) })}`;
     }
-    if (estimate.status === 'pending' || estimate.status === 'idle') return t('export.measuring');
     return '';
   };
 
@@ -282,7 +310,7 @@ function ExportPngTab(props: { onClose: () => void }): ReactNode {
       className="export-pane"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!target.hasTarget) return;
+        if (!canExport) return;
         try {
           localStorage.setItem(PNG_STORAGE_KEY, JSON.stringify({ scale }));
         } catch {
@@ -324,14 +352,26 @@ function ExportPngTab(props: { onClose: () => void }): ReactNode {
       </div>
 
       <div className="export-pane-foot">
-        <span className="pdf-estimate" aria-live="polite">
-          {footerText()}
-        </span>
+        <div className="export-estimate-wrap">
+          <span className="pdf-estimate" aria-live="polite">
+            {footerText()}
+          </span>
+          {canExport && exact?.status !== 'ready' && (
+            <button
+              type="button"
+              className="export-measure-btn"
+              disabled={exact?.status === 'pending'}
+              onClick={() => void measure()}
+            >
+              {t('exportDialog.measureExact')}
+            </button>
+          )}
+        </div>
         <div className="dialog-actions">
           <button type="button" className="text-btn" onClick={onClose}>
             {t('exportDialog.cancel')}
           </button>
-          <button type="submit" className="text-btn is-primary" disabled={!target.hasTarget}>
+          <button type="submit" className="text-btn is-primary" disabled={!canExport}>
             {t('exportDialog.exportPng')}
           </button>
         </div>
@@ -367,8 +407,10 @@ function ExportJpegTab(props: { onClose: () => void }): ReactNode {
   const { onClose } = props;
   const [choice, setChoice] = useState<JpegChoice>(loadJpeg);
   const [draft, setDraft] = useState(String(choice.quality));
-  const target = useImageTargetLabel();
-  const estimate = useImageEstimate('jpeg', choice.scale, choice.quality, target.hasTarget);
+  const target = useImageTarget();
+  const { quick, exact, measure } = useImageEstimate(target.ids, 'jpeg', choice.scale, choice.quality);
+  const overflow = Boolean(quick && 'overflow' in quick);
+  const canExport = target.hasTarget && !overflow;
 
   const setQuality = (value: number): void => {
     if (!Number.isFinite(value)) return;
@@ -379,10 +421,12 @@ function ExportJpegTab(props: { onClose: () => void }): ReactNode {
 
   const footerText = (): string => {
     if (!target.hasTarget) return t('exportDialog.nothingToExport');
-    if (estimate.status === 'ready') {
-      return `${estimate.width} × ${estimate.height} · ${formatBytes(estimate.bytes)}`;
+    if (overflow) return t('exportDialog.sizeOverflow');
+    if (exact?.status === 'pending') return t('export.measuring');
+    if (exact?.status === 'ready') return `${exact.width} × ${exact.height} · ${formatBytes(exact.bytes)}`;
+    if (quick && !('overflow' in quick)) {
+      return `${quick.width} × ${quick.height} · ${t('exportDialog.approxSize', { size: formatBytes(quick.bytes) })}`;
     }
-    if (estimate.status === 'pending' || estimate.status === 'idle') return t('export.measuring');
     return '';
   };
 
@@ -391,7 +435,7 @@ function ExportJpegTab(props: { onClose: () => void }): ReactNode {
       className="export-pane"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!target.hasTarget) return;
+        if (!canExport) return;
         try {
           localStorage.setItem(JPEG_STORAGE_KEY, JSON.stringify(choice));
         } catch {
@@ -468,14 +512,26 @@ function ExportJpegTab(props: { onClose: () => void }): ReactNode {
       </div>
 
       <div className="export-pane-foot">
-        <span className="pdf-estimate" aria-live="polite">
-          {footerText()}
-        </span>
+        <div className="export-estimate-wrap">
+          <span className="pdf-estimate" aria-live="polite">
+            {footerText()}
+          </span>
+          {canExport && exact?.status !== 'ready' && (
+            <button
+              type="button"
+              className="export-measure-btn"
+              disabled={exact?.status === 'pending'}
+              onClick={() => void measure()}
+            >
+              {t('exportDialog.measureExact')}
+            </button>
+          )}
+        </div>
         <div className="dialog-actions">
           <button type="button" className="text-btn" onClick={onClose}>
             {t('jpegExport.cancel')}
           </button>
-          <button type="submit" className="text-btn is-primary" disabled={!target.hasTarget}>
+          <button type="submit" className="text-btn is-primary" disabled={!canExport}>
             {t('exportDialog.exportJpeg')}
           </button>
         </div>

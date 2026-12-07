@@ -1967,23 +1967,6 @@ export function setExportsToFolder(on: boolean): void {
   }
 }
 
-/** 一条导出设置导出来多大：字节数，位图还有像素大小。导出设置一节的预览用；做不成时 null */
-export async function exportPreview(
-  editor: Editor,
-  node: SceneNode,
-  setting: ExportSetting,
-): Promise<{ bytes: number; width?: number; height?: number } | null> {
-  if (setting.format === 'png' || setting.format === 'jpeg') {
-    const png = await editor.exportPng(node.id, setting.scale);
-    if (!png) return null;
-    const size = pngSize(png);
-    const bytes = setting.format === 'png' ? png : await pngToJpeg(png, jpegQuality(setting));
-    return bytes ? { bytes: bytes.length, ...(size ?? {}) } : null;
-  }
-  const bytes = await renderExport(editor, node, setting);
-  return bytes ? { bytes: bytes.length } : null;
-}
-
 /** 按导出设置把这些对象导出成一个个文件（文件名重名的加序号） */
 async function renderJobs(
   editor: Editor,

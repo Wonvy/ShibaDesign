@@ -1189,7 +1189,10 @@
       "artboardCount": "将导出全部 {{count}} 个画板。",
       "slideCount": "共 {{count}} 页可播放幻灯片",
       "batchSummary": "当前文档共有 {{nodes}} 个对象配置了 {{count}} 项导出任务。",
-      "batchCount": "共 {{count}} 项任务"
+      "batchCount": "共 {{count}} 项任务",
+      "approxSize": "约 {{size}}",
+      "measureExact": "精确计算",
+      "sizeOverflow": "导出尺寸超过 8192 像素上限"
     },
     "pdfExport": {
       "title": "导出 PDF",
@@ -1282,6 +1285,7 @@
       "nothingToExport": "没有可导出的内容",
       "estimating": "共 {{count}} 页 · 正在计算大小…",
       "estimateReady": "共 {{count}} 页 · 约 {{size}}",
+      "exactReady": "共 {{count}} 页 · {{size}}",
       "pageCountOnly": "共 {{count}} 页",
       "export": "导出 PDF",
       "cancel": "取消"
