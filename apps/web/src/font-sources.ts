@@ -47,6 +47,8 @@ export class FontSources {
   readonly local = new LocalFonts();
   /** 登记进 FontManager 的本机、文档里带的家族：家族名 → 指纹（来源和文件），没变的不重新登记 */
   private registered = new Map<string, string>();
+  /** 给随应用带的内置家族补充的额外字重指纹（本机/文档/外部同名家族的非 400/700 字重） */
+  private supplementRegistered = new Map<string, string>();
   /** 随应用带的家族名（含后备字体），这些名字不让别的来源占 */
   private readonly bundled: Set<string>;
   /** 本机字体的 PostScript 名 → 家族名 */
@@ -254,6 +256,7 @@ export class FontSources {
       const faceSource: FontFaceSource = {
         chunk: 'all',
         weight,
+        style: face.style,
         italic: face.italic,
         ...(range && range[0] < range[1] ? { weightRange: range } : {}),
         load: () => Promise.resolve(copy.slice().buffer as ArrayBuffer),
@@ -271,12 +274,36 @@ export class FontSources {
   private sync(): void {
     const { fonts } = this.editor;
     const wanted = new Map<string, { signature: string; source: FontFamilySource }>();
+    const supplements = new Map<string, { sigs: string[]; faces: FontFaceSource[] }>();
+    const addSupplement = (name: string, sig: string, faces: readonly FontFaceSource[]): void => {
+      if (faces.length === 0) return;
+      let bucket = supplements.get(name);
+      if (!bucket) {
+        bucket = { sigs: [], faces: [] };
+        supplements.set(name, bucket);
+      }
+      bucket.sigs.push(sig);
+      bucket.faces.push(...faces);
+    };
     this.postscript.clear();
     for (const family of this.local.families) {
       // 读过、发现排版引擎画不了的（苹方）：当缺字体，换成替代字体显示
       if (this.unusable.has(unusableKey(family))) continue;
       for (const face of family.faces) this.postscript.set(face.postscriptName, family.name);
-      if (this.bundled.has(family.name)) continue;
+      const localFaces: FontFaceSource[] = family.faces.map((face) => ({
+        chunk: 'all',
+        weight: face.weight,
+        style: face.style,
+        italic: face.italic,
+        // 可变字体的命名样子（系统把它们分开列，给的是同一个文件）：加载后按它对上轴值
+        instance: { postscriptName: face.postscriptName, style: face.style },
+        load: () => this.loadLocal(family, face.postscriptName),
+      }));
+      if (this.bundled.has(family.name)) {
+        // 本机安装了与内置同名的字体（如本机装了思源黑体 Medium 500 / Light 300）：把内置缺失的字重补充进去
+        addSupplement(family.name, `local:${family.faces.map((f) => f.postscriptName).join(',')}`, localFaces);
+        continue;
+      }
       const chinese = this.localNames.get(family);
       wanted.set(family.name, {
         signature: `local:${family.faces.map((f) => f.postscriptName).join(',')}`,
@@ -285,20 +312,20 @@ export class FontSources {
           origin: 'local',
           // 中文名（后台从字体文件里读到的）：中文界面显示它，按它搜得到，别的文件里写中文名也认得出
           aliases: chinese ? [chinese] : [],
-          faces: family.faces.map((face) => ({
-            chunk: 'all',
-            weight: face.weight,
-            italic: face.italic,
-            // 可变字体的命名样子（系统把它们分开列，给的是同一个文件）：加载后按它对上轴值
-            instance: { postscriptName: face.postscriptName, style: face.style },
-            load: () => this.loadLocal(family, face.postscriptName),
-          })),
+          faces: localFaces,
         },
       });
     }
     for (const [name, entry] of this.external) {
-      if (this.bundled.has(name)) continue;
       const faceList = [...entry.faces.values()];
+      if (this.bundled.has(name)) {
+        addSupplement(
+          name,
+          `external:${faceList.map((f) => f.signature).join(',')}`,
+          faceList.map((f) => f.face),
+        );
+        continue;
+      }
       wanted.set(name, {
         signature: `external:${faceList.map((f) => f.signature).join(',')}`,
         source: {
@@ -310,26 +337,31 @@ export class FontSources {
       });
     }
     for (const [name, entries] of documentFamilies(this.editor.store.root as PageNode)) {
-      if (this.bundled.has(name)) continue;
       const { assets } = this.editor;
+      const docFaces: FontFaceSource[] = entries.map((entry) => ({
+        chunk: 'all',
+        weight: entry.weight,
+        italic: entry.italic,
+        // 可变字体：登记时按粗细轴展开成 100 一档的几个字重
+        ...(entry.weightRange ? { weightRange: entry.weightRange } : {}),
+        load: async () => {
+          const bytes = assets.get(entry.assetId);
+          if (!bytes) throw new Error(`missing font asset ${entry.assetId}`);
+          return bytes.slice().buffer as ArrayBuffer;
+        },
+      }));
+      const docSig = `document:${entries.map((e) => `${e.assetId}@${e.weight}${e.italic ? 'i' : ''}${e.weightRange ? `~${e.weightRange.join('-')}` : ''}`).join(',')}`;
+      if (this.bundled.has(name)) {
+        addSupplement(name, docSig, docFaces);
+        continue;
+      }
       wanted.set(name, {
-        signature: `document:${entries.map((e) => `${e.assetId}@${e.weight}${e.italic ? 'i' : ''}${e.weightRange ? `~${e.weightRange.join('-')}` : ''}`).join(',')}`,
+        signature: docSig,
         source: {
           name,
           origin: 'document',
           aliases: [...new Set(entries.flatMap((e) => e.aliases ?? []))],
-          faces: entries.map((entry) => ({
-            chunk: 'all',
-            weight: entry.weight,
-            italic: entry.italic,
-            // 可变字体：登记时按粗细轴展开成 100 一档的几个字重
-            ...(entry.weightRange ? { weightRange: entry.weightRange } : {}),
-            load: async () => {
-              const bytes = assets.get(entry.assetId);
-              if (!bytes) throw new Error(`missing font asset ${entry.assetId}`);
-              return bytes.slice().buffer as ArrayBuffer;
-            },
-          })),
+          faces: docFaces,
         },
       });
     }
@@ -349,6 +381,19 @@ export class FontSources {
       }
       fonts.addFamily(source);
       this.registered.set(name, signature);
+      changed = true;
+    }
+    for (const [name] of [...this.supplementRegistered]) {
+      if (supplements.has(name)) continue;
+      fonts.setSupplementalFaces(name, []);
+      this.supplementRegistered.delete(name);
+      changed = true;
+    }
+    for (const [name, { sigs, faces }] of supplements) {
+      const sig = sigs.join('|');
+      if (this.supplementRegistered.get(name) === sig) continue;
+      fonts.setSupplementalFaces(name, faces);
+      this.supplementRegistered.set(name, sig);
       changed = true;
     }
     // 以前按名字没找到的（文档里写着刚读到的本机字体的名字）重新找

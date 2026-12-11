@@ -48,6 +48,8 @@ export interface AddArtboardArgs {
   texts?: LayoutTexts;
   /** texts 当占位提示用（文本框是空的，见 core 的 LayoutContext.placeholders）；省略时是文本框里的字 */
   placeholders?: boolean;
+  /** 插在指定画板后面（在幻灯片顺序里）；省略时插在当前页后面，没有当前页时排在最后 */
+  after?: NodeId;
 }
 
 /** 背景的代表色：纯色就是它，渐变取第一个色标。版式按它决定文字用深色还是浅色 */
@@ -57,16 +59,20 @@ function backgroundColor(fill: ArtboardNode['fill']): Color {
 }
 
 /**
- * 一个新画板（还没放进文档），排在幻灯片的最后一页。文档里有"背景"颜色样式时链接它，
- * 否则沿用 like（通常是当前这一页）的背景，都没有时是白色
+ * 一个新画板（还没放进文档）。传了 after 且它在幻灯片序列里时，排在它后面；否则排在幻灯片的最后一页。
+ * 文档里有"背景"颜色样式时链接它，否则沿用 like（通常是当前这一页）的背景，都没有时是白色
  */
 export function newArtboard(
   editor: Editor,
   box: { x: number; y: number; size: readonly [number, number] },
   like?: ArtboardNode,
+  after?: ArtboardNode,
 ): ArtboardNode {
   const { store } = editor;
   const deck = slides(store);
+  const at = after?.deck ? deck.findIndex((s) => s.id === after.id) : -1;
+  const lower = (at >= 0 ? deck[at] : deck.at(-1))?.deck?.order ?? null;
+  const upper = at >= 0 ? (deck[at + 1]?.deck?.order ?? null) : null;
   const backgroundStyle = colorStyleFor(colorStyles(store), 'background');
   return createNode('artboard', {
     parent: store.root.id,
@@ -77,7 +83,7 @@ export function newArtboard(
     fill: backgroundStyle
       ? { type: 'solid', color: backgroundStyle.color, colorStyle: backgroundStyle.id }
       : (like?.fill ?? solid(rgba(1, 1, 1))),
-    deck: { order: keyBetween(deck.at(-1)?.deck?.order ?? null, null), notes: '' },
+    deck: { order: keyBetween(lower, upper), notes: '' },
   });
 }
 
@@ -126,17 +132,18 @@ export const placeFrame: Command<PlaceFrameArgs> = {
 };
 
 /**
- * 新建一个画板，同时也是幻灯片的最后一页。大小和背景沿用当前这一页（文档里有"背景"颜色样式时链接它），
- * 可以按版式摆好标题、正文、图片占位框
+ * 新建一个画板，插在指定页（或当前页）后面；没有当前页时排在幻灯片的最后一页。
+ * 大小和背景沿用参照页（文档里有"背景"颜色样式时链接它），可以按版式摆好标题、正文、图片占位框
  */
 export const addArtboard: Command<AddArtboardArgs | undefined> = {
   id: 'artboard.add',
   run(editor, args) {
     const { store } = editor;
     const deck = slides(store);
-    const last = editor.activeArtboard ?? deck.at(-1);
-    const position = nextPosition(editor, last);
-    const board = newArtboard(editor, { ...position, size: last?.size ?? DEFAULT_SIZE }, last);
+    const target = args?.after ? store.get(args.after) : undefined;
+    const anchor = (target?.type === 'artboard' ? target : undefined) ?? editor.activeArtboard ?? deck.at(-1);
+    const position = nextPosition(editor, anchor);
+    const board = newArtboard(editor, { ...position, size: anchor?.size ?? DEFAULT_SIZE }, anchor, anchor);
     const content = args?.layout
       ? buildLayout(
           args.layout,

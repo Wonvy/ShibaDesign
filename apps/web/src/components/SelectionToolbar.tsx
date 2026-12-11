@@ -6,9 +6,7 @@ import {
   ArrowUpRight,
   Bold,
   BringToFront,
-  Check,
   ChevronDown,
-  ChevronRight,
   ClipboardCopy,
   ClipboardPaste,
   Component,
@@ -78,7 +76,6 @@ import {
   dashKind,
   dashPreset,
   defaultLayoutGrid,
-  fontsInUse,
   hasShapeStyle,
   rangeParagraphStyle,
   rangeStyle,
@@ -113,14 +110,14 @@ import {
 import { showPanel } from '../dock/store';
 import { useEditorState, useSelectedNodes } from '../editor/context';
 import { pickImageFill } from '../files';
-import { loadRecentFonts, recordRecentFont } from '../font-search';
+import { createFontPreviewSession, describeActiveFont, type FontPreviewSession } from '../font-ui';
 import { mattingStatus, removeBackground, subscribeMatting } from '../matting';
 import { useContextMenu } from '../menus/overlays';
 import { ColorPicker, checkerBackground } from '../ui/ColorPicker';
 import { revealSection } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
 import { toast } from '../ui/toast';
-import { displayFontNames, useFontList } from './FontPicker';
+import { FontList, useFontList } from './FontPicker';
 import { placeSelectionToolbar, type LayoutRect } from './selection-toolbar-layout';
 import {
   isSelectionToolbarTool,
@@ -745,7 +742,12 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
     return () => observer.disconnect();
   }, [visible, descriptor?.kind, selectionKey, docVersion]);
 
+  const fontPreviewRef = useRef<FontPreviewSession | null>(null);
+  const fontBtnRef = useRef<HTMLButtonElement>(null);
+
   const closePopover = useCallback(() => {
+    fontPreviewRef.current?.cancel();
+    fontPreviewRef.current = null;
     setOpenPopover(null);
     setPopoverAnchor(null);
     mergeKeyRef.current = null;
@@ -756,10 +758,14 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
     (kind: PopoverKind, anchor: HTMLElement | null) => {
       setOpenPopover((current) => {
         if (current === kind) {
+          fontPreviewRef.current?.cancel();
+          fontPreviewRef.current = null;
           setPopoverAnchor(null);
           mergeKeyRef.current = null;
           return null;
         }
+        fontPreviewRef.current?.cancel();
+        fontPreviewRef.current = kind === 'font' ? createFontPreviewSession(editor) : null;
         setPopoverAnchor(anchor);
         mergeKeyRef.current = editor.newMergeKey(`st-${kind}`);
         return kind;
@@ -842,11 +848,9 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
   const zhUi = i18n.language.startsWith('zh');
   const primarySlot: 'latin' | 'cjk' = zhUi ? 'cjk' : 'latin';
   const fontInfos = editor.fonts.familyInfos();
-  const fontInfoMap = new Map(fontInfos.map((f) => [f.name, f]));
-  const resolveFontLabel = (raw: string): string => {
-    const info = fontInfos.find((f) => f.name === raw || f.name === editor.fonts.canonical(raw));
-    return displayFontNames(raw, editor.fonts.label(raw), zhUi, info?.aliases).primary;
-  };
+  const activeFontSummary = textCharState
+    ? describeActiveFont(editor, textCharState.style.fontFamily, zhUi, fontInfos)
+    : null;
 
   const fillable = nodes.filter(hasFillNode);
   const strokable = nodes.filter(hasShapeStyle);
@@ -947,9 +951,9 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
         );
 
       case 'text-font': {
-        if (!textCharState) return null;
+        if (!textCharState || !activeFontSummary) return null;
         const fontMixed = textCharState.mixed.has('fontFamily');
-        const fontLabel = fontMixed ? t('text.mixed') : resolveFontLabel(textCharState.style.fontFamily[primarySlot]);
+        const fontLabel = fontMixed ? t('text.mixed') : activeFontSummary.primaryLabel;
         const fontSize = textCharState.mixed.has('fontSize') ? null : textCharState.style.fontSize;
         const stepFontSizeByWheel = (deltaY: number, shiftKey: boolean): void => {
           const mergeKey = wheelMergeKey('fontSize');
@@ -972,10 +976,11 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
         return (
           <div className="st-group">
             <button
+              ref={fontBtnRef}
               type="button"
               className={`st-btn st-font-btn${openPopover === 'font' ? ' is-active' : ''}`}
               title={`${t('text.changeFont')}: ${fontLabel}`}
-              aria-haspopup="menu"
+              aria-haspopup="listbox"
               aria-expanded={openPopover === 'font'}
               onClick={(e) => togglePopover('font', e.currentTarget)}
             >
@@ -1708,71 +1713,42 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
       );
     }
 
-    if (openPopover === 'font' && textCharState) {
-      const quickDocNames: string[] = [];
-      const pushFont = (name: string): void => {
-        if (fontInfoMap.has(name) && !quickDocNames.includes(name)) quickDocNames.push(name);
-      };
-      for (const u of fontsInUse(editor.store)) pushFont(editor.fonts.canonical(u.family) ?? u.family);
-      for (const info of fontInfos) if (info.origin === 'document') pushFont(info.name);
-      const recentList = loadRecentFonts().filter((n) => fontInfoMap.has(n));
+    if (openPopover === 'font' && textCharState && activeFontSummary) {
       const fontMixed = textCharState.mixed.has('fontFamily');
-      const pickFont = (name: string): void => {
-        closePopover();
-        recordRecentFont(name);
-        setChars({ fontFamily: { latin: name, cjk: name } }, { refocus: Boolean(textEditing) });
-      };
-      const row = (name: string, prefix: string): ReactNode => {
-        const checked = !fontMixed && textCharState.style.fontFamily[primarySlot] === name;
-        return (
-          <button
-            key={`${prefix}:${name}`}
-            type="button"
-            className={`st-menu-item${checked ? ' is-active' : ''}`}
-            onClick={() => pickFont(name)}
-          >
-            <span className="st-menu-check">{checked ? <Check size={12} /> : null}</span>
-            <span className="st-menu-text" style={{ fontFamily: `"${name.replace(/"/g, '')}", sans-serif` }}>
-              {resolveFontLabel(name)}
-            </span>
-          </button>
-        );
-      };
+      const patchFor = (name: string, weight?: number): Partial<CharacterStyle> => ({
+        fontFamily: { latin: name, cjk: name },
+        ...(weight !== undefined ? { fontWeight: weight } : {}),
+      });
       return (
-        <FloatingPopover
-          anchor={popoverAnchor}
-          preferAbove={preferAbove}
-          label={t('text.changeFont')}
-          className="st-pop-menu"
-          preventFocusLoss={Boolean(textEditing)}
-          onClose={closePopover}
-        >
-          <div className="st-pop-heading">{t('fonts.quickDocument')}</div>
-          {quickDocNames.length === 0 ? (
-            <div className="st-pop-empty">{t('fonts.noDocFonts')}</div>
-          ) : (
-            quickDocNames.map((n) => row(n, 'doc'))
-          )}
-          {recentList.length > 0 && (
-            <>
-              <div className="st-pop-sep" />
-              <div className="st-pop-heading">{t('fonts.originRecent')}</div>
-              {recentList.slice(0, 8).map((n) => row(n, 'recent'))}
-            </>
-          )}
-          <div className="st-pop-sep" />
-          <button
-            type="button"
-            className="st-menu-item"
-            onClick={() => {
-              closePopover();
-              showPanel('text');
-            }}
-          >
-            <span className="st-menu-text">{t('fonts.more')}</span>
-            <ChevronRight size={12} />
-          </button>
-        </FloatingPopover>
+        <FontList
+          anchor={popoverAnchor.getBoundingClientRect()}
+          triggerRef={fontBtnRef}
+          value={fontMixed ? null : activeFontSummary.unifiedName}
+          slot={primarySlot}
+          onPreview={(name, weight) => {
+            fontPreviewRef.current ??= createFontPreviewSession(editor);
+            fontPreviewRef.current.preview(patchFor(name, weight));
+          }}
+          onPick={(name, weight) => {
+            if (fontPreviewRef.current) {
+              fontPreviewRef.current.commit(patchFor(name, weight), Boolean(textEditing));
+              fontPreviewRef.current = null;
+            } else {
+              setChars(patchFor(name, weight), { refocus: Boolean(textEditing) });
+            }
+            setOpenPopover(null);
+            setPopoverAnchor(null);
+          }}
+          onCancel={() => {
+            fontPreviewRef.current?.cancel();
+            fontPreviewRef.current = null;
+          }}
+          onClose={() => {
+            setOpenPopover(null);
+            setPopoverAnchor(null);
+          }}
+          onOpenDock={() => showPanel('text')}
+        />
       );
     }
 

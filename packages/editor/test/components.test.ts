@@ -13,6 +13,7 @@ import {
   isInstance,
   multiply,
   rgba,
+  slides,
   solid,
   textStyles,
   translation,
@@ -662,6 +663,36 @@ describe('按版式新建幻灯片', () => {
     editor.commands.run('artboard.add');
     expect(editor.activeArtboard!.fill).toEqual({ type: 'solid', color: rgba(0.9, 0.95, 1), colorStyle: 'bg' });
     expect(store.children(editor.activeArtboard!.id)).toHaveLength(0);
+  });
+
+  it('在当前选中的幻灯片后面新建，也支持用 after 指定插在哪一页后面', () => {
+    const { editor, store, board: s1 } = setup();
+    editor.setActiveArtboard(s1);
+    editor.commands.run('artboard.add');
+    const s2 = editor.activeArtboard!.id;
+    editor.commands.run('artboard.add');
+    const s3 = editor.activeArtboard!.id;
+    expect(slides(store).map((s) => s.id)).toEqual([s1, s2, s3]);
+
+    // 选中第 1 页新建：插在第 1 页后面，而不是最后
+    editor.setActiveArtboard(s1);
+    editor.commands.run('artboard.add');
+    const s4 = editor.activeArtboard!.id;
+    expect(slides(store).map((s) => s.id)).toEqual([s1, s4, s2, s3]);
+
+    // 按版式新建同样插在当前页后面
+    editor.setActiveArtboard(s2);
+    editor.commands.run('artboard.add', { layout: 'title', texts: { title: '插在中间' } });
+    const s5 = editor.activeArtboard!.id;
+    expect(slides(store).map((s) => s.id)).toEqual([s1, s4, s2, s5, s3]);
+
+    // 传 after 时插在指定页后面，并沿用指定页的背景
+    store.transact('tint', (tx) => tx.update(s1, { fill: solid(rgba(0.2, 0.3, 0.4)) }));
+    editor.setActiveArtboard(s3);
+    editor.commands.run('artboard.add', { after: s1 });
+    const s6 = editor.activeArtboard!;
+    expect(slides(store).map((s) => s.id)).toEqual([s1, s6.id, s4, s2, s5, s3]);
+    expect(s6.fill).toEqual(solid(rgba(0.2, 0.3, 0.4)));
   });
 });
 

@@ -385,8 +385,8 @@ export function SlideStrip(): ReactNode {
   };
 
   const insertAfter = (slide: ArtboardNode): void => {
-    editor.setActiveArtboard(slide.id);
-    editor.commands.run('artboard.add');
+    setPicked([]);
+    editor.commands.run('artboard.add', { after: slide.id });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -408,7 +408,9 @@ export function SlideStrip(): ReactNode {
         goTo(next.id);
       }
     } else if (event.key === 'Enter' && !mod) {
-      editor.commands.run('artboard.add');
+      const lastPicked = live.length > 0 ? deck.filter((s) => live.includes(s.id)).at(-1) : undefined;
+      setPicked([]);
+      editor.commands.run('artboard.add', lastPicked ? { after: lastPicked.id } : undefined);
     } else if (mod && event.code === 'KeyD') {
       targets.forEach((id) => editor.commands.run('artboard.duplicate', id));
     } else if (event.key === 'Delete' || event.key === 'Backspace') {

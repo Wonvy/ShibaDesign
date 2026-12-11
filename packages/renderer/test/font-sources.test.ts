@@ -393,3 +393,69 @@ describe('本机的可变字体', () => {
     expect(fonts.loadedFace(name, 400)!.variation).toEqual({ wght: 400 });
   });
 });
+
+describe('区间重叠、字重样式名、静态字重校准与内置补充字重', () => {
+  it('分片区间有重叠时二分查找不漏查码点（如 noto-sans-sc 的 latin 与 inter 的 latin-ext）', () => {
+    const { fonts } = setup();
+    // noto-sans-sc 的 latin (0x00-0xFF) 与编号分片 118 (0x0D) 重叠：© (0xA9) 与 ± (0xB1) 必须命中 latin 分片
+    const notoRes = fonts.resolve(['Noto Sans SC'], '©±×÷', 400);
+    expect(notoRes.names).toContain('Noto Sans SC#latin');
+    // inter 的 latin-ext (0x0100-0x02BA) 与 vietnamese 重叠：Ē (0x112) 必须命中 latin-ext 分片
+    const interRes = fonts.resolve(['Inter'], 'ĒĔė', 400);
+    expect(interRes.names).toContain('Inter#latin-ext');
+  });
+
+  it('家族名末尾带字重后缀（如 "微软雅黑 Light"）能回退识别到原家族，且保留各字重真实样式名', () => {
+    const { fonts } = setup();
+    fonts.addFamily({
+      name: 'Microsoft YaHei',
+      origin: 'local',
+      aliases: ['微软雅黑'],
+      faces: [
+        { chunk: 'all', weight: 300, style: 'Light', load: async () => new ArrayBuffer(0) },
+        { chunk: 'all', weight: 400, style: 'Regular', load: async () => new ArrayBuffer(0) },
+        { chunk: 'all', weight: 700, style: 'Bold', load: async () => new ArrayBuffer(0) },
+      ],
+    });
+    expect(fonts.canonical('微软雅黑 Light')).toBe('Microsoft YaHei');
+    expect(fonts.canonical('Microsoft YaHei Light')).toBe('Microsoft YaHei');
+    expect(fonts.canonical('Microsoft YaHei Bold')).toBe('Microsoft YaHei');
+    expect(fonts.weightStylesOf('Microsoft YaHei')).toEqual({ 300: 'Light', 400: 'Regular', 700: 'Bold' });
+  });
+
+  it('内置家族补充本机额外字重后：保留 origin=bundled、400/700 仍走内置分片，额外字重命中补充分片', async () => {
+    const { fonts } = setup();
+    let supLoaded = 0;
+    const arimoBytes = file('@fontsource/arimo/files/arimo-latin-400-normal.woff');
+    fonts.setSupplementalFaces('Inter', [
+      { chunk: 'all', weight: 400, style: 'Regular', load: async () => arimoBytes },
+      {
+        chunk: 'all',
+        weight: 500,
+        style: 'Medium',
+        load: async () => {
+          supLoaded += 1;
+          return arimoBytes;
+        },
+      },
+    ]);
+    const info = fonts.familyInfos().find((f) => f.name === 'Inter')!;
+    expect(info.origin).toBe('bundled');
+    expect(info.weights).toEqual([400, 500, 700]);
+    expect(info.weightStyles?.[500]).toBe('Medium');
+
+    // 请求 400 仍走原内置分片，不加载补充分片
+    const r400 = fonts.resolve(['Inter'], 'Hello', 400);
+    expect(r400.names[0]).toBe('Inter#latin');
+    expect(supLoaded).toBe(0);
+
+    // 请求 500 命中补充分片并触发加载
+    await fonts.ensure(['Inter'], 'Hello', 500);
+    const r500 = fonts.resolve(['Inter'], 'Hello', 500);
+    expect(r500.names[0]).toContain('~sup');
+    expect(supLoaded).toBe(1);
+    // 静态字体内部是 400，但登记为 500：校准后加载字节里的 OS/2 weight 为 500
+    const loaded = fonts.loadedFace(r500.names[0]!, 500)!;
+    expect(parseSfnt(new Uint8Array(loaded.bytes)).weight).toBe(500);
+  });
+});

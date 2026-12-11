@@ -6,6 +6,7 @@ import type { FontOrigin } from '@shiba/renderer';
 import { useEditor } from '../editor/context';
 import { fontSourcesOf } from '../font-sources';
 import { displayFontNames } from '../font-names';
+import { cssPreviewFont, formatWeightLabel } from '../font-ui';
 
 /** 停在一行上这么久才显示（扫过列表时不闪） */
 const SHOW_DELAY = 450;
@@ -112,7 +113,7 @@ function FontInfoCard({ target }: { target: Target }): ReactNode {
     rows.push([t('fonts.card.origin'), t(`fonts.origin.${origin}`)]);
   }
   if (weights.length > 0) {
-    const names = weights.map((w) => (w % 100 === 0 && w >= 100 && w <= 900 ? t(`text.weightName.${w}`) : String(w)));
+    const names = weights.map((w) => formatWeightLabel(w, info?.weightStyles?.[w], t, zhUi).shortLabel);
     rows.push([
       t('fonts.card.weights'),
       t('fonts.card.weightList', {
@@ -139,7 +140,14 @@ function FontInfoCard({ target }: { target: Target }): ReactNode {
         {display.secondary && <div className="font-card-secondary">{display.secondary}</div>}
       </div>
       {origin !== 'missing' && (
-        <div className="font-card-sample" style={{ fontFamily: `"${name.replace(/"/g, '')}", sans-serif` }}>
+        <div
+          className="font-card-sample"
+          style={
+            cssPreviewFont(name, display.primary, origin)
+              ? { fontFamily: cssPreviewFont(name, display.primary, origin) }
+              : undefined
+          }
+        >
           {t('fonts.card.sample')}
         </div>
       )}

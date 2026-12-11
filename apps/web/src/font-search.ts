@@ -140,6 +140,12 @@ export interface FontSearchCandidate {
   /** 额外参与搜索与匹配的别名集合 */
   aliases: readonly string[];
   origin: FontOrigin | 'missing';
+  /** 该家族实际拥有的字重列表（从细到粗），用于支持 "微软雅黑 Light"、"思源黑体 粗" 等联合搜索 */
+  weights?: readonly number[];
+  /** 每个字重对应的真实样式名（如 { 300: 'Light', 400: 'Regular', 700: 'Bold' }） */
+  weightStyles?: Readonly<Record<number, string>>;
+  /** 可变字体的粗细轴范围，范围内的字重均可匹配 */
+  weightRange?: readonly [number, number] | null;
 }
 
 export interface FontSearchHit {
@@ -147,6 +153,9 @@ export interface FontSearchHit {
   score: number;
   /** 当命中来自 extra aliases 且主副名均未命中时，用于副行展示命中的别名 */
   matchedAlias?: string;
+  /** 当搜索词带字重/样式名（如 "微软雅黑 light"）时命中的具体字重与样式名 */
+  matchedWeight?: number;
+  matchedWeightLabel?: string;
   /** primary 中需要高亮的字符下标（升序去重） */
   primaryHighlights: number[];
   /** secondary 中需要高亮的字符下标（升序去重） */
@@ -262,8 +271,196 @@ const ORIGIN_WEIGHT: Record<FontOrigin | 'missing', number> = {
   local: 1,
 };
 
+/** 字重关键词表（支持中英文与整百字重数字），用于 "微软雅黑 Light" / "思源黑体 粗" 联合检索 */
+const WEIGHT_QUERY_MAP: Readonly<Record<string, number>> = {
+  hairline: 100,
+  thin: 100,
+  极细: 100,
+  纤细: 100,
+  extralight: 200,
+  ultralight: 200,
+  特细: 200,
+  超细: 200,
+  light: 300,
+  semilight: 350,
+  demilight: 350,
+  细: 300,
+  细体: 300,
+  轻: 300,
+  轻体: 300,
+  regular: 400,
+  normal: 400,
+  book: 400,
+  roman: 400,
+  常规: 400,
+  标准: 400,
+  正常: 400,
+  medium: 500,
+  中: 500,
+  中等: 500,
+  中黑: 500,
+  中粗: 500,
+  semibold: 600,
+  demibold: 600,
+  demi: 600,
+  半粗: 600,
+  准粗: 600,
+  bold: 700,
+  粗: 700,
+  粗体: 700,
+  加粗: 700,
+  extrabold: 800,
+  ultrabold: 800,
+  特粗: 800,
+  超粗: 800,
+  black: 900,
+  heavy: 900,
+  特黑: 900,
+  极粗: 900,
+  重: 900,
+  特重: 900,
+};
+
+const WEIGHT_SUFFIX_TOKENS = Object.keys(WEIGHT_QUERY_MAP)
+  .filter((k) => k.length >= 2 || /[\u3400-\u9fff]/.test(k))
+  .sort((a, b) => b.length - a.length);
+
+/** 解析单个字重搜索词（如 "light"、"细"、"300"），不认则返回 null */
+export function parseWeightQueryToken(raw: string): number | null {
+  const token = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+  if (!token) return null;
+  if (WEIGHT_QUERY_MAP[token] !== undefined) return WEIGHT_QUERY_MAP[token]!;
+  if (/^[1-9]00$/.test(token)) return Number(token);
+  return null;
+}
+
+/** 从搜索词里拆分出「家族关键词 + 目标字重」，支持 "微软雅黑 light"、"微软雅黑light"、"noto extra light" */
+function splitFamilyAndWeight(
+  terms: readonly string[],
+): { familyTerms: string[]; weight: number; token: string } | null {
+  if (terms.length >= 3) {
+    const lastTwo = `${terms[terms.length - 2]}${terms[terms.length - 1]}`;
+    const w2 = parseWeightQueryToken(lastTwo);
+    if (w2 !== null) {
+      return {
+        familyTerms: terms.slice(0, -2),
+        weight: w2,
+        token: `${terms[terms.length - 2]} ${terms[terms.length - 1]}`,
+      };
+    }
+  }
+  if (terms.length >= 2) {
+    const last = terms[terms.length - 1]!;
+    const w = parseWeightQueryToken(last);
+    if (w !== null) {
+      return { familyTerms: terms.slice(0, -1), weight: w, token: last };
+    }
+  }
+  // 单词黏连写法（如 "微软雅黑light"、"微软雅黑细"、"yaheilight"）
+  if (terms.length === 1) {
+    const single = terms[0]!;
+    for (const suffix of WEIGHT_SUFFIX_TOKENS) {
+      if (single.length > suffix.length && single.endsWith(suffix)) {
+        const prefix = single.slice(0, -suffix.length).replace(/[\s_-]+$/, '');
+        // 英文后缀至少留 2 个字符前缀，避免 "light" 拆出无意义单字母
+        if (!prefix || (/^[a-z]+$/.test(suffix) && prefix.length < 2)) continue;
+        return { familyTerms: [prefix], weight: WEIGHT_QUERY_MAP[suffix]!, token: suffix };
+      }
+    }
+  }
+  return null;
+}
+
+/** 检查候选字体是否原生支持请求的字重（或真实样式名命中），返回实际匹配的字重与样式名 */
+function matchCandidateWeight(
+  candidate: FontSearchCandidate,
+  wantedWeight: number,
+  token: string,
+): { weight: number; label?: string } | null {
+  const styles = candidate.weightStyles;
+  if (styles) {
+    const cleanToken = token.toLowerCase().replace(/[\s_-]+/g, '');
+    for (const [wStr, styleName] of Object.entries(styles)) {
+      if (styleName.toLowerCase().replace(/[\s_-]+/g, '') === cleanToken) {
+        return { weight: Number(wStr), label: styleName };
+      }
+    }
+  }
+  const weights = candidate.weights;
+  if (weights && weights.length > 0) {
+    let best: number | null = null;
+    let bestDiff = Infinity;
+    for (const w of weights) {
+      const diff = Math.abs(w - wantedWeight);
+      if (diff <= 50 && diff < bestDiff) {
+        best = w;
+        bestDiff = diff;
+      }
+    }
+    if (best !== null) {
+      return { weight: best, ...(styles?.[best] ? { label: styles[best] } : {}) };
+    }
+  }
+  const range = candidate.weightRange;
+  if (range && wantedWeight >= range[0] && wantedWeight <= range[1]) {
+    return { weight: wantedWeight, ...(styles?.[wantedWeight] ? { label: styles[wantedWeight] } : {}) };
+  }
+  return null;
+}
+
+function scoreCandidate(
+  candidate: FontSearchCandidate,
+  terms: readonly string[],
+  slot?: 'latin' | 'cjk',
+): Omit<FontSearchHit, 'matchedWeight' | 'matchedWeightLabel'> | null {
+  let totalScore = 0;
+  const primaryHl: number[] = [];
+  const secondaryHl: number[] = [];
+  let matchedAlias: string | undefined;
+
+  for (const term of terms) {
+    const mPrimary = matchTermOnText(candidate.primary, term);
+    const mSecondary = candidate.secondary ? matchTermOnText(candidate.secondary, term) : null;
+    let mAlias: { text: string; res: TextMatch } | null = null;
+    for (const alias of candidate.aliases) {
+      if (alias === candidate.primary || alias === candidate.secondary) continue;
+      const r = matchTermOnText(alias, term);
+      if (r && (!mAlias || r.score > mAlias.res.score)) mAlias = { text: alias, res: r };
+    }
+
+    // 主名与副名稍优于额外隐藏别名；同一词在主副名双向命中时显著加权（如 yh 同时命中 微软雅黑 与 Microsoft YaHei）
+    const pScore = mPrimary ? mPrimary.score + 20 : -1;
+    const sScore = mSecondary ? mSecondary.score + 10 : -1;
+    const aScore = mAlias ? mAlias.res.score : -1;
+    const dualBonus = mPrimary && mSecondary ? 30 : 0;
+    const best = Math.max(pScore, sScore, aScore) + (Math.max(pScore, sScore, aScore) >= 0 ? dualBonus : 0);
+    if (best < 0) return null;
+
+    if (mPrimary) primaryHl.push(...mPrimary.highlights);
+    if (mSecondary) secondaryHl.push(...mSecondary.highlights);
+    if (pScore < 0 && sScore < 0 && mAlias) matchedAlias ??= mAlias.text;
+    totalScore += best;
+  }
+
+  if (slot === 'cjk' && HAN_CHAR.test(candidate.primary)) {
+    totalScore += 15;
+  }
+
+  return {
+    candidate,
+    score: totalScore,
+    ...(matchedAlias ? { matchedAlias } : {}),
+    primaryHighlights: uniqueSorted(primaryHl),
+    secondaryHighlights: uniqueSorted(secondaryHl),
+  };
+}
+
 /**
  * 按多策略相关度检索字体：多个空白分隔的词全部命中才算匹配（AND）；
+ * 支持「字体名 + 字重/样式」（如 `微软雅黑 light`、`思源黑体 粗`、`yahei 300`），命中有该字重的家族并附带 matchedWeight；
  * 可传入 slot（'latin' | 'cjk'）对中文字体槽位提升中文字体的同分优先级。
  */
 export function searchFonts(
@@ -275,52 +472,30 @@ export function searchFonts(
   if (terms.length === 0) return [];
 
   const hits: FontSearchHit[] = [];
+  const exactMatched = new Set<string>();
   for (const candidate of candidates) {
-    let totalScore = 0;
-    const primaryHl: number[] = [];
-    const secondaryHl: number[] = [];
-    let matchedAlias: string | undefined;
-    let allMatched = true;
+    const scored = scoreCandidate(candidate, terms, options?.slot);
+    if (!scored) continue;
+    exactMatched.add(candidate.name);
+    hits.push(scored);
+  }
 
-    for (const term of terms) {
-      const mPrimary = matchTermOnText(candidate.primary, term);
-      const mSecondary = candidate.secondary ? matchTermOnText(candidate.secondary, term) : null;
-      let mAlias: { text: string; res: TextMatch } | null = null;
-      for (const alias of candidate.aliases) {
-        if (alias === candidate.primary || alias === candidate.secondary) continue;
-        const r = matchTermOnText(alias, term);
-        if (r && (!mAlias || r.score > mAlias.res.score)) mAlias = { text: alias, res: r };
-      }
-
-      // 主名与副名稍优于额外隐藏别名；同一词在主副名双向命中时显著加权（如 yh 同时命中 微软雅黑 与 Microsoft YaHei）
-      const pScore = mPrimary ? mPrimary.score + 20 : -1;
-      const sScore = mSecondary ? mSecondary.score + 10 : -1;
-      const aScore = mAlias ? mAlias.res.score : -1;
-      const dualBonus = mPrimary && mSecondary ? 30 : 0;
-      const best = Math.max(pScore, sScore, aScore) + (Math.max(pScore, sScore, aScore) >= 0 ? dualBonus : 0);
-      if (best < 0) {
-        allMatched = false;
-        break;
-      }
-
-      if (mPrimary) primaryHl.push(...mPrimary.highlights);
-      if (mSecondary) secondaryHl.push(...mSecondary.highlights);
-      if (pScore < 0 && sScore < 0 && mAlias) matchedAlias ??= mAlias.text;
-      totalScore += best;
+  const split = splitFamilyAndWeight(terms);
+  if (split) {
+    for (const candidate of candidates) {
+      if (exactMatched.has(candidate.name)) continue;
+      const matched = matchCandidateWeight(candidate, split.weight, split.token);
+      if (!matched) continue;
+      const scored = scoreCandidate(candidate, split.familyTerms, options?.slot);
+      if (!scored) continue;
+      hits.push({
+        ...scored,
+        // 家族名 + 字重精准联合命中给高分，确保 "微软雅黑 Light" 排在最前面
+        score: scored.score + 500,
+        matchedWeight: matched.weight,
+        ...(matched.label ? { matchedWeightLabel: matched.label } : {}),
+      });
     }
-
-    if (!allMatched) continue;
-    if (options?.slot === 'cjk' && HAN_CHAR.test(candidate.primary)) {
-      totalScore += 15;
-    }
-
-    hits.push({
-      candidate,
-      score: totalScore,
-      ...(matchedAlias ? { matchedAlias } : {}),
-      primaryHighlights: uniqueSorted(primaryHl),
-      secondaryHighlights: uniqueSorted(secondaryHl),
-    });
   }
 
   hits.sort((a, b) => {

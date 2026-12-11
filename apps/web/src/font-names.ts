@@ -45,12 +45,14 @@ export const FONT_ALIASES: Readonly<Record<string, readonly string[]>> = {
   標楷體: ['DFKai-SB', 'BiauKai'],
   // 思源：随应用带的 Noto Sans SC / Noto Serif SC 就是思源黑体、思源宋体的简体中文版
   思源黑体: ['Source Han Sans SC', 'Noto Sans SC'],
+  '思源黑体 CN': ['Source Han Sans CN', 'Source Han Sans SC', 'Noto Sans SC'],
   'Source Han Sans': ['Source Han Sans SC', 'Noto Sans SC'],
   'Source Han Sans SC': ['Noto Sans SC'],
   'Source Han Sans CN': ['Source Han Sans SC', 'Noto Sans SC'],
   'Noto Sans CJK SC': ['Noto Sans SC'],
   'Noto Sans S Chinese': ['Noto Sans SC'],
   思源宋体: ['Source Han Serif SC', 'Noto Serif SC'],
+  '思源宋体 CN': ['Source Han Serif CN', 'Source Han Serif SC', 'Noto Serif SC'],
   'Source Han Serif': ['Source Han Serif SC', 'Noto Serif SC'],
   'Source Han Serif SC': ['Noto Serif SC'],
   'Source Han Serif CN': ['Source Han Serif SC', 'Noto Serif SC'],
@@ -179,7 +181,16 @@ export function fontLookup(fonts: FontNames, postscript: (name: string) => strin
     if (!base) return null;
     // 驼峰拆开："TimesNewRoman" → "Times New Roman"
     const spaced = base.replace(/([a-z])([A-Z])/g, '$1 $2');
-    for (const candidate of new Set([base, spaced])) {
+    // 末尾带字重/样式词（"Microsoft YaHei Light"、"PingFang SC Medium"）时去掉后再认家族
+    const stripWeight = (text: string): string =>
+      text
+        .replace(
+          /[\s_-]+(?:hairline|thin|extralight|ultralight|extra\s+light|ultra\s+light|semilight|demilight|light|book|regular|normal|medium|semibold|demibold|semi\s+bold|demi\s+bold|bold|extrabold|ultrabold|extra\s+bold|ultra\s+bold|heavy|black|italic|oblique|细体?|常规|中等|粗体?|特粗|极细)$/i,
+          '',
+        )
+        .trim();
+    for (const candidate of new Set([base, spaced, stripWeight(name), stripWeight(base), stripWeight(spaced)])) {
+      if (!candidate) continue;
       const found = fonts.canonical(candidate);
       if (found) return found;
     }

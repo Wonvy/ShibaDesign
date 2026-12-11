@@ -136,7 +136,7 @@ export const makeMaster: Command<MakeMasterArgs> = {
   },
 };
 
-/** 用母版新建一页：沿用当前页的大小和背景，放一个母版的实例（按约束，框是页的大小），排在最后。一步撤销 */
+/** 用母版新建一页：沿用当前页的大小和背景，放一个母版的实例（按约束，框是页的大小），插在当前页后面。一步撤销 */
 export const addSlideFromMaster: Command<{ masterId: NodeId }> = {
   id: 'slide.addFromMaster',
   enabled: (editor, args) => {

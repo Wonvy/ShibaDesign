@@ -40,9 +40,9 @@ function normalize(name: string): string {
 const MONO = /mono|courier|consol|menlo|monaco|code|fixed|typewriter|^cmtt|^sftt|lmmono/;
 /** 名字里明确说了是无衬线的 */
 const SANS =
-  /sans|gothic|hei|yahei|pingfang|arial|helvetica|verdana|tahoma|segoe|roboto|inter|grotesk|futura|avenir|gill|myriad|frutiger|univers|dengxian|calibri|lato|opensans|sfpro|^cmss|^sfss|lmsans|nimbussan|黑/;
+  /sans|gothic|hei|yahei|pingfang|arial|helvetica|verdana|tahoma|segoe|roboto|inter|grotesk|futura|avenir|gill|myriad|frutiger|univers|dengxian|calibri|lato|opensans|sfpro|^cmss|^sfss|lmsans|nimbussan|fzht|fzlth|fzltxh|fzltzh|lanting|hyqh|hyqihei|misans|puhuiti|harmonyos|黑|兰亭|旗黑|雅黑/;
 const SERIF =
-  /serif|times|roman|georgia|garamond|baskerville|cambria|palatino|minion|caslon|bodoni|didot|antiqua|century|song|ming|mincho|fangsong|kai|simsun|^cm[a-z]*\d|^sf[a-z]{2}\d|lmroman|nimbusrom|utopia|charter|stix|libertine|宋|楷|明朝|仿宋/;
+  /serif|times|roman|georgia|garamond|baskerville|cambria|palatino|minion|caslon|bodoni|didot|antiqua|century|song|ming|mincho|fangsong|kai|simsun|fzss|fzbs|fzxbs|fzfs|fzkt|^cm[a-z]*\d|^sf[a-z]{2}\d|lmroman|nimbusrom|utopia|charter|stix|libertine|宋|楷|明朝|仿宋/;
 
 /** 只看字体名猜类别（打开 PPTX、SVG 时只有名字），同 fontCategory */
 export function familyCategory(name: string): FontCategory {

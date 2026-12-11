@@ -1,5 +1,13 @@
 import type { CanvasKit, TypefaceFontProvider } from 'canvaskit-wasm';
-import { instanceCoordinates, readCmap, variationInfo, weightRange, withWeightClass } from '@shiba/io';
+import {
+  instanceCoordinates,
+  isWoff2,
+  parseSfnt,
+  readCmap,
+  variationInfo,
+  weightRange,
+  withWeightClass,
+} from '@shiba/io';
 import type { ColorEmojiSource } from './emoji';
 
 /**
@@ -16,6 +24,8 @@ export interface FontFaceSource {
   chunk: string;
   /** 字重，400 是常规，700 是粗体 */
   weight: number;
+  /** 字体文件或系统给出的样式名（如 "Light"、"SemiLight"、"Medium"、"Bold"），用于字重菜单展示与搜索 */
+  style?: string;
   /** 斜体。省略表示正体 */
   italic?: boolean;
   /**
@@ -78,6 +88,8 @@ export interface FontFamilyInfo {
   origin: FontOrigin;
   /** 有哪些字重（正体、斜体合起来），从细到粗 */
   weights: number[];
+  /** 每个字重对应的字体真实样式名（如 { 300: 'Light', 400: 'Regular', 700: 'Bold' }） */
+  weightStyles?: Readonly<Record<number, string>>;
   italic: boolean;
   /** 字体文件自带或登记时的别名 */
   aliases?: readonly string[];
@@ -94,6 +106,8 @@ interface Face {
   status: 'idle' | 'loading' | 'loaded' | 'failed';
   promise: Promise<void> | null;
   bytes: ArrayBuffer | null;
+  /** 校准字重前的原始字节，供导出嵌入使用 */
+  rawBytes: ArrayBuffer | null;
   embeddable: Promise<ArrayBuffer> | null;
   /** 加载后看到的变化（可变字体）；普通字体是 null，见 FaceVariation */
   variation: FaceVariation | null;
@@ -125,6 +139,8 @@ interface Chunk {
    * 没声明区间的分片（本机字体、文档里带的字体）加载后从字符映射表读出的覆盖范围；还没加载、读不出时 null
    */
   covered: ReadonlySet<number> | null;
+  /** 是否为给内置家族补充的额外字重分片（例如本机安装的 Noto Sans SC Medium） */
+  supplement?: boolean;
 }
 
 function faceKey(weight: number, italic: boolean): string {
@@ -138,13 +154,20 @@ interface Family {
   /** 交给排版引擎的内部家族名 → 分片 */
   bySkFamily: Map<string, Chunk>;
   chunks: Chunk[];
-  /** 按起点排序的区间表，用来二分查找某个码点在哪个分片 */
+  /** 给已有家族（如内置思源黑体）补充的本机/文档额外字重分片 */
+  supplemental: Chunk[];
+  /** 补充字重换过几次，保证内部 skFamily 不和旧注册撞名 */
+  supplementGen: number;
+  /** 基础分片原本具备的样式键（如 "400"、"700"），用于判断是否需要补充及重新聚合元信息 */
+  baseFaces: readonly FontFaceSource[];
+  /** 按起点排序且互不重叠的区间表，用来二分查找某个码点在哪个分片 */
   starts: number[];
   ends: number[];
   owners: Chunk[];
   /** 没有声明区间的分片，任何文字都会用到 */
   catchAll: Chunk[];
   weights: number[];
+  weightStyles: Record<number, string>;
   /** 可变字体的粗细轴范围（几个文件的合起来）；不是可变字体时 null */
   weightRange: readonly [number, number] | null;
   /** 有斜体文件 */
@@ -221,6 +244,7 @@ export class FontManager {
         status: 'idle',
         promise: null,
         bytes: null,
+        rawBytes: null,
         embeddable: null,
         variation: null,
       });
@@ -232,7 +256,17 @@ export class FontManager {
       if (!chunk.ranges) catchAll.push(chunk);
       else for (const [start, end] of chunk.ranges) spans.push({ start, end, owner: chunk });
     }
-    spans.sort((a, b) => a.start - b.start);
+    // 区间可能重叠（如 @fontsource 的 latin 0x00-0xFF 与单字符分片 0x0D 重叠），
+    // 按起点升序、终点降序后裁成互不重叠的区间，防止二分查找漏查被大区间覆盖的码点
+    spans.sort((a, b) => a.start - b.start || b.end - a.end);
+    const flat: { start: number; end: number; owner: Chunk }[] = [];
+    let coveredEnd = -1;
+    for (const span of spans) {
+      if (span.end <= coveredEnd) continue;
+      const start = Math.max(span.start, coveredEnd + 1);
+      flat.push({ start, end: span.end, owner: span.owner });
+      coveredEnd = span.end;
+    }
 
     const bySkFamily = new Map([...chunks.values()].map((chunk) => [chunk.skFamily, chunk]));
     for (const skFamily of bySkFamily.keys()) this.chunkFamilies.set(skFamily, source.name);
@@ -242,15 +276,84 @@ export class FontManager {
       aliases: source.aliases ?? [],
       bySkFamily,
       chunks: [...chunks.values()],
-      starts: spans.map((s) => s.start),
-      ends: spans.map((s) => s.end),
-      owners: spans.map((s) => s.owner),
+      supplemental: [],
+      supplementGen: 0,
+      baseFaces: faces,
+      starts: flat.map((s) => s.start),
+      ends: flat.map((s) => s.end),
+      owners: flat.map((s) => s.owner),
       catchAll,
       weights: [...new Set(faces.map((f) => f.weight))].sort((a, b) => a - b),
+      weightStyles: collectWeightStyles(faces),
       weightRange: unionRange(faces),
       italic: faces.some((f) => f.italic),
     });
     this.nameIndex = null;
+  }
+
+  /**
+   * 给已有家族（主要是随应用带的内置字体，如 Noto Sans SC 仅带 400/700）补充它缺少的额外字重
+   * （来自本机安装、文档内嵌或外部字体管理器），不替换原有内置字重，也不改变家族来源。
+   */
+  setSupplementalFaces(name: string, extraFaces: readonly FontFaceSource[]): boolean {
+    const family = this.families.get(name);
+    if (!family) return false;
+    const baseKeys = new Set(family.baseFaces.map((f) => faceKey(f.weight, !!f.italic)));
+    const expanded = expandVariable(extraFaces).filter((f) => !baseKeys.has(faceKey(f.weight, !!f.italic)));
+    // 去重：同一字重+正斜体保留最后传入的（外部/文档优先于本机）
+    const dedup = new Map<string, FontFaceSource>();
+    for (const face of expanded) dedup.set(faceKey(face.weight, !!face.italic), face);
+    const nextFaces = [...dedup.values()];
+
+    // 清理旧的补充分片
+    for (const old of family.supplemental) {
+      family.bySkFamily.delete(old.skFamily);
+      this.chunkFamilies.delete(old.skFamily);
+    }
+    family.supplemental = [];
+
+    if (nextFaces.length > 0) {
+      family.supplementGen += 1;
+      const gen = this.generations.get(name) ?? 1;
+      const prefix = gen === 1 ? name : `${name}~${gen - 1}`;
+      for (const face of nextFaces) {
+        const key = faceKey(face.weight, !!face.italic);
+        const skFamily = `${prefix}~sup${family.supplementGen}#${key}`;
+        const chunk: Chunk = {
+          skFamily,
+          ranges: face.ranges ?? null,
+          faces: new Map([
+            [
+              key,
+              {
+                source: face,
+                status: 'idle',
+                promise: null,
+                bytes: null,
+                rawBytes: null,
+                embeddable: null,
+                variation: null,
+              },
+            ],
+          ]),
+          covered: null,
+          supplement: true,
+        };
+        family.supplemental.push(chunk);
+        family.bySkFamily.set(skFamily, chunk);
+        this.chunkFamilies.set(skFamily, name);
+      }
+    }
+
+    const allFaces = [...family.baseFaces, ...nextFaces];
+    family.weights = [...new Set(allFaces.map((f) => f.weight))].sort((a, b) => a - b);
+    family.weightStyles = collectWeightStyles(allFaces);
+    family.weightRange = unionRange(allFaces);
+    family.italic = allFaces.some((f) => f.italic);
+    this._revision += 1;
+    this._epoch += 1;
+    this.notify();
+    return true;
   }
 
   /**
@@ -296,6 +399,7 @@ export class FontManager {
       name: f.name,
       origin: f.origin,
       weights: f.weights,
+      weightStyles: f.weightStyles,
       italic: f.italic,
       aliases: f.aliases,
     }));
@@ -414,14 +518,27 @@ export class FontManager {
   private byAlias(name: string): Family | undefined {
     const key = name.trim().toLowerCase();
     if (!key) return undefined;
-    const index = this.index();
-    const direct = index.get(key);
-    if (direct) return this.families.get(direct);
-    for (const candidate of this.aliasTable.get(key) ?? []) {
-      const found = index.get(candidate.toLowerCase());
-      if (found) return this.families.get(found);
-    }
-    return undefined;
+    const lookupKey = (k: string): Family | undefined => {
+      const index = this.index();
+      const direct = index.get(k);
+      if (direct) return this.families.get(direct);
+      for (const candidate of this.aliasTable.get(k) ?? []) {
+        const found = index.get(candidate.toLowerCase());
+        if (found) return this.families.get(found);
+      }
+      return undefined;
+    };
+    const exact = lookupKey(key);
+    if (exact) return exact;
+    // 文档里常把字重拼进家族名（如 "微软雅黑 Light"、"Microsoft YaHei Light"、"PingFang SC Medium"），
+    // 找不到独立家族时去掉尾部字重词再认家族
+    const stripped = key
+      .replace(
+        /[\s_-]+(?:hairline|thin|extralight|ultralight|extra\s+light|ultra\s+light|semilight|demilight|light|book|regular|normal|medium|semibold|demibold|semi\s+bold|demi\s+bold|bold|extrabold|ultrabold|extra\s+bold|ultra\s+bold|heavy|black|italic|oblique|细体?|常规|中等|粗体?|特粗|极细)$/i,
+        '',
+      )
+      .trim();
+    return stripped && stripped !== key ? lookupKey(stripped) : undefined;
   }
 
   /**
@@ -492,6 +609,11 @@ export class FontManager {
     return this.family(family)?.weights ?? [];
   }
 
+  /** 某个家族各字重对应的真实样式名（如 { 300: 'Light', 400: 'Regular', 700: 'Bold' }） */
+  weightStylesOf(family: string): Readonly<Record<number, string>> {
+    return this.family(family)?.weightStyles ?? {};
+  }
+
   /**
    * 可变字体的粗细轴范围：这个范围里的任何字重都排得出来（不只是 weightsOf 列的 100 一档）。不是可变字体时 null
    */
@@ -510,7 +632,7 @@ export class FontManager {
    * 每个字符由第一个包含它的家族负责，所以排在前面的家族优先。
    */
   resolve(families: readonly string[], text: string, weight: number, italic = false): FontResolution {
-    const { chunks } = this.plan(families, text);
+    const { chunks } = this.plan(families, text, weight, italic);
     let pending = false;
     for (const chunk of chunks) {
       const face = pickFace(chunk, weight, italic);
@@ -525,7 +647,7 @@ export class FontManager {
   async ensure(families: readonly string[], text: string, weight: number, italic = false): Promise<void> {
     // 本机、文档里带的字体加载完才知道覆盖哪些字，这之后可能还要给它没有的字加载后面的字体：再算一遍
     for (let round = 0; round < 4; round++) {
-      const { chunks } = this.plan(families, text);
+      const { chunks } = this.plan(families, text, weight, italic);
       const waits: Promise<void>[] = [];
       let fresh = false;
       for (const chunk of chunks) {
@@ -567,7 +689,7 @@ export class FontManager {
       bytes,
       ...(axes ? { variation: axes } : {}),
       embeddable: () => {
-        face.embeddable ??= face.source.loadEmbeddable?.() ?? Promise.resolve(bytes);
+        face.embeddable ??= face.source.loadEmbeddable?.() ?? Promise.resolve(face.rawBytes ?? bytes);
         // 失败了下次重试，不要把失败缓存起来
         face.embeddable.catch(() => (face.embeddable = null));
         return face.embeddable;
@@ -582,7 +704,14 @@ export class FontManager {
   loadedFaces(families: readonly string[], weight: number, italic = false): LoadedFace[] {
     const out: LoadedFace[] = [];
     for (const name of this.expand(families)) {
-      for (const chunk of this.family(name)?.chunks ?? []) {
+      const family = this.family(name);
+      if (!family) continue;
+      const sup = pickSupplementalChunk(family, weight, italic);
+      if (sup) {
+        const face = this.loadedFace(sup.skFamily, weight, italic);
+        if (face) out.push(face);
+      }
+      for (const chunk of family.chunks) {
         const face = this.loadedFace(chunk.skFamily, weight, italic);
         if (face) out.push(face);
       }
@@ -617,7 +746,7 @@ export class FontManager {
     return () => this.listeners.delete(listener);
   }
 
-  private plan(families: readonly string[], text: string): { chunks: Chunk[] } {
+  private plan(families: readonly string[], text: string, weight: number, italic: boolean): { chunks: Chunk[] } {
     const remaining = new Set<number>();
     for (const char of text) {
       const cp = char.codePointAt(0)!;
@@ -637,6 +766,17 @@ export class FontManager {
     for (const name of this.expand(families)) {
       const family = this.family(name);
       if (!family) continue;
+      // 若请求的字重命中该家族的补充字重分片（如本机装的 Noto Sans SC Medium 500），优先走它，
+      // 缺字再回退到该家族的基础分片和后续家族
+      const sup = pickSupplementalChunk(family, weight, italic);
+      if (sup) {
+        add(sup);
+        if (sup.covered) {
+          for (const cp of [...remaining]) if (sup.covered.has(cp)) remaining.delete(cp);
+        } else if ([...sup.faces.values()].some((f) => f.status !== 'failed')) {
+          remaining.clear();
+        }
+      }
       for (const chunk of family.catchAll) {
         add(chunk);
         if (chunk.covered) {
@@ -678,12 +818,17 @@ export class FontManager {
           const patched = withWeightClass(new Uint8Array(bytes), face.source.weight);
           bytes = patched.slice().buffer as ArrayBuffer;
           face.variation = variation;
+        } else {
+          // 静态字体：部分本机/中文字体文件（如 msyhl.ttc 写 290，或独立 Light/Medium/Heavy 文件内部写 400）
+          // 的 OS/2 字重和登记字重不一致，校准给排版引擎的副本，让 Skia 按所选字重精确挑出对应字形
+          bytes = patchStaticWeight(bytes, face.source.weight);
         }
         this.provider.registerFont(bytes, chunk.skFamily);
         face.bytes = bytes;
+        face.rawBytes = loaded;
         const familyName = this.chunkFamilies.get(chunk.skFamily);
         const family = familyName ? this.families.get(familyName) : undefined;
-        if (!chunk.ranges && !chunk.covered && family && this.coverable(family)) {
+        if (!chunk.ranges && !chunk.covered && family && (chunk.supplement || this.coverable(family))) {
           try {
             chunk.covered = new Set(readCmap(new Uint8Array(bytes)).keys());
           } catch {
@@ -714,6 +859,59 @@ export class FontManager {
       for (const listener of [...this.listeners]) listener();
     });
   }
+}
+
+/** 汇总每个字重的样式名（同一字重优先留正体的、非空样式名） */
+function collectWeightStyles(faces: readonly FontFaceSource[]): Record<number, string> {
+  const out: Record<number, string> = {};
+  const fromItalic = new Set<number>();
+  for (const face of faces) {
+    const raw = face.style?.trim();
+    if (!raw) continue;
+    // 去掉后缀的 Italic/Oblique，得到纯粗细名（如 "Bold Italic" -> "Bold"）
+    const clean = raw.replace(/\s*(italic|oblique)$/i, '').trim() || raw;
+    if (!out[face.weight] || (fromItalic.has(face.weight) && !face.italic)) {
+      out[face.weight] = clean;
+      if (face.italic) fromItalic.add(face.weight);
+      else fromItalic.delete(face.weight);
+    }
+  }
+  return out;
+}
+
+/** 静态字体如果 OS/2 usWeightClass 与登记字重不一致，校准给 Skia 的副本；WOFF2 或解析失败时原样返回 */
+function patchStaticWeight(bytes: ArrayBuffer, weight: number): ArrayBuffer {
+  try {
+    const data = new Uint8Array(bytes);
+    if (isWoff2(data)) return bytes;
+    const font = parseSfnt(data);
+    if (font.weight === weight) return bytes;
+    return withWeightClass(font.bytes, weight).slice().buffer as ArrayBuffer;
+  } catch {
+    return bytes;
+  }
+}
+
+/** 请求的 (weight, italic) 是否比该家族基础分片更贴近某个补充字重分片；若是则返回那个补充分片 */
+function pickSupplementalChunk(family: Family, weight: number, italic: boolean): Chunk | null {
+  if (family.supplemental.length === 0) return null;
+  let baseDistance = Infinity;
+  for (const face of family.baseFaces) {
+    const dist = Math.abs(face.weight - weight) + (!!face.italic === italic ? 0 : 10_000);
+    if (dist < baseDistance) baseDistance = dist;
+  }
+  let best: Chunk | null = null;
+  let bestDistance = baseDistance;
+  for (const chunk of family.supplemental) {
+    const face = pickFace(chunk, weight, italic);
+    if (!face || face.status === 'failed') continue;
+    const dist = Math.abs(face.source.weight - weight) + (!!face.source.italic === italic ? 0 : 10_000);
+    if (dist < bestDistance) {
+      bestDistance = dist;
+      best = chunk;
+    }
+  }
+  return best;
 }
 
 /** 几个字体文件的粗细轴范围合起来；都不是可变字体时 null */

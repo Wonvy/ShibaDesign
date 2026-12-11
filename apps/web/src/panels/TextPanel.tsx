@@ -2,7 +2,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Bold,
-  ChevronRight,
+  ChevronDown,
   Copy,
   Italic,
   Link2,
@@ -10,6 +10,7 @@ import {
   ListIndentDecrease,
   ListIndentIncrease,
   ListOrdered,
+  PanelRightOpen,
   Strikethrough,
   Subscript,
   Superscript,
@@ -17,12 +18,11 @@ import {
   TextAlignEnd,
   TextAlignJustify,
   TextAlignStart,
-  Type,
   Underline,
   Unlink,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Select } from '../ui/Select';
 import {
@@ -34,7 +34,6 @@ import {
   MAX_LIST_LEVEL,
   MAX_LIST_START,
   MIN_LINE_HEIGHT,
-  fontsInUse,
   hasLiveAppearance,
   listNumbers,
   normalizeLinkUrl,
@@ -55,11 +54,16 @@ import {
   type TextNode,
 } from '@shiba/core';
 import type { Editor, TextToggle } from '@shiba/editor';
-import { copyFontName, displayFontNames, useFontList } from '../components/FontPicker';
+import { copyFontName, FontList, useFontList } from '../components/FontPicker';
 import { showPanel } from '../dock/store';
 import { useEditorState } from '../editor/context';
-import { loadRecentFonts, recordRecentFont } from '../font-search';
-import { Menu, MenuItem } from '../ui/Menu';
+import {
+  collectWeightOptions,
+  createFontPreviewSession,
+  cssPreviewFont,
+  describeActiveFont,
+  type FontPreviewSession,
+} from '../font-ui';
 import { IconButton, NumberField } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
 import { toast } from '../ui/toast';
@@ -140,9 +144,18 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
   const { t, i18n } = useTranslation();
   const editing = useEditorState((s) => s.textEditing);
   const [tab, setTab] = useState<'char' | 'paragraph' | 'layout'>('char');
+  const [fontListOpen, setFontListOpen] = useState(false);
+  const fontTriggerRef = useRef<HTMLButtonElement>(null);
+  const previewRef = useRef<FontPreviewSession | null>(null);
   const sealHistory = useCallback(() => editor.store.sealHistory(), [editor]);
   // 本机字体读到了、文档里加了字体时重画（字重的选项跟着变）
   useFontList(editor);
+  useEffect(() => {
+    return () => {
+      previewRef.current?.cancel();
+      previewRef.current = null;
+    };
+  }, []);
   const first = nodes.find((n): n is TextNode => n.type === 'text');
   if (!first) return null;
 
@@ -229,137 +242,181 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
     return style[key] && !mixed.has(key);
   };
 
-  // 当前字体摘要条：单字体直接显示友好名，复合字体时展示主字体并在副标题标出另一槽位
+  // 当前字体摘要条：识别 PDF 内嵌子集与复合字体，避免把备用 cjk 错当主字体显示
   const fontMixed = mixed.has('fontFamily');
   const primarySlot: 'latin' | 'cjk' = zhUi ? 'cjk' : 'latin';
-  const secondarySlot: 'latin' | 'cjk' = primarySlot === 'cjk' ? 'latin' : 'cjk';
   const infos = editor.fonts.familyInfos();
-  const infoMap = new Map(infos.map((f) => [f.name, f]));
-  const resolveDisp = (raw: string) => {
-    const info = infos.find((f) => f.name === raw || f.name === editor.fonts.canonical(raw));
-    return displayFontNames(raw, editor.fonts.label(raw), zhUi, info?.aliases);
-  };
-  const primaryRaw = style.fontFamily[primarySlot];
-  const secondaryRaw = style.fontFamily[secondarySlot];
-  const primaryMissing = !fontMixed && editor.fonts.isMissing(primaryRaw);
-  const primaryDisp = resolveDisp(primaryRaw);
-  const secondaryDisp = secondaryRaw !== primaryRaw ? resolveDisp(secondaryRaw) : null;
+  const fontSummary = describeActiveFont(editor, style.fontFamily, zhUi, infos);
+  const primaryInfo = infos.find((f) => f.name === fontSummary.unifiedName);
+  const triggerPreviewCss =
+    !fontMixed && !fontSummary.embedded && !fontSummary.missing && fontSummary.unifiedName
+      ? cssPreviewFont(fontSummary.unifiedName, fontSummary.primaryLabel, primaryInfo?.origin ?? 'local')
+      : undefined;
   const fontSummaryTitle = fontMixed
     ? t('text.mixed')
-    : secondaryDisp
-      ? `${primaryDisp.primary} / ${secondaryDisp.primary}`
-      : primaryDisp.secondary
-        ? `${primaryDisp.primary} · ${primaryDisp.secondary}`
-        : primaryDisp.primary;
+    : fontSummary.embedded
+      ? t('fonts.embeddedSubsetTitle', { name: fontSummary.primaryLabel })
+      : fontSummary.composite && fontSummary.secondaryLabel
+        ? `${fontSummary.primaryLabel} / ${fontSummary.secondaryLabel}`
+        : fontSummary.secondaryLabel
+          ? `${fontSummary.primaryLabel} · ${fontSummary.secondaryLabel}`
+          : fontSummary.primaryLabel;
 
-  // 快捷菜单里的文档字体：只列当前文档实际用到或嵌入的字体，按名字去重
-  const quickDocNames: string[] = [];
-  const pushDocFont = (name: string): void => {
-    if (infoMap.has(name) && !quickDocNames.includes(name)) quickDocNames.push(name);
-  };
-  for (const u of fontsInUse(editor.store)) pushDocFont(editor.fonts.canonical(u.family) ?? u.family);
-  for (const info of infos) if (info.origin === 'document') pushDocFont(info.name);
+  const fontPatchFor = (name: string, weight?: number): Partial<CharacterStyle> => ({
+    fontFamily: { latin: name, cjk: name },
+    ...(weight !== undefined ? { fontWeight: weight } : {}),
+  });
 
-  const applyQuickFont = (name: string, close: () => void): void => {
-    close();
-    recordRecentFont(name);
-    setChars({ fontFamily: { latin: name, cjk: name } }, { refocus: true });
-  };
-
-  // 字重：两个字体实际有的粗细合在一起（缺的字体按替代它的字体算），加上常规、粗体和现在的值
-  const weights = new Set<number>([400, 700]);
-  let weightRange: [number, number] | null = null;
-  if (!fontMixed) {
-    for (const s of ['latin', 'cjk'] as const) {
-      const name = style.fontFamily[s];
-      const actual = editor.fonts.isMissing(name) ? editor.fonts.substituteOf(name, s) : name;
-      for (const w of actual ? editor.fonts.weightsOf(actual) : []) weights.add(w);
-      const range = actual ? editor.fonts.weightRangeOf(actual) : null;
-      if (range)
-        weightRange = weightRange
-          ? [Math.min(weightRange[0], range[0]), Math.max(weightRange[1], range[1])]
-          : [range[0], range[1]];
+  const openFontList = (): void => {
+    if (fontListOpen) {
+      previewRef.current?.cancel();
+      previewRef.current = null;
+      setFontListOpen(false);
+      return;
     }
-  }
-  if (!mixed.has('fontWeight')) weights.add(style.fontWeight);
-  const weightLabel = (w: number): string =>
-    w % 100 === 0 && w >= 100 && w <= 900 ? `${t(`text.weightName.${w}`)} ${w}` : String(w);
+    previewRef.current = createFontPreviewSession(editor);
+    setFontListOpen(true);
+  };
+
+  const closeFontList = (): void => {
+    previewRef.current?.cancel();
+    previewRef.current = null;
+    setFontListOpen(false);
+  };
+
+  // 字重：列出当前字体原生字重及真实英文样式名（如 "细 Light · 300"），区分原生字重与近似值
+  const { options: weightOptions, weightRange } = collectWeightOptions(
+    editor,
+    fontMixed ? null : style.fontFamily,
+    mixed.has('fontWeight') ? null : style.fontWeight,
+    t,
+    zhUi,
+  );
 
   return (
     <div className="text-panel">
       {hasLiveAppearance(first) && <p className="menu-hint frozen-hint">{t('text.frozenHint')}</p>}
 
-      <div className="text-font-bar">
-        <div className="text-font-bar-info" title={fontSummaryTitle}>
-          {primaryMissing && <AlertTriangle size={12} className="font-missing-icon" aria-hidden />}
-          <span className="text-font-bar-name">{fontMixed ? t('text.mixed') : primaryDisp.primary}</span>
-          {!fontMixed && (secondaryDisp?.primary ?? primaryDisp.secondary) && (
-            <span className="text-font-bar-sub">{secondaryDisp ? secondaryDisp.primary : primaryDisp.secondary}</span>
+      <div
+        className={`text-font-bar${fontListOpen ? ' is-open' : ''}${!fontMixed && fontSummary.missing ? ' is-missing' : ''}`}
+      >
+        <button
+          ref={fontTriggerRef}
+          type="button"
+          className="text-font-bar-trigger"
+          aria-label={t('text.changeFont')}
+          aria-haspopup="listbox"
+          aria-expanded={fontListOpen}
+          title={fontSummaryTitle}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={openFontList}
+        >
+          {!fontMixed && fontSummary.missing && <AlertTriangle size={12} className="font-missing-icon" aria-hidden />}
+          <span
+            className="text-font-bar-name"
+            style={triggerPreviewCss ? { fontFamily: triggerPreviewCss } : undefined}
+          >
+            {fontMixed ? t('text.mixed') : fontSummary.primaryLabel}
+          </span>
+          {!fontMixed && fontSummary.embedded ? (
+            <span className="text-font-bar-tag">{t('fonts.embeddedSubsetBadge')}</span>
+          ) : (
+            !fontMixed &&
+            fontSummary.secondaryLabel && <span className="text-font-bar-sub">{fontSummary.secondaryLabel}</span>
           )}
-        </div>
+          <ChevronDown size={13} className="text-font-bar-caret" aria-hidden />
+        </button>
         {!fontMixed && (
           <button
             type="button"
             className="font-copy-btn"
             title={t('fonts.copyName')}
             aria-label={t('fonts.copyName')}
-            onClick={() => void copyFontName(primaryDisp.primary)}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void copyFontName(fontSummary.primaryLabel)}
           >
             <Copy size={12} />
           </button>
         )}
-        <Menu
-          label={t('text.changeFont')}
-          trigger={<Type size={13} />}
-          align="right"
-          popoverClassName="text-font-quick-menu"
-        >
-          {(close) => {
-            const recentList = loadRecentFonts().filter((n) => infoMap.has(n));
-            const renderFontItem = (name: string, prefix: string) => {
-              const label = resolveDisp(name).primary;
-              const checked = !fontMixed && style.fontFamily[primarySlot] === name;
-              return (
-                <MenuItem key={`${prefix}:${name}`} checked={checked} onClick={() => applyQuickFont(name, close)}>
-                  <span style={{ fontFamily: `"${name.replace(/"/g, '')}", sans-serif` }}>{label}</span>
-                </MenuItem>
-              );
-            };
-            return (
-              <>
-                <div className="text-font-quick-heading">{t('fonts.quickDocument')}</div>
-                {quickDocNames.length === 0 ? (
-                  <p className="menu-hint">{t('fonts.noDocFonts')}</p>
-                ) : (
-                  quickDocNames.map((name) => renderFontItem(name, 'doc'))
-                )}
-                {recentList.length > 0 && (
-                  <>
-                    <div className="menu-separator" />
-                    <div className="text-font-quick-heading">{t('fonts.originRecent')}</div>
-                    {recentList.map((name) => renderFontItem(name, 'recent'))}
-                  </>
-                )}
-                <div className="menu-separator" />
-                <button
-                  type="button"
-                  className="menu-item"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    showPanel('text');
-                  }}
-                >
-                  <span className="text-font-quick-more">
-                    <span>{t('fonts.more')}</span>
-                    <ChevronRight size={13} aria-hidden />
-                  </span>
-                </button>
-              </>
-            );
+        <button
+          type="button"
+          className="font-dock-open-btn"
+          title={t('fonts.openPanel')}
+          aria-label={t('fonts.openPanel')}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            closeFontList();
+            showPanel('text');
           }}
-        </Menu>
+        >
+          <PanelRightOpen size={13} />
+        </button>
       </div>
+
+      {!fontMixed && fontSummary.embedded && (
+        <div className="text-font-warning">
+          <span>{t('fonts.embeddedSubsetHint')}</span>
+          <button
+            type="button"
+            className="text-btn text-chip-btn"
+            onClick={() => {
+              const targetFont = fontSummary.secondaryRaw ?? 'Noto Sans SC';
+              setChars({ fontFamily: { latin: targetFont, cjk: targetFont } }, { refocus: true });
+            }}
+          >
+            {t('fonts.unifyWith', { name: fontSummary.secondaryLabel ?? t('fonts.defaultCjk') })}
+          </button>
+        </div>
+      )}
+
+      {!fontMixed && !fontSummary.embedded && fontSummary.latinOverridesCjk && (
+        <div className="text-font-warning">
+          <span>
+            {t('fonts.latinOverridesCjkHint', { latin: fontSummary.secondaryLabel ?? style.fontFamily.latin })}
+          </span>
+          <button
+            type="button"
+            className="text-btn text-chip-btn"
+            onClick={() =>
+              setChars({ fontFamily: { latin: style.fontFamily.cjk, cjk: style.fontFamily.cjk } }, { refocus: true })
+            }
+          >
+            {t('fonts.unifyFont')}
+          </button>
+        </div>
+      )}
+
+      {fontListOpen && fontTriggerRef.current && (
+        <FontList
+          anchor={fontTriggerRef.current.getBoundingClientRect()}
+          triggerRef={fontTriggerRef}
+          value={fontMixed ? null : fontSummary.unifiedName}
+          slot={primarySlot}
+          onPreview={(name, weight) => {
+            previewRef.current ??= createFontPreviewSession(editor);
+            previewRef.current.preview(fontPatchFor(name, weight));
+          }}
+          onPick={(name, weight) => {
+            if (previewRef.current) {
+              previewRef.current.commit(fontPatchFor(name, weight), true);
+              previewRef.current = null;
+            } else {
+              setChars(fontPatchFor(name, weight), { refocus: true });
+            }
+            setFontListOpen(false);
+          }}
+          onCancel={() => {
+            previewRef.current?.cancel();
+            previewRef.current = null;
+          }}
+          onClose={() => setFontListOpen(false)}
+          onEscape={() => {
+            closeFontList();
+            fontTriggerRef.current?.focus();
+          }}
+          onOpenDock={() => showPanel('text')}
+        />
+      )}
 
       <div className="text-subtabs" role="tablist" aria-label={t('text.subtabsLabel')}>
         <button
@@ -407,7 +464,7 @@ export function TextPanel({ editor, nodes }: PanelProps): ReactNode {
                   ariaLabel={t('text.weight')}
                   value={mixed.has('fontWeight') ? '' : String(style.fontWeight)}
                   placeholder="—"
-                  options={[...weights].sort((a, b) => a - b).map((w) => ({ value: String(w), label: weightLabel(w) }))}
+                  options={weightOptions.map((o) => ({ value: String(o.weight), label: o.label }))}
                   onChange={(v) => {
                     if (v) setChars({ fontWeight: Number(v) }, { refocus: true });
                   }}
