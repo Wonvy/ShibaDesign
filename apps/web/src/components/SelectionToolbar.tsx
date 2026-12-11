@@ -112,6 +112,7 @@ import { useEditorState, useSelectedNodes } from '../editor/context';
 import { pickImageFill } from '../files';
 import { createFontPreviewSession, describeActiveFont, type FontPreviewSession } from '../font-ui';
 import { mattingStatus, removeBackground, subscribeMatting } from '../matting';
+import { openPanelMenu } from '../menus/context';
 import { useContextMenu } from '../menus/overlays';
 import { ColorPicker, checkerBackground } from '../ui/ColorPicker';
 import { revealSection } from '../ui/controls';
@@ -566,6 +567,7 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
   const enabled = useEditorState((s) => s.view.selectionToolbar);
   const rulers = useEditorState((s) => s.view.rulers);
   const sizeLabel = useEditorState((s) => s.view.sizeLabel);
+  const swapSize = useEditorState((s) => s.view.swapSize);
   const tool = useEditorState((s) => s.tool);
   const textEditing = useEditorState((s) => s.textEditing);
   const fillEditing = useEditorState((s) => s.fillEditing);
@@ -2074,11 +2076,15 @@ export function SelectionToolbar(props: { editor: Editor; host: RefObject<HTMLEl
                 {descriptor.canSwapPosition && (
                   <button
                     type="button"
-                    className="st-chip"
-                    title={t('arrange.swapPosition')}
+                    className={`st-chip${swapSize ? ' is-active' : ''}`}
+                    title={`${swapSize ? `${t('arrange.swapPosition')} (${t('arrange.swapWithSizeShort')})` : t('arrange.swapPosition')}\n${t('arrange.swapContextHint')}`}
                     disabled={!editor.commands.canRun('arrange.swapPosition')}
-                    onMouseEnter={() => editor.setAlignPreview(previewSwapPosition(editor))}
+                    onMouseEnter={() => editor.setAlignPreview(previewSwapPosition(editor, undefined, swapSize))}
                     onMouseLeave={() => editor.setAlignPreview(null)}
+                    onContextMenu={(e) => {
+                      editor.setAlignPreview(null);
+                      openPanelMenu(e, editor, 'arrange.swapPositionBtn');
+                    }}
                     onClick={() => {
                       editor.setAlignPreview(null);
                       editor.commands.run('arrange.swapPosition');

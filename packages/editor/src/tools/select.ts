@@ -112,6 +112,11 @@ function isEmptyPlaceholder(node: SceneNode | undefined): boolean {
   return node?.type === 'text' && node.text === '' && !!node.placeholder && !node.locked;
 }
 
+/** 未锁定的文本节点：选中后再单击文字区域可以直接进入编辑并把光标放到点击处 */
+function isEditableText(node: SceneNode | undefined): boolean {
+  return node?.type === 'text' && !node.locked;
+}
+
 /** 按住 Shift 移动时方向吸附的步长：45° */
 const MOVE_SNAP = Math.PI / 4;
 
@@ -124,8 +129,11 @@ type Drag =
       collapseTo: NodeId | null;
       /** ⌥ 单击多选中的某一个、没有拖动：松开时把它设为对齐基准（已经是就取消） */
       keyToggle: NodeId | null;
-      /** 点的是空着的文字占位框（"单击添加标题"）、没有拖动：松开时直接开始打字 */
-      editPlaceholder: NodeId | null;
+      /**
+       * 点在空占位框上，或者点在已经单独选中的文本框上、且没有拖动：
+       * 松开时直接进入文本编辑并把光标定位到点击处（拖动仍移动文本框）
+       */
+      editText: NodeId | null;
     }
   // copies：按着 Alt 拖动时复制出来的副本（原件 id → 副本 id），拖动的是副本，原件留在原处
   | {
@@ -633,6 +641,9 @@ export function createSelectTool(): Tool {
       // 在图层面板里选中了布尔组内部的对象时，点它所在的布尔组不改变选择，这样可以直接拖动内部对象
       const keepsInner = !e.shift && editor.selection.some((id) => isDescendantOf(editor.store, id, target));
       const wasSelected = keepsInner || editor.selection.includes(target);
+      const soleSelected =
+        !keepsInner && wasSelected && editor.selection.length === 1 && editor.selection[0] === target;
+      const targetNode = editor.store.get(target);
       if (e.shift) {
         if (wasSelected) {
           editor.select(editor.selection.filter((id) => id !== target));
@@ -643,6 +654,12 @@ export function createSelectTool(): Tool {
       } else if (!wasSelected) {
         editor.select([target]);
       }
+      const canClickEditText =
+        !e.shift &&
+        !e.alt &&
+        !e.mod &&
+        !editor.fillEditing &&
+        (isEmptyPlaceholder(targetNode) || (soleSelected && isEditableText(targetNode)));
       drag = {
         kind: 'pending',
         x: e.x,
@@ -651,7 +668,7 @@ export function createSelectTool(): Tool {
         // 点在多选中的某一个上且没有拖动：松开时收拢成只选它；按着 ⌥ 时改成设为对齐基准
         collapseTo: !e.shift && !e.alt && !keepsInner && wasSelected && editor.selection.length > 1 ? target : null,
         keyToggle: !e.shift && e.alt && !keepsInner && wasSelected && editor.selection.length > 1 ? target : null,
-        editPlaceholder: !e.shift && !e.alt && isEmptyPlaceholder(editor.store.get(target)) ? target : null,
+        editText: canClickEditText ? target : null,
       };
     },
 
@@ -701,14 +718,24 @@ export function createSelectTool(): Tool {
         else if (hit) editor.setCursor('pointer');
         else {
           // 悬停高亮：单击会选中的那个对象（按着 ⌘ 时是深选会选中的那个）
-          if (!hit) editor.setHover((e.mod ? editor.pickDeep(e.world) : editor.pick(e.world).node)?.id ?? null);
+          const hovered = e.mod ? editor.pickDeep(e.world) : editor.pick(e.world).node;
+          if (!hit) editor.setHover(hovered?.id ?? null);
 
           // 调整图片时，形状里面可以直接拖动图片
           const target = fillTarget(editor);
           const local = target ? toLocalPoint(target.toLocal, e.world) : null;
           const inside =
             target?.fill.type === 'image' && local && editor.geometry.outlineOf(target.node).contains(local.x, local.y);
-          editor.setCursor(inside ? 'move' : 'default');
+          // 停在空占位框或已单独选中的文本框上：换成文本光标，提示单击即可落光标编辑
+          const textCursor =
+            !e.shift &&
+            !e.alt &&
+            !e.mod &&
+            !editor.fillEditing &&
+            hovered !== null &&
+            (isEmptyPlaceholder(hovered) ||
+              (isEditableText(hovered) && editor.selection.length === 1 && editor.selection[0] === hovered.id));
+          editor.setCursor(inside ? 'move' : textCursor ? 'text' : 'default');
         }
         return;
       }
@@ -756,6 +783,8 @@ export function createSelectTool(): Tool {
         };
         // 一开始空位就在它原来的位置上，别的东西不动
         if (touched) editor.layoutDrag = layoutPreview(editor, new Set(ids), null);
+        // 如果刚才悬停在已选中的文本框上光标变成了 text，开始拖动移动时恢复默认箭头
+        editor.setCursor('default');
       }
 
       if (drag.kind === 'move') {
@@ -1075,9 +1104,9 @@ export function createSelectTool(): Tool {
         return;
       }
       if (finished.kind === 'pending' && finished.collapseTo) editor.select([finished.collapseTo]);
-      if (finished.kind === 'pending' && finished.editPlaceholder) {
-        editor.select([finished.editPlaceholder]);
-        editor.commands.run('text.edit', { id: finished.editPlaceholder, world: finished.world });
+      if (finished.kind === 'pending' && finished.editText) {
+        editor.select([finished.editText]);
+        editor.commands.run('text.edit', { id: finished.editText, world: finished.world });
       }
       if (finished.kind === 'pending' && finished.keyToggle) {
         editor.setKeyObject(editor.keyObject === finished.keyToggle ? null : finished.keyToggle);

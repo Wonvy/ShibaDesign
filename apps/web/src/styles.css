@@ -2171,6 +2171,29 @@ button {
   cursor: default;
 }
 
+/* 带右键选项的按钮外包一层：即使按钮禁用也能在区域上点右键打开菜单；开启附加选项时右上角显示微弱指示点 */
+.design-btn-wrap {
+  position: relative;
+  display: flex;
+  width: 100%;
+}
+
+.design-btn-wrap > .design-btn:disabled {
+  pointer-events: none;
+}
+
+.design-btn-wrap.has-option::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 /* 调整区主体：左列与上方十字方向盘同宽 90px（九宫格居中 60×60），右 2×4 网格与上方 3×4 网格严格左对齐 */
 .adjust-board {
   display: grid;

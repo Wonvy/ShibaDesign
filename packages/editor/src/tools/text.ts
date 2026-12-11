@@ -104,6 +104,12 @@ interface Session {
   thawed: Thawed | null;
   /** 光标处刚换了样式还没打字：接下来在 at 处打的字用这个样式。光标一挪就作废 */
   typing: { style: CharacterStyle; at: number } | null;
+  /** 进入本次编辑会话后是否在文字内点过：避免双击未选中文本框进入编辑后紧跟的 dblclick 误选中整个词 */
+  clickedInside: boolean;
+  /** 刚按下 Ctrl/Cmd+Shift+V：紧接着来的原生 paste 事件按纯文字插入，不带 HTML/富文本样式 */
+  pastePlainPending: boolean;
+  /** 原生 paste 没触发时（如 macOS Electron / Safari）退回异步剪贴板读取的计时器 */
+  pastePlainTimer: ReturnType<typeof setTimeout> | null;
   idleTimer: number;
   blinkTimer: number;
   blinkOn: boolean;
@@ -221,6 +227,63 @@ export function registerTextTool(editor: Editor): void {
     clearTimeout(session.idleTimer);
     session.idleTimer = window.setTimeout(sealTyping, TYPING_PAUSE);
     refresh();
+  };
+
+  /** 把一段纯文字插到当前光标/选区处：继承光标处的样式，单独记为一步"粘贴"撤销 */
+  const insertPlainText = (rawText: string): void => {
+    const node = nodeOf();
+    if (!session || !node) return;
+    const plain = rawText.replace(/\r\n?/g, '\n');
+    const { anchor, focus } = readSelection(session.textarea);
+    const start = Math.min(anchor, focus);
+    const end = Math.max(anchor, focus);
+    if (plain.length === 0 && start === end) return;
+    sealTyping();
+    const typing = session.typing;
+    session.typing = null;
+    const nextText = node.text.slice(0, start) + plain + node.text.slice(end);
+    const caret = start + plain.length;
+    const spans = spansAfterEdit(node, nextText, typing?.style);
+    const paragraphs = paragraphsAfterEdit(node, nextText, caret);
+    editor.store.transact('paste', (tx) => tx.update(node.id, { text: nextText, spans, paragraphs }));
+    editor.store.sealHistory();
+    session.textarea.value = nextText;
+    writeSelection(session.textarea, caret, caret);
+    session.mergeKey = editor.newMergeKey('type');
+    session.typed = false;
+    session.changed = true;
+    session.desiredX = null;
+    refresh();
+  };
+
+  /** 从系统剪贴板异步读取纯文字并插入（兜底路径，原生 paste 没派发时用） */
+  const pastePlainFromClipboard = async (): Promise<void> => {
+    const current = session;
+    if (!current || typeof navigator === 'undefined' || !navigator.clipboard?.readText) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (session !== current) return;
+      insertPlainText(text);
+    } catch {
+      // 无剪贴板权限或非安全上下文时静默忽略
+    }
+  };
+
+  /**
+   * 标记接下来按纯文字粘贴：Chromium/Firefox 在 Ctrl/Cmd+Shift+V 后会同步派发原生 paste 事件，
+   * 优先走原生 paste（同步、不弹权限提示）；若未收到原生事件（如 macOS Safari/Electron）则兜底走异步读取
+   */
+  const armPastePlain = (): void => {
+    const current = session;
+    if (!current) return;
+    current.pastePlainPending = true;
+    if (current.pastePlainTimer !== null) clearTimeout(current.pastePlainTimer);
+    current.pastePlainTimer = globalThis.setTimeout(() => {
+      if (session !== current || !current.pastePlainPending) return;
+      current.pastePlainPending = false;
+      current.pastePlainTimer = null;
+      void pastePlainFromClipboard();
+    }, 50);
   };
 
   /** 撤销或重做之后，让输入框跟上文档 */
@@ -499,6 +562,11 @@ export function registerTextTool(editor: Editor): void {
       }
       return;
     }
+    if (mod && event.shiftKey && (event.code === 'KeyV' || key === 'v')) {
+      // Ctrl/Cmd+Shift+V（以及 macOS ⌥⇧⌘V）：粘贴为纯文字，优先拦截随后的原生 paste 事件
+      armPastePlain();
+      return;
+    }
     const toggle = mod && !event.altKey ? TOGGLE_KEYS[`${event.shiftKey ? 'shift+' : ''}${key}`] : undefined;
     if (toggle) {
       event.preventDefault();
@@ -554,6 +622,9 @@ export function registerTextTool(editor: Editor): void {
       changed: false,
       thawed,
       typing: null,
+      clickedInside: false,
+      pastePlainPending: false,
+      pastePlainTimer: null,
       idleTimer: 0,
       blinkTimer: 0,
       blinkOn: true,
@@ -589,6 +660,17 @@ export function registerTextTool(editor: Editor): void {
       (event) => {
         const node = nodeOf();
         if (!session || !node) return;
+        const plainOnly = session.pastePlainPending;
+        session.pastePlainPending = false;
+        if (session.pastePlainTimer !== null) {
+          clearTimeout(session.pastePlainTimer);
+          session.pastePlainTimer = null;
+        }
+        if (plainOnly) {
+          event.preventDefault();
+          insertPlainText(event.clipboardData?.getData('text/plain') ?? '');
+          return;
+        }
         const { anchor, focus } = readSelection(textarea);
         // 先认自己的格式；没有时读别的软件的 HTML（只认几种样式，字体字号和段落样式按粘贴处的）；都没有交给输入框按纯文字
         const raw = event.clipboardData?.getData(TEXT_CLIPBOARD_MIME);
@@ -661,6 +743,7 @@ export function registerTextTool(editor: Editor): void {
     finished.abort.abort();
     clearTimeout(finished.idleTimer);
     clearInterval(finished.blinkTimer);
+    if (finished.pastePlainTimer !== null) clearTimeout(finished.pastePlainTimer);
     finished.textarea.remove();
     if (editor.keyboardTarget === finished.textarea) editor.keyboardTarget = null;
     editor.setTextEditing(null);
@@ -841,6 +924,7 @@ export function registerTextTool(editor: Editor): void {
           editor.setTool('select');
           return;
         }
+        session.clickedInside = true;
         const offset = editor.textLayouts.offsetAt(node, local.x, local.y);
         const triple =
           lastDoubleClick !== null &&
@@ -912,7 +996,7 @@ export function registerTextTool(editor: Editor): void {
 
     onDoubleClick(e: PointerInfo) {
       const node = nodeOf();
-      if (!session || !node) return;
+      if (!session || !node || !session.clickedInside) return;
       const word = editor.textLayouts.wordAt(node, offsetAt(node, e.world));
       writeSelection(session.textarea, word.start, word.end);
       lastDoubleClick = { at: performance.now(), x: e.x, y: e.y };
@@ -1076,9 +1160,27 @@ export function registerTextTool(editor: Editor): void {
     },
   };
 
+  const pastePlain: Command<string | { waitNative?: boolean } | undefined> = {
+    id: 'text.pastePlain',
+    enabled: () => session !== null,
+    run(_editor, args) {
+      if (!session) return;
+      if (typeof args === 'string') {
+        insertPlainText(args);
+        return;
+      }
+      if (args?.waitNative) {
+        armPastePlain();
+        return;
+      }
+      void pastePlainFromClipboard();
+    },
+  };
+
   editor.tools.register(tool);
   editor.commands.register(orientText);
   editor.commands.register(editText);
+  editor.commands.register(pastePlain);
   editor.commands.register(fontStep);
   editor.commands.register(styleText);
   editor.commands.register(toggleText);

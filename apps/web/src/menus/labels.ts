@@ -165,6 +165,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'text.onPath': 'text.onPath',
   'text.releasePath': 'text.releasePath',
   'text.flipPath': 'text.flipPath',
+  'text.pastePlain': 'menu.pastePlain',
 
   'view.zoomIn': 'action.zoomIn',
   'view.zoomOut': 'action.zoomOut',
@@ -191,6 +192,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   'view.rulerUnit|"in"': 'ruler.unit.in',
   'view.toggle|"modifierHints"': 'menu.modifierHints',
   'view.toggle|"selectionToolbar"': 'menu.selectionToolbar',
+  'view.toggle|"swapSize"': 'arrange.swapWithSize',
   'image.pick': 'image.place',
   'guides.clearAll': 'menu.clearGuides',
   'guides.clear': 'menu.clearBoardGuides',

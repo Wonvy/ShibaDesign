@@ -174,6 +174,100 @@ describe('交换位置', () => {
     expect(s.store.get(imgA)!.parent).toBe(frameA);
     expect(s.store.get(imgB)!.parent).toBe(frameB);
   });
+
+  it('默认不开启 swapSize；开启后同时互换位置与大小，支持跨容器和一步撤销', () => {
+    const s = scene(ck, boxes);
+    const [a, b] = s.rects as [NodeId, NodeId];
+    // 默认关闭
+    expect(s.editor.view.swapSize).toBe(false);
+
+    // 通过 view.toggle 打开“同时交换大小”
+    s.editor.commands.run('view.toggle', 'swapSize');
+    expect(s.editor.view.swapSize).toBe(true);
+
+    s.editor.select([a, b]);
+    s.editor.commands.run('arrange.swapPosition');
+    // a 原 [100, 100, 100, 100]，b 原 [300, 150, 50, 40]：互换后严丝合缝落入对方原外框
+    expect(at(s, a)).toEqual([300, 150]);
+    expect(size(s, a)).toEqual([50, 40]);
+    expect(at(s, b)).toEqual([100, 100]);
+    expect(size(s, b)).toEqual([100, 100]);
+
+    // 一步撤销同时还原位置与大小
+    s.store.undo();
+    expect(at(s, a)).toEqual([100, 100]);
+    expect(size(s, a)).toEqual([100, 100]);
+    expect(at(s, b)).toEqual([300, 150]);
+    expect(size(s, b)).toEqual([50, 40]);
+
+    // 跨不同尺寸画框交换位置并同时交换大小
+    const { frameA, frameB, itemA, itemB } = s.store.transact('cross', (tx) => {
+      const fA = tx.create(
+        createNode('frame', {
+          parent: s.board,
+          index: s.store.indexOnTop(s.board),
+          seq: 10,
+          transform: translation(50, 50),
+          size: [140, 140],
+          fill: null,
+          stroke: null,
+          cornerRadius: 0,
+          clip: true,
+        }),
+      );
+      const fB = tx.create(
+        createNode('frame', {
+          parent: s.board,
+          index: s.store.indexOnTop(s.board),
+          seq: 11,
+          transform: translation(400, 80),
+          size: [240, 120],
+          fill: null,
+          stroke: null,
+          cornerRadius: 0,
+          clip: true,
+        }),
+      );
+      const iA = tx.create(
+        createNode('rect', {
+          parent: fA.id,
+          index: 'a0',
+          seq: 12,
+          transform: translation(10, 10),
+          size: [120, 120],
+          fill: null,
+          stroke: null,
+          cornerRadius: 0,
+        }),
+      );
+      const iB = tx.create(
+        createNode('rect', {
+          parent: fB.id,
+          index: 'a0',
+          seq: 13,
+          transform: translation(20, 10),
+          size: [200, 100],
+          fill: null,
+          stroke: null,
+          cornerRadius: 0,
+        }),
+      );
+      return { frameA: fA.id, frameB: fB.id, itemA: iA.id, itemB: iB.id };
+    });
+    s.editor.select([itemA, itemB]);
+    s.editor.commands.run('arrange.swapPosition', { origin: 'tl' });
+    expect(s.store.get(itemA)!.parent).toBe(frameB);
+    expect(s.store.get(itemB)!.parent).toBe(frameA);
+    expect(size(s, itemA)).toEqual([200, 100]);
+    expect(size(s, itemB)).toEqual([120, 120]);
+    expect([s.store.get(itemA)!.transform[4], s.store.get(itemA)!.transform[5]]).toEqual([20, 10]);
+    expect([s.store.get(itemB)!.transform[4], s.store.get(itemB)!.transform[5]]).toEqual([10, 10]);
+
+    s.store.undo();
+    expect(s.store.get(itemA)!.parent).toBe(frameA);
+    expect(size(s, itemA)).toEqual([120, 120]);
+    expect(size(s, itemB)).toEqual([200, 100]);
+  });
 });
 
 describe('交换文本', () => {
@@ -343,6 +437,16 @@ describe('九宫格参考点、统一旋转/圆角与预览', () => {
     const swapPreview = previewSwapPosition(s.editor, 'tl')!;
     expect(swapPreview.swapLine).toEqual({ a: { x: 100, y: 100 }, b: { x: 300, y: 200 } });
     expect(swapPreview.ghostBoxes).toHaveLength(2);
+    expect(swapPreview.ghostBoxes).toEqual([
+      { x: 300, y: 200, w: 100, h: 60 },
+      { x: 100, y: 100, w: 40, h: 20 },
+    ]);
+
+    const swapWithSizePreview = previewSwapPosition(s.editor, 'tl', true)!;
+    expect(swapWithSizePreview.ghostBoxes).toEqual([
+      { x: 300, y: 200, w: 40, h: 20 },
+      { x: 100, y: 100, w: 100, h: 60 },
+    ]);
   });
 });
 

@@ -274,6 +274,8 @@ export interface ViewOptions {
   alignReference: AlignReference;
   /** 九宫格参考点（调整大小、统一宽/高/大小、交换位置时以此点为基准） */
   transformOrigin: AnchorPoint;
+  /** 交换位置时同时交换两个对象的大小（默认关闭，可在交换位置按钮右键菜单切换） */
+  swapSize: boolean;
   /** 对齐、分布时按看得见的范围算（连同描边、投影、模糊），而不是几何外框（Illustrator 的"使用预览边界"） */
   alignVisual: boolean;
   /** 框选时对象整个在框里才选（否则框到一部分就选） */
@@ -325,6 +327,7 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   alignToContainer: false,
   alignReference: 'selection',
   transformOrigin: 'mc',
+  swapSize: false,
   alignVisual: false,
   marqueeContain: false,
   scaleByConstraints: false,

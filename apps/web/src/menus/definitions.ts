@@ -54,7 +54,13 @@ import { openArrangeArtboardsDialog } from '../components/ArrangeArtboardsDialog
 import { openOffsetPathDialog } from '../components/OffsetPathDialog';
 import { requestSectionRename, setSectionCollapsed, slidesForMenu } from '../components/SlideStrip';
 import { openAnimationPreview, previewStep } from '../present/AnimationPreview';
-import { DEFAULT_PASTE_STYLE_OPTIONS, PASTE_STYLE_KEYS, RULER_UNITS, type ViewToggle } from '@shiba/editor';
+import {
+  DEFAULT_PASTE_STYLE_OPTIONS,
+  PASTE_STYLE_KEYS,
+  RULER_UNITS,
+  type Editor,
+  type ViewToggle,
+} from '@shiba/editor';
 import {
   WORKSPACE_PRESETS,
   activateTab,
@@ -459,9 +465,19 @@ export function registerBuiltinMenus(): void {
     return [
       { id: 'text.cut', labelKey: 'menu.cut', shortcut: 'mod+x', run: () => textareaCommand(target(), 'cut') },
       { id: 'text.copy', labelKey: 'menu.copy', shortcut: 'mod+c', run: () => textareaCommand(target(), 'copy') },
-      { id: 'text.paste', labelKey: 'menu.paste', shortcut: 'mod+v', run: () => void pasteIntoTextarea(target()) },
+      {
+        id: 'text.paste',
+        labelKey: 'menu.paste',
+        shortcut: 'mod+v',
+        run: () => void pasteIntoTextarea(ctx.editor, target()),
+      },
       // 只要字，不带别处复制来的字体、颜色这些样式：插进去的字用光标处的样式
-      { id: 'text.pastePlain', labelKey: 'menu.pastePlain', run: () => void pasteIntoTextarea(target(), true) },
+      {
+        id: 'text.pastePlain',
+        labelKey: 'menu.pastePlain',
+        shortcut: 'mod+shift+v',
+        run: () => void pasteIntoTextarea(ctx.editor, target(), true),
+      },
       { id: 'text.selectAll', labelKey: 'menu.selectAll', shortcut: 'mod+a', run: () => selectAllText(target()) },
       'separator',
       cmd('text.toggle', 'bold'),
@@ -755,6 +771,8 @@ export function registerBuiltinMenus(): void {
     'separator',
     cmd('edit.paste', undefined, { shortcut: 'mod+v' }),
   ]);
+
+  registerMenu('arrange.swapPositionBtn', () => [toggle('swapSize')]);
 
   registerMenu('layer.row', (ctx) => {
     const id = ctx.subject ?? '';
@@ -1347,7 +1365,7 @@ function textStyleItems(ctx: MenuContext): MenuEntry[] {
  * 把剪贴板里的东西插进正在编辑的文字。别处复制来的带格式的文字（HTML）交给文字工具，按格式插；
  * plain 为 true 时（粘贴为纯文字）只要字，插进去的字用光标处的样式
  */
-async function pasteIntoTextarea(textarea: HTMLTextAreaElement | null, plain = false): Promise<void> {
+async function pasteIntoTextarea(editor: Editor, textarea: HTMLTextAreaElement | null, plain = false): Promise<void> {
   if (!textarea) return;
   try {
     let html = '';
@@ -1363,6 +1381,7 @@ async function pasteIntoTextarea(textarea: HTMLTextAreaElement | null, plain = f
     }
     text ??= await navigator.clipboard.readText();
     textarea.focus({ preventScroll: true });
+    if (plain && editor.commands.run('text.pastePlain', text)) return;
     if (html) {
       const data = new DataTransfer();
       data.setData('text/html', html);

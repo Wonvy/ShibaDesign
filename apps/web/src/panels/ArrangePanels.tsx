@@ -42,6 +42,7 @@ import {
 import { IconButton, NumberField, useSectionHeader } from '../ui/controls';
 import { formatShortcut } from '../ui/shortcut';
 import { useEditorState } from '../editor/context';
+import { openPanelMenu } from '../menus/context';
 import { displayName } from '../names';
 import type { PanelProps } from './registry';
 
@@ -246,6 +247,7 @@ export function ArrangePanel({ editor, nodes }: PanelProps): ReactNode {
   const { t } = useTranslation();
   const alignRef = useEditorState((s) => effectiveAlignReference(editor, s.view.alignReference));
   const origin = useEditorState((s) => s.view.transformOrigin);
+  const swapSize = useEditorState((s) => s.view.swapSize);
   const visual = useEditorState((s) => s.view.alignVisual);
   const keyId = useEditorState((s) => s.keyObject);
   const anchors = useEditorState((s) => (s.tool === 'direct' ? s.pickedAnchors : 0));
@@ -328,10 +330,10 @@ export function ArrangePanel({ editor, nodes }: PanelProps): ReactNode {
         keepAspect: mods.shift && hover.axis !== 'both',
       });
     }
-    if (hover.kind === 'swapPos') return previewSwapPosition(editor, origin);
+    if (hover.kind === 'swapPos') return previewSwapPosition(editor, origin, swapSize);
     if (hover.kind === 'stepBlend') return previewStepBlend(editor, { origin, includePosition: mods.shift });
     return null;
-  }, [editor, hover, mods, origin, alignRef, visual, keyId, nodes, docVersion]);
+  }, [editor, hover, mods, origin, swapSize, alignRef, visual, keyId, nodes, docVersion]);
 
   useEffect(() => {
     editor.setAlignPreview(activePreview);
@@ -385,7 +387,9 @@ export function ArrangePanel({ editor, nodes }: PanelProps): ReactNode {
             : 'arrange.matchSize';
       return mods.shift && hover.axis !== 'both' ? `${t(keyName)} (${t('arrange.keepAspect')})` : t(keyName);
     }
-    if (hover.kind === 'swapPos') return t('arrange.swapPosition');
+    if (hover.kind === 'swapPos') {
+      return swapSize ? `${t('arrange.swapPosition')} (${t('arrange.swapWithSizeShort')})` : t('arrange.swapPosition');
+    }
     if (hover.kind === 'stepBlend') {
       return mods.shift ? `${t('arrange.stepBlend')} (${t('arrange.stepBlendShift')})` : t('arrange.stepBlend');
     }
@@ -725,18 +729,26 @@ export function ArrangePanel({ editor, nodes }: PanelProps): ReactNode {
               <RotateCw size={15} />
             </button>
 
-            <button
-              type="button"
-              className="design-btn"
-              title={`${t('arrange.swapPosition')} · ${t('arrange.swapOriginHint')}`}
-              aria-label={t('arrange.swapPosition')}
-              disabled={!can('arrange.swapPosition', { origin })}
-              onClick={() => editor.commands.run('arrange.swapPosition', { origin })}
-              onMouseEnter={(e) => enterHover({ kind: 'swapPos' }, e)}
-              onMouseLeave={leaveHover}
+            <span
+              className={`design-btn-wrap${swapSize ? ' has-option' : ''}`}
+              title={`${swapSize ? `${t('arrange.swapPosition')} (${t('arrange.swapWithSizeShort')})` : t('arrange.swapPosition')} · ${t('arrange.swapOriginHint')}\n${t('arrange.swapContextHint')}`}
+              onContextMenu={(e) => {
+                leaveHover();
+                openPanelMenu(e, editor, 'arrange.swapPositionBtn');
+              }}
             >
-              <AdjustIcon kind="swapPos" />
-            </button>
+              <button
+                type="button"
+                className="design-btn"
+                aria-label={t('arrange.swapPosition')}
+                disabled={!can('arrange.swapPosition', { origin })}
+                onClick={() => editor.commands.run('arrange.swapPosition', { origin })}
+                onMouseEnter={(e) => enterHover({ kind: 'swapPos' }, e)}
+                onMouseLeave={leaveHover}
+              >
+                <AdjustIcon kind="swapPos" />
+              </button>
+            </span>
             <button
               type="button"
               className="design-btn"

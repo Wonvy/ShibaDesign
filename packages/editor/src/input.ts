@@ -363,6 +363,14 @@ export class InputController {
       // 这时按键应该继续进到文字里，而不是触发"按 V 切换工具"这类快捷键。
       // 先把焦点还给输入框；浏览器会把这次按键产生的字符送到新的焦点上。
       if (!isModifier(event.key)) target.focus({ preventScroll: true });
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        (event.code === 'KeyV' || event.key.toLowerCase() === 'v')
+      ) {
+        // 本次 keydown 没派发到 textarea 上，主动通知文字工具准备按纯文字粘贴
+        this.editor.commands.run('text.pastePlain', { waitNative: true });
+      }
       return;
     }
     if (this.pointerDown) {

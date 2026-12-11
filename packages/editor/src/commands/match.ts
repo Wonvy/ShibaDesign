@@ -51,6 +51,8 @@ export type MatchSizeCommandArg = MatchAxis | MatchSizeArgs;
 export interface SwapPositionArgs {
   /** 按哪一个九宫格参考点交换坐标；省略时用正中心 'mc' */
   origin?: AnchorPoint;
+  /** 同时交换两个对象的大小；省略时取 editor.view.swapSize（默认关闭） */
+  swapSize?: boolean;
 }
 
 export interface MatchRotationArgs {
@@ -240,6 +242,7 @@ export const matchRotation: Command<MatchRotationArgs | undefined> = {
 
 /**
  * 交换位置：选中两个对象，按九宫格选定的参考点坐标互换位置（默认中心对调）。
+ * - swapSize 为 true（或 editor.view.swapSize 打开）时，同时互换两个对象的画布实际宽高；
  * - 两个都在同一个自动布局画框里时，位置由布局决定，换的是它们在布局里的先后；
  * - 两个分属不同父级容器（例如各自的画框、画板或蒙版组）时，连同父级与层序一起互换，
  *   否则平移到对方位置后会因超出原容器裁剪框而看不见。
@@ -252,20 +255,41 @@ export const swapPosition: Command<SwapPositionArgs | undefined> = {
     if (nodes.length !== 2) return;
     const [a, b] = nodes as [SceneNode, SceneNode];
     const { store } = editor;
+    const origin = args?.origin ?? 'mc';
+    const includeSize = args?.swapSize ?? editor.view.swapSize;
+    const boxA = includeSize ? editor.geometry.localBounds(a) : null;
+    const boxB = includeSize ? editor.geometry.localBounds(b) : null;
+    const sizeA = includeSize ? actualSize(editor, a) : null;
+    const sizeB = includeSize ? actualSize(editor, b) : null;
+    const originals = includeSize ? captureOriginals(store, [a.id, b.id], textBoxOf(editor.textLayouts)) : null;
+
+    const applySwappedSizes = (tx: Transaction): void => {
+      if (!includeSize || !boxA || !boxB || !sizeA || !sizeB || !originals) return;
+      const wA = sizeB.w / sizeA.sx;
+      const hA = sizeB.h / sizeA.sy;
+      if (wA > 0 && hA > 0 && (Math.abs(wA - boxA.w) >= 1e-6 || Math.abs(hA - boxA.h) >= 1e-6)) {
+        resizeAroundOrigin(tx, store, originals, a.id, boxA, wA, hA, origin);
+      }
+      const wB = sizeA.w / sizeB.sx;
+      const hB = sizeA.h / sizeB.sy;
+      if (wB > 0 && hB > 0 && (Math.abs(wB - boxB.w) >= 1e-6 || Math.abs(hB - boxB.h) >= 1e-6)) {
+        resizeAroundOrigin(tx, store, originals, b.id, boxB, wB, hB, origin);
+      }
+    };
+
     const parent = a.parent && a.parent === b.parent ? store.get(a.parent) : undefined;
     if (parent && hasAutoLayout(parent)) {
       store.transact('swap position', (tx) => {
+        applySwappedSizes(tx);
         tx.update(a.id, { index: b.index });
         tx.update(b.id, { index: a.index });
       });
       store.sealHistory();
       return;
     }
-    const origin = args?.origin ?? 'mc';
+
     const pa = worldAnchorOf(editor, a, origin);
     const pb = worldAnchorOf(editor, b, origin);
-    const dx = pb.x - pa.x;
-    const dy = pb.y - pa.y;
     const canSwapParent =
       a.parent !== null &&
       b.parent !== null &&
@@ -276,13 +300,24 @@ export const swapPosition: Command<SwapPositionArgs | undefined> = {
       !isInstanceCopy(b) &&
       !breaksComponentRules(store, [a.id], b.parent) &&
       !breaksComponentRules(store, [b.id], a.parent);
+
     if (canSwapParent) {
       const invParentB = invert(worldTransform(store, b.parent!));
       const invParentA = invert(worldTransform(store, a.parent!));
       if (invParentA && invParentB) {
-        const localA = multiply(invParentB, translated(worldTransform(store, a.id), dx, dy));
-        const localB = multiply(invParentA, translated(worldTransform(store, b.id), -dx, -dy));
         store.transact('swap position', (tx) => {
+          applySwappedSizes(tx);
+          // 缩放后再读取当前锚点位置，确保旋转或文本重排后的参考点仍精准落到对方原参考点
+          const afterPa = includeSize ? worldAnchorOf(editor, tx.get(a.id)!, origin) : pa;
+          const afterPb = includeSize ? worldAnchorOf(editor, tx.get(b.id)!, origin) : pb;
+          const localA = multiply(
+            invParentB,
+            translated(worldTransform(store, a.id), pb.x - afterPa.x, pb.y - afterPa.y),
+          );
+          const localB = multiply(
+            invParentA,
+            translated(worldTransform(store, b.id), pa.x - afterPb.x, pa.y - afterPb.y),
+          );
           tx.update(a.id, { parent: b.parent, index: b.index, transform: localA });
           tx.update(b.id, { parent: a.parent, index: a.index, transform: localB });
         });
@@ -290,9 +325,13 @@ export const swapPosition: Command<SwapPositionArgs | undefined> = {
         return;
       }
     }
+
     store.transact('swap position', (tx) => {
-      translateNode(tx, store, a.id, dx, dy);
-      translateNode(tx, store, b.id, -dx, -dy);
+      applySwappedSizes(tx);
+      const afterPa = includeSize ? worldAnchorOf(editor, tx.get(a.id)!, origin) : pa;
+      const afterPb = includeSize ? worldAnchorOf(editor, tx.get(b.id)!, origin) : pb;
+      translateNode(tx, store, a.id, pb.x - afterPa.x, pb.y - afterPa.y);
+      translateNode(tx, store, b.id, pa.x - afterPb.x, pa.y - afterPb.y);
     });
     store.sealHistory();
   },
@@ -837,25 +876,32 @@ export function previewMatchSize(editor: Editor, arg: MatchSizeArgs): AlignPrevi
   };
 }
 
-/** 悬停交换位置按钮时：预览两个对象按九宫格参考点互换后的外框和双向连线 */
-export function previewSwapPosition(editor: Editor, origin?: AnchorPoint): AlignPreview | null {
+/** 悬停交换位置按钮时：预览两个对象按九宫格参考点互换后的外框（勾选同时交换大小时预览互换后的尺寸）和双向连线 */
+export function previewSwapPosition(editor: Editor, origin?: AnchorPoint, swapSize?: boolean): AlignPreview | null {
   const nodes = movable(editor);
   if (nodes.length !== 2) return null;
   const [a, b] = nodes as [SceneNode, SceneNode];
   const anchor = origin ?? editor.view.transformOrigin;
+  const includeSize = swapSize ?? editor.view.swapSize;
   const ba = editor.geometry.worldBounds(a);
   const bb = editor.geometry.worldBounds(b);
   const pa = worldAnchorOf(editor, a, anchor);
   const pb = worldAnchorOf(editor, b, anchor);
   const dx = pb.x - pa.x;
   const dy = pb.y - pa.y;
+  const { x: ax, y: ay } = anchorCoords(anchor);
   return {
     tone: 'adjust',
     lines: [],
-    ghostBoxes: [
-      { x: ba.x + dx, y: ba.y + dy, w: ba.w, h: ba.h },
-      { x: bb.x - dx, y: bb.y - dy, w: bb.w, h: bb.h },
-    ],
+    ghostBoxes: includeSize
+      ? [
+          { x: pb.x - bb.w * ax, y: pb.y - bb.h * ay, w: bb.w, h: bb.h },
+          { x: pa.x - ba.w * ax, y: pa.y - ba.h * ay, w: ba.w, h: ba.h },
+        ]
+      : [
+          { x: ba.x + dx, y: ba.y + dy, w: ba.w, h: ba.h },
+          { x: bb.x - dx, y: bb.y - dy, w: bb.w, h: bb.h },
+        ],
     anchorPoints: [pa, pb],
     swapLine: { a: pa, b: pb },
   };
